@@ -330,6 +330,14 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   });
   $("form[role=search]").attr({ action: publicUrl("search/"), method: "get" });
   $("button[title='更多操作'], button[aria-label='更多操作'], button[aria-label='导入文件']").remove();
+  // The live server loads grouped reports on demand. A static snapshot can show their count, but
+  // must not present an inactive expansion button that looks like it can fetch more reports.
+  $("button[aria-expanded]").filter((_i, el) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test($(el).text().trim())).each((_i, el) => {
+    const button = $(el);
+    const label = $("<span></span>").attr("class", button.attr("class") ?? "").html(button.html() ?? "");
+    label.find("svg").remove();
+    button.replaceWith(label);
+  });
   $("img[src], source[srcset]").each((_i, el) => {
     const node = $(el);
     const raw = node.attr("src");
