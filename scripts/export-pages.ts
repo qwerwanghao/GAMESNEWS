@@ -423,6 +423,9 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
       $('section[aria-labelledby="how"] a').filter((_i, el) => $(el).find("span").first().text().trim() === "最近精选").attr("data-snapshot-latest", "");
       $("head").append(`<script defer src="${publicUrl(riverPath)}"></script>`);
     }
+    $("p").filter((_i, el) => $(el).text().trim() === "也可以用 RSS、API、MCP 订阅").text("也可以用 RSS 订阅");
+    $("p").filter((_i, el) => $(el).text().includes("原文版权归各来源所有") && $(el).find('a[href="/feedback"]').length > 0)
+      .text("GAMEHOT 是聚合摘要和阅读索引，原文版权归各来源所有。");
   }
   const reportVisual = reportVisuals.get(route);
   if (reportVisual) {
