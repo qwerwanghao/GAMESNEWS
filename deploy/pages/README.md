@@ -1,6 +1,6 @@
 # GitHub Pages 发布
 
-GAMEHOT 从本机公开资讯接口生成精选、全部动态、热点榜、日报和 RSS。首屏新闻、链接和摘要随 HTML 一起发布，搜索与类别筛选在浏览器中运行。全部动态最近七天最多导出 100 条，日报最多导出最近 30 期。原文链接指向信源。
+GAMEHOT 从本机匿名读者页面和公开资讯接口生成静态快照，沿用原站编译后的样式、桌面侧栏、手机导航、时间线、热点和文章详情。分类对应预生成页面；搜索与收藏在浏览器中运行，收藏只保存在当前浏览器。最近五页的全部动态进入搜索快照，新闻原文链接指向信源。静态快照不提供管理后台、在线反馈或 Agent 接口，这些能力留在本机站点。
 
 发布目标使用独立的公开仓库，默认分支为 `main`，Pages 发布源为 `main` 的根目录。同步器用本次快照替换该分支的文件，因此输出仓库专门存放生成的页面和资源。采集、模型、数据库和管理后台继续在 Ubuntu 上运行。Ubuntu 主动向 GitHub 推送，网页服务在本机回环接口监听。
 
@@ -18,7 +18,7 @@ GAMEHOT_PAGES_KNOWN_HOSTS=/absolute/path/to/github-known-hosts
 GAMEHOT_PAGES_AUTHOR_EMAIL=verified-github-commit-address
 ```
 
-站点采用 Docker Compose 启动。发布配置假定服务部署在 `~/apps/gamehot`，网络为 `gamehot_default`，构建镜像为 `gamehot-app`。路径不同时，相应调整 service 文件。
+站点采用 Docker Compose 启动。发布配置假定服务部署在 `~/apps/gamehot`，网络为 `gamehot_default`，构建镜像为 `gamehot-app`。导出器读取该镜像中正在运行的站点页面和编译样式，因此更新原站后需先重新构建并启动镜像。路径不同时，相应调整 service 文件。
 
 ```bash
 install -d ~/.config/systemd/user
