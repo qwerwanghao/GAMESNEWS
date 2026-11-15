@@ -68,7 +68,7 @@ function original(url: string): string | null {
 
 function storyTitle(title: string, url: string) {
   const target = original(url);
-  return target ? `<a href="${esc(target)}" rel="noreferrer">${esc(title)}</a>` : esc(title);
+  return target ? `<a href="${esc(target)}" target="_blank" rel="noopener noreferrer">${esc(title)}</a>` : esc(title);
 }
 
 const nav = [
