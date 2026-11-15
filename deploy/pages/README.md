@@ -1,6 +1,15 @@
 # GitHub Pages 发布
 
-GAMEHOT 从本机匿名读者页面和公开资讯接口生成静态快照，沿用原站编译后的样式、桌面侧栏、手机导航、时间线、热点和文章详情。分类对应预生成页面；搜索与收藏在浏览器中运行，收藏只保存在当前浏览器。最近五页的全部动态进入搜索快照，新闻原文链接指向信源。同一事件的其他报道在静态版仅显示数量；管理后台、在线反馈和 Agent 接口留在本机站点。
+GAMEHOT 从本机匿名读者页面和公开资讯接口生成静态快照，沿用原站编译后的样式、桌面侧栏、手机导航、时间线、热点和文章详情。分类对应预生成页面；搜索与收藏在浏览器中运行，收藏只保存在当前浏览器。最近五页的全部动态进入搜索快照，新闻原文链接指向信源，同一事件的报道也可展开。管理后台、在线反馈和 Agent 接口留在本机站点。
+
+关于页使用原站的信源河流组件；首页热点少于三条时，也显示真实榜单。更新这些原站组件后，安装开发依赖并重新生成随仓库保存的快照组件：
+
+```bash
+node node_modules/rolldown/bin/cli.mjs deploy/pages/river-entry.tsx --tsconfig apps/web/tsconfig.json --platform browser --format iife --minify --transform.define 'process.env.NODE_ENV:"production"' --file deploy/pages/river.bundle.js
+node node_modules/rolldown/bin/cli.mjs deploy/pages/report-entry.tsx --tsconfig apps/web/tsconfig.json --platform browser --format iife --minify --transform.define 'process.env.NODE_ENV:"production"' --file deploy/pages/report.bundle.js
+node node_modules/rolldown/bin/cli.mjs deploy/pages/hot-renderer.tsx --tsconfig apps/web/tsconfig.json --platform node --format esm -e react -e react/jsx-runtime -e react-dom -e react-dom/server -e react-router --file deploy/pages/hot-renderer.bundle.mjs
+node node_modules/rolldown/bin/cli.mjs deploy/pages/timeline-renderer.tsx --tsconfig apps/web/tsconfig.json --platform node --format esm -e react -e react/jsx-runtime -e react-dom -e react-dom/server -e react-router --file deploy/pages/timeline-renderer.bundle.mjs
+```
 
 发布目标使用独立的公开仓库，默认分支为 `main`，Pages 发布源为 `main` 的根目录。同步器用本次快照替换该分支的文件，因此输出仓库专门存放生成的页面和资源。采集、模型、数据库和管理后台继续在 Ubuntu 上运行。Ubuntu 主动向 GitHub 推送，网页服务在本机回环接口监听。
 

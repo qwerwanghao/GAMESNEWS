@@ -8,11 +8,14 @@ import { parseArgs } from "node:util";
 import { load } from "cheerio";
 import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
+import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
+import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
+import type { GroupReportsResponse, HotResponse, ReportDetail, ReportKind, ReportLatestPage, ReportNavigationResponse, SiteStats, TimelineResponse } from "../packages/contracts/src/site.ts";
 import type { V1ItemsResult } from "../packages/backend/src/publication/v1.ts";
 
 type Item = V1ItemsResult["items"][number];
-type Timeline = { cards: Array<{ item: { id: string }; anchorAt: string }>; dayCounts: Record<string, number> };
-type PoolItem = Pick<Item, "id" | "title" | "summary" | "reason" | "category" | "source" | "score" | "selected" | "publishedAt"> & { timelineAt: string };
+type Timeline = TimelineResponse;
+type PoolItem = Pick<Item, "id" | "title" | "summary" | "reason" | "category" | "source" | "score" | "selected" | "publishedAt"> & { timelineAt: string; tags: string[] };
 type Pool = { pageCount: number; items: PoolItem[] };
 
 const { values } = parseArgs({ options: {
@@ -117,11 +120,33 @@ async function batches<T>(values: T[], task: (value: T) => Promise<void>, size =
   for (let i = 0; i < values.length; i += size) await Promise.all(values.slice(i, i + size).map(task));
 }
 
-const [selected, all, timeline, pool] = await Promise.all([
+// The API caps a page at 40 even if a higher limit is requested. Follow its
+// cursors so new stories do not displace everything after the first page.
+async function readTimeline(query: URLSearchParams): Promise<Timeline> {
+  query.set("limit", "40");
+  const first = await get(`/api/site/timeline?${query}`).then((r) => r.json() as Promise<Timeline>);
+  const seen = new Set(first.cards.map((card) => card.key));
+  const seenCursors = new Set<string>();
+  while (first.nextCursor && first.cards.length < 120 && !seenCursors.has(first.nextCursor)) {
+    const cursor = first.nextCursor;
+    seenCursors.add(cursor);
+    query.set("cursor", cursor);
+    const next = await get(`/api/site/timeline?${query}`).then((r) => r.json() as Promise<Timeline>);
+    for (const card of next.cards) if (!seen.has(card.key)) { seen.add(card.key); first.cards.push(card); }
+    Object.assign(first.dayCounts, next.dayCounts);
+    first.nextCursor = next.nextCursor;
+  }
+  return first;
+}
+
+const [selected, all, timeline, pool, firstPartyPool, hot, stats] = await Promise.all([
   get("/api/v1/items?mode=selected&window=7d&limit=100").then((r) => r.json() as Promise<V1ItemsResult>),
   get("/api/v1/items?mode=all&window=7d&limit=100").then((r) => r.json() as Promise<V1ItemsResult>),
-  get("/api/site/timeline?limit=100").then((r) => r.json() as Promise<Timeline>),
+  readTimeline(new URLSearchParams()),
   get("/api/site/pool").then((r) => r.json() as Promise<Pool>),
+  get("/api/site/pool?channel=firstParty").then((r) => r.json() as Promise<Pool>),
+  get("/api/site/hot").then((r) => r.json() as Promise<HotResponse>).catch(() => null),
+  get("/api/site/stats").then((r) => r.json() as Promise<SiteStats>).catch(() => null),
 ]);
 if (selected.schemaVersion !== 1 || all.schemaVersion !== 1 || !Array.isArray(timeline.cards)) throw new Error("Unexpected publication data");
 const items = new Map<string, Item>();
@@ -133,6 +158,10 @@ const furtherPools = await Promise.all(furtherPoolPages.map((page) => get(`/api/
 for (const result of furtherPools) {
   for (const item of result.items) if (idPattern.test(item.id)) poolItems.set(item.id, item);
 }
+const firstPartyIds = new Set(firstPartyPool.items.map((item) => item.id));
+const firstPartyPages = Array.from({ length: Math.max(0, Math.min(firstPartyPool.pageCount, 5) - 1) }, (_value, i) => i + 2);
+const moreFirstParty = await Promise.all(firstPartyPages.map((page) => get(`/api/site/pool?channel=firstParty&page=${page}`).then((r) => r.json() as Promise<Pool>)));
+for (const result of moreFirstParty) for (const item of result.items) firstPartyIds.add(item.id);
 
 const pages = new Map<string, string>();
 const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "monthly/", "topics/", "starred/", "about/", "terms/", "privacy/", "changelog/", "more/"];
@@ -143,28 +172,15 @@ for (const section of ["selected", "all"]) {
 for (let page = 2; page <= Math.min(pool.pageCount, 5); page++) primary.push(`all/page/${page}/`);
 await batches(primary, async (route) => { pages.set(route, await html(inputFor(route))); });
 
-// The original home automatically loads more as the reader scrolls. Collect those same cards from
-// its category views, then put them into the original day groups so the static page has the full feed.
-const templates = new Map<string, { slot: string; section: string }>();
-for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
-  if (route !== "" && !route.startsWith("filtered/selected/")) continue;
-  const $ = load(markup);
-  $("article[data-item-id]").each((_index, element) => {
-    const article = $(element);
-    const id = article.attr("data-item-id");
-    const slot = article.closest("li[data-card-key]");
-    const section = article.closest("section[aria-label]");
-    if (id && slot.length && /^\d{4}-\d{2}-\d{2}$/.test(section.attr("aria-label") ?? "")) {
-      templates.set(id, { slot: $.html(slot), section: $.html(section) });
-    }
-  });
-}
+// The original home loads more while scrolling. Render those same cards with the
+// original components so the static edition also shows the later pages.
 const timelines = new Map<string, Timeline>([["", timeline]]);
+const groupRequests = new Map<string, string>();
+const groupReports = new Map<string, GroupReportsResponse>();
 const selectedFilters = primary.filter((route) => route.startsWith("filtered/selected/"));
 await batches(selectedFilters, async (route) => {
   const query = routeUrl(inputFor(route)).searchParams;
-  query.set("limit", "100");
-  timelines.set(route, await get(`/api/site/timeline?${query}`).then((r) => r.json() as Promise<Timeline>));
+  timelines.set(route, await readTimeline(query));
 });
 for (const [route, currentTimeline] of timelines) {
   const $ = load(pages.get(route)!);
@@ -172,26 +188,58 @@ for (const [route, currentTimeline] of timelines) {
   if (first.length) {
     first.before('<span data-snapshot-timeline-anchor=""></span>');
     $("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).remove();
-    const groups = new Map<string, { section: string; slots: string[] }>();
+    const groups = new Map<string, Timeline["cards"]>();
     for (const card of currentTimeline.cards) {
-      const template = templates.get(card.item.id);
-      if (!template) continue;
       const day = beijingDate(card.anchorAt);
-      const group = groups.get(day) ?? { section: template.section, slots: [] };
-      group.slots.push(template.slot);
+      const group = groups.get(day) ?? [];
+      group.push(card);
       groups.set(day, group);
     }
     let groupIndex = 0;
-    for (const [day, group] of groups) {
-      const wrapped = load(group.section);
+    for (const [day, cards] of groups) {
+      const wrapped = load(renderTimelineSection(day, beijingDate(Date.now()), currentTimeline.dayCounts[day] ?? cards.length, groupIndex === 0));
       const section = wrapped("section").first();
-      section.find("ol").first().empty().append(group.slots.join(""));
-      section.children("div").first().find(".num").text(String(currentTimeline.dayCounts[day] ?? group.slots.length));
-      if (groupIndex > 0) section.children("div").first().find("button[aria-pressed]").filter((_i, el) => wrapped(el).text().includes("只看未读")).remove();
+      for (const card of cards) {
+        const rendered = load(renderTimelineSlot(card, currentTimeline.filters));
+        const slot = rendered("li[data-card-key]").first();
+        if (card.group && idPattern.test(card.group.factId) && (card.group.additionalSourceCount > 0 || card.group.reportCount > 1)) {
+          const query = routeUrl(inputFor(route)).searchParams;
+          const target = `/api/site/groups/${encodeURIComponent(card.group.factId)}/reports${query.size ? `?${query}` : ""}`;
+          const groupKey = createHash("sha256").update(target).digest("hex").slice(0, 20);
+          groupRequests.set(groupKey, target);
+          slot.find("button[aria-expanded]").filter((_i, el) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test(rendered(el).text().trim())).attr("data-snapshot-group", groupKey).removeAttr("aria-haspopup");
+        }
+        if (slot.length) section.find("ol").first().append(rendered.html(slot));
+      }
       $("[data-snapshot-timeline-anchor]").before(wrapped.html(section));
       groupIndex++;
     }
+    if (currentTimeline.nextCursor) $("[data-snapshot-timeline-anchor]").before('<p class="snapshot-caption">展示最近 120 条精选。</p>');
     $("[data-snapshot-timeline-anchor]").remove();
+    pages.set(route, $.html());
+  }
+}
+await batches([...groupRequests], async ([key, target]) => {
+  try {
+    const result = await get(target).then((r) => r.json() as Promise<GroupReportsResponse>);
+    if (Array.isArray(result.reports)) groupReports.set(key, result);
+  } catch { /* Keep the source count if the report group is temporarily unavailable. */ }
+});
+
+// AIHOT hides the strip until it has three stories. A new GAMEHOT can have fewer;
+// use the same component and the real public ranking instead of hiding those stories.
+if (hot?.entries.length && hot.entries.length < 3) {
+  const strip = renderHotStrip(hot.entries.map((entry) => ({
+    rank: entry.rank, title: entry.story.title, heat: entry.heat, trend: entry.trend,
+    storyPublicId: entry.story.publicId, itemId: null,
+    participants: entry.participants, participantCount: entry.participantCount,
+  })));
+  for (const route of ["", ...selectedFilters]) {
+    const $ = load(pages.get(route)!);
+    if ($("#hot-topics").length) continue;
+    const firstDay = $("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).first();
+    if (firstDay.length) firstDay.parent().before(strip);
+    else $("main .pb-6").first().append(strip);
     pages.set(route, $.html());
   }
 }
@@ -210,6 +258,8 @@ const addLinks = (markup: string) => {
 };
 for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) addLinks(markup);
 for (const item of items.values()) pending.add(`items/${item.id}/`);
+for (const item of stats?.latest ?? []) if (idPattern.test(item.id)) pending.add(`items/${item.id}/`);
+for (const group of groupReports.values()) for (const report of group.reports) if (idPattern.test(report.id)) pending.add(`items/${report.id}/`);
 const failed = new Set<string>();
 while (pending.size) {
   const batch = [...pending].sort().filter((route) => !pages.has(route) && !failed.has(route)).slice(0, 250 - pages.size);
@@ -226,11 +276,58 @@ while (pending.size) {
   });
 }
 
+// The original report's drawings need its issue number and archive, not a live API.
+// Gather only publicly exported editions; a calendar dot must never lead to a missing page.
+type ReportVisual = { kind: ReportKind; key: string; issueNumber: number; index: ReportLatestPage["index"] };
+const reportVisuals = new Map<string, ReportVisual>();
+const reportRoutes = [...pages].filter(([route, markup]) => /^(daily|weekly|monthly)\/(?:[0-9W-]+\/)?$/.test(route) && markup.includes('id="report-start"') && markup.includes("<canvas"));
+await batches(reportRoutes, async ([route]) => {
+  const [kindPart, key] = route.split("/");
+  const kind = kindPart as ReportKind;
+  try {
+    let report: ReportDetail | null;
+    let index: ReportLatestPage["index"];
+    if (key) {
+      [report, index] = await Promise.all([
+        get(`/api/site/reports/${kind}/${key}`).then((r) => r.json() as Promise<ReportDetail>),
+        get(`/api/site/reports/${kind}/navigation/${key}`).then((r) => r.json() as Promise<ReportNavigationResponse>).then((data) => data.items),
+      ]);
+    } else {
+      const latest = await get(`/api/site/reports/${kind}/latest-page`).then((r) => r.json() as Promise<ReportLatestPage>);
+      ({ report, index } = latest);
+    }
+    if (report && /^[0-9W-]+$/.test(report.key)) reportVisuals.set(route, {
+      kind, key: report.key, issueNumber: report.issueNumber,
+      index: index.filter((item) => item.key === report!.key || pages.has(`${kind}/${item.key}/`)),
+    });
+  } catch { /* Textual report remains usable if its optional drawings cannot load. */ }
+});
+
 // Use the exact compiled CSS from the running site, including its desktop and phone layouts.
 const homeDocument = load(pages.get("")!);
 const styleHref = homeDocument('link[rel="stylesheet"]').first().attr("href");
 if (!styleHref || !/^\/assets\/[a-zA-Z0-9_.-]+\.css$/.test(styleHref)) throw new Error("Original site stylesheet not found");
 await emit(styleHref.slice(1), new Uint8Array(await (await get(styleHref)).arrayBuffer()));
+// Newspaper mastheads use external SVG <use> references. Copy the original assets
+// and keep the fragment when converting them to the Pages subdirectory.
+const vectorRoutes = new Set<string>();
+for (const markup of pages.values()) {
+  const $ = load(markup);
+  $("use[href]").each((_i, el) => {
+    const local = asLocal($(el).attr("href") ?? "");
+    if (local && /^\/assets\/[a-zA-Z0-9_.-]+\.svg$/.test(local.pathname)) vectorRoutes.add(local.pathname);
+  });
+}
+const vectors = new Set<string>();
+await batches([...vectorRoutes], async (route) => {
+  try {
+    const response = await get(route);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length > 1_000_000) return;
+    await emit(route.slice(1), bytes);
+    vectors.add(route);
+  } catch { /* An optional illustration must not stop news publication. */ }
+});
 for (const asset of ["/favicon.ico", "/icon.png", "/apple-icon.png"]) {
   try { await emit(asset.slice(1), new Uint8Array(await (await get(asset)).arrayBuffer())); } catch { /* An optional icon can be absent. */ }
 }
@@ -264,6 +361,31 @@ const clientSource = await readFile(new URL("../deploy/pages/static.js", import.
 const clientHash = createHash("sha256").update(clientSource).digest("hex").slice(0, 12);
 const clientPath = `assets/snapshot-${clientHash}.js`;
 await emit(clientPath, clientSource);
+// The shared brand config contains the development default URL, even though the
+// illustration does not use it. Keep the published bundle entirely public-facing.
+const riverSource = (await readFile(new URL("../deploy/pages/river.bundle.js", import.meta.url), "utf8"))
+  .replaceAll("http://localhost:3000", publicUrl().replace(/\/$/, ""));
+const riverPath = `assets/river-${createHash("sha256").update(riverSource).digest("hex").slice(0, 12)}.js`;
+await emit(riverPath, riverSource);
+const reportSource = (await readFile(new URL("../deploy/pages/report.bundle.js", import.meta.url), "utf8"))
+  .replaceAll("http://localhost:3000", publicUrl().replace(/\/$/, ""));
+const reportPath = `assets/report-${createHash("sha256").update(reportSource).digest("hex").slice(0, 12)}.js`;
+await emit(reportPath, reportSource);
+for (const visual of reportVisuals.values()) {
+  await emit(`report-data/${visual.kind}-${visual.key}.json`, JSON.stringify(visual));
+}
+await emit("about-data.json", JSON.stringify({
+  sources: stats?.sampleSources ?? [],
+  latest: (stats?.latest ?? []).filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`)),
+}));
+for (const [key, group] of groupReports) {
+  await emit(`groups/${key}.json`, JSON.stringify({ reports: group.reports.flatMap((report) => {
+    if (!idPattern.test(report.id)) return [];
+    const external = original(report.originalUrl);
+    const available = pages.has(`items/${report.id}/`);
+    return available || external ? [{ id: report.id, title: report.title, source: report.source.name, original: external, available }] : [];
+  }) }));
+}
 const extraCss = await readFile(new URL("../deploy/pages/static.css", import.meta.url), "utf8");
 const cssHash = createHash("sha256").update(extraCss).digest("hex").slice(0, 12);
 const extraCssPath = `assets/snapshot-${cssHash}.css`;
@@ -277,9 +399,9 @@ const index = [...poolItems.values()].map((item) => {
     sourceLink = $("main a[href]").filter((_i, el) => $(el).text().trim() === "打开原文").first().attr("href") ?? "";
   }
   return {
-    id: item.id, title: item.title, summary: item.summary, reason: item.reason, category: item.category,
-    source: item.source.name, score: item.score, selected: item.selected,
-    time: beijingStamp(item.publishedAt ?? item.timelineAt), original: original(sourceLink),
+    id: item.id, title: item.title, summary: item.summary, reason: item.reason, category: item.category, tags: item.tags,
+    source: item.source.name, score: item.score, selected: item.selected, firstParty: firstPartyIds.has(item.id),
+    time: beijingStamp(item.publishedAt ?? item.timelineAt), day: beijingDate(item.timelineAt), original: original(sourceLink),
     available: pages.has(`items/${item.id}/`),
   };
 }).filter((item) => item.available || item.original);
@@ -292,6 +414,27 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   $("html").attr("lang", "zh-CN");
   $("head").prepend(`<script>${themeInit}</script>`);
   $("head").append(`<meta name="gamehot-site-root" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script>`);
+  if (route === "about/") {
+    const canvas = $('section[aria-labelledby="how"] canvas').first();
+    const river = canvas.parent();
+    if (canvas.length && river.length) {
+      canvas.next("div").remove();
+      canvas.replaceWith('<div data-snapshot-river="" class="absolute inset-0"></div>');
+      $('section[aria-labelledby="how"] a').filter((_i, el) => $(el).find("span").first().text().trim() === "最近精选").attr("data-snapshot-latest", "");
+      $("head").append(`<script defer src="${publicUrl(riverPath)}"></script>`);
+    }
+  }
+  const reportVisual = reportVisuals.get(route);
+  if (reportVisual) {
+    const halftone = $("header canvas").filter((_i, el) => $(el).parent().is("span")).first().parent();
+    const dots = $("header canvas").filter((_i, el) => $(el).parent().is("div")).first().parent();
+    if (halftone.length) halftone.attr("data-snapshot-halftone", "");
+    if (dots.length) dots.attr("data-snapshot-dots", "");
+    if (halftone.length || dots.length) {
+      $("body").attr("data-snapshot-report", `report-data/${reportVisual.kind}-${reportVisual.key}.json`);
+      $("head").append(`<script defer src="${publicUrl(reportPath)}"></script>`);
+    }
+  }
   $('link[rel="stylesheet"]').each((_i, el) => {
     const link = $(el);
     if (link.attr("href") === styleHref) link.attr("href", publicUrl(styleHref.slice(1)));
@@ -330,10 +473,10 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   });
   $("form[role=search]").attr({ action: publicUrl("search/"), method: "get" });
   $("button[title='更多操作'], button[aria-label='更多操作'], button[aria-label='导入文件']").remove();
-  // The live server loads grouped reports on demand. A static snapshot can show their count, but
-  // must not present an inactive expansion button that looks like it can fetch more reports.
+  // Keep a real expansion control only when its public group was captured successfully.
   $("button[aria-expanded]").filter((_i, el) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test($(el).text().trim())).each((_i, el) => {
     const button = $(el);
+    if (groupReports.has(button.attr("data-snapshot-group") ?? "")) return;
     const label = $("<span></span>").attr("class", button.attr("class") ?? "").html(button.html() ?? "");
     label.find("svg").remove();
     button.replaceWith(label);
@@ -351,6 +494,12 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     }
     node.removeAttr("srcset");
   });
+  $("use[href]").each((_i, el) => {
+    const use = $(el);
+    const local = asLocal(use.attr("href") ?? "");
+    if (local && vectors.has(local.pathname)) use.attr("href", publicUrl(local.pathname.slice(1)) + local.hash);
+    else if (local) use.removeAttr("href");
+  });
   $("link[href]").each((_i, el) => {
     const link = $(el);
     const raw = link.attr("href") ?? "";
@@ -358,12 +507,39 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   });
   await emit(`${route}index.html`, $.html());
 }
+// Reuse the already-sanitized, original list rows and day headers in local search.
+// This keeps search visually consistent with the site's own cards and time rail.
+const searchFeed: { cards: Record<string, { html: string }>; days: Record<string, string> } = { cards: {}, days: {} };
+for (const route of ["all/", ...furtherPoolPages.map((page) => `all/page/${page}/`)]) {
+  const $ = load(await readFile(path.join(output, route, "index.html"), "utf8"));
+  $("section[aria-label]").each((_i, el) => {
+    const section = $(el);
+    const day = section.attr("aria-label") ?? "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+    const header = section.children("div").first();
+    if (header.length && !searchFeed.days[day]) searchFeed.days[day] = $.html(header);
+    section.find("article[data-item-id]").each((_j, article) => {
+      const item = $(article);
+      const id = item.attr("data-item-id") ?? "";
+      const slot = item.closest("li");
+      if (idPattern.test(id) && slot.length && !searchFeed.cards[id]) {
+        searchFeed.cards[id] = { html: $.html(slot) };
+      }
+    });
+  });
+}
+await emit("search-feed.json", JSON.stringify(searchFeed));
+
 // The search page shares the original list shell and is populated locally from public snapshot data.
 {
   const $ = load(await readFile(path.join(output, "all/index.html"), "utf8"));
   $("body").attr("data-snapshot-view", "search");
   $("title").text("搜索 · GAMEHOT");
   $('link[rel="canonical"]').attr("href", publicUrl("search/"));
+  const list = $("main > div > div.pb-6 > div.transition-opacity").first();
+  list.empty().attr("data-search-results", "");
+  list.before('<p data-search-status="" role="status" class="snapshot-search-status">正在加载…</p>');
+  $("main > div > div.pb-6 > nav[aria-label='分页']").remove();
   await emit("search/index.html", $.html());
 }
 for (const feedPath of ["feed.xml", "feed/all.xml"]) {

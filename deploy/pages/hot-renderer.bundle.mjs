@@ -1,0 +1,302 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { Link, MemoryRouter } from "react-router";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+//#region apps/web/app/components/icons.tsx
+function Svg({ size = 18, children, ...rest }) {
+	return /* @__PURE__ */ jsx("svg", {
+		width: size,
+		height: size,
+		viewBox: "0 0 24 24",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: 1.7,
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true",
+		...rest,
+		children
+	});
+}
+const IconArrowRight = (p) => /* @__PURE__ */ jsx(Svg, {
+	...p,
+	children: /* @__PURE__ */ jsx("path", { d: "M5 12h14M13 6l6 6-6 6" })
+});
+const IconTrendUp = (p) => /* @__PURE__ */ jsxs(Svg, {
+	...p,
+	children: [/* @__PURE__ */ jsx("path", { d: "M3 17l6-6 4 4 8-8" }), /* @__PURE__ */ jsx("path", { d: "M15 7h6v6" })]
+});
+const IconTrendDown = (p) => /* @__PURE__ */ jsxs(Svg, {
+	...p,
+	children: [/* @__PURE__ */ jsx("path", { d: "M3 7l6 6 4-4 8 8" }), /* @__PURE__ */ jsx("path", { d: "M15 17h6v-6" })]
+});
+const IconMinus = (p) => /* @__PURE__ */ jsx(Svg, {
+	...p,
+	children: /* @__PURE__ */ jsx("path", { d: "M5 12h14" })
+});
+//#endregion
+//#region apps/web/app/lib/format.ts
+function sourceInitial(name) {
+	return (name.replace(/^[^\p{L}\p{N}]+/u, "")[0] ?? "A").toUpperCase();
+}
+//#endregion
+//#region apps/web/app/components/ui/SourceAvatar.tsx
+/** Round avatar for X accounts (or a source icon); a tinted initial when there is no image. */
+function SourceAvatar({ name, iconUrl, avatarUrl, iconSrcSet, avatarSrcSet, size = 18 }) {
+	const [failed, setFailed] = useState(false);
+	const src = avatarUrl ?? iconUrl;
+	if (src && !failed) return /* @__PURE__ */ jsx("img", {
+		src,
+		srcSet: avatarUrl ? avatarSrcSet : iconSrcSet,
+		sizes: `${size}px`,
+		decoding: "async",
+		alt: "",
+		width: size,
+		height: size,
+		loading: "lazy",
+		onError: () => setFailed(true),
+		className: "shrink-0 rounded-full bg-bg-sunk object-cover",
+		style: {
+			width: size,
+			height: size
+		}
+	});
+	let h = 0;
+	for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
+	return /* @__PURE__ */ jsx("span", {
+		"aria-hidden": "true",
+		className: "inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white",
+		style: {
+			width: size,
+			height: size,
+			fontSize: Math.max(9, Math.round(size * .5)),
+			background: `oklch(0.6 0.07 ${h})`
+		},
+		children: sourceInitial(name)
+	});
+}
+//#endregion
+//#region apps/web/app/features/hot/Faces.tsx
+/**
+* Who is talking about a hot story: overlapping faces of the 精选组 sources in the order the server
+* gives (T1, T1.5, T2), then a count for everyone else, 氛围组 included. Hover lists every name; where
+* the faces are their own control (not inside a link), a tap or Enter opens the list, so phones and
+* keyboards reach it too.
+*/
+function Faces({ participants, total, size = 24, interactive = true }) {
+	const shown = participants.filter((p) => p.kind === "editorial").slice(0, 6);
+	const rest = total - shown.length;
+	const names = participants.map((p) => p.name).join("、");
+	const faces = /* @__PURE__ */ jsxs(Fragment, { children: [shown.map((p, i) => /* @__PURE__ */ jsx("span", {
+		className: `rounded-full ring-2 ring-surface ${i ? "-ml-1.5" : ""}`,
+		children: /* @__PURE__ */ jsx(SourceAvatar, {
+			name: p.name,
+			iconUrl: p.iconUrl,
+			iconSrcSet: p.iconSrcSet,
+			size
+		})
+	}, p.name)), rest > 0 && /* @__PURE__ */ jsxs("span", {
+		className: "-ml-1.5 inline-flex items-center justify-center rounded-full bg-bg-sunk px-1.5 text-[10.5px] font-medium text-ink-3 ring-2 ring-surface dark:bg-bg-muted",
+		style: {
+			height: size,
+			minWidth: size
+		},
+		children: ["+", rest]
+	})] });
+	if (!interactive) return /* @__PURE__ */ jsx("span", {
+		className: "relative z-10 flex shrink-0 items-center",
+		title: names,
+		children: faces
+	});
+	return /* @__PURE__ */ jsx(FacesButton, {
+		participants,
+		total,
+		names,
+		children: faces
+	});
+}
+function FacesButton({ participants, total, names, children }) {
+	const [at, setAt] = useState(null);
+	const open = at !== null;
+	const root = useRef(null);
+	const popup = useRef(null);
+	const id = useId();
+	useEffect(() => {
+		if (!open) return;
+		const close = () => setAt(null);
+		const onDown = (e) => {
+			if (!root.current?.contains(e.target) && !popup.current?.contains(e.target)) close();
+		};
+		const onKey = (e) => e.key === "Escape" && close();
+		document.addEventListener("pointerdown", onDown);
+		document.addEventListener("keydown", onKey);
+		window.addEventListener("scroll", close, { passive: true });
+		window.addEventListener("resize", close);
+		return () => {
+			document.removeEventListener("pointerdown", onDown);
+			document.removeEventListener("keydown", onKey);
+			window.removeEventListener("scroll", close);
+			window.removeEventListener("resize", close);
+		};
+	}, [open]);
+	const listed = [...participants.filter((p) => p.kind === "editorial"), ...participants.filter((p) => p.kind !== "editorial")];
+	const more = total - participants.length;
+	return /* @__PURE__ */ jsxs("span", {
+		ref: root,
+		className: "relative z-10 inline-flex shrink-0",
+		children: [/* @__PURE__ */ jsx("button", {
+			type: "button",
+			title: names,
+			"aria-expanded": open,
+			"aria-controls": id,
+			"aria-label": `${total} 位参与者，查看名单`,
+			onClick: (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				if (open) return setAt(null);
+				const r = e.currentTarget.getBoundingClientRect();
+				const below = window.innerHeight - r.bottom > 240;
+				setAt({
+					top: below ? r.bottom + 6 : Math.max(8, r.top - 6 - 240),
+					left: Math.min(Math.max(8, r.left), document.documentElement.clientWidth - 248)
+				});
+			},
+			className: "-m-1 flex items-center rounded-full p-1 outline-offset-2",
+			children
+		}), open && createPortal(/* @__PURE__ */ jsxs("span", {
+			ref: popup,
+			id,
+			role: "dialog",
+			"aria-label": "参与讨论的来源",
+			style: at,
+			className: "fixed z-50 max-h-[240px] w-[240px] overflow-y-auto rounded-control border border-line bg-raised p-3 text-[12.5px] leading-relaxed text-ink-2 shadow-[var(--shadow-pop)]",
+			children: [/* @__PURE__ */ jsx("span", {
+				className: "block",
+				children: listed.map((p) => p.name).join("、")
+			}), more > 0 && /* @__PURE__ */ jsxs("span", {
+				className: "mt-2 block text-[11.5px] text-ink-4",
+				children: [
+					"另有 ",
+					more,
+					" 位未列出"
+				]
+			})]
+		}), document.body)]
+	});
+}
+//#endregion
+//#region apps/web/app/features/feed/HotTopics.tsx
+const RANK_COLOR = [
+	"text-[15px] font-black text-rank-1",
+	"text-[15px] font-black text-rank-2",
+	"text-[15px] font-black text-rank-3"
+];
+function hrefOf(e) {
+	return e.storyPublicId ? `/story/${e.storyPublicId}` : e.itemId ? `/items/${e.itemId}` : "/hot";
+}
+/** Where the heat is heading, as a small arrow (a "新" mark for a story new to the ranking). */
+function TrendMark({ trend }) {
+	if (trend === "up") return /* @__PURE__ */ jsx(IconTrendUp, {
+		size: 14,
+		strokeWidth: 2.2,
+		className: "text-hot",
+		"aria-label": "热度上升"
+	});
+	if (trend === "down") return /* @__PURE__ */ jsx(IconTrendDown, {
+		size: 14,
+		strokeWidth: 2.2,
+		className: "text-ink-4",
+		"aria-label": "热度回落"
+	});
+	if (trend === "new") return /* @__PURE__ */ jsx("span", {
+		className: "rounded-full bg-accent-soft px-1.5 text-[10.5px] font-semibold leading-4 text-accent",
+		children: "新"
+	});
+	if (trend === "unknown") return null;
+	return /* @__PURE__ */ jsx(IconMinus, {
+		size: 14,
+		strokeWidth: 2.2,
+		className: "text-ink-4",
+		"aria-label": "热度持平"
+	});
+}
+/**
+* The top of the hot ranking on the home page, kept quiet: a live dot, coloured ranks and titles, then
+* columns of fixed width so every row lines up — who is talking (精选组 faces, from sm), "N 热度" and an arrow for
+* where it is heading. The whole row lights up on hover. Phones show the top three in one line each, so
+* the feed starts on the first screen.
+*/
+function HotTopics({ entries }) {
+	if (entries.length === 0) return null;
+	return /* @__PURE__ */ jsxs("section", {
+		"aria-labelledby": "hot-topics",
+		className: "card relative mb-4 overflow-hidden bg-[radial-gradient(120%_90%_at_100%_0%,var(--hot-soft),transparent_55%)] px-3.5 pb-1 pt-2.5 lg:mb-6 lg:px-5 lg:pb-2 lg:pt-3.5",
+		children: [/* @__PURE__ */ jsxs("div", {
+			className: "flex items-center justify-between lg:mb-1",
+			children: [/* @__PURE__ */ jsxs("h2", {
+				id: "hot-topics",
+				className: "flex items-center gap-2 text-[14px] font-semibold text-ink",
+				children: [/* @__PURE__ */ jsxs("span", {
+					className: "relative flex size-2",
+					"aria-hidden": "true",
+					children: [/* @__PURE__ */ jsx("span", { className: "absolute inline-flex size-full animate-ping rounded-full bg-hot opacity-40" }), /* @__PURE__ */ jsx("span", { className: "relative inline-flex size-2 rounded-full bg-hot" })]
+				}), "当前热点"]
+			}), /* @__PURE__ */ jsxs(Link, {
+				to: "/hot",
+				className: "group -my-2 -mr-1.5 inline-flex h-10 items-center gap-1 px-1.5 text-[12.5px] text-ink-3 transition-colors hover:text-accent lg:my-0 lg:mr-0 lg:h-auto lg:px-0",
+				children: ["完整榜单 ", /* @__PURE__ */ jsx(IconArrowRight, {
+					size: 13,
+					className: "transition-transform duration-200 group-hover:translate-x-0.5"
+				})]
+			})]
+		}), /* @__PURE__ */ jsx("ol", { children: entries.slice(0, 5).map((e, i) => /* @__PURE__ */ jsx("li", {
+			className: i >= 3 ? "max-sm:hidden" : void 0,
+			children: /* @__PURE__ */ jsxs(Link, {
+				viewTransition: true,
+				to: hrefOf(e),
+				className: "group -mx-2 grid min-h-10 sm:min-h-0 grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-x-3 rounded-tile px-2 py-1.5 transition-colors hover:bg-bg-sunk/70 active:bg-bg-sunk sm:grid-cols-[20px_minmax(0,1fr)_120px_64px_20px] sm:gap-x-4 sm:py-2 dark:hover:bg-bg-muted/40",
+				children: [
+					/* @__PURE__ */ jsx("span", {
+						className: `num text-center leading-none ${RANK_COLOR[i] ?? "text-[14px] font-bold text-rank-rest"}`,
+						children: e.rank
+					}),
+					/* @__PURE__ */ jsx("span", {
+						className: "line-clamp-1 min-w-0 text-[14.5px] font-semibold leading-[1.5] text-ink transition-colors group-hover:text-accent lg:text-[14px]",
+						children: e.title
+					}),
+					/* @__PURE__ */ jsx("span", {
+						className: "hidden justify-end sm:flex",
+						children: /* @__PURE__ */ jsx(Faces, {
+							participants: e.participants,
+							total: e.participantCount,
+							size: 20,
+							interactive: false
+						})
+					}),
+					/* @__PURE__ */ jsxs("span", {
+						className: "flex items-center justify-end gap-2.5 sm:contents",
+						children: [/* @__PURE__ */ jsxs("span", {
+							className: "whitespace-nowrap text-right text-[12.5px] text-ink-4",
+							title: "热度指数",
+							children: [/* @__PURE__ */ jsx("span", {
+								className: "num text-[13.5px] font-semibold text-ink-2",
+								children: Math.round(e.heat)
+							}), " 热度"]
+						}), /* @__PURE__ */ jsx("span", {
+							className: "flex w-5 justify-center",
+							children: /* @__PURE__ */ jsx(TrendMark, { trend: e.trend })
+						})]
+					})
+				]
+			})
+		}, e.rank)) })]
+	});
+}
+//#endregion
+//#region deploy/pages/hot-renderer.tsx
+function renderHotStrip(entries) {
+	return renderToStaticMarkup(/* @__PURE__ */ jsx(MemoryRouter, { children: /* @__PURE__ */ jsx(HotTopics, { entries }) }));
+}
+//#endregion
+export { renderHotStrip };
