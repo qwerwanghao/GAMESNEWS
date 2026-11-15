@@ -181,12 +181,15 @@ for (const [route, currentTimeline] of timelines) {
       group.slots.push(template.slot);
       groups.set(day, group);
     }
+    let groupIndex = 0;
     for (const [day, group] of groups) {
       const wrapped = load(group.section);
       const section = wrapped("section").first();
       section.find("ol").first().empty().append(group.slots.join(""));
       section.children("div").first().find(".num").text(String(currentTimeline.dayCounts[day] ?? group.slots.length));
+      if (groupIndex > 0) section.children("div").first().find("button[aria-pressed]").filter((_i, el) => wrapped(el).text().includes("只看未读")).remove();
       $("[data-snapshot-timeline-anchor]").before(wrapped.html(section));
+      groupIndex++;
     }
     $("[data-snapshot-timeline-anchor]").remove();
     pages.set(route, $.html());
