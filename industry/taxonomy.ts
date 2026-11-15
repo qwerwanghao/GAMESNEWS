@@ -1,155 +1,101 @@
-// 这个行业的分类体系：类别、标签词表、公司（主体）名录，以及防止张冠李戴的身份词典。
-// 模型按这里的词表打标签，主题页（topics.json）按标签归类，筛选栏按类别分组。
-// 换行业时：类别的 key 会出现在网址里（/all?category=…），上线后就不要再改；标签和名录可以随时增减。
-
-/**
- * 网页上的类别（筛选栏、卡片角标、RSS 分类订阅）。key 是网址和接口里的身份，上线后不要改。
- * section 是日报里的分节标题（几个类别可以共用一节，按这里的顺序排）；guide 告诉结构抽取模型这一类收什么、
- * 和相邻类别的边界在哪（总的归类原则写在 prompts/structure.md 里）。
- * commentary 标出评论类（教程、观点）：日报写过的事又有评论类的后续报道，只占一行快讯（报道它的信源够多时除外）。
- * 没归上类的资料在日报里放进第一个 key 为 industry 的类别所在的节（没有就放最后一节）。
- * tagColor 是飞书推送卡片里跟在标题后面的这一类小标签的颜色（飞书 text_tag 的颜色名）。
- * feedLabel 是分类 RSS 标题里的名字（不写就用 label）。公开接口、RSS 和 MCP 里要把一类并进另一类发布，写在站点设置里（site/site.ts 的 PUBLIC_CATEGORIES）。
- */
+// GAMEHOT 的类别、标签和主体词表。类别 key 同时用于网页、RSS、API 和 MCP。
 export const CATEGORIES = [
-  { key: "ai-models", tagColor: "indigo", label: "模型", feedLabel: "AI 模型", section: "模型发布/更新", guide: "模型本身的发布、版本、权重开放、能力或价格变化，以及既有榜单上的模型成绩。公布一次跑分不是发布新基准，也不是教程。" },
-  { key: "ai-products", tagColor: "turquoise", label: "产品", feedLabel: "AI 产品", section: "产品发布/更新", guide: "可使用的 AI 产品、功能、应用、工具、API、平台和工程组件的发布更新。模型厂商发布的推理框架、算子库、硬件适配组件仍是产品，不能因为厂商名归成模型。" },
-  { key: "industry", tagColor: "orange", label: "行业", feedLabel: "行业动态", section: "行业动态", guide: "已发生的公司经营、融资并购、人事、合作、诉讼、政策、真实安全事故及调查进展。新闻由当事人发帖、带有态度，也不因此变成观点。" },
-  { key: "paper", tagColor: "violet", label: "论文", feedLabel: "论文", section: "论文研究", guide: "以新研究方法、实验设计与发现为核心的论文、技术报告、新基准或研究数据集。系统性红队实验属于研究；既有榜单成绩归模型，真实事故的新闻调查归行业。" },
-  { key: "tip", tagColor: "green", label: "教程", section: "技巧与观点", guide: "读者可以照着使用的方法、提示词、工具用法、工程实践复盘与技术讲解。重点是可复用的做法；单纯发布工具归产品，只有态度和预测而无做法归观点。", commentary: true },
-  { key: "opinion", tagColor: "purple", label: "观点", section: "技巧与观点", guide: "重点是作者的解释、判断、主张、预测、评论或访谈观点。讨论市场不自动归行业，作者是名人不自动归观点。", commentary: true },
+  { key: "game-releases", tagColor: "indigo", label: "新作", feedLabel: "新作与发售", section: "新作与发售", guide: "新游戏的正式公布、发售日期、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段。旧作新增内容归更新。" },
+  { key: "game-updates", tagColor: "turquoise", label: "更新", feedLabel: "更新与 DLC", section: "更新与 DLC", guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进，以及游戏服务的重大变更。" },
+  { key: "platform-offers", tagColor: "violet", label: "平台", feedLabel: "平台与优惠", section: "平台与优惠", guide: "主机、掌机、数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。" },
+  { key: "industry", tagColor: "orange", label: "行业", feedLabel: "行业动态", section: "行业动态", guide: "已发生的工作室并购、重大人员变动、游戏立项或取消、财报、监管、停业、行业技术发布以及重大赛事消息。" },
+  { key: "tip", tagColor: "green", label: "攻略", section: "攻略与评测", guide: "有清楚前提和可复现方法的玩法、性能或无障碍指南，重点是解决具体问题。例行攻略、兑换码和刷榜合集不收。", commentary: true },
+  { key: "opinion", tagColor: "purple", label: "评测", section: "攻略与评测", guide: "提供实测信息的独立评测、有事实支持的行业分析和访谈。只写个人反应、预测或复述公告的文章不收。", commentary: true },
 ] as const satisfies ReadonlyArray<{ key: string; tagColor: string; label: string; feedLabel?: string; section: string; guide: string; commentary?: true }>;
 
-/**
- * 这个行业最受关注的一类发布（AI 行业是新模型）：日报报头的“N 个新模型”、改分类后修订已出的报告都按它数。
- * category 是类别，tag 是标签，两者都对上才算；unit 接在数字后面。
- * 没有这样一类的行业设成 null，报头就不显示这个数。
- */
-export const RELEASE: { category: string; tag: string; unit: string } | null = { category: "ai-models", tag: "模型发布", unit: "个新模型" };
+// 只有实际发售或正式开启抢先体验的条目计入报头，公告、预约和试玩不计。
+export const RELEASE: { category: string; tag: string; unit: string } | null = { category: "game-releases", tag: "游戏发售", unit: "款新作" };
 
-/** 周报月报的总述可以直接写、不必在报道里找到出处的行业通用词（小写）。站名会自动算进去。 */
-export const PLAIN_TERMS: readonly string[] = ["ai", "api", "llm", "gpu", "agi", "ceo", "ipo"];
+export const PLAIN_TERMS: readonly string[] = ["pc", "dlc", "rpg", "fps", "mmo", "pvp", "pve", "vr", "ceo", "ipo"];
 
-/**
- * 内容理解一步给每篇资料判的“内容类型”（写在 prompts/content-understanding.md 里，改了类型要同步改那份提示词）。
- * 评分提示词（prompts/selection-score.md）按类型给五个维度不同的权重。
- */
-export const ITEM_TYPES = ["model_release", "product_launch", "tool_or_prompt", "research_paper", "industry_event", "opinion_analysis", "tutorial_explainer"] as const;
+// 与内容理解的枚举及评分权重表同步。
+export const ITEM_TYPES = ["game_release", "game_update", "platform_offer", "technical_report", "industry_event", "opinion_analysis", "tutorial_explainer"] as const;
 
-// ── 标签词表 ────────────────────────────────────────────────────────────────────────────
-
-/** 每篇资料的第一个标签必须是这些“分类标签”之一。 */
 export const CATEGORY_TAGS = [
-  "产品更新", "模型发布", "论文/研究", "开源/仓库", "教程/实践", "现象/趋势", "大佬观点", "评测/基准", "安全/对齐", "行业动态", "政策/监管",
-  "非AI/通用工具", "其他",
+  "新作公布", "游戏发售", "游戏更新", "DLC", "平台动态", "优惠", "行业动态", "政策/监管", "测试/试玩", "评测", "攻略", "其他",
 ] as const;
 
-/** 可选的主题标签。 */
 export const TOPIC_TAGS = [
-  "Agent", "编码", "推理", "多模态", "语音", "视频", "图像生成", "RAG", "端侧", "数据/训练", "搜索", "部署/工程", "开源生态", "具身智能", "MCP/工具调用",
+  "PC", "主机", "手游", "掌机", "Switch", "独立游戏", "RPG", "动作游戏", "策略游戏", "多人联机", "跨平台", "抢先体验", "游戏订阅", "限时免费", "电竞", "无障碍", "开发工具",
 ] as const;
 
-/** 可选的实体标签（公司、机构、平台）。 */
-export const ENTITY_TAGS = ["OpenAI", "Anthropic", "DeepSeek", "DeepMind", "Google", "Meta", "Microsoft", "xAI", "Hugging Face", "GitHub", "arXiv"] as const;
-
-/** 模型常写的近义词，统一成词表里的写法。 */
 export const TAG_SYNONYMS: Readonly<Record<string, string>> = {
-  "教程/玩法": "教程/实践", "技巧/最佳实践": "教程/实践", "合作/生态": "行业动态", "融资/收购": "行业动态", "公司动态": "行业动态",
-  合作: "行业动态", 生态: "行业动态", 融资: "行业动态", 收购: "行业动态", 投资: "行业动态", 并购: "行业动态",
-  政策: "政策/监管", 监管: "政策/监管", 法规: "政策/监管", 安全: "安全/对齐", 对齐: "安全/对齐",
-  论文: "论文/研究", 研究: "论文/研究", paper: "论文/研究", papers: "论文/研究",
-  "open-source": "开源/仓库", 开源: "开源/仓库", 仓库: "开源/仓库", repo: "开源/仓库",
-  教程: "教程/实践", 玩法: "教程/实践", 指南: "教程/实践", 技巧: "教程/实践", 最佳实践: "教程/实践", 实践: "教程/实践",
-  产品: "产品更新", 更新: "产品更新", 发布: "模型发布", 模型: "模型发布", 趋势: "现象/趋势", 现象: "现象/趋势", 观点: "大佬观点",
-  视频生成: "视频", 非ai: "非AI/通用工具", "non-ai": "非AI/通用工具", 通用工具: "非AI/通用工具", 工程工具: "非AI/通用工具",
-  安全扫描: "非AI/通用工具", devops: "非AI/通用工具", 行业: "行业动态", 动态: "行业动态",
+  新作: "新作公布", 游戏公布: "新作公布", 发售: "游戏发售", 已发售: "游戏发售", 更新: "游戏更新", 补丁: "游戏更新", 赛季更新: "游戏更新",
+  扩展包: "DLC", 资料片: "DLC", dlc: "DLC", 折扣: "优惠", 促销: "优惠", 限免: "限时免费", 免费领取: "限时免费",
+  测试: "测试/试玩", 试玩: "测试/试玩", 指南: "攻略", 行业: "行业动态", 并购: "行业动态", 监管: "政策/监管",
+  pc: "PC", 电脑: "PC", 移动端: "手游", 手机游戏: "手游", iphone: "手游", android: "手游", ios: "手游",
+  switch: "Switch", "switch 2": "Switch", 任天堂主机: "Switch", ps5: "PlayStation", playstation: "PlayStation", xbox: "Xbox",
+  steam: "Steam", rpg: "RPG", 跨平台联机: "跨平台", 订阅: "游戏订阅", 电竞赛事: "电竞",
 };
 
-// ── 公司与主体 ──────────────────────────────────────────────────────────────────────────
-
-/**
- * 公司主题：id → 显示名、卡片上显示的标签（null 表示只用 entity:<id> 归类）、别名。
- * aliases 给结构抽取模型看；orgNames 是这家公司发消息时开头用的组织名（公司、实验室、团队），
- * 在它自己的主题页上读者知道说的是谁，可以省去；otherNames 是公司的其他称呼（官方账号名、子品牌）。
- * 所有这些名字都用来认出说的是哪家公司，比如把事实的主体对到发布方。
- */
 export const ENTITIES: Record<string, { name: string; displayTag: string | null; aliases: string[]; orgNames?: string[]; otherNames?: string[] }> = {
-  "world-labs": { name: "World Labs", displayTag: null, aliases: ["World Labs"] },
-  "thinking-machines": { name: "Thinking Machines Lab", displayTag: null, aliases: ["Thinking Machines"] },
-  amd: { name: "AMD", displayTag: null, aliases: ["AMD", "Advanced Micro Devices"] },
-  openai: { name: "OpenAI", displayTag: "OpenAI", aliases: ["OpenAI", "ChatGPT", "Sora", "Codex", "GPT"], orgNames: ["OpenAI"], otherNames: ["OpenAI Developers"] },
-  anthropic: { name: "Anthropic", displayTag: "Anthropic", aliases: ["Anthropic", "Claude"], orgNames: ["Anthropic"], otherNames: ["Claude Code"] },
-  google: { name: "Google", displayTag: "Google", aliases: ["Google", "DeepMind", "Gemini", "谷歌"], orgNames: ["Google DeepMind", "Google Research", "Google", "DeepMind", "谷歌"], otherNames: ["Google AI", "Google Labs", "Google Cloud"] },
-  deepseek: { name: "DeepSeek", displayTag: "DeepSeek", aliases: ["DeepSeek", "深度求索"], orgNames: ["DeepSeek", "深度求索"] },
-  qwen: { name: "千问 Qwen", displayTag: null, aliases: ["Qwen", "通义", "阿里"], orgNames: ["通义千问", "通义实验室", "阿里巴巴", "阿里云", "阿里", "Qwen Team", "Qwen", "Alibaba"], otherNames: ["千问", "千问APP", "Alibaba Cloud"] },
-  kimi: { name: "月之暗面 / Kimi", displayTag: null, aliases: ["Kimi", "月之暗面", "Moonshot", "Kimi / 月之暗面"], orgNames: ["Moonshot AI", "月之暗面", "Kimi"] },
-  minimax: { name: "MiniMax", displayTag: null, aliases: ["MiniMax", "海螺"], orgNames: ["MiniMax", "稀宇科技"] },
-  zhipu: { name: "智谱 GLM", displayTag: null, aliases: ["智谱", "GLM", "Z.ai"], orgNames: ["智谱AI", "智谱", "Zhipu AI", "Z.ai"], otherNames: ["Zhipu"] },
-  xai: { name: "xAI", displayTag: "xAI", aliases: ["xAI", "Grok"], orgNames: ["SpaceX Super Intelligence", "SpaceXAI", "SpaceXSI", "xAI"], otherNames: ["Grok Bot"] },
-  meta: { name: "Meta", displayTag: "Meta", aliases: ["Meta", "Llama"], orgNames: ["Meta Superintelligence Labs", "Meta AI", "Meta"], otherNames: ["AI at Meta", "Muse"] },
-  microsoft: { name: "Microsoft", displayTag: "Microsoft", aliases: ["Microsoft", "微软", "Copilot"], orgNames: ["Microsoft Research", "Microsoft AI", "Microsoft", "微软"] },
-  nvidia: { name: "NVIDIA", displayTag: null, aliases: ["NVIDIA", "英伟达"], orgNames: ["NVIDIA", "英伟达"] },
-  "hugging-face": { name: "Hugging Face", displayTag: "Hugging Face", aliases: ["Hugging Face"], orgNames: ["Hugging Face", "HuggingFace"] },
-  cursor: { name: "Cursor", displayTag: null, aliases: ["Cursor", "Anysphere"], orgNames: ["Cursor"] },
-  openrouter: { name: "OpenRouter", displayTag: null, aliases: ["OpenRouter"], orgNames: ["OpenRouter"] },
+  valve: { name: "Valve / Steam", displayTag: "Steam", aliases: ["Valve", "Steam", "Steam Deck", "SteamOS", "V 社"], orgNames: ["Valve Corporation", "Valve"], otherNames: ["Steamworks"] },
+  playstation: { name: "PlayStation / 索尼互动娱乐", displayTag: "PlayStation", aliases: ["PlayStation", "索尼互动娱乐", "Sony Interactive Entertainment", "PlayStation Studios", "PS5"], orgNames: ["Sony Interactive Entertainment", "索尼互动娱乐"] },
+  xbox: { name: "Xbox / 微软游戏", displayTag: "Xbox", aliases: ["Xbox", "Microsoft Gaming", "微软游戏", "Xbox Game Studios", "Xbox Game Pass"], orgNames: ["Xbox Game Studios", "Microsoft Gaming", "微软游戏"] },
+  nintendo: { name: "任天堂 / Nintendo", displayTag: "任天堂", aliases: ["任天堂", "Nintendo", "Nintendo Switch", "Nintendo Switch 2"], orgNames: ["任天堂", "Nintendo"] },
+  epic: { name: "Epic Games", displayTag: "Epic Games", aliases: ["Epic Games", "Epic Games Store", "Fortnite", "堡垒之夜", "虚幻引擎"], orgNames: ["Epic Games"] },
+  riot: { name: "拳头游戏 / Riot Games", displayTag: "拳头游戏", aliases: ["拳头游戏", "Riot Games", "League of Legends", "英雄联盟", "VALORANT", "无畏契约", "Wild Rift", "Teamfight Tactics"], orgNames: ["拳头游戏", "Riot Games"] },
+  supercell: { name: "Supercell", displayTag: "Supercell", aliases: ["Supercell", "Brawl Stars", "荒野乱斗", "Clash of Clans", "部落冲突", "Clash Royale", "皇室战争"], orgNames: ["Supercell"] },
+  hoyoverse: { name: "米哈游 / HoYoverse", displayTag: "米哈游", aliases: ["米哈游", "HoYoverse", "miHoYo", "原神", "崩坏：星穹铁道", "绝区零"], orgNames: ["米哈游", "HoYoverse"] },
+  tencent: { name: "腾讯游戏", displayTag: "腾讯游戏", aliases: ["腾讯游戏", "Tencent Games", "腾讯", "Tencent", "Level Infinite"], orgNames: ["腾讯游戏", "Tencent Games"] },
+  netease: { name: "网易游戏", displayTag: "网易游戏", aliases: ["网易游戏", "NetEase Games", "网易", "NetEase"], orgNames: ["网易游戏", "NetEase Games"] },
+  blizzard: { name: "暴雪 / Blizzard Entertainment", displayTag: "暴雪", aliases: ["暴雪", "Blizzard Entertainment", "Blizzard", "魔兽世界", "暗黑破坏神", "守望先锋"], orgNames: ["暴雪娱乐", "Blizzard Entertainment"] },
+  capcom: { name: "卡普空 / Capcom", displayTag: "卡普空", aliases: ["卡普空", "Capcom", "Monster Hunter", "怪物猎人", "生化危机"], orgNames: ["卡普空", "Capcom"] },
+  "square-enix": { name: "史克威尔艾尼克斯 / Square Enix", displayTag: "Square Enix", aliases: ["Square Enix", "史克威尔艾尼克斯", "最终幻想", "Final Fantasy"], orgNames: ["Square Enix", "史克威尔艾尼克斯"] },
+  sega: { name: "世嘉 / SEGA", displayTag: "世嘉", aliases: ["世嘉", "SEGA", "Sega", "Atlus", "索尼克", "如龙"], orgNames: ["世嘉", "SEGA"] },
+  "bandai-namco": { name: "万代南梦宫 / Bandai Namco", displayTag: "万代南梦宫", aliases: ["万代南梦宫", "Bandai Namco", "铁拳", "Tekken"], orgNames: ["万代南梦宫娱乐", "Bandai Namco Entertainment"] },
+  rockstar: { name: "Rockstar Games", displayTag: "Rockstar Games", aliases: ["Rockstar Games", "Rockstar", "R 星", "Grand Theft Auto", "GTA", "荒野大镖客"], orgNames: ["Rockstar Games"] },
+  ubisoft: { name: "育碧 / Ubisoft", displayTag: "育碧", aliases: ["育碧", "Ubisoft", "刺客信条", "Assassin's Creed"], orgNames: ["育碧", "Ubisoft"] },
+  ea: { name: "艺电 / Electronic Arts", displayTag: "EA", aliases: ["Electronic Arts", "艺电", "EA", "EA Sports"], orgNames: ["艺电", "Electronic Arts"] },
+  bungie: { name: "Bungie", displayTag: "Bungie", aliases: ["Bungie", "命运 2", "Destiny 2"], orgNames: ["Bungie"] },
+  ggg: { name: "Grinding Gear Games", displayTag: null, aliases: ["Grinding Gear Games", "Path of Exile", "流放之路"], orgNames: ["Grinding Gear Games"] },
 };
 
-/**
- * 身份词典：摘要和标题里出现的公司，必须在原文里也出现过，否则退回原标题、丢掉摘要（防止模型张冠李戴）。
- * 行业没有这个问题时可以留空数组。
- */
+export const ENTITY_TAGS = Object.values(ENTITIES).flatMap(({ displayTag }) => displayTag ? [displayTag] : []);
+
 export const IDENTITY_LEXICON: ReadonlyArray<{ id: string; name: string; patterns: RegExp[] }> = [
-  { id: "openai", name: "OpenAI", patterns: [/openai|chatgpt|\bgpt-?[o\d]|\bsora\b|\bcodex\b/i] },
-  { id: "anthropic", name: "Anthropic", patterns: [/anthropic|\bclaude\b/i, /\b(?:opus|sonnet|haiku)\s*\d+(?:[.\-]\d+)*\b/i, /\bfable\s*\d+(?:[.\-]\d+)*\b|\bmythos\b/i] },
-  { id: "google", name: "Google / Gemini", patterns: [/google|deepmind|\bgemini\b|notebooklm|\bveo\s?\d|\bAlphaFold\b|\bAMIE\b/i] },
-  { id: "deepseek", name: "DeepSeek", patterns: [/deepseek|深度求索/i] },
-  { id: "xai", name: "xAI / Grok", patterns: [/\bxai\b|\bgrok\b/i] },
-  { id: "meta", name: "Meta / Llama", patterns: [/\bMeta\b/, /\bmeta\s?ai\b|\bllama\b/i] },
-  { id: "microsoft", name: "Microsoft / Copilot", patterns: [/microsoft|copilot|微软/i] },
-  { id: "nvidia", name: "NVIDIA", patterns: [/nvidia|英伟达|\bnemotron\b|\bnemo\b|\bblackwell\b|\brubin(?:\s+ultra)?\b|\bcuda\b/i] },
-  { id: "qwen", name: "千问 Qwen", patterns: [/\bqwen|通义|千问/i] },
-  { id: "hugging-face", name: "Hugging Face", patterns: [/hugging\s?face/i] },
-  { id: "cursor", name: "Cursor", patterns: [/\bCursor\b/] },
-  { id: "kimi", name: "月之暗面 / Kimi", patterns: [/\bkimi\b|月之暗面|\bmoonshot\s?ai\b/i] },
-  { id: "openrouter", name: "OpenRouter", patterns: [/openrouter/i] },
-  { id: "minimax", name: "MiniMax", patterns: [/minimax/i] },
-  { id: "zhipu", name: "智谱 GLM", patterns: [/智谱|\bglm-?[4-9]/i] },
-  { id: "hunyuan", name: "腾讯混元", patterns: [/混元|hunyuan/i] },
-  { id: "doubao", name: "字节豆包", patterns: [/豆包|doubao|字节跳动|bytedance/i] },
-  { id: "mistral", name: "Mistral", patterns: [/mistral/i] },
-  { id: "perplexity", name: "Perplexity", patterns: [/\bPerplexity\b/] },
-  { id: "runway", name: "Runway", patterns: [/\brunway\b/i] },
-  { id: "suno", name: "Suno", patterns: [/\bsuno\b/i] },
-  { id: "midjourney", name: "Midjourney", patterns: [/midjourney/i] },
-  { id: "stability-ai", name: "Stability AI", patterns: [/stability\s?ai/i] },
-  { id: "elevenlabs", name: "ElevenLabs", patterns: [/eleven\s?labs/i] },
-  { id: "vllm", name: "vLLM", patterns: [/\bvllm\b/i] },
-  { id: "ollama", name: "Ollama", patterns: [/\bollama\b/i] },
-  { id: "windsurf", name: "Windsurf", patterns: [/windsurf/i] },
-  { id: "devin", name: "Devin", patterns: [/\bdevin\b/i] },
-  { id: "manus", name: "Manus", patterns: [/\bmanus\b/i] },
-  { id: "apple", name: "Apple AI", patterns: [/\bapple\s?(intelligence|silicon|ai)\b|苹果(智能|\s?AI)/i] },
-  { id: "amazon", name: "Amazon / AWS", patterns: [/amazon|\baws\b|亚马逊/i] },
-  { id: "baidu", name: "百度文心", patterns: [/百度|baidu|文心|\bernie\s?bot\b/i] },
+  { id: "valve", name: "Valve / Steam", patterns: [/\bValve\b|\bSteam(?:OS)?\b|V\s?社/u] },
+  { id: "playstation", name: "PlayStation", patterns: [/\b(?:playstation|ps[45]|sony interactive entertainment)\b|索尼互动娱乐/iu] },
+  { id: "xbox", name: "Xbox", patterns: [/\bxbox\b|microsoft gaming|微软游戏/iu] },
+  { id: "nintendo", name: "任天堂", patterns: [/\bnintendo\b|任天堂|\bSwitch\s*2\b/iu] },
+  { id: "epic", name: "Epic Games", patterns: [/epic games|\bfortnite\b|堡垒之夜|虚幻引擎/iu] },
+  { id: "riot", name: "拳头游戏", patterns: [/riot games|拳头游戏|\bvalorant\b|无畏契约|英雄联盟|league of legends/iu] },
+  { id: "supercell", name: "Supercell", patterns: [/\bsupercell\b|brawl stars|荒野乱斗|clash of clans|部落冲突/iu] },
+  { id: "hoyoverse", name: "米哈游", patterns: [/\b(?:hoyoverse|mihoyo)\b|米哈游|原神|绝区零/iu] },
+  { id: "tencent", name: "腾讯游戏", patterns: [/\btencent\b|腾讯|level infinite/iu] },
+  { id: "netease", name: "网易游戏", patterns: [/\bnetease\b|网易/iu] },
+  { id: "blizzard", name: "暴雪", patterns: [/blizzard entertainment|\bBlizzard\b|暴雪|魔兽世界|守望先锋/u, /blizzard entertainment/iu] },
+  { id: "capcom", name: "卡普空", patterns: [/\bcapcom\b|卡普空|怪物猎人|monster hunter/iu] },
+  { id: "square-enix", name: "Square Enix", patterns: [/square enix|史克威尔艾尼克斯|最终幻想|final fantasy/iu] },
+  { id: "sega", name: "世嘉", patterns: [/\b(?:sega|atlus)\b|世嘉/iu] },
+  { id: "bandai-namco", name: "万代南梦宫", patterns: [/bandai namco|万代南梦宫/iu] },
+  { id: "rockstar", name: "Rockstar Games", patterns: [/rockstar games|grand theft auto|R\s?星|荒野大镖客/iu] },
+  { id: "ubisoft", name: "育碧", patterns: [/\bubisoft\b|育碧/iu] },
+  { id: "ea", name: "Electronic Arts", patterns: [/electronic arts|艺电/iu, /\bEA(?: Sports)?\b/u] },
+  { id: "bungie", name: "Bungie", patterns: [/\bbungie\b|destiny 2|命运\s?2/iu] },
+  { id: "ggg", name: "Grinding Gear Games", patterns: [/grinding gear games|path of exile|流放之路/iu] },
 ];
 
-/** 这些域名上的文章，发布方就是对应的公司（托管平台如 GitHub、arXiv 不算）。 */
+// 商店与社区可以托管第三方内容，因此 Steam 链接本身不能证明 Valve 是新闻主体。
 export const PUBLISHER_DOMAINS: ReadonlyArray<{ entityId: string; domains: readonly string[] }> = [
-  { entityId: "openai", domains: ["openai.com"] },
-  { entityId: "anthropic", domains: ["anthropic.com", "claude.com"] },
-  { entityId: "google", domains: ["deepmind.google", "ai.google", "blog.google"] },
-  { entityId: "deepseek", domains: ["deepseek.com"] },
-  { entityId: "xai", domains: ["x.ai"] },
-  { entityId: "meta", domains: ["ai.meta.com"] },
-  { entityId: "microsoft", domains: ["microsoft.com"] },
-  { entityId: "nvidia", domains: ["nvidia.com"] },
-  { entityId: "qwen", domains: ["qwen.ai"] },
-  { entityId: "cursor", domains: ["cursor.com"] },
-  { entityId: "openrouter", domains: ["openrouter.ai"] },
+  { entityId: "valve", domains: ["valvesoftware.com"] },
+  { entityId: "playstation", domains: ["blog.playstation.com", "blog.zh-hant.playstation.com"] },
+  { entityId: "xbox", domains: ["news.xbox.com"] },
+  { entityId: "nintendo", domains: ["nintendo.com", "nintendo.co.jp"] },
+  { entityId: "riot", domains: ["riotgames.com", "leagueoflegends.com", "playvalorant.com"] },
+  { entityId: "supercell", domains: ["supercell.com"] },
+  { entityId: "hoyoverse", domains: ["hoyoverse.com", "mihoyo.com"] },
+  { entityId: "bungie", domains: ["bungie.net"] },
+  { entityId: "ggg", domains: ["pathofexile.com"] },
 ];
 
-/** 原文里的这些写法也算提到了对应公司。 */
 export const IDENTITY_CONTEXT_ALIASES: ReadonlyArray<{ entityId: string; pattern: RegExp }> = [
-  { entityId: "meta", pattern: /@AIatMeta\b/i },
-  { entityId: "zhipu", pattern: /\bZhipu(?:\s+AI\b|['’]s\b)/i },
+  { entityId: "xbox", pattern: /@Xbox(?:Wire)?\b/i },
+  { entityId: "playstation", pattern: /@PlayStation\b/i },
+  { entityId: "nintendo", pattern: /@Nintendo(?:America|Europe)?\b/i },
 ];
