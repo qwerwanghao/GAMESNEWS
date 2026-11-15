@@ -31,7 +31,7 @@ await mkdir(output, { recursive: true });
 if ((await readdir(output)).length > 0) throw new Error("The output directory must be empty");
 
 const origin = source.origin;
-const categories = new Set(CATEGORIES.map((c) => c.key));
+const categories: ReadonlySet<string> = new Set(CATEGORIES.map((c) => c.key));
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const topicPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const publicUrl = (part = "") => new URL(part, site).href;
