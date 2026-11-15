@@ -33,7 +33,10 @@ docker compose --env-file .env --env-file deploy/gamehot.news.env --profile http
 
 [域名环境配置](deploy/gamehot.news.env) 自动设置公开链接、Caddy 主机名、代理头和本机端口。数据库与附件使用 Docker 卷。查看日志、应用更新时沿用相同的环境文件及 profile。正式对外服务前，请根据实际运营信息填写 [使用规则](site/pages/terms.md) 和 [隐私说明](site/pages/privacy.md)。
 
+站点运行后，可在检出目录安装依赖并检查 HTTPS 和 MCP。
+
 ```bash
+npm ci --no-audit --no-fund
 node scripts/smoke.ts --base https://gamehot.news
 node scripts/mcp-check.ts https://gamehot.news/api/mcp
 ```
