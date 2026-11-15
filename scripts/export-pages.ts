@@ -5,7 +5,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { SITE, EDITION_TIMES } from "../site/site.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
-import { isValidDate } from "../packages/contracts/src/time.ts";
+import { beijingDate, beijingStamp, isValidDate } from "../packages/contracts/src/time.ts";
 import type { V1ItemsResult } from "../packages/backend/src/publication/v1.ts";
 import type { v1Dailies, v1Daily } from "../packages/backend/src/publication/reports.ts";
 import type { v1HotTopics } from "../packages/backend/src/publication/stories.ts";
@@ -48,7 +48,7 @@ async function readPublic<T extends { schemaVersion: 1 }>(route: string): Promis
 const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/[&<>"']/g, (c) => entities[c]);
 const href = (part = "") => esc(new URL(part, site).href);
-const stamp = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short" });
+const stamp = (instant: string) => `${beijingDate(instant).slice(0, 4)}年${beijingStamp(instant)}`;
 const dateOf = (item: FeedItem) => item.publishedAt ?? item.discoveredAt;
 const idOf = (item: FeedItem) => `item-${encodeURIComponent(item.id)}`;
 const categories = new Map<string, string>(CATEGORIES.map((c) => [c.key, "feedLabel" in c ? c.feedLabel : c.label]));
@@ -121,7 +121,7 @@ function feed(items: FeedItem[]) {
   <div class="cards">${items.map((item) => {
     const date = dateOf(item);
     return `<article id="${esc(idOf(item))}" class="card" data-item="${esc(item.category ?? "")}">
-      <div class="metadata"><span class="category">${esc(categories.get(item.category ?? "") ?? "资讯")}</span><span>${esc(item.source.name)}</span><time datetime="${esc(date)}">${stamp.format(new Date(date))}</time></div>
+      <div class="metadata"><span class="category">${esc(categories.get(item.category ?? "") ?? "资讯")}</span><span>${esc(item.source.name)}</span><time datetime="${esc(date)}">${stamp(date)}</time></div>
       <h2>${storyTitle(item.title, item.links.original)}</h2>
       ${paragraph(item.summary)}
     </article>`;
@@ -132,7 +132,7 @@ function hotList(items: HotResponse["items"]) {
   if (!items.length) return empty("热点榜尚在更新。");
   return `<ol class="cards ranking">${items.map((item) => `<li class="card">
     <span class="rank" aria-hidden="true">${item.rank}</span>
-    <div><h2>${storyTitle(item.title, item.links.original)}</h2><div class="metadata"><span>${esc(item.source.name)}</span><span>${item.sourceCount} 个信源</span><time datetime="${esc(item.latestAt)}">${stamp.format(new Date(item.latestAt))}</time></div></div>
+    <div><h2>${storyTitle(item.title, item.links.original)}</h2><div class="metadata"><span>${esc(item.source.name)}</span><span>${item.sourceCount} 个信源</span><time datetime="${esc(item.latestAt)}">${stamp(item.latestAt)}</time></div></div>
   </li>`).join("\n")}</ol>`;
 }
 
