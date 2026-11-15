@@ -22,6 +22,8 @@ docker compose up -d --build
 
 网页在 [localhost:3000](http://localhost:3000)，管理入口是 `/admin`，管理员密码在 `.env` 的 `ADMIN_PASSWORD`。首次启动时 PostgreSQL 会迁移并导入信源，worker 随后开始采集、评分和出刊。只验证页面时，可把 `COLLECT_ENABLED` 和 `MODEL_CALLS_ENABLED` 都设为 `false`。
 
+对外分享读者页面时，可用 [GitHub Pages 发布](deploy/pages/README.md) 将静态新闻快照定期推送到独立的公开仓库。
+
 ## 部署到 gamehot.news
 
 在装有 Docker Compose 的服务器上克隆此仓库，按本机试用步骤生成并填写 `.env`，再将 `gamehot.news` 的 DNS 解析到服务器。配置中的 Caddy 使用 TCP 80 和 443 端口签发和续期 HTTPS 证书。

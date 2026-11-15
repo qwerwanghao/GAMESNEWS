@@ -1,0 +1,31 @@
+# GitHub Pages 发布
+
+GAMEHOT 从本机公开资讯接口生成精选、全部动态、热点榜、日报和 RSS。首屏新闻、链接和摘要随 HTML 一起发布，搜索与类别筛选在浏览器中运行。全部动态最近七天最多导出 100 条，日报最多导出最近 30 期。原文链接指向信源。
+
+发布目标使用独立的公开仓库，默认分支为 `main`，Pages 发布源为 `main` 的根目录。同步器用本次快照替换该分支的文件，因此输出仓库专门存放生成的页面和资源。采集、模型、数据库和管理后台继续在 Ubuntu 上运行。Ubuntu 主动向 GitHub 推送，网页服务在本机回环接口监听。
+
+## 首次配置
+
+1. 在 GitHub 创建空白公开输出仓库并用 README 初始化。启用 GitHub Pages 的分支发布。
+2. 在 Ubuntu 生成专用 SSH 密钥。把公钥作为具有写权限的 deploy key 添加到输出仓库。私钥放在构建目录之外，仅运行发布任务的用户可读。按照 [GitHub 公布的指纹](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints) 验证 `github.com` 的主机密钥。
+3. 在 `~/.config/gamehot-pages/publisher.env` 配置目标和凭据路径。此文件在服务器本地维护。
+
+```dotenv
+GAMEHOT_PAGES_REPO=OWNER/gamehot-pages
+GAMEHOT_PAGES_URL=https://OWNER.github.io/gamehot-pages/
+GAMEHOT_PAGES_KEY=/absolute/path/to/pages-deploy-key
+GAMEHOT_PAGES_KNOWN_HOSTS=/absolute/path/to/github-known-hosts
+GAMEHOT_PAGES_AUTHOR_EMAIL=verified-github-commit-address
+```
+
+站点采用 Docker Compose 启动。发布配置假定服务部署在 `~/apps/gamehot`，网络为 `gamehot_default`，构建镜像为 `gamehot-app`。路径不同时，相应调整 service 文件。
+
+```bash
+install -d ~/.config/systemd/user
+install -m 644 deploy/pages/gamehot-pages.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user start gamehot-pages.service
+systemctl --user enable --now gamehot-pages.timer
+```
+
+Ubuntu 启用了用户 linger 时，定时器可在退出登录后运行。用 `journalctl --user -u gamehot-pages.service` 检查结果。相同资讯快照复用已有提交。接口请求或推送失败时，GitHub Pages 保留之前已发布的内容。

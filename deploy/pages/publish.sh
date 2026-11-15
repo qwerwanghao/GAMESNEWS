@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${GAMEHOT_PAGES_REPO:?Set the Pages output repository as OWNER/NAME}"
+: "${GAMEHOT_PAGES_URL:?Set the project Pages URL}"
+: "${GAMEHOT_PAGES_KEY:?Set the path to the repository deploy key}"
+: "${GAMEHOT_PAGES_KNOWN_HOSTS:?Set the path to the verified GitHub SSH host key}"
+: "${GAMEHOT_PAGES_AUTHOR_EMAIL:?Set a verified GitHub commit email}"
+
+if [[ ! $GAMEHOT_PAGES_REPO =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]; then
+  printf '%s\n' 'Invalid Pages repository name' >&2
+  exit 1
+fi
+
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir "$scratch/site"
+
+runtime_args=(
+  --rm --read-only --cap-drop ALL --security-opt no-new-privileges
+  --network gamehot_default --user "$(id -u):$(id -g)" --workdir /app
+  --mount "type=bind,source=$project/scripts/export-pages.ts,target=/app/scripts/export-pages.ts,readonly"
+  --mount "type=bind,source=$project/deploy/pages,target=/app/deploy/pages,readonly"
+  --mount "type=bind,source=$scratch/site,target=/snapshot"
+)
+docker run "${runtime_args[@]}" gamehot-app node scripts/export-pages.ts \
+  --source http://web:3000 --url "$GAMEHOT_PAGES_URL" --output /snapshot
+test -s "$scratch/site/index.html"
+
+ssh_options=(
+  ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=12
+  -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$GAMEHOT_PAGES_KNOWN_HOSTS"
+  -i "$GAMEHOT_PAGES_KEY"
+)
+printf -v GIT_SSH_COMMAND '%q ' "${ssh_options[@]}"
+export GIT_SSH_COMMAND GIT_TERMINAL_PROMPT=0
+remote="ssh://git@github.com/$GAMEHOT_PAGES_REPO.git"
+checkout="$scratch/checkout"
+git clone --quiet --depth=1 --single-branch --branch main "$remote" "$checkout"
+git -C "$checkout" rm -qr --ignore-unmatch -- .
+cp -a "$scratch/site/." "$checkout/"
+git -C "$checkout" add --all
+if git -C "$checkout" diff --cached --quiet; then
+  printf '%s\n' 'Pages snapshot is current.'
+  exit 0
+fi
+git -C "$checkout" -c user.name='GAMEHOT Publisher' -c "user.email=$GAMEHOT_PAGES_AUTHOR_EMAIL" \
+  commit --quiet -m 'Update GAMEHOT news'
+git -C "$checkout" push origin HEAD:refs/heads/main

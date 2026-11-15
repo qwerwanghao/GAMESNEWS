@@ -1,0 +1,8 @@
+[Unit]
+Description=Publish the GAMEHOT news snapshot to GitHub Pages
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/gamehot-pages/publisher.env
+ExecStart=/usr/bin/bash %h/apps/gamehot/deploy/pages/publish.sh
+TimeoutStartSec=5min
