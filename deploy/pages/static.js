@@ -181,8 +181,8 @@
     const available = new Set(entries.filter((entry) => entry.available).map((entry) => entry.id));
     const draw = () => {
       desktop.value = mobile.value = query;
-      const currentTab = filterLinks.find((link) => link.getAttribute("aria-current") === "page");
-      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : tag ? `#${tag}` : currentTab?.textContent?.trim() || "搜索";
+      // Set each tab's href and current state before reading the active one for the heading.
+      updateLinks();
       page.querySelectorAll('nav[aria-label="按平台找全部动态"] a').forEach((link) => {
         const active = !!platform && new URL(link.href).searchParams.get("platform") === platform;
         if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
@@ -191,7 +191,9 @@
         link.classList.toggle("bg-well", !active);
         link.classList.toggle("text-ink-2", !active);
       });
-      updateLinks();
+      const currentTab = filterLinks.find((link) => link.getAttribute("aria-current") === "page");
+      const activePlatform = page.querySelector('nav[aria-label="按平台找全部动态"] a[aria-current="page"]')?.textContent?.trim();
+      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : tag ? `#${tag}` : currentTab?.textContent?.trim() || (activePlatform ? `平台：${activePlatform}` : "搜索");
       const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
       const matched = words.length || tag || category || firstParty || section || platform ? entries.filter((item) => {
         if (category && item.category !== category) return false;
