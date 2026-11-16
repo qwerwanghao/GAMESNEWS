@@ -275,7 +275,7 @@ const CATEGORIES = [
 		label: "平台",
 		feedLabel: "平台与优惠",
 		section: "平台与优惠",
-		guide: "主机、掌机、数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。"
+		guide: "游戏主机、掌机和游戏相关 PC 硬件的发布，数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。"
 	},
 	{
 		key: "industry",
@@ -1898,7 +1898,6 @@ function GroupSources({ group, filters, parentId }) {
 						children: r.source.name
 					}),
 					/* @__PURE__ */ jsx(Link, {
-						viewTransition: true,
 						to: `/items/${r.id}`,
 						className: `min-w-0 flex-1 truncate hover:text-accent ${readTone(read.has(r.id), "text-ink-2")}`,
 						children: r.title
@@ -1963,7 +1962,6 @@ function GroupSheet({ open, onClose, group, filters, parentId }) {
 				children: others.map((r) => /* @__PURE__ */ jsxs("li", {
 					className: "flex items-start gap-2 py-3",
 					children: [/* @__PURE__ */ jsxs(Link, {
-						viewTransition: true,
 						to: `/items/${r.id}`,
 						className: "min-w-0 flex-1 active:opacity-60",
 						children: [/* @__PURE__ */ jsxs("span", {
@@ -2099,14 +2097,12 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 			isX ? item.summary ? /* @__PURE__ */ jsx("p", {
 				className: `mt-1.5 whitespace-pre-line text-[15px] leading-[1.75] line-clamp-5 lg:mt-2 lg:line-clamp-4 ${readTone(read, "text-ink")}`,
 				children: /* @__PURE__ */ jsx(IntentLink, {
-					viewTransition: true,
 					to: `/items/${item.id}`,
 					onClick: open,
 					className: "after:absolute after:inset-0 after:content-['']",
 					children: shortAddresses(item.summary)
 				})
 			}) : /* @__PURE__ */ jsx(IntentLink, {
-				viewTransition: true,
 				to: `/items/${item.id}`,
 				onClick: open,
 				"aria-label": `查看 ${item.x.authorName} 的帖子`,
@@ -2114,7 +2110,6 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 			}) : /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("h3", {
 				className: `mt-1.5 line-clamp-2 text-[17px] font-[650] leading-[1.5] lg:mt-2 lg:line-clamp-none lg:leading-[1.55] ${readTone(read, "text-ink")}`,
 				children: /* @__PURE__ */ jsx(IntentLink, {
-					viewTransition: true,
 					to: `/items/${item.id}`,
 					onClick: open,
 					className: "after:absolute after:inset-0 after:content-['']",
@@ -2144,7 +2139,6 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 			item.sameEvent && /* @__PURE__ */ jsxs("p", {
 				className: "relative z-10 mt-2 line-clamp-1 text-[12.5px] text-ink-4",
 				children: ["同一件事，精选收录的是", /* @__PURE__ */ jsxs(Link, {
-					viewTransition: true,
 					to: `/items/${item.sameEvent.id}`,
 					className: "text-ink-3 transition-colors hover:text-accent",
 					children: [

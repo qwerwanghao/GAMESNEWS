@@ -131,7 +131,7 @@ export function GroupSources({ group, filters, parentId }: { group: GroupInfo; f
           {others.map((r) => (
             <li key={r.id} className="flex items-baseline gap-2 py-1.5 text-[13px]">
               <span className="w-[108px] shrink-0 truncate text-ink-4">{r.source.name}</span>
-              <Link viewTransition to={`/items/${r.id}`} className={`min-w-0 flex-1 truncate hover:text-accent ${readTone(read.has(r.id), "text-ink-2")}`}>
+              <Link to={`/items/${r.id}`} className={`min-w-0 flex-1 truncate hover:text-accent ${readTone(read.has(r.id), "text-ink-2")}`}>
                 {r.title}
               </Link>
               <a href={r.originalUrl} target="_blank" rel="noopener noreferrer" aria-label="打开原文" className="shrink-0 text-ink-4 hover:text-accent">
@@ -191,7 +191,7 @@ function GroupSheet({ open, onClose, group, filters, parentId }: {
         <ul className="divide-y divide-line-soft">
           {others.map((r) => (
             <li key={r.id} className="flex items-start gap-2 py-3">
-              <Link viewTransition to={`/items/${r.id}`} className="min-w-0 flex-1 active:opacity-60">
+              <Link to={`/items/${r.id}`} className="min-w-0 flex-1 active:opacity-60">
                 <span className="block text-[12.5px] text-ink-4">
                   {r.source.name} · <span className="num">{monthDayTime(r.timelineAt)}</span>
                 </span>

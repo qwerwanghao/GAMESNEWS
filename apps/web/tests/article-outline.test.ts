@@ -48,6 +48,8 @@ test("outline keyboard scrolling stays inside its boundary in WebKit", async () 
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: "reduce" });
     await visit(page, web.origin + "/items/outline-keys");
+    // The router can be initialized before its initial scroll restoration runs.
+    await page.waitForFunction(() => history.scrollRestoration === "manual");
     const nav = page.getByRole("navigation", { name: "本文目录" });
     await expect(nav).toBeVisible();
     for (const [boundary, keys] of [["end", ["End", "PageDown", "ArrowDown", "Space"]], ["start", ["Home", "PageUp", "ArrowUp", "Shift+Space"]]] as const) {

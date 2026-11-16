@@ -23,6 +23,118 @@
       "syndicate_fulltext": false
     },
     {
+      "id": "rss-amd-gaming",
+      "name": "AMD Gaming & Graphics",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://newsroom.amd.com/rss.xml?category=gaming",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T1",
+      "owner_entity_id": "amd",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["官方", "PC", "硬件"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-digital-foundry",
+      "name": "Digital Foundry",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.digitalfoundry.net/feeds/latest",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T2",
+      "owner_entity_id": "digital-foundry",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["媒体", "PC", "主机", "硬件"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-gaming-on-linux",
+      "name": "GamingOnLinux",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.gamingonlinux.com/article_rss.php?newsonly",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T2",
+      "owner_entity_id": "gaming-on-linux",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["媒体", "PC", "掌机"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-techpowerup",
+      "name": "TechPowerUp News",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.techpowerup.com/rss/news",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T2",
+      "owner_entity_id": "techpowerup",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["媒体", "PC", "硬件"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-free-to-keep-steam",
+      "name": "Free To Keep · Steam 限免线索",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://freetokeep.gg/feed/steam.xml",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T2",
+      "owner_entity_id": "free-to-keep",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["第三方", "Steam", "限时免费"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-free-to-keep-epic",
+      "name": "Free To Keep · Epic 限免线索",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://freetokeep.gg/feed/epic-pc.xml",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T2",
+      "owner_entity_id": "free-to-keep",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["第三方", "Epic Games", "限时免费"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-free-to-keep-gog",
+      "name": "Free To Keep · GOG 限免线索",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://freetokeep.gg/feed/gog.xml",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T2",
+      "owner_entity_id": "free-to-keep",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["第三方", "PC", "限时免费"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
       "id": "rss-steam-deck",
       "name": "Steam Deck 更新",
       "kind": "rss",
