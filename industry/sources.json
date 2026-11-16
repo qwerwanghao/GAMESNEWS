@@ -440,7 +440,8 @@
         "feedUrl": "https://www.videogameschronicle.com/feed/",
         "_aihot": {
           "initialBackfillLimit": 2
-        }
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T2",
       "owner_entity_id": "vgc",
@@ -469,7 +470,8 @@
         },
         "_aihot": {
           "initialBackfillLimit": 2
-        }
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T2",
       "owner_entity_id": "ign-entertainment",
@@ -492,7 +494,8 @@
         "feedUrl": "https://www.pcgamesn.com/feed",
         "_aihot": {
           "initialBackfillLimit": 2
-        }
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T2",
       "owner_entity_id": "network-n",
@@ -522,7 +525,8 @@
         },
         "_aihot": {
           "initialBackfillLimit": 2
-        }
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T2",
       "owner_entity_id": "network-n",
@@ -544,7 +548,8 @@
         "feedUrl": "https://www.theverge.com/rss/games/index.xml",
         "_aihot": {
           "initialBackfillLimit": 2
-        }
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T2",
       "owner_entity_id": "vox-media",
@@ -566,7 +571,8 @@
         "feedUrl": "https://www.purexbox.com/feeds/latest",
         "_aihot": {
           "initialBackfillLimit": 2
-        }
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T2",
       "owner_entity_id": "hookshot-media",
@@ -588,7 +594,8 @@
         "feedUrl": "https://www.pushsquare.com/feeds/latest",
         "_aihot": {
           "initialBackfillLimit": 2
-        }
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T2",
       "owner_entity_id": "hookshot-media",
@@ -610,7 +617,8 @@
         "feedUrl": "https://store.steampowered.com/feeds/news/app/730/?l=english",
         "_aihot": {
           "initialBackfillLimit": 2
-        }
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
       "owner_entity_id": "valve",
@@ -632,7 +640,8 @@
         "feedUrl": "https://store.steampowered.com/feeds/news/app/570/?l=english",
         "_aihot": {
           "initialBackfillLimit": 2
-        }
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
       "owner_entity_id": "valve",
