@@ -102,7 +102,9 @@ function matches(rule: SectionRule, input: SectionInput): boolean {
     const excluded = rule.titleExclude ? new RegExp(rule.titleExclude, "i") : null;
     if (title?.test(input.title) && !excluded?.test(input.title)) return true;
   }
-  return false;
+  // A section defined by its editorial category alone (updates, industry, reviews, guides) matches
+  // every item of that category; aaa also needs the entity constraint checked above.
+  return !rule.tags && !rule.titlePattern && !!rule.categories;
 }
 
 /** The one section an item belongs to, or null when it is only in 全部. */
