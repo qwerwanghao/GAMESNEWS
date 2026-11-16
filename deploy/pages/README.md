@@ -14,6 +14,8 @@ node node_modules/rolldown/bin/cli.mjs deploy/pages/archive-renderer.tsx --tscon
 
 发布目标使用独立的公开仓库，默认分支为 `main`，Pages 发布源为 `main` 的根目录。同步器用本次快照替换该分支的文件，因此输出仓库专门存放生成的页面和资源。采集、模型、数据库和管理后台继续在 Ubuntu 上运行。Ubuntu 主动向 GitHub 推送，网页服务在本机回环接口监听。
 
+发布时保留最近两小时的旧版样式、脚本和图片，让缓存中的旧页面仍能加载资源；过期资源会自动移除。
+
 ## 首次配置
 
 1. 在 GitHub 创建空白公开输出仓库并用 README 初始化。启用 GitHub Pages 的分支发布。
