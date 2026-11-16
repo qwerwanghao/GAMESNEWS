@@ -110,16 +110,19 @@ function orSql(parts: Cond[]): Cond {
 }
 
 function sectionRuleCondition(rule: SectionRule): Cond {
-  const parts: Cond[] = [];
-  if (rule.tags?.length) parts.push(sql`p.tags && ${[...rule.tags]}::text[]`);
+  const matches: Cond[] = [];
+  const constraints: Cond[] = [];
+  if (rule.tags?.length) matches.push(sql`p.tags && ${[...rule.tags]}::text[]`);
   if (rule.titlePattern) {
     const excluded = rule.titleExclude ? sql`AND p.title !~* ${rule.titleExclude}` : sql``;
-    parts.push(sql`(p.title ~* ${rule.titlePattern} ${excluded})`);
+    matches.push(sql`(p.title ~* ${rule.titlePattern} ${excluded})`);
   }
-  if (rule.requireEntity) parts.push(sql`EXISTS (SELECT 1 FROM unnest(p.tags) AS tag WHERE tag LIKE 'entity:%')`);
-  if (rule.categories) parts.push(sql`p.category IN ${sql([...rule.categories])}`);
-  if (rule.excludeCategories) parts.push(sql`p.category NOT IN ${sql([...rule.excludeCategories])}`);
-  return parts.length ? parts.reduce<Cond>((acc, part) => sql`${acc} AND ${part}`, sql`TRUE`) : sql`TRUE`;
+  if (rule.requireEntity) constraints.push(sql`EXISTS (SELECT 1 FROM unnest(p.tags) AS tag WHERE tag LIKE 'entity:%')`);
+  if (rule.categories) constraints.push(sql`p.category IN ${sql([...rule.categories])}`);
+  if (rule.excludeCategories) constraints.push(sql`p.category NOT IN ${sql([...rule.excludeCategories])}`);
+  // A tag or a matching title is enough (one of them); structural limits all apply.
+  if (matches.length) constraints.push(orSql(matches));
+  return constraints.length ? constraints.reduce<Cond>((acc, part) => sql`${acc} AND ${part}`, sql`TRUE`) : sql`TRUE`;
 }
 
 /**
