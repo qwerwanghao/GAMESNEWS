@@ -104,7 +104,7 @@ function destination(url: URL): string | null {
     const tag = url.searchParams.get("tag")?.trim();
     const section = url.searchParams.get("section");
     const platform = url.searchParams.get("platform");
-    if (q || tag || section || platform) {
+    if (q || tag) {
       const search = new URLSearchParams();
       if (q) search.set("q", q);
       if (tag) search.set("tag", tag);
