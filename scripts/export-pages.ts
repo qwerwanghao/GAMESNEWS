@@ -432,7 +432,7 @@ const index = [...poolItems.values()].map((item) => {
 }).filter((item) => item.available || item.original);
 await emit("search-index.json", JSON.stringify(index));
 
-const themeInit = `(function(){try{var m=localStorage.getItem('gamehot-theme')||'system';var d=m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light')}catch(e){}})();`;
+const themeInit = `(function(){try{var m=localStorage.getItem('gamehot-theme')||'system';var d=m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');document.documentElement.setAttribute('data-font',localStorage.getItem('gamehot-font')==='browser'?'browser':'system')}catch(e){}})();`;
 for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
   const $ = load(markup);
   $("script, link[rel=modulepreload], link[rel=manifest], meta[name=aihot-release]").remove();
@@ -486,6 +486,20 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   const itemId = route.match(/^items\/([a-zA-Z0-9_-]+)\/$/)?.[1];
   if (itemId) $("body").attr("data-snapshot-item", itemId);
   if (route === "starred/") $("body").attr("data-snapshot-view", "starred");
+  if (route === "changelog/") {
+    $("body").attr("data-snapshot-changelog", "");
+    $("main section[id^='d-'] > ol > li").each((_i, el) => {
+      const row = $(el);
+      const kind = row.children("div").first().children("span").eq(1).text().trim();
+      if (["更新", "优化", "公告", "下线"].includes(kind)) row.attr("data-changelog-kind", kind);
+    });
+    $("main h2").filter((_i, el) => $(el).text().trim() === "按类型看").closest("section").find("button[aria-pressed]").each((_i, el) => {
+      const button = $(el);
+      button.attr("data-changelog-filter", button.find("span.flex-1").first().text().trim());
+    });
+    // Feedback is not offered on the static site; remove its whole card.
+    $("main h2").filter((_i, el) => $(el).text().trim() === "有想法或遇到问题").closest("section").remove();
+  }
   $("a[href]").each((_i, el) => {
     const link = $(el);
     const raw = link.attr("href") ?? "";
@@ -509,11 +523,16 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     const missingId = local.pathname.match(/^\/items\/([a-zA-Z0-9_-]+)$/)?.[1];
     const fallback = missingId ? original(items.get(missingId)?.links.original ?? "") : null;
     if (fallback) link.attr({ href: fallback, target: "_blank", rel: "noopener noreferrer" });
-    else if (/^\/(?:feedback|agent|admin)/.test(local.pathname)) link.remove();
+    else if (/^\/(?:feedback|agent|admin)/.test(local.pathname)) {
+      const row = link.closest("li");
+      if (row.length && row.text().trim() === link.text().trim()) row.remove();
+      else link.remove();
+    }
     else link.removeAttr("href");
   });
   $("form[role=search]").attr({ action: publicUrl("search/"), method: "get" });
   $("button[title='更多操作'], button[aria-label='更多操作'], button[aria-label='导入文件']").remove();
+  $("button").filter((_i, el) => ["导入文件", "导出"].includes($(el).text().trim())).remove();
   // Keep a real expansion control only when its public group was captured successfully.
   $("button[aria-expanded]").filter((_i, el) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test($(el).text().trim())).each((_i, el) => {
     const button = $(el);
@@ -546,6 +565,28 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     const raw = link.attr("href") ?? "";
     if (["/favicon.ico", "/icon.png", "/apple-icon.png", "/feed.xml"].includes(raw)) link.attr("href", publicUrl(raw.slice(1)));
   });
+  if (route === "hot/") {
+    // A small source set can yield few corroborated hot stories. Keep that
+    // ranking honest, and show fresh single-source items in a separate list.
+    $("header").find("div").filter((_i, el) => $(el).children().length > 0 && $(el).text().trim() === "实时热度").contents().each((_i, el) => {
+      if (el.type === "text") el.data = el.data.replace("实时热度", "近 48 小时热度");
+    });
+    const recent = pool.items.filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`) && Number.isFinite(Date.parse(item.publishedAt ?? item.timelineAt)))
+      .sort((a, b) => Date.parse(b.publishedAt ?? b.timelineAt) - Date.parse(a.publishedAt ?? a.timelineAt)).slice(0, 4);
+    if (recent.length) {
+      const section = $('<section class="snapshot-hot-recent" aria-label="最新游戏动态"><div class="snapshot-hot-recent-heading"><div><h2>最新游戏动态</h2><p>单条报道，按发布时间排序 · 北京时间</p></div><a>查看全部</a></div><ol></ol></section>');
+      section.find("a").attr("href", publicUrl("all/"));
+      for (const item of recent) {
+        const row = $('<li><span class="snapshot-hot-recent-time"></span><a class="snapshot-hot-recent-title"></a><span class="snapshot-hot-recent-source"></span></li>');
+        row.find(".snapshot-hot-recent-time").text(beijingStamp(item.publishedAt ?? item.timelineAt));
+        row.find(".snapshot-hot-recent-title").attr("href", publicUrl(`items/${item.id}/`)).text(item.title);
+        row.find(".snapshot-hot-recent-source").text(item.source.name);
+        section.find("ol").append(row);
+      }
+      const rank = $('section[aria-label="热度前三"]').first();
+      if (rank.length) rank.before(section); else $("#hot-method").before(section);
+    }
+  }
   await emit(`${route}index.html`, $.html());
 }
 // Keep the first screen small while letting the static selected feed load all

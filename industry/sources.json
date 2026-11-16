@@ -290,7 +290,8 @@
         "主机"
       ],
       "site_fulltext": false,
-      "syndicate_fulltext": false
+      "syndicate_fulltext": false,
+      "owner_entity_id": "ign-entertainment"
     },
     {
       "id": "rss-nintendo-life",
@@ -310,7 +311,8 @@
         "主机"
       ],
       "site_fulltext": false,
-      "syndicate_fulltext": false
+      "syndicate_fulltext": false,
+      "owner_entity_id": "hookshot-media"
     },
     {
       "id": "rss-gematsu",
@@ -371,7 +373,8 @@
         "行业"
       ],
       "site_fulltext": false,
-      "syndicate_fulltext": false
+      "syndicate_fulltext": false,
+      "owner_entity_id": "ign-entertainment"
     },
     {
       "id": "rss-pocket-gamer",
@@ -425,6 +428,220 @@
       "tags": [
         "媒体",
         "手游"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-vgc",
+      "name": "Video Games Chronicle",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.videogameschronicle.com/feed/",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": "vgc",
+      "participation_mode": "editorial",
+      "interval_minutes": 60,
+      "tags": [
+        "媒体",
+        "主机",
+        "PC"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-ign",
+      "name": "IGN",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.ign.com/rss/articles/feed",
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "coupon code",
+            "promo code",
+            "deal of the day"
+          ]
+        },
+        "_aihot": {
+          "initialBackfillLimit": 2
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": "ign-entertainment",
+      "participation_mode": "editorial",
+      "interval_minutes": 60,
+      "tags": [
+        "媒体",
+        "PC",
+        "主机",
+        "手游"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-pcgamesn",
+      "name": "PCGamesN",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.pcgamesn.com/feed",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": "network-n",
+      "participation_mode": "editorial",
+      "interval_minutes": 60,
+      "tags": [
+        "媒体",
+        "PC"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-pocket-tactics",
+      "name": "Pocket Tactics",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.pockettactics.com/feed",
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            " codes",
+            "code list",
+            "redeem code",
+            "coupon code",
+            "promo code"
+          ]
+        },
+        "_aihot": {
+          "initialBackfillLimit": 2
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": "network-n",
+      "participation_mode": "editorial",
+      "interval_minutes": 60,
+      "tags": [
+        "媒体",
+        "手游",
+        "掌机"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-verge-gaming",
+      "name": "The Verge 游戏",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.theverge.com/rss/games/index.xml",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": "vox-media",
+      "participation_mode": "editorial",
+      "interval_minutes": 60,
+      "tags": [
+        "媒体",
+        "行业",
+        "主机"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-pure-xbox",
+      "name": "Pure Xbox",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.purexbox.com/feeds/latest",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": "hookshot-media",
+      "participation_mode": "editorial",
+      "interval_minutes": 60,
+      "tags": [
+        "媒体",
+        "Xbox",
+        "主机"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-push-square",
+      "name": "Push Square",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.pushsquare.com/feeds/latest",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": "hookshot-media",
+      "participation_mode": "editorial",
+      "interval_minutes": 60,
+      "tags": [
+        "媒体",
+        "PlayStation",
+        "主机"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-cs2",
+      "name": "Counter-Strike 2 官方",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/730/?l=english",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        }
+      },
+      "tier": "T1",
+      "owner_entity_id": "valve",
+      "participation_mode": "editorial",
+      "interval_minutes": 60,
+      "tags": [
+        "官方",
+        "PC",
+        "电竞"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-dota2",
+      "name": "Dota 2 官方",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/570/?l=english",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        }
+      },
+      "tier": "T1",
+      "owner_entity_id": "valve",
+      "participation_mode": "editorial",
+      "interval_minutes": 60,
+      "tags": [
+        "官方",
+        "PC",
+        "电竞"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false

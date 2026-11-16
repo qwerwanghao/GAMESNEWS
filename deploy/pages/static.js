@@ -33,6 +33,16 @@
   matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
     try { if ((localStorage.getItem("gamehot-theme") || "system") === "system") theme("system"); } catch { theme("system"); }
   });
+  function font(mode) {
+    const value = mode === "browser" ? "browser" : "system";
+    document.documentElement.dataset.font = value;
+    try { localStorage.setItem("gamehot-font", value); } catch { /* Keep the choice for this page. */ }
+    document.querySelectorAll('select[aria-label="字体"]').forEach((select) => { select.value = value; });
+  }
+  let chosenFont = "system";
+  try { chosenFont = localStorage.getItem("gamehot-font") || "system"; } catch { /* Keep default. */ }
+  font(chosenFont);
+  document.querySelectorAll('select[aria-label="字体"]').forEach((select) => select.addEventListener("change", () => font(select.value)));
   function syncStars() {
     const current = saved();
     document.querySelectorAll('button[aria-label="收藏"], button[aria-label="取消收藏"]').forEach((button) => {
@@ -358,6 +368,34 @@
       observer.observe(loader);
     }
   }
+  function setupChangelog() {
+    if (!document.body.hasAttribute("data-snapshot-changelog")) return;
+    const buttons = [...document.querySelectorAll("[data-changelog-filter]")];
+    const rows = [...document.querySelectorAll("[data-changelog-kind]")];
+    if (!buttons.length || !rows.length) return;
+    const sections = [...new Set(rows.map((row) => row.closest("section[id^='d-']")).filter(Boolean))];
+    const notice = node("p", "snapshot-caption snapshot-changelog-empty", "这个类型暂时没有更新。");
+    notice.hidden = true; sections.at(-1)?.after(notice);
+    for (const button of buttons) button.addEventListener("click", () => {
+      const kind = button.dataset.changelogFilter;
+      buttons.forEach((other) => {
+        const active = other === button;
+        other.setAttribute("aria-pressed", String(active));
+        other.classList.toggle("bg-well", active); other.classList.toggle("font-medium", active);
+        other.classList.toggle("text-ink", active); other.classList.toggle("text-ink-2", !active);
+      });
+      rows.forEach((row) => { row.hidden = kind !== "全部" && row.dataset.changelogKind !== kind; });
+      sections.forEach((section) => { section.hidden = ![...section.querySelectorAll("[data-changelog-kind]")].some((row) => !row.hidden); });
+      notice.hidden = sections.some((section) => !section.hidden);
+      document.querySelectorAll('nav[aria-label="按月份"] a').forEach((link) => {
+        const month = link.hash.slice(3, 10);
+        const matches = rows.filter((row) => !row.hidden && row.closest("section")?.id.slice(2, 9) === month);
+        link.hidden = !matches.length;
+        const count = link.querySelector(".num"); if (count) count.textContent = `${matches.length} 条`;
+        const first = matches[0]?.closest("section"); if (first) link.hash = first.id;
+      });
+    });
+  }
   document.addEventListener("click", async (event) => {
     const link = event.target.closest("a[href]");
     if (link) {
@@ -416,6 +454,7 @@
   });
   syncStars();
   setupTimeline();
+  setupChangelog();
   if (document.body.dataset.snapshotView === "search") searchCollection();
   else if (document.body.dataset.snapshotView) collection(document.body.dataset.snapshotView);
 })();

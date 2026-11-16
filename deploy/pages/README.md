@@ -2,7 +2,7 @@
 
 GAMEHOT 从本机匿名读者页面和公开资讯接口生成静态快照，沿用原站编译后的样式、桌面侧栏、手机导航、时间线、热点和文章详情。精选时间线按需加载；全部动态及分类分页覆盖原站资讯池接口提供的页数，搜索覆盖这些已收录资讯（原站资讯池接口最多提供 50 页）。搜索与收藏在浏览器中运行，收藏只保存在当前浏览器。新闻原文链接指向信源，同一事件的报道也可展开。管理后台、在线反馈和 Agent 接口留在本机站点。
 
-关于页使用原站的信源河流组件；首页热点少于三条时，也显示真实榜单。更新这些原站组件后，安装开发依赖并重新生成随仓库保存的快照组件：
+关于页使用原站的信源河流组件；首页热点少于三条时，也显示真实榜单。热点页单独列出最近的单条报道，不把它们当成多信源热点。更新日志记录网站功能改动，新闻仍在资讯流中更新。更新这些原站组件后，安装开发依赖并重新生成随仓库保存的快照组件：
 
 ```bash
 node node_modules/rolldown/bin/cli.mjs deploy/pages/river-entry.tsx --tsconfig apps/web/tsconfig.json --platform browser --format iife --minify --transform.define 'process.env.NODE_ENV:"production"' --file deploy/pages/river.bundle.js
