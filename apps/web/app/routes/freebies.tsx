@@ -7,7 +7,8 @@ import { SITE } from "@aihot/site";
 import { apiGet, cachedPage } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { pageMeta } from "../lib/seo";
-import { monthDayTime, relativeTime } from "../lib/format";
+import { fullDateTime, monthDayTime } from "../lib/format";
+import { beijingDay } from "@aihot/contracts/time";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { PillTabs } from "../components/ui/Tabs";
 import { EmptyState } from "../components/ui/Page";
@@ -93,7 +94,7 @@ function SteamRow({ game }: { game: SteamPriceWatch }) {
       <span className="hidden text-right text-[12px] text-ink-4 lg:block">
         {price(game.trackedLow, game.currency)}
         <br />
-        {newLow ? "跟踪期新低" : relativeTime(game.trackedLowAt)}
+        {newLow ? "跟踪期新低" : beijingDay(game.trackedLowAt)}
       </span>
     </li>
   );
@@ -112,8 +113,8 @@ export default function FreebiesPage() {
         </div>
         <span className="text-[12px] text-ink-4">
           {tab === "steam"
-            ? data.pricesFetchedAt ? `价格更新于 ${relativeTime(data.pricesFetchedAt)}` : "价格数据正在建立"
-            : data.freeFetchedAt ? `名单更新于 ${relativeTime(data.freeFetchedAt)}` : "名单正在建立"}
+            ? data.pricesFetchedAt ? `价格更新于 ${fullDateTime(data.pricesFetchedAt)}` : "价格数据正在建立"
+            : data.freeFetchedAt ? `名单更新于 ${fullDateTime(data.freeFetchedAt)}` : "名单正在建立"}
         </span>
       </div>
 

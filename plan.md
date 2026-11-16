@@ -73,7 +73,7 @@ PC        Steam / Epic / Ubisoft / GOG / EA App / Battle.net / 其他 PC
 - 匹配方式：标签 + 标题关键词 + 原文 URL 域名（如 `store.steampowered.com`、`epicgames.com`、`playstation.com`、`nintendo.com`、`play.google.com`、`apps.apple.com`），不新增数据库字段、不做回填写入。
 - 组本身可点（PC/主机/手游/掌机显示并集），子平台精确筛选。
 - `按兴趣找` 改为 `按平台找`；删除“内容”组；硬件/电竞/限免/独立游戏不再出现在这里（分别由一级标签、喜加一承担）。
-- 手机端用可展开的分组，入口在首屏可见，不再只藏在筛选按钮后。
+- 手机端四组平台都在首屏可见，筛选面板里也有平台入口，不再只藏在筛选按钮后。
 
 ### 3.4 喜加一
 
@@ -83,14 +83,14 @@ PC        Steam / Epic / Ubisoft / GOG / EA App / Battle.net / 其他 PC
 
 - 数据源（公开、无需密钥）：
   - Epic：`store-site-backend-static.ak.epicgames.com/freeGamesPromotions`（商店免费游戏页读的公开列表），读取当前和即将开始的促销窗口、原价、结束时间、商店链接。网页版 GraphQL 会被 Cloudflare 拦，不用它。
-  - Steam / GOG：现有 Free To Keep 信源产生的文章作为线索（当前无免费保留活动时显示“暂无”），并展示相关报道。
-- 字段：商店、游戏名、原价、现价（0）、开始/结束时间（北京时间）、领取链接、商店图标。
+  - Steam / GOG：现有 Free To Keep 信源继续产生文章，但本期不把文章合并进领取列表；页面注明“Steam、GOG 的限免以站内资讯为准”。
+- 字段：商店、游戏名、原价、现价（0）、开始/结束时间（北京时间）、领取链接。
 - 排序：进行中在前（按结束时间），即将开始在后；过期不展示。
 - 每条注明“领取条件、地区、期限以商店为准”。
 
 **B. Steam 史低**
 
-- 跟踪对象：Steam 最热玩榜前 100（`ISteamChartsService/GetMostPlayedGames`）+ `industry/offers.ts` 里的编辑关注列表；去重。
+- 跟踪对象：Steam 最热玩榜前 100（`ISteamChartsService/GetMostPlayedGames`），去重后逐个读取价格。
 - 每日一次用 `store.steampowered.com/api/appdetails` 读取 `price_overview`（`cc=cn`），写入价格快照。
 - “史低”定义：**本站开始跟踪以来的最低到手价**；页面明确写“跟踪始于 {日期}，越早收录越完整”，不声称覆盖上线前历史。
 - 展示：当前折扣降幅、现价、跟踪最低价及日期；降幅排序；`当前价 ≤ 跟踪最低价` 标“跟踪期新低”。
@@ -100,7 +100,7 @@ PC        Steam / Epic / Ubisoft / GOG / EA App / Battle.net / 其他 PC
 
 - 快照 JSON 写在 `AIHOT_DATA_DIR/offers.json`（worker 与 api 共享数据卷），原子替换（临时文件 + rename）。
 - 定时任务：免费领取每 3 小时、Steam 价格每日 09:10（北京时间）；遵循 `COLLECT_ENABLED`，关闭时跳过。
-- 页面只读快照，不发外部请求、不调用模型；快照缺失时显示“正在建立数据”与相关报道，不报错。
+- 页面只读快照，不发外部请求、不调用模型；快照缺失时显示“正在建立数据”，不报错。
 - 读取层放在 `packages/backend/src/publication/offers.ts`；接口 `GET /api/site/offers`。
 
 ### 3.5 排行榜
@@ -139,13 +139,13 @@ interface TimelineFilters {
 - `packages/backend/src/publication/items.ts`：新增 `sectionCondition()`、`platformCondition()`；`tagCondition` 的硬件逻辑改为复用 `industry/sections.ts`。
 - `timeline.ts`、`pool.ts`：把两个新条件加进筛选与缓存 key；计数、分页、搜索共用。
 - `rules.ts`：`displayTags` 在硬件新闻里过滤“电竞”。
-- `publication/offers.ts`：读快照、校验结构、返回 `OffersResponse`；相关报道复用 `loadPool({tag:"限时免费"})` 或按标题匹配。
+- `publication/offers.ts`：读快照、校验结构、返回 `OffersResponse`。
 - `packages/backend/src/jobs/offers.ts`：两个定时任务（免费、价格），进程启动时注册；无付费回执。
 - `apps/api/src/routes/site.ts`：`GET /api/site/offers`；静态文件仍走 `sendFile`。
 
 ### 4.3 前端
 
-- `Filters.tsx`：`sectionOptions()` 替代 `filterOptions` 的分类部分；`DiscoverLinks` → `PlatformNav`（两级、可展开）；`ActiveFilters` 支持取消 section/platform；手机搜索保留 section/platform。
+- `Filters.tsx`：一级标签替代分类选项；`DiscoveryLinks` → `PlatformLinks`（四组两级）；`ActiveFilters` 支持取消 section/platform；手机搜索保留 section/platform。
 - `all.tsx` / `home.tsx`：读写 `section`、`platform`；标题、空状态、SEO 文案按新维度。
 - `routes/freebies.tsx`：两栏页面；手机顶栏 tab 切换；空状态。
 - `routes/rankings.tsx`、`routes/ranking.tsx`（或单文件 + client loader）。
