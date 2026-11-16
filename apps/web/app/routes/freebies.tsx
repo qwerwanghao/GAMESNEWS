@@ -79,7 +79,7 @@ function FreeCard({ offer }: { offer: FreeOffer }) {
 }
 
 function SteamRow({ game }: { game: SteamPriceWatch }) {
-  const newLow = game.finalPrice <= game.trackedLow;
+  const newLow = game.isNewLow === true;
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_64px_96px_110px] lg:px-5">
       <a href={game.url} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent">

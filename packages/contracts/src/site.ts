@@ -174,6 +174,8 @@ export interface SteamPriceWatch {
   discountPercent: number;
   trackedLow: number;
   trackedLowAt: string;
+  /** True only when this reading is below an earlier one; the first snapshot is not a new low. */
+  isNewLow?: boolean;
 }
 
 export interface OffersResponse {

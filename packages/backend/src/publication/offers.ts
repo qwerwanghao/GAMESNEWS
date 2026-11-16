@@ -20,7 +20,9 @@ function valid(data: unknown): data is OffersResponse {
 export async function loadOffers(): Promise<OffersResponse> {
   try {
     const parsed: unknown = JSON.parse(await readFile(snapshotPath(), "utf8"));
-    return valid(parsed) ? parsed : emptyOffers();
+    if (!valid(parsed)) return emptyOffers();
+    // The price page is for deals: a game at its normal price is not a low, and "0% off" is noise.
+    return { ...parsed, steam: parsed.steam.filter((game) => game.discountPercent > 0) };
   } catch {
     return emptyOffers();
   }

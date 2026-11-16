@@ -113,7 +113,7 @@ export async function refreshSteamPrices(): Promise<OffersResponse> {
       // Free-to-play games have no price overview; they are not a discount.
       if (!data?.success || !title || !price || typeof price.final !== "number" || typeof price.initial !== "number" || price.initial <= 0) continue;
       const old = before.get(appid);
-      const isNewLow = !old || price.final < old.trackedLow;
+      const isNewLow = !!old && price.final < old.trackedLow;
       games.push({
         appid, title,
         url: `https://store.steampowered.com/app/${appid}/`,
@@ -121,8 +121,9 @@ export async function refreshSteamPrices(): Promise<OffersResponse> {
         normalPrice: price.initial,
         finalPrice: price.final,
         discountPercent: typeof price.discount_percent === "number" ? price.discount_percent : Math.max(0, Math.round((1 - price.final / price.initial) * 100)),
-        trackedLow: isNewLow ? price.final : old.trackedLow,
-        trackedLowAt: isNewLow ? now.toISOString() : old.trackedLowAt,
+        trackedLow: isNewLow ? price.final : old?.trackedLow ?? price.final,
+        trackedLowAt: isNewLow ? now.toISOString() : old?.trackedLowAt ?? now.toISOString(),
+        isNewLow,
       });
     } catch {
       // One app failing (removed, region-locked) must not lose the rest.
