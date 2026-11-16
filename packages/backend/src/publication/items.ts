@@ -106,7 +106,7 @@ export function tagCondition(tag: string | null | undefined) {
 type Cond = ReturnType<typeof sql>;
 
 function orSql(parts: Cond[]): Cond {
-  return parts.length ? parts.reduce<Cond>((acc, part) => sql`${acc} OR ${part}`, sql`FALSE`) : sql`FALSE`;
+  return parts.length ? parts.reduce<Cond>((acc, part) => sql`${acc} OR (${part})`, sql`FALSE`) : sql`FALSE`;
 }
 
 function sectionRuleCondition(rule: SectionRule): Cond {
@@ -122,7 +122,7 @@ function sectionRuleCondition(rule: SectionRule): Cond {
   if (rule.excludeCategories) constraints.push(sql`p.category NOT IN ${sql([...rule.excludeCategories])}`);
   // A tag or a matching title is enough (one of them); structural limits all apply.
   if (matches.length) constraints.push(orSql(matches));
-  return constraints.length ? constraints.reduce<Cond>((acc, part) => sql`${acc} AND ${part}`, sql`TRUE`) : sql`TRUE`;
+  return constraints.length ? constraints.reduce<Cond>((acc, part) => sql`${acc} AND (${part})`, sql`TRUE`) : sql`TRUE`;
 }
 
 /**
