@@ -11,6 +11,7 @@
 // - tiny/linked pictures become zoom buttons, or language changes keep old handlers;
 // - a deep return loses its anchor, or folded dates confuse the anchor search.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { before, after, test } from "node:test";
 import { chromium, webkit, expect, type Browser } from "@playwright/test";
 import type { ReportDetail } from "@aihot/contracts/site";
@@ -52,7 +53,11 @@ const api=fakeApi((url,res,req)=>{
   }
   if(p==='/api/site/pool'){
     const page=Number(url.searchParams.get('page')||1);
-    return {filters:{channel:'all',category:null,tag:null,q:null,tab:'time'},items:[{...item,title:'全部第 '+page+' 页'}],page,pageCount:3,total:3,todayCount:1,freshness:at};
+    const tag=url.searchParams.get('tag');
+    const category=url.searchParams.get('category');
+    const channel=url.searchParams.get('channel')||'all';
+    const q=url.searchParams.get('q');
+    return {filters:{channel,category,tag,q,tab:'time'},items:[{...item,title:tag?'兴趣 '+tag:'全部第 '+page+' 页'}],page,pageCount:3,total:3,todayCount:1,freshness:at};
   }
   if(p==='/api/site/items/navigation-fixture')return detail;
   if(p==='/api/site/items/navigation-fixture/original')return {...detail,body:{zh:null,original:'<p>Original fixture</p>',zhKind:null,complete:true},bodyLanguage:'original'};
@@ -75,6 +80,128 @@ before(async()=>{
 after(async()=>{
   await chrome?.close();await safari?.close();
   await web?.stop();
+});
+
+test('interest shortcuts are visible on desktop and phone and open all matching reports',async()=>{
+  for(const [browser,viewport] of [[chrome,{width:1440,height:900}],[safari,{width:390,height:844}]] as const){
+    const context=await browser.newContext({viewport});const page=await context.newPage();
+    try{
+      await visit(page,origin+'/');
+      const interests=page.getByRole('navigation',{name:'按兴趣找全部动态'});
+      for(const label of ['PC游戏','主机游戏','手游','掌机','PlayStation','Xbox','Switch','Steam','游戏硬件','限时免费','电竞','独立游戏'])
+        await expect(interests.getByRole('link',{name:label,exact:true})).toBeVisible();
+      await interests.getByRole('link',{name:'游戏硬件',exact:true}).click();
+      await expect(page.getByRole('link',{name:'兴趣 游戏硬件',exact:true})).toBeVisible();
+      assert.equal(new URL(page.url()).searchParams.get('tag'),'游戏硬件');
+      await page.getByRole('navigation',{name:'按兴趣找全部动态'}).getByRole('link',{name:'限时免费',exact:true}).click();
+      await expect(page.getByRole('link',{name:'兴趣 限时免费',exact:true})).toBeVisible();
+    }finally{await context.close();}
+  }
+});
+
+test('search from a filtered feed keeps tag and category on desktop and phone',async()=>{
+  for(const [browser,viewport] of [[chrome,{width:1440,height:900}],[safari,{width:390,height:844}]] as const){
+    const context=await browser.newContext({viewport});const page=await context.newPage();
+    try{
+      await visit(page,origin+'/all?tag='+encodeURIComponent('游戏硬件')+'&category=platform-offers');
+      if(viewport.width<500) await page.getByRole('link',{name:'取消标签：游戏硬件'}).click();
+      else await page.getByRole('link',{name:'取消标签',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.has('tag')).toBe(false);
+      assert.equal(new URL(page.url()).searchParams.get('category'),'platform-offers');
+      await visit(page,origin+'/all?tag='+encodeURIComponent('游戏硬件')+'&category=platform-offers');
+      if(viewport.width<500){
+        await page.getByRole('button',{name:'搜索',exact:true}).click();
+        const dialog=page.getByRole('dialog',{name:'搜索'});
+        await dialog.getByRole('searchbox').fill('显卡');
+        await dialog.getByRole('searchbox').press('Enter');
+      }else{
+        await page.locator('#site-search').fill('显卡');
+        await page.locator('#site-search').press('Enter');
+      }
+      await expect.poll(()=>new URL(page.url()).searchParams.get('q')).toBe('显卡');
+      const params=new URL(page.url()).searchParams;
+      assert.equal(params.get('tag'),'游戏硬件');
+      assert.equal(params.get('category'),'platform-offers');
+      if(viewport.width>=500){
+        await page.getByRole('link',{name:'取消标签',exact:true}).click();
+        await expect.poll(()=>new URL(page.url()).searchParams.has('tag')).toBe(false);
+        assert.equal(new URL(page.url()).searchParams.get('q'),'显卡');
+        assert.equal(new URL(page.url()).searchParams.get('category'),'platform-offers');
+      }
+    }finally{await context.close();}
+  }
+});
+
+test('static tag browsing keeps exact tags while combining categories and searches',async()=>{
+  const script=await readFile(new URL('../../../deploy/pages/static.js',import.meta.url),'utf8');
+  const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="gamehot-site-root" content="http://snapshot.invalid/"></head>
+  <body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
+    <header data-phone-bar><button type="button" aria-label="筛选">筛选</button><button type="button" aria-label="搜索">搜索</button></header>
+    <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/game-releases/">新作</a></nav>
+    <nav aria-label="按兴趣找全部动态"><a href="/search/?tag=游戏硬件">游戏硬件</a><a href="/search/?tag=限时免费">限时免费</a></nav>
+    <form role="search"><input id="site-search"></form><p data-search-status></p><div data-search-results></div>
+  </div></div></main><script charset="utf-8" src="/static.js"></script></body></html>`;
+  const rows=[
+    {id:'hardware',title:'显卡驱动更新',summary:'更新',category:'platform-offers',tags:['游戏硬件'],day:'2026-10-04',available:true},
+    {id:'offer',title:'游戏限免',summary:'限时免费',category:'game-releases',tags:['限时免费'],day:'2026-10-04',available:true},
+    {id:'not-tagged',title:'限时免费试玩',summary:'仅标题提及',category:'game-releases',tags:[],day:'2026-10-04',available:true},
+  ];
+  for(const [browser,viewport] of [[chrome,{width:1440,height:900}],[safari,{width:390,height:844}]] as const){
+    const context=await browser.newContext({viewport});const page=await context.newPage();
+    try{
+      await context.route('http://snapshot.invalid/**',async route=>{
+        const path=new URL(route.request().url()).pathname;
+        if(path==='/static.js')return route.fulfill({contentType:'text/javascript; charset=utf-8',body:script});
+        if(path==='/search-index.json')return route.fulfill({json:rows});
+        if(path==='/search-feed.json')return route.fulfill({json:{cards:{},days:{}}});
+        return route.fulfill({contentType:'text/html; charset=utf-8',body:html});
+      });
+      await page.goto('http://snapshot.invalid/search/?tag='+encodeURIComponent('限时免费'));
+      const results=page.locator('[data-search-results]');
+      await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
+      await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
+      await expect(results.getByRole('link',{name:'限时免费试玩'})).toHaveCount(0);
+      await expect(page.getByRole('link',{name:'限时免费',exact:true})).toHaveAttribute('aria-current','page');
+      await expect(page.getByRole('link',{name:'取消标签',exact:true})).toBeVisible();
+      await page.getByRole('link',{name:'取消标签',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).pathname).toBe('/all/');
+      await page.goto('http://snapshot.invalid/search/?tag='+encodeURIComponent('限时免费'));
+      await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
+      if(viewport.width<500){
+        await page.getByRole('button',{name:'筛选'}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'新作',exact:true}).click();
+      }else await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'新作',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('category')).toBe('game-releases');
+      assert.equal(new URL(page.url()).searchParams.get('tag'),'限时免费');
+      await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
+      await page.getByRole('link',{name:'取消标签',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).pathname).toBe('/filtered/all/game-releases/');
+      await page.goto('http://snapshot.invalid/search/?tag='+encodeURIComponent('限时免费')+'&category=game-releases');
+      await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
+      if(viewport.width<500){
+        await page.getByRole('button',{name:'搜索',exact:true}).click();
+        const dialog=page.getByRole('dialog');
+        await dialog.getByRole('searchbox').fill('显卡');
+        await dialog.getByRole('searchbox').press('Enter');
+        await expect.poll(()=>new URL(page.url()).searchParams.get('q')).toBe('显卡');
+        assert.equal(new URL(page.url()).searchParams.get('tag'),'限时免费');
+        assert.equal(new URL(page.url()).searchParams.get('category'),'game-releases');
+      }else await page.locator('#site-search').fill('显卡');
+      await expect(page.locator('[data-search-status]')).toContainText('没有找到相关资讯');
+      await page.getByRole('link',{name:'取消标签',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.has('tag')).toBe(false);
+      assert.equal(new URL(page.url()).searchParams.get('q'),'显卡');
+      assert.equal(new URL(page.url()).searchParams.get('category'),'game-releases');
+      if(viewport.width<500){
+        await page.goto('http://snapshot.invalid/filtered/all/platform-offers/');
+        await page.getByRole('button',{name:'搜索',exact:true}).click();
+        await page.getByRole('dialog').getByRole('searchbox').fill('显卡');
+        await page.getByRole('dialog').getByRole('searchbox').press('Enter');
+        await expect.poll(()=>new URL(page.url()).searchParams.get('q')).toBe('显卡');
+        assert.equal(new URL(page.url()).searchParams.get('category'),'platform-offers');
+      }
+    }finally{await context.close();}
+  }
 });
 
 // One engine per behaviour: WebKit for what phone readers do (iPhone Safari), Chromium for desktop-only
@@ -223,8 +350,9 @@ test('Agent tabs finish offline with matching canonical; invalid direct tabs and
 test('phone suggestions load only on opening, use one small read, retry failures and update on reopening',async()=>{
   const context=await safari.newContext({viewport:{width:390,height:844}});const page=await context.newPage();
   try{
+    const prior=hits.filter(x=>x==='/api/site/search/suggestions').length;
     suggestionsVersion=1;await visit(page,origin+'/');
-    assert.equal(hits.filter(x=>x==='/api/site/search/suggestions').length,0);
+    assert.equal(hits.filter(x=>x==='/api/site/search/suggestions').length,prior);
     let start=hits.length;
     await page.getByRole('button',{name:'搜索',exact:true}).click();
     await expect(page.getByRole('link',{name:'1 建议版本 1',exact:true})).toBeVisible();

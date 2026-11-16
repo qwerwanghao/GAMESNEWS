@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { load } from "cheerio";
 import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
+import { isHardwareReport } from "../industry/discovery.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
 import { renderReportArchive } from "../deploy/pages/archive-renderer.bundle.mjs";
@@ -96,7 +97,16 @@ function destination(url: URL): string | null {
   if (pathname === "/" || pathname === "/all") {
     const q = url.searchParams.get("q")?.trim();
     const tag = url.searchParams.get("tag")?.trim();
-    if (q || tag) return `search/?q=${encodeURIComponent(q || tag || "")}`;
+    if (q || tag) {
+      const search = new URLSearchParams();
+      if (q) search.set("q", q);
+      if (tag) search.set("tag", tag);
+      const category = url.searchParams.get("category");
+      const channel = url.searchParams.get("channel");
+      if (category && categories.has(category)) search.set("category", category);
+      if (channel === "firstParty") search.set("channel", channel);
+      return `search/?${search}`;
+    }
     const category = url.searchParams.get("category");
     const channel = url.searchParams.get("channel");
     const section = pathname === "/" ? "selected" : "all";
@@ -456,7 +466,8 @@ const index = [...poolItems.values()].map((item) => {
     sourceLink = $("main a[href]").filter((_i, el) => $(el).text().trim() === "打开原文").first().attr("href") ?? "";
   }
   return {
-    id: item.id, title: item.title, summary: item.summary, reason: item.reason, category: item.category, tags: item.tags,
+    id: item.id, title: item.title, summary: item.summary, reason: item.reason, category: item.category,
+    tags: isHardwareReport(item.title, item.tags) && !item.tags.includes("游戏硬件") ? [...item.tags, "游戏硬件"] : item.tags,
     source: item.source.name, score: item.score, selected: item.selected, firstParty: firstPartyIds.has(item.id),
     time: beijingStamp(item.publishedAt ?? item.timelineAt), day: beijingDate(item.timelineAt), original: original(sourceLink),
     available: pages.has(`items/${item.id}/`),

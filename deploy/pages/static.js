@@ -111,9 +111,16 @@
 
     const params = new URL(location.href).searchParams;
     let query = params.get("q") || "";
+    const tag = params.get("tag") || "";
     const category = params.get("category") || "";
     const firstParty = params.get("channel") === "firstParty";
     const heading = page.querySelector("h1");
+    let clearTag = null;
+    if (tag) {
+      const notice = node("p", "snapshot-search-status", `当前标签：#${tag} · `);
+      clearTag = node("a", "", "取消标签");
+      notice.append(clearTag); status.before(notice);
+    }
     const nav = page.querySelector('nav[aria-label="筛选"]');
     const filterLinks = [...(nav?.querySelectorAll("a") || [])];
     for (const link of filterLinks) {
@@ -121,9 +128,18 @@
       link.dataset.searchFilter = match?.[1] || "";
     }
     const updateLinks = () => {
+      if (clearTag) {
+        const target = query.trim() || (category && firstParty) ? "search/" : category ? `filtered/all/${encodeURIComponent(category)}/` : firstParty ? "filtered/all/first-party/" : "all/";
+        const next = new URL(url(target));
+        if (query.trim()) next.searchParams.set("q", query.trim());
+        if (target === "search/" && category) next.searchParams.set("category", category);
+        if (target === "search/" && firstParty) next.searchParams.set("channel", "firstParty");
+        clearTag.href = next.href;
+      }
       for (const link of filterLinks) {
         const next = new URL(url("search/"));
         if (query.trim()) next.searchParams.set("q", query.trim());
+        if (tag) next.searchParams.set("tag", tag);
         const key = link.dataset.searchFilter;
         if (key === "first-party") next.searchParams.set("channel", "firstParty");
         else if (key) next.searchParams.set("category", key);
@@ -140,12 +156,21 @@
     const available = new Set(entries.filter((entry) => entry.available).map((entry) => entry.id));
     const draw = () => {
       desktop.value = mobile.value = query;
-      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : "搜索";
+      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : tag ? `#${tag}` : "搜索";
+      page.querySelectorAll('nav[aria-label="按兴趣找全部动态"] a').forEach((link) => {
+        const active = !!tag && new URL(link.href).searchParams.get("tag") === tag;
+        if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
+        link.classList.toggle("bg-accent-soft", active);
+        link.classList.toggle("text-accent", active);
+        link.classList.toggle("bg-well", !active);
+        link.classList.toggle("text-ink-2", !active);
+      });
       updateLinks();
       const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-      const matched = words.length ? entries.filter((item) => {
+      const matched = words.length || tag || category || firstParty ? entries.filter((item) => {
         if (category && item.category !== category) return false;
         if (firstParty && !item.firstParty) return false;
+        if (tag && !(item.tags || []).includes(tag)) return false;
         const text = [item.title, item.summary, item.source, item.reason, ...(item.tags || [])].filter(Boolean).join(" ").toLocaleLowerCase();
         return words.every((word) => text.includes(word));
       }) : [];
@@ -176,7 +201,7 @@
         }
         section.append(list); results.append(section);
       }
-      status.textContent = query.trim() ? (matched.length ? `找到 ${matched.length} 条 · 搜索已收录资讯` : "没有找到相关资讯，试试其他关键词。") : "输入关键词开始搜索。";
+      status.textContent = query.trim() || tag || category || firstParty ? (matched.length ? `找到 ${matched.length} 条 · 已收录资讯` : "没有找到相关资讯，试试其他筛选或关键词。") : "输入关键词开始搜索。";
       syncStars();
     };
     for (const input of [desktop, mobile]) input.addEventListener("input", () => {
@@ -240,6 +265,15 @@
     const top = node("div", "snapshot-modal-top"); top.append(title, close); panel.append(top);
     if (kind === "search") {
       const form = node("form", "snapshot-search-form"); form.method = "get"; form.action = url("search/");
+      const current = new URL(location.href);
+      const filtered = current.pathname.match(/\/filtered\/(?:selected|all)\/([^/]+)\//)?.[1];
+      const category = current.searchParams.get("category") || (filtered && filtered !== "first-party" ? filtered : "");
+      const channel = current.searchParams.get("channel") || (filtered === "first-party" ? "firstParty" : "");
+      const tag = current.searchParams.get("tag") || "";
+      for (const [name, value] of Object.entries({ category, channel, tag })) {
+        if (!value) continue;
+        const hidden = node("input"); hidden.type = "hidden"; hidden.name = name; hidden.value = value; form.append(hidden);
+      }
       const input = node("input", "snapshot-search-input"); input.type = "search"; input.name = "q"; input.placeholder = "搜索标题、摘要或来源"; input.setAttribute("aria-label", "搜索标题和摘要");
       const submit = node("button", "snapshot-submit", "搜索"); submit.type = "submit";
       form.append(input, submit); panel.append(form); setTimeout(() => input.focus(), 0);
@@ -269,12 +303,14 @@
       const group = node("div", "snapshot-filter-list");
       const isSearch = document.body.dataset.snapshotView === "search";
       const allPage = isSearch || location.pathname.includes("/all/") || location.pathname.includes("/filtered/all/");
-      for (const [label, key] of [["全部", ""], ["一手", "first-party"], ["新作", "game-releases"], ["更新", "game-updates"], ["平台", "platform-offers"], ["行业", "industry"], ["攻略", "tip"], ["评测", "opinion"]]) {
+      for (const [label, key] of [["全部", ""], ["一手", "first-party"], ["新作", "game-releases"], ["更新", "game-updates"], ["平台与优惠", "platform-offers"], ["行业", "industry"], ["攻略", "tip"], ["评测", "opinion"]]) {
         const link = node("a", "snapshot-filter-link", label);
         if (isSearch) {
           const next = new URL(url("search/"));
           const query = new URL(location.href).searchParams.get("q");
+          const tag = new URL(location.href).searchParams.get("tag");
           if (query) next.searchParams.set("q", query);
+          if (tag) next.searchParams.set("tag", tag);
           if (key === "first-party") next.searchParams.set("channel", "firstParty");
           else if (key) next.searchParams.set("category", key);
           link.href = next.href;

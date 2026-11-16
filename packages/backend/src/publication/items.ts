@@ -1,6 +1,7 @@
 // Public read layer, item level. Every exit (site API, v1, RSS, MCP, sitemap) reads
 // items through these columns and views; which rows are public is decided by scope.ts.
 import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
+import { HARDWARE_EXCLUDE_PATTERN, HARDWARE_TITLE_PATTERN } from "@aihot/industry/discovery";
 import { STORY_INDEX_MIN_REPORTS, type FeedItemSummary, type ItemSummary, type MediaView, type XPostView } from "@aihot/contracts/site";
 import { POLICY } from "@aihot/site";
 import { sql, type Db } from "../db.ts";
@@ -96,6 +97,7 @@ export function publicCategoryCondition(category: PublicApiCategoryKey | null | 
 
 export function tagCondition(tag: string | null | undefined) {
   if (!tag) return sql``;
+  if (tag === "游戏硬件") return sql`AND (p.tags @> ${[tag]}::text[] OR (p.title ~* ${HARDWARE_TITLE_PATTERN} AND p.title !~* ${HARDWARE_EXCLUDE_PATTERN}))`;
   return sql`AND p.tags @> ${[tag]}::text[]`;
 }
 

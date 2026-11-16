@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
 import { CATEGORY_KEYS, CATEGORY_LABELS, CHANNEL_LABELS, type CategoryKey, type ChannelKey } from "@aihot/contracts/taxonomy";
+import { DISCOVERY_GROUPS } from "@aihot/industry/discovery";
 import { SITE } from "@aihot/site";
 import { IconClose, IconFilter, IconSearch } from "../../components/icons";
 import { PillTabs } from "../../components/ui/Tabs";
@@ -39,6 +40,35 @@ function filterOptions(base: string, params: URLSearchParams, noneLabel: string)
 
 function filterKey(category: CategoryKey | null, channel: ChannelKey): string {
   return channel === "firstParty" ? "firstParty" : (category ?? "all");
+}
+
+/** Topic shortcuts always search the whole pool, not just today's selection or a previous filter. */
+export function DiscoveryLinks() {
+  const [params] = useSearchParams();
+  const active = params.get("tag");
+  return (
+    <nav aria-label="按兴趣找全部动态" className="mb-5 rounded-card border border-line-soft bg-surface px-3 py-3 lg:px-4">
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="text-[13px] font-semibold text-ink">按兴趣找</span>
+        <span className="text-[12px] text-ink-4">查看全部动态 · 按标签和标题归集，可能有遗漏</span>
+      </div>
+      <div className="space-y-2">
+        {DISCOVERY_GROUPS.map((group) => (
+          <div key={group.name} className="flex items-start gap-2">
+            <span className="w-8 shrink-0 pt-2 text-[12px] text-ink-4">{group.name}</span>
+            <div className="flex flex-wrap gap-2">
+              {group.links.map(({ label, tag }) => (
+                <Link key={tag} to={`/all?${new URLSearchParams({ tag })}`} aria-current={active === tag ? "page" : undefined}
+                  className={`inline-flex min-h-9 items-center rounded-full px-3 text-[13px] font-medium transition-colors ${active === tag ? "bg-accent-soft text-accent" : "bg-well text-ink-2 hover:text-accent"}`}>
+                  {label}
+                </Link>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </nav>
+  );
 }
 
 /** Desktop: the filter as a row of tabs beside the search field. */

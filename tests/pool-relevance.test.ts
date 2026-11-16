@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { loadPool, publicMatchCondition, searchTerms } from "@aihot/backend/publication/pool";
+import { isHardwareReport } from "@aihot/industry/discovery";
 
 const T = `relevance-${tag()}`;
 const now = new Date("2026-01-01T12:00:00Z");
@@ -72,6 +73,32 @@ test("relevance retains combined filters and literal LIKE characters", async () 
   await add("literal", "qx%_\\z", "");
   await add("wildcard-lookalike", "qx-anything-z", "");
   assert.deepEqual((await loadPool(query("qx%_\\z"))).items.map(item => item.id), [id("literal")]);
+});
+
+test("hardware interest finds tagged and older title-matched reports without turning console releases into hardware", async () => {
+  const titles = [
+    "AMD 发布更新，修复显卡的 SSD 异常写入问题",
+    "SteamOS 更新支持 ROG Xbox Ally X20",
+    "厂商推出新设备",
+    "新游戏登陆 PS5 和 Xbox",
+    "MOD 创作大赛，冠军奖品为 RTX 5070",
+    "ASUS ROG 发布电竞鼠标",
+    "Digital Foundry 评测机械键盘",
+    "Nintendo Life 评测 Switch 手柄：肩键表现糟糕",
+    "《Minecraft》Switch 2 版更新加入鼠标操作",
+    "GeForce NOW 新增游戏",
+    "Steam Deck 游戏销量增长",
+    "游戏首次登陆 Switch 2 游戏主机",
+    "《艾尔登法环》登陆 Steam Deck",
+    "《星露谷物语》Steam Deck 版销量增长",
+  ];
+  for (const [i, title] of titles.entries()) {
+    await add(`hardware-${i}`, "zzhardware", "zzhardware", { title, tags: i === 2 ? ["游戏硬件"] : [] });
+  }
+  const found = await loadPool({ ...query("zzhardware"), tag: "游戏硬件" });
+  const actual = found.items.filter(item => item.id.includes("hardware-")).map(item => item.id).sort();
+  assert.deepEqual(actual, [0, 1, 2, 5, 6, 7].map(i => id(`hardware-${i}`)).sort());
+  assert.deepEqual(titles.map((title, i) => isHardwareReport(title, i === 2 ? ["游戏硬件"] : [])), [true, true, true, false, false, true, true, true, false, false, false, false, false, false]);
 });
 
 test("search terms split where Han meets a Latin word, not before digits", () => {
