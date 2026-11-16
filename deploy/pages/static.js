@@ -113,6 +113,8 @@
     let query = params.get("q") || "";
     const tag = params.get("tag") || "";
     const category = params.get("category") || "";
+    const section = params.get("section") || "";
+    const platform = params.get("platform") || "";
     const firstParty = params.get("channel") === "firstParty";
     const heading = page.querySelector("h1");
     let clearTag = null;
@@ -123,28 +125,51 @@
     }
     const nav = page.querySelector('nav[aria-label="筛选"]');
     const filterLinks = [...(nav?.querySelectorAll("a") || [])];
+    const filterKind = (raw) => {
+      if (!raw) return { kind: "", key: "" };
+      if (raw === "first-party") return { kind: "channel", key: raw };
+      if (raw.startsWith("s-")) return { kind: "section", key: raw.slice(2) };
+      if (raw.startsWith("p-")) return { kind: "platform", key: raw.slice(2) };
+      return { kind: "category", key: raw };
+    };
     for (const link of filterLinks) {
-      const match = new URL(link.href).pathname.match(/\/filtered\/all\/([^/]+)\//);
+      const match = new URL(link.href).pathname.match(/\/filtered\/(?:all|selected)\/([^/]+)\//);
       link.dataset.searchFilter = match?.[1] || "";
     }
+    const browseTarget = () => {
+      if (section) return `filtered/all/s-${encodeURIComponent(section)}/`;
+      if (platform) return `filtered/all/p-${encodeURIComponent(platform)}/`;
+      if (category) return `filtered/all/${encodeURIComponent(category)}/`;
+      if (firstParty) return "filtered/all/first-party/";
+      return "all/";
+    };
     const updateLinks = () => {
       if (clearTag) {
-        const target = query.trim() || (category && firstParty) ? "search/" : category ? `filtered/all/${encodeURIComponent(category)}/` : firstParty ? "filtered/all/first-party/" : "all/";
+        const target = query.trim() ? "search/" : browseTarget();
         const next = new URL(url(target));
         if (query.trim()) next.searchParams.set("q", query.trim());
-        if (target === "search/" && category) next.searchParams.set("category", category);
-        if (target === "search/" && firstParty) next.searchParams.set("channel", "firstParty");
+        if (target === "search/") {
+          if (section) next.searchParams.set("section", section);
+          if (platform) next.searchParams.set("platform", platform);
+          if (category) next.searchParams.set("category", category);
+          if (firstParty) next.searchParams.set("channel", "firstParty");
+        }
         clearTag.href = next.href;
       }
       for (const link of filterLinks) {
         const next = new URL(url("search/"));
         if (query.trim()) next.searchParams.set("q", query.trim());
         if (tag) next.searchParams.set("tag", tag);
-        const key = link.dataset.searchFilter;
-        if (key === "first-party") next.searchParams.set("channel", "firstParty");
-        else if (key) next.searchParams.set("category", key);
+        const { kind, key } = filterKind(link.dataset.searchFilter);
+        if (kind === "channel") next.searchParams.set("channel", "firstParty");
+        else if (kind === "section") { next.searchParams.set("section", key); if (platform) next.searchParams.set("platform", platform); }
+        else if (kind === "platform") { next.searchParams.set("platform", key); if (section) next.searchParams.set("section", section); }
+        else if (kind === "category") { next.searchParams.set("category", key); }
         link.href = next.href;
-        const active = firstParty ? key === "first-party" : key === category;
+        const active = kind === "channel" ? firstParty
+          : kind === "section" ? section === key
+          : kind === "platform" ? platform === key
+          : !section && !platform && !firstParty && category === key;
         if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
         link.classList.toggle("text-ink", active);
         link.classList.toggle("text-ink-3", !active);
@@ -156,9 +181,10 @@
     const available = new Set(entries.filter((entry) => entry.available).map((entry) => entry.id));
     const draw = () => {
       desktop.value = mobile.value = query;
-      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : tag ? `#${tag}` : "搜索";
-      page.querySelectorAll('nav[aria-label="按兴趣找全部动态"] a').forEach((link) => {
-        const active = !!tag && new URL(link.href).searchParams.get("tag") === tag;
+      const currentTab = filterLinks.find((link) => link.getAttribute("aria-current") === "page");
+      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : tag ? `#${tag}` : currentTab?.textContent?.trim() || "搜索";
+      page.querySelectorAll('nav[aria-label="按平台找全部动态"] a').forEach((link) => {
+        const active = !!platform && new URL(link.href).searchParams.get("platform") === platform;
         if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
         link.classList.toggle("bg-accent-soft", active);
         link.classList.toggle("text-accent", active);
@@ -167,8 +193,10 @@
       });
       updateLinks();
       const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-      const matched = words.length || tag || category || firstParty ? entries.filter((item) => {
+      const matched = words.length || tag || category || firstParty || section || platform ? entries.filter((item) => {
         if (category && item.category !== category) return false;
+        if (section && item.section !== section) return false;
+        if (platform && !(item.platforms || []).includes(platform)) return false;
         if (firstParty && !item.firstParty) return false;
         if (tag && !(item.tags || []).includes(tag)) return false;
         const text = [item.title, item.summary, item.source, item.reason, ...(item.tags || [])].filter(Boolean).join(" ").toLocaleLowerCase();
@@ -201,7 +229,7 @@
         }
         section.append(list); results.append(section);
       }
-      status.textContent = query.trim() || tag || category || firstParty ? (matched.length ? `找到 ${matched.length} 条 · 已收录资讯` : "没有找到相关资讯，试试其他筛选或关键词。") : "输入关键词开始搜索。";
+      status.textContent = query.trim() || tag || category || firstParty || section || platform ? (matched.length ? `找到 ${matched.length} 条 · 已收录资讯` : "没有找到相关资讯，试试其他筛选或关键词。") : "输入关键词开始搜索。";
       syncStars();
     };
     for (const input of [desktop, mobile]) input.addEventListener("input", () => {
@@ -267,10 +295,12 @@
       const form = node("form", "snapshot-search-form"); form.method = "get"; form.action = url("search/");
       const current = new URL(location.href);
       const filtered = current.pathname.match(/\/filtered\/(?:selected|all)\/([^/]+)\//)?.[1];
-      const category = current.searchParams.get("category") || (filtered && filtered !== "first-party" ? filtered : "");
+      const category = current.searchParams.get("category") || (filtered && !["first-party"].includes(filtered) && !filtered.startsWith("s-") && !filtered.startsWith("p-") ? filtered : "");
       const channel = current.searchParams.get("channel") || (filtered === "first-party" ? "firstParty" : "");
+      const section = current.searchParams.get("section") || (filtered?.startsWith("s-") ? filtered.slice(2) : "");
+      const platform = current.searchParams.get("platform") || (filtered?.startsWith("p-") ? filtered.slice(2) : "");
       const tag = current.searchParams.get("tag") || "";
-      for (const [name, value] of Object.entries({ category, channel, tag })) {
+      for (const [name, value] of Object.entries({ category, channel, section, platform, tag })) {
         if (!value) continue;
         const hidden = node("input"); hidden.type = "hidden"; hidden.name = name; hidden.value = value; form.append(hidden);
       }
@@ -303,18 +333,24 @@
       const group = node("div", "snapshot-filter-list");
       const isSearch = document.body.dataset.snapshotView === "search";
       const allPage = isSearch || location.pathname.includes("/all/") || location.pathname.includes("/filtered/all/");
-      for (const [label, key] of [["全部", ""], ["一手", "first-party"], ["新作", "game-releases"], ["更新", "game-updates"], ["平台与优惠", "platform-offers"], ["行业", "industry"], ["攻略", "tip"], ["评测", "opinion"]]) {
+      for (const [label, kind, key] of [
+        ["全部", "", ""], ["一手", "channel", "first-party"],
+        ["硬件与外设", "section", "hardware"], ["游戏推荐", "section", "picks"], ["电竞新闻", "section", "esports"],
+        ["大厂新作", "section", "aaa"], ["重要更新", "section", "updates"], ["行业工作室", "section", "industry"],
+        ["游戏评测", "section", "reviews"], ["游戏攻略", "section", "guides"],
+      ]) {
         const link = node("a", "snapshot-filter-link", label);
         if (isSearch) {
           const next = new URL(url("search/"));
           const query = new URL(location.href).searchParams.get("q");
           const tag = new URL(location.href).searchParams.get("tag");
+          const platform = new URL(location.href).searchParams.get("platform");
           if (query) next.searchParams.set("q", query);
           if (tag) next.searchParams.set("tag", tag);
-          if (key === "first-party") next.searchParams.set("channel", "firstParty");
-          else if (key) next.searchParams.set("category", key);
+          if (kind === "channel") next.searchParams.set("channel", "firstParty");
+          else if (kind === "section") { next.searchParams.set("section", key); if (platform) next.searchParams.set("platform", platform); }
           link.href = next.href;
-        } else link.href = url(key ? `filtered/${allPage ? "all" : "selected"}/${key}/` : (allPage ? "all/" : ""));
+        } else link.href = url(kind === "channel" ? `filtered/${allPage ? "all" : "selected"}/first-party/` : kind === "section" ? `filtered/${allPage ? "all" : "selected"}/s-${key}/` : (allPage ? "all/" : ""));
         group.append(link);
       }
       panel.append(group);

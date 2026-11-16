@@ -1,7 +1,7 @@
 // First-party site API (/api/site/*). Not public, not versioned, never called /api/v2.
 // Reads through the same public read layer as v1; no cookies are read or set.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { isCategoryKey, isChannelKey, type CategoryKey, type ChannelKey } from "@aihot/contracts/taxonomy";
+import { isCategoryKey, isChannelKey, isPlatformKey, isSectionKey, type CategoryKey, type ChannelKey, type PlatformKey, type SectionKey } from "@aihot/contracts/taxonomy";
 import type { ReportIndexResponse, ReportLatestPage, ReportNavigationResponse, SearchSuggestions, SiteContact } from "@aihot/contracts/site";
 import { InvalidCursorError } from "@aihot/backend/lib/cursor";
 import { exportMarkdown, loadItemDetail } from "@aihot/backend/publication/detail";
@@ -12,6 +12,7 @@ import { loadStoryFollowups } from "@aihot/backend/publication/followups";
 import { loadGroupReports } from "@aihot/backend/publication/groups";
 import { hotSearchLinks, loadHotStrip } from "@aihot/backend/publication/hot";
 import { loadChangelog, siteMeta } from "@aihot/backend/site/meta";
+import { loadOffers } from "@aihot/backend/publication/offers";
 import { loadContact, loadMakerAvatar } from "@aihot/backend/site/contact";
 import { loadSiteStats } from "@aihot/backend/site/stats";
 import { itemAvailability } from "@aihot/backend/publication/availability";
@@ -46,6 +47,8 @@ export interface FilterParams {
   channel: ChannelKey;
   category: CategoryKey | null;
   tag: string | null;
+  section: SectionKey | null;
+  platform: PlatformKey | null;
 }
 
 export function parseFilters(q: Record<string, string>): FilterParams {
@@ -53,8 +56,12 @@ export function parseFilters(q: Record<string, string>): FilterParams {
   if (!isChannelKey(channel)) throw new BadRequest("invalid channel");
   const category = q.category ?? null;
   if (category !== null && !isCategoryKey(category)) throw new BadRequest("invalid category");
+  const section = q.section ?? null;
+  if (section !== null && !isSectionKey(section)) throw new BadRequest("invalid section");
+  const platform = q.platform ?? null;
+  if (platform !== null && !isPlatformKey(platform)) throw new BadRequest("invalid platform");
   const tag = q.tag?.trim() ? q.tag.trim().slice(0, 60) : null;
-  return { channel, category: category as CategoryKey | null, tag };
+  return { channel, category: category as CategoryKey | null, tag, section: section as SectionKey | null, platform: platform as PlatformKey | null };
 }
 
 export function registerSite(app: FastifyInstance) {
@@ -62,11 +69,15 @@ export function registerSite(app: FastifyInstance) {
     return sendJsonWithEtag(req, reply, siteMeta(), { etagPrefix: "meta", cacheControl: "public, max-age=60, s-maxage=60" });
   }));
 
+  app.get("/api/site/offers", siteHandler(async (req, reply) => {
+    return sendJsonWithEtag(req, reply, await loadOffers(), { etagPrefix: "offers", cacheControl: "public, max-age=120, s-maxage=120" });
+  }));
+
   app.get("/api/site/timeline", siteHandler(async (req, reply) => {
     const q = looseQuery(req);
     const filters = parseFilters(q);
     const limit = Math.min(Math.max(Number(q.limit) || 20, 1), 40);
-    const unfiltered = filters.channel === "all" && !filters.category && !filters.tag && !q.cursor;
+    const unfiltered = filters.channel === "all" && !filters.category && !filters.tag && !filters.section && !filters.platform && !q.cursor;
     const [data, hot] = await Promise.all([
       loadTimeline({ ...filters, cursor: q.cursor || null, limit }),
       unfiltered ? loadHotStrip() : null,

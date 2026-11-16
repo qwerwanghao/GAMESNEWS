@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { NAV, subjectAfter, withSubject } from "@aihot/site";
 import { webModules } from "../../site-modules";
 import {
-  IconBolt, IconBookmark, IconDoc, IconFlame, IconGrid, IconHeart, IconHistory, IconList, IconMessage, IconPlug, IconUser,
+  IconBolt, IconBookmark, IconChart, IconDoc, IconFlame, IconGift, IconGrid, IconHeart, IconHistory, IconList, IconMessage, IconPlug, IconUser,
 } from "../icons";
 
 export interface NavItem {
@@ -27,7 +27,9 @@ const SECTIONS: Array<{ title: string; items: NavItem[] }> = [
       { to: "/all", label: subjectAfter("全部", "动态"), icon: IconList },
       { to: "/hot", label: "热点榜", icon: IconFlame },
       { to: "/daily", label: withSubject("日报"), icon: IconDoc, covers: ["/weekly", "/monthly"] },
+      { to: "/freebies", label: "喜加一", icon: IconGift },
       { to: "/topics", label: "主题", icon: IconGrid },
+      { to: "/rankings", label: "排行榜", icon: IconChart },
       { to: "/starred", label: "收藏", icon: IconBookmark },
     ],
   },
@@ -48,6 +50,7 @@ export const inNav = (to: string) => !(NAV.hidden as readonly string[]).includes
 const UP = {
   "/hot": { name: "热点榜", back: "热点", tab: "hot" },
   "/topics": { name: "主题", back: "全部主题", tab: "me" },
+  "/rankings": { name: "排行榜", back: "排行榜", tab: "me" },
 } as const;
 
 /**
@@ -104,6 +107,7 @@ export type TabKey =
   | "featured"
   | "hot"
   | "daily"
+  | "freebies"
   | "me"
   // A module's tab.
   | (string & {});
@@ -122,6 +126,7 @@ const ENGINE_TABS: Tab[] = [
   { key: "featured", to: "/", label: "精选", icon: IconBolt },
   { key: "hot", to: "/hot", label: "热点", icon: IconFlame },
   { key: "daily", to: "/daily", label: "日报", icon: IconDoc, covers: ["/weekly", "/monthly"] },
+  { key: "freebies", to: "/freebies", label: "喜加一", icon: IconGift },
   { key: "me", to: "/more", label: "我的", icon: IconUser, changelog: true },
 ];
 

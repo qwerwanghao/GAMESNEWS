@@ -11,6 +11,7 @@ import { registerEventJobs } from "@aihot/backend/jobs/events";
 import { registerNotifyJobs } from "@aihot/backend/jobs/notify";
 import { registerPublicationJobs } from "@aihot/backend/jobs/publication";
 import { registerSchedules } from "./schedules.ts";
+import { primeOffers } from "@aihot/backend/jobs/offers";
 import { ensureContentTargets } from "@aihot/backend/notify/deliver";
 import { startHeartbeat } from "@aihot/backend/operations/heartbeat";
 import { closeInterruptedRuns } from "@aihot/backend/jobs/runs";
@@ -28,6 +29,8 @@ await registerNotifyJobs(boss);
 await registerPublicationJobs(boss);
 await workModuleQueues(boss);
 await registerSchedules(boss);
+// The first 喜加一 snapshot should not wait for the next cron slot; it runs beside normal work.
+if (process.env.COLLECT_ENABLED === "true") void primeOffers().catch((error) => console.error("[offers] prime", error));
 const heartbeat = startHeartbeat("worker");
 console.log(JSON.stringify({ level: "info", msg: "worker started", pid: process.pid }));
 

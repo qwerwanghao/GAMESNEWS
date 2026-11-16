@@ -2,8 +2,9 @@
 // button on phones), the phone bar of 精选 and 全部, and search.
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
-import { CATEGORY_KEYS, CATEGORY_LABELS, CHANNEL_LABELS, type CategoryKey, type ChannelKey } from "@aihot/contracts/taxonomy";
-import { DISCOVERY_GROUPS } from "@aihot/industry/discovery";
+import { CATEGORY_KEYS, CATEGORY_LABELS, CHANNEL_LABELS, type CategoryKey, type ChannelKey, type PlatformKey, type SectionKey } from "@aihot/contracts/taxonomy";
+import { PLATFORM_GROUPS } from "@aihot/industry/platforms";
+import { SECTIONS, sectionRule } from "@aihot/industry/sections";
 import { SITE } from "@aihot/site";
 import { IconClose, IconFilter, IconSearch } from "../../components/icons";
 import { PillTabs } from "../../components/ui/Tabs";
@@ -26,66 +27,72 @@ function hrefWith(base: string, params: URLSearchParams, patch: Record<string, s
 }
 
 /**
- * The feed's one filter (精选 and 全部动态 alike): none, 一手, or a category. One choice at a time: picking
- * 一手 clears the category and picking a category clears 一手. Older 资讯 / X links still filter; the
- * choice then shows as none.
+ * The feed's one-level tabs: 全部, 一手, or one of the site's own sections (hardware, picks, esports…).
+ * Old category links still filter; the choice then shows as none.
  */
 function filterOptions(base: string, params: URLSearchParams, noneLabel: string) {
   return [
-    { key: "all", label: noneLabel, to: hrefWith(base, params, { category: null, channel: null }) },
-    { key: "firstParty", label: CHANNEL_LABELS.firstParty, to: hrefWith(base, params, { category: null, channel: "firstParty" }) },
-    ...CATEGORY_KEYS.map((k) => ({ key: k, label: CATEGORY_LABELS[k], to: hrefWith(base, params, { category: k, channel: null }) })),
+    { key: "all", label: noneLabel, to: hrefWith(base, params, { section: null, category: null, channel: null }) },
+    { key: "firstParty", label: CHANNEL_LABELS.firstParty, to: hrefWith(base, params, { section: null, category: null, channel: "firstParty" }) },
+    ...SECTIONS.map((s) => ({ key: s.key, label: s.label, to: hrefWith(base, params, { section: s.key, category: null, channel: null }) })),
   ];
 }
 
-function filterKey(category: CategoryKey | null, channel: ChannelKey): string {
-  return channel === "firstParty" ? "firstParty" : (category ?? "all");
+function filterKey(section: SectionKey | null, channel: ChannelKey): string {
+  return channel === "firstParty" ? "firstParty" : (section ?? "all");
 }
 
-/** Topic shortcuts always search the whole pool, not just today's selection or a previous filter. */
-export function DiscoveryLinks() {
+/** The platform tree: four groups, each with its stores and devices. */
+export function PlatformLinks() {
   const [params] = useSearchParams();
-  const active = params.get("tag");
+  const active = params.get("platform");
+  const chip = "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12.5px] font-medium transition-colors";
   return (
-    <nav aria-label="按兴趣找全部动态" className="mb-5 rounded-card border border-line-soft bg-surface px-3 py-3 lg:px-4">
+    <nav aria-label="按平台找全部动态" className="mb-5 rounded-card border border-line-soft bg-surface px-3 py-3 lg:px-4">
       <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="text-[13px] font-semibold text-ink">按兴趣找</span>
-        <span className="text-[12px] text-ink-4">查看全部动态 · 按标签和标题归集，可能有遗漏</span>
+        <span className="text-[13px] font-semibold text-ink">按平台找</span>
+        <span className="text-[12px] text-ink-4">查看全部动态 · 按标签、标题和原文域名归集，可能有遗漏</span>
       </div>
-      <div className="space-y-2">
-        {DISCOVERY_GROUPS.map((group) => (
-          <div key={group.name} className="flex items-start gap-2">
-            <span className="w-8 shrink-0 pt-2 text-[12px] text-ink-4">{group.name}</span>
-            <div className="flex flex-wrap gap-2">
-              {group.links.map(({ label, tag }) => (
-                <Link key={tag} to={`/all?${new URLSearchParams({ tag })}`} aria-current={active === tag ? "page" : undefined}
-                  className={`inline-flex min-h-9 items-center rounded-full px-3 text-[13px] font-medium transition-colors ${active === tag ? "bg-accent-soft text-accent" : "bg-well text-ink-2 hover:text-accent"}`}>
-                  {label}
-                </Link>
-              ))}
+      <div className="space-y-1.5">
+        {PLATFORM_GROUPS.map((group) => {
+          const childActive = group.platforms.some((p) => p.key === active);
+          return (
+            <div key={group.key} className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+              <Link to={hrefWith("/all", params, { platform: group.key })} aria-current={active === group.key ? "page" : undefined}
+                className={`${chip} ${active === group.key || childActive ? "bg-accent-soft text-accent" : "bg-well text-ink-2 hover:text-accent"}`}>
+                {group.label}
+              </Link>
+              <div className="flex flex-wrap gap-1.5">
+                {group.platforms.filter((p) => p.key !== `${group.key}-other`).map((p) => (
+                  <Link key={p.key} to={hrefWith("/all", params, { platform: p.key })} aria-current={active === p.key ? "page" : undefined}
+                    className={`${chip} ${active === p.key ? "bg-accent-soft text-accent" : "text-ink-3 hover:bg-well hover:text-ink"}`}>
+                    {p.label}
+                  </Link>
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </nav>
   );
 }
 
-/** Desktop: the filter as a row of tabs beside the search field. */
-export function CategoryTabs({ base, category, channel = "all", layoutId, className = "" }: { base: string; category: CategoryKey | null; channel?: ChannelKey; layoutId: string; className?: string }) {
+/** Desktop: the one-level tabs beside the search field. */
+export function SectionTabs({ base, section, channel = "all", layoutId, className = "" }: { base: string; section: SectionKey | null; channel?: ChannelKey; layoutId: string; className?: string }) {
   const [params] = useSearchParams();
-  return <PillTabs items={filterOptions(base, params, "全部").map(o => ({ ...o, prefetchOnPress: true }))} active={filterKey(category, channel)} layoutId={layoutId} label="筛选" className={className} />;
+  return <PillTabs items={filterOptions(base, params, "全部").map(o => ({ ...o, prefetchOnPress: true }))} active={filterKey(section, channel)} layoutId={layoutId} label="筛选" className={className} />;
 }
 
 /**
  * The phone bar of 精选 and 全部: the brand, the 精选 | 全部 switch (a filter in use carries over), and
  * buttons for the filter sheet and search.
  */
-export function FeedBar({ base, category, channel }: { base: "/" | "/all"; category: CategoryKey | null; channel: ChannelKey }) {
+export function FeedBar({ base, section, channel }: { base: "/" | "/all"; section: SectionKey | null; channel: ChannelKey }) {
   const [params] = useSearchParams();
   const [sheet, setSheet] = useState(false);
   const scope = (to: string) => hrefWith(to, params, { q: null, tab: null, search: null });
-  const filtered = filterKey(category, channel) !== "all";
+  const filtered = filterKey(section, channel) !== "all";
   return (
     <>
       <PhoneBar
@@ -116,7 +123,7 @@ export function FeedBar({ base, category, channel }: { base: "/" | "/all"; categ
           </>
         }
       />
-      <FilterSheet open={sheet} onClose={() => setSheet(false)} base={base} active={filterKey(category, channel)} />
+      <FilterSheet open={sheet} onClose={() => setSheet(false)} base={base} active={filterKey(section, channel)} />
     </>
   );
 }
@@ -124,6 +131,7 @@ export function FeedBar({ base, category, channel }: { base: "/" | "/all"; categ
 /** Phones: the filter as a sheet of options, the one in use ticked; choosing one applies it. */
 function FilterSheet({ open, onClose, base, active }: { open: boolean; onClose: () => void; base: string; active: string }) {
   const [params] = useSearchParams();
+  const platform = params.get("platform");
   return (
     <Sheet open={open} onClose={onClose} title="筛选">
       <ul className="mx-4 divide-y divide-line-soft">
@@ -144,21 +152,40 @@ function FilterSheet({ open, onClose, base, active }: { open: boolean; onClose: 
           );
         })}
       </ul>
+      <p className="mb-2 mt-5 px-4 text-[12px] font-semibold text-ink-4">按平台</p>
+      <div className="flex flex-wrap gap-2 px-4 pb-2">
+        {PLATFORM_GROUPS.flatMap((g) => [g, ...g.platforms]).map((p) => (
+          <Link key={p.key} to={hrefWith("/all", params, { platform: p.key })} onClick={onClose} aria-current={platform === p.key ? "page" : undefined}
+            className={`inline-flex min-h-9 items-center rounded-full px-3 text-[13px] font-medium ${platform === p.key ? "bg-accent-soft text-accent" : "bg-well text-ink-2"}`}>
+            {p.label}
+          </Link>
+        ))}
+      </div>
     </Sheet>
   );
 }
 
-/** Phones: the filter and tag in use as chips under the bar; each one clears itself when tapped. */
-export function ActiveFilters({ base, category, channel, tag }: { base: string; category: CategoryKey | null; channel: ChannelKey; tag: string | null }) {
+/** Phones: the section, platform, category or tag in use as chips under the bar; each one clears itself when tapped. */
+export function ActiveFilters({ base, category, channel, section, platform, tag }: {
+  base: string; category: CategoryKey | null; channel: ChannelKey; section: SectionKey | null; platform: PlatformKey | null; tag: string | null;
+}) {
   const [params] = useSearchParams();
-  const label = channel === "firstParty" ? CHANNEL_LABELS.firstParty : category ? CATEGORY_LABELS[category] : null;
-  if (!label && !tag) return null;
+  const sectionLabel = section ? sectionRule(section).title : null;
+  const label = channel === "firstParty" ? CHANNEL_LABELS.firstParty : sectionLabel ?? (category ? CATEGORY_LABELS[category] : null);
+  const platformLabel = platform ? PLATFORM_GROUPS.flatMap((g) => [g, ...g.platforms]).find((p) => p.key === platform)?.label ?? platform : null;
+  if (!label && !platformLabel && !tag) return null;
   const chip = "inline-flex min-h-11 max-w-full items-center gap-1 rounded-full bg-accent-soft pl-3 pr-2 text-[13px] font-medium text-accent transition-opacity active:opacity-60";
   return (
     <div className="flex flex-wrap gap-2 pb-3 pt-1 lg:hidden">
       {label && (
-        <Link to={hrefWith(base, params, { category: null, channel: null })} aria-label={`取消筛选：${label}`} className={chip}>
+        <Link to={hrefWith(base, params, { category: null, section: null, channel: null })} aria-label={`取消筛选：${label}`} className={chip}>
           只看{label}
+          <IconClose size={14} strokeWidth={2} />
+        </Link>
+      )}
+      {platformLabel && (
+        <Link to={hrefWith(base, params, { platform: null })} aria-label={`取消平台：${platformLabel}`} className={chip}>
+          平台：{platformLabel}
           <IconClose size={14} strokeWidth={2} />
         </Link>
       )}

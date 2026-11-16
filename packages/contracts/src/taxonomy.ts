@@ -2,7 +2,12 @@
 // the industry pack (industry/taxonomy.ts); their keys are external identities (URLs, API, RSS) and never change.
 // How the public API, RSS and MCP differ from the website is the site's (site/site.ts PUBLIC_CATEGORIES).
 import { CATEGORIES } from "@aihot/industry/taxonomy";
+import { PLATFORM_KEYS, isPlatformKey, type PlatformKey } from "@aihot/industry/platforms";
+import { SECTION_KEYS, isSectionKey, type SectionKey } from "@aihot/industry/sections";
 import { PUBLIC_CATEGORIES } from "@aihot/site";
+
+export { isPlatformKey, isSectionKey, PLATFORM_KEYS, SECTION_KEYS };
+export type { PlatformKey, SectionKey };
 
 type Category = (typeof CATEGORIES)[number];
 

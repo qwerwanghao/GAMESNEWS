@@ -1,7 +1,7 @@
 // First-party site API (/api/site/*). Not a public API: it may evolve with the website,
 // but it is served from the same public read layer as v1, RSS and MCP.
 import type { MentionTarget } from "./mentions.ts";
-import type { CategoryKey, ChannelKey } from "./taxonomy.ts";
+import type { CategoryKey, ChannelKey, PlatformKey, SectionKey } from "./taxonomy.ts";
 import { isoWeekRange, monthDay } from "./time.ts";
 
 export interface SourceRef {
@@ -127,6 +127,10 @@ export interface TimelineFilters {
   channel: ChannelKey;
   category: CategoryKey | null;
   tag: string | null;
+  /** 全部动态的一级标签（网站自己的浏览视图，不是公开 API 的分类契约）。旧调用可省略。 */
+  section?: SectionKey | null;
+  /** 按平台找的筛选（四组两级）。旧调用可省略。 */
+  platform?: PlatformKey | null;
 }
 
 export interface TimelineResponse {
@@ -145,6 +149,41 @@ export interface PoolResponse {
   total: number;
   todayCount: number;
   freshness: string;
+}
+
+/** 喜加一 · 免费领取：one store promotion, prices in the store's minor unit (cents). */
+export interface FreeOffer {
+  store: "epic" | "steam" | "gog" | "other";
+  storeName: string;
+  title: string;
+  url: string;
+  originalPrice: number | null;
+  currency: string;
+  startsAt: string | null;
+  endsAt: string | null;
+}
+
+/** 喜加一 · Steam 史低：the lowest price this site has recorded since `priceSince`. */
+export interface SteamPriceWatch {
+  appid: number;
+  title: string;
+  url: string;
+  currency: string;
+  normalPrice: number;
+  finalPrice: number;
+  discountPercent: number;
+  trackedLow: number;
+  trackedLowAt: string;
+}
+
+export interface OffersResponse {
+  /** When the free-game list and the price watch were last refreshed. */
+  freeFetchedAt: string | null;
+  pricesFetchedAt: string | null;
+  /** The first day of the site's own price history; never claims earlier lows. */
+  priceSince: string | null;
+  free: FreeOffer[];
+  steam: SteamPriceWatch[];
 }
 
 export interface OutlineEntry {

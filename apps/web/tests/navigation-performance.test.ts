@@ -44,7 +44,9 @@ const api=fakeApi((url,res,req)=>{
   if(p==='/api/site/timeline'){
     res.setHeader('X-Accel-Expires','@'+(Math.floor(Date.now()/1000)+ttl));
     const category=url.searchParams.get('category');
-    const shown={...item,title:category?'分类 '+category:'性能检查文章'};
+    const section=url.searchParams.get('section');
+    const platform=url.searchParams.get('platform');
+    const shown={...item,title:section?'分类 '+section:platform?'平台 '+platform:category?'分类 '+category:'性能检查文章'};
     if(url.searchParams.get('tag')==='long-reading'){
       const cards=Array.from({length:180},(_,i)=>({key:'long-'+i,anchorAt:i<60?at:'2026-10-03T08:00:00.000Z',item:{...item,id:'long-'+i,title:'长列表文章 '+i,summary:'用于核实深处阅读返回的固定摘要。'.repeat(3)},group:null}));
       return {filters:{channel:'all',category:null,tag:'long-reading'},cards,nextCursor:null,hot:null,dayCounts:{'2026-10-04':60,'2026-10-03':120}};
@@ -87,14 +89,14 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
     const context=await browser.newContext({viewport});const page=await context.newPage();
     try{
       await visit(page,origin+'/');
-      const interests=page.getByRole('navigation',{name:'按兴趣找全部动态'});
-      for(const label of ['PC游戏','主机游戏','手游','掌机','PlayStation','Xbox','Switch','Steam','游戏硬件','限时免费','电竞','独立游戏'])
-        await expect(interests.getByRole('link',{name:label,exact:true})).toBeVisible();
-      await interests.getByRole('link',{name:'游戏硬件',exact:true}).click();
-      await expect(page.getByRole('link',{name:'兴趣 游戏硬件',exact:true})).toBeVisible();
-      assert.equal(new URL(page.url()).searchParams.get('tag'),'游戏硬件');
-      await page.getByRole('navigation',{name:'按兴趣找全部动态'}).getByRole('link',{name:'限时免费',exact:true}).click();
-      await expect(page.getByRole('link',{name:'兴趣 限时免费',exact:true})).toBeVisible();
+      const platforms=page.getByRole('navigation',{name:'按平台找全部动态'});
+      for(const label of ['PC','主机','手游','掌机','Steam','Epic','Ubisoft','PlayStation','Xbox','Switch','Google Play','App Store'])
+        await expect(platforms.getByRole('link',{name:label,exact:true})).toBeVisible();
+      await platforms.getByRole('link',{name:'Steam',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('steam');
+      await expect(page.getByRole('link',{name:'Steam',exact:true})).toHaveAttribute('aria-current','page');
+      await platforms.getByRole('link',{name:'PC',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('pc');
     }finally{await context.close();}
   }
 });
@@ -137,14 +139,14 @@ test('static tag browsing keeps exact tags while combining categories and search
   const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="gamehot-site-root" content="http://snapshot.invalid/"></head>
   <body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
     <header data-phone-bar><button type="button" aria-label="筛选">筛选</button><button type="button" aria-label="搜索">搜索</button></header>
-    <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/game-releases/">新作</a></nav>
-    <nav aria-label="按兴趣找全部动态"><a href="/search/?tag=游戏硬件">游戏硬件</a><a href="/search/?tag=限时免费">限时免费</a></nav>
+    <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/s-hardware/">硬件与外设</a></nav>
+    <nav aria-label="按平台找全部动态"><a href="/search/?platform=steam">Steam</a><a href="/search/?platform=pc">PC</a></nav>
     <form role="search"><input id="site-search"></form><p data-search-status></p><div data-search-results></div>
   </div></div></main><script charset="utf-8" src="/static.js"></script></body></html>`;
   const rows=[
-    {id:'hardware',title:'显卡驱动更新',summary:'更新',category:'platform-offers',tags:['游戏硬件'],day:'2026-10-04',available:true},
-    {id:'offer',title:'游戏限免',summary:'限时免费',category:'game-releases',tags:['限时免费'],day:'2026-10-04',available:true},
-    {id:'not-tagged',title:'限时免费试玩',summary:'仅标题提及',category:'game-releases',tags:[],day:'2026-10-04',available:true},
+    {id:'hardware',title:'显卡驱动更新',summary:'更新',category:'platform-offers',tags:['游戏硬件'],section:'hardware',platforms:['pc'],day:'2026-10-04',available:true},
+    {id:'offer',title:'游戏限免',summary:'限时免费',category:'game-releases',tags:['限时免费'],section:null,platforms:['steam','pc'],day:'2026-10-04',available:true},
+    {id:'not-tagged',title:'限时免费试玩',summary:'仅标题提及',category:'game-releases',tags:[],section:'aaa',platforms:['epic','pc'],day:'2026-10-04',available:true},
   ];
   for(const [browser,viewport] of [[chrome,{width:1440,height:900}],[safari,{width:390,height:844}]] as const){
     const context=await browser.newContext({viewport});const page=await context.newPage();
@@ -161,7 +163,6 @@ test('static tag browsing keeps exact tags while combining categories and search
       await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
       await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
       await expect(results.getByRole('link',{name:'限时免费试玩'})).toHaveCount(0);
-      await expect(page.getByRole('link',{name:'限时免费',exact:true})).toHaveAttribute('aria-current','page');
       await expect(page.getByRole('link',{name:'取消标签',exact:true})).toBeVisible();
       await page.getByRole('link',{name:'取消标签',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).pathname).toBe('/all/');
@@ -169,15 +170,15 @@ test('static tag browsing keeps exact tags while combining categories and search
       await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
       if(viewport.width<500){
         await page.getByRole('button',{name:'筛选'}).click();
-        await page.getByRole('dialog').getByRole('link',{name:'新作',exact:true}).click();
-      }else await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'新作',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).searchParams.get('category')).toBe('game-releases');
+        await page.getByRole('dialog').getByRole('link',{name:'硬件与外设',exact:true}).click();
+      }else await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'硬件与外设',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('hardware');
       assert.equal(new URL(page.url()).searchParams.get('tag'),'限时免费');
-      await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
+      await expect(results.getByRole('link',{name:'显卡驱动更新'})).toHaveCount(0);
       await page.getByRole('link',{name:'取消标签',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).pathname).toBe('/filtered/all/game-releases/');
-      await page.goto('http://snapshot.invalid/search/?tag='+encodeURIComponent('限时免费')+'&category=game-releases');
-      await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
+      await expect.poll(()=>new URL(page.url()).pathname).toBe('/filtered/all/s-hardware/');
+      await page.goto('http://snapshot.invalid/search/?tag='+encodeURIComponent('限时免费')+'&section=hardware');
+      await expect(results.getByRole('link',{name:'显卡驱动更新'})).toHaveCount(0);
       if(viewport.width<500){
         await page.getByRole('button',{name:'搜索',exact:true}).click();
         const dialog=page.getByRole('dialog');
@@ -185,20 +186,23 @@ test('static tag browsing keeps exact tags while combining categories and search
         await dialog.getByRole('searchbox').press('Enter');
         await expect.poll(()=>new URL(page.url()).searchParams.get('q')).toBe('显卡');
         assert.equal(new URL(page.url()).searchParams.get('tag'),'限时免费');
-        assert.equal(new URL(page.url()).searchParams.get('category'),'game-releases');
+        assert.equal(new URL(page.url()).searchParams.get('section'),'hardware');
       }else await page.locator('#site-search').fill('显卡');
       await expect(page.locator('[data-search-status]')).toContainText('没有找到相关资讯');
       await page.getByRole('link',{name:'取消标签',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.has('tag')).toBe(false);
       assert.equal(new URL(page.url()).searchParams.get('q'),'显卡');
-      assert.equal(new URL(page.url()).searchParams.get('category'),'game-releases');
+      assert.equal(new URL(page.url()).searchParams.get('section'),'hardware');
+      await page.goto('http://snapshot.invalid/search/?platform=pc');
+      await expect(page.locator('[data-search-status]')).toContainText('找到 3 条');
+      await expect(page.getByRole('link',{name:'PC',exact:true})).toHaveAttribute('aria-current','page');
       if(viewport.width<500){
-        await page.goto('http://snapshot.invalid/filtered/all/platform-offers/');
+        await page.goto('http://snapshot.invalid/filtered/all/s-hardware/');
         await page.getByRole('button',{name:'搜索',exact:true}).click();
         await page.getByRole('dialog').getByRole('searchbox').fill('显卡');
         await page.getByRole('dialog').getByRole('searchbox').press('Enter');
         await expect.poll(()=>new URL(page.url()).searchParams.get('q')).toBe('显卡');
-        assert.equal(new URL(page.url()).searchParams.get('category'),'platform-offers');
+        assert.equal(new URL(page.url()).searchParams.get('section'),'hardware');
       }
     }finally{await context.close();}
   }
@@ -219,15 +223,15 @@ test('SSR list and visited query variants return offline without another read',a
     await expect(page.getByRole('link',{name:'性能检查文章',exact:true})).toBeVisible({timeout:1500});
     await context.setOffline(false);
     await page.getByRole('button',{name:/^筛选/}).click();
-    await page.getByRole('link',{name:'新作',exact:true}).click();
-    await expect(page.getByRole('link',{name:'分类 game-releases',exact:true})).toBeVisible();
+    await page.getByRole('link',{name:'大厂新作',exact:true}).click();
+    await expect(page.getByRole('link',{name:'分类 aaa',exact:true})).toBeVisible();
     await page.getByRole('button',{name:/^筛选/}).click();
-    await page.getByRole('link',{name:'更新',exact:true}).click();
-    await expect(page.getByRole('link',{name:'分类 game-updates',exact:true})).toBeVisible();
+    await page.getByRole('link',{name:'重要更新',exact:true}).click();
+    await expect(page.getByRole('link',{name:'分类 updates',exact:true})).toBeVisible();
     await context.setOffline(true);
     await page.goBack();
-    await expect(page.getByRole('link',{name:'分类 game-releases',exact:true})).toBeVisible({timeout:1500});
-    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',origin+'/?category=game-releases');
+    await expect(page.getByRole('link',{name:'分类 aaa',exact:true})).toBeVisible({timeout:1500});
+    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',origin+'/?section=aaa');
   }finally{await context.close();}
 });
 
@@ -280,17 +284,17 @@ test('a press on a selected link preserves visited data and the next revisit sta
   page.on('request',request=>{if(request.url().includes('.data'))requests.push(request.url());});
   try{
     await visit(page,origin+'/');
-    await page.getByRole('link',{name:'新作',exact:true}).click();
-    await expect(page.getByRole('link',{name:'分类 game-releases',exact:true})).toBeVisible();
-    await page.getByRole('link',{name:'新作',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
+    await page.getByRole('link',{name:'大厂新作',exact:true}).click();
+    await expect(page.getByRole('link',{name:'分类 aaa',exact:true})).toBeVisible();
+    await page.getByRole('link',{name:'大厂新作',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
     await page.waitForTimeout(150);
-    await page.getByRole('link',{name:'更新',exact:true}).click();
-    await expect(page.getByRole('link',{name:'分类 game-updates',exact:true})).toBeVisible();
-    await page.getByRole('link',{name:'更新',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
+    await page.getByRole('link',{name:'重要更新',exact:true}).click();
+    await expect(page.getByRole('link',{name:'分类 updates',exact:true})).toBeVisible();
+    await page.getByRole('link',{name:'重要更新',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
     await page.waitForTimeout(150);
     const before=requests.length;
-    await page.getByRole('link',{name:'新作',exact:true}).click();
-    await expect(page.getByRole('link',{name:'分类 game-releases',exact:true})).toBeVisible();
+    await page.getByRole('link',{name:'大厂新作',exact:true}).click();
+    await expect(page.getByRole('link',{name:'分类 aaa',exact:true})).toBeVisible();
     assert.deepEqual(requests.slice(before),[],'neither prefetch nor navigation may evict and reload a still-valid visited page');
   }finally{await context.close();}
 });

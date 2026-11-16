@@ -9,6 +9,9 @@ import { load } from "cheerio";
 import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
 import { isHardwareReport } from "../industry/discovery.ts";
+import { PLATFORM_KEYS, platformKeysOf } from "../industry/platforms.ts";
+import { SECTION_KEYS, sectionOf } from "../industry/sections.ts";
+import { RANKINGS } from "../industry/rankings.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
 import { renderReportArchive } from "../deploy/pages/archive-renderer.bundle.mjs";
@@ -41,6 +44,8 @@ let outputBytes = 0;
 
 const origin = source.origin;
 const categories: ReadonlySet<string> = new Set(CATEGORIES.map((c) => c.key));
+const sections: ReadonlySet<string> = new Set(SECTION_KEYS);
+const platforms: ReadonlySet<string> = new Set(PLATFORM_KEYS);
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const topicPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const publicUrl = (part = "") => new URL(part, site).href;
@@ -97,10 +102,14 @@ function destination(url: URL): string | null {
   if (pathname === "/" || pathname === "/all") {
     const q = url.searchParams.get("q")?.trim();
     const tag = url.searchParams.get("tag")?.trim();
-    if (q || tag) {
+    const section = url.searchParams.get("section");
+    const platform = url.searchParams.get("platform");
+    if (q || tag || section || platform) {
       const search = new URLSearchParams();
       if (q) search.set("q", q);
       if (tag) search.set("tag", tag);
+      if (section && sections.has(section)) search.set("section", section);
+      if (platform && platforms.has(platform)) search.set("platform", platform);
       const category = url.searchParams.get("category");
       const channel = url.searchParams.get("channel");
       if (category && categories.has(category)) search.set("category", category);
@@ -109,16 +118,20 @@ function destination(url: URL): string | null {
     }
     const category = url.searchParams.get("category");
     const channel = url.searchParams.get("channel");
-    const section = pathname === "/" ? "selected" : "all";
+    const sectionFilter = url.searchParams.get("section");
+    const platformFilter = url.searchParams.get("platform");
+    const scope = pathname === "/" ? "selected" : "all";
     let base = pathname === "/" ? "" : "all/";
-    if (category && categories.has(category)) base = `filtered/${section}/${category}/`;
-    else if (channel === "firstParty") base = `filtered/${section}/first-party/`;
+    if (sectionFilter && sections.has(sectionFilter)) base = `filtered/${scope}/s-${sectionFilter}/`;
+    else if (platformFilter && platforms.has(platformFilter)) base = `filtered/${scope}/p-${platformFilter}/`;
+    else if (category && categories.has(category)) base = `filtered/${scope}/${category}/`;
+    else if (channel === "firstParty") base = `filtered/${scope}/first-party/`;
     const page = Number(url.searchParams.get("page") ?? 1);
     if (pathname === "/all" && Number.isInteger(page) && page > 1 && page <= 50) base += `page/${page}/`;
     return base;
   }
-  if (["/hot", "/daily", "/daily/archive", "/weekly", "/monthly", "/topics", "/starred", "/about", "/terms", "/privacy", "/changelog", "/more"].includes(pathname)) return `${pathname.slice(1)}/`;
-  const detail = pathname.match(/^\/(items|story|topics|daily|weekly|monthly)\/([a-zA-Z0-9_-]+)$/);
+  if (["/hot", "/daily", "/daily/archive", "/weekly", "/monthly", "/topics", "/starred", "/about", "/terms", "/privacy", "/changelog", "/more", "/freebies", "/freebies/steam", "/rankings"].includes(pathname)) return `${pathname.slice(1)}/`;
+  const detail = pathname.match(/^\/(items|story|topics|rankings|daily|weekly|monthly)\/([a-zA-Z0-9_-]+)$/);
   if (!detail || !topicPattern.test(detail[2]!)) return null;
   if (detail[1] === "items" && !idPattern.test(detail[2]!)) return null;
   return `${detail[1]}/${detail[2]}/`;
@@ -129,6 +142,8 @@ function inputFor(outputRoute: string): string {
     const section = bits[1] === "selected" ? "/" : "/all";
     const query = new URLSearchParams();
     if (bits[2] === "first-party") query.set("channel", "firstParty");
+    else if (bits[2]!.startsWith("s-")) query.set("section", bits[2]!.slice(2));
+    else if (bits[2]!.startsWith("p-")) query.set("platform", bits[2]!.slice(2));
     else query.set("category", bits[2]!);
     if (bits[3] === "page") query.set("page", bits[4]!);
     return `${section}?${query}`;
@@ -193,17 +208,34 @@ const categoryPools = new Map<string, Pool>();
 await batches([...categories], async (category) => {
   categoryPools.set(category, await get(`/api/site/pool?category=${encodeURIComponent(category)}`).then((r) => r.json() as Promise<Pool>));
 });
+const sectionPools = new Map<string, Pool>();
+await batches([...sections], async (section) => {
+  sectionPools.set(section, await get(`/api/site/pool?section=${encodeURIComponent(section)}`).then((r) => r.json() as Promise<Pool>));
+});
+const platformPools = new Map<string, Pool>();
+await batches([...platforms], async (platform) => {
+  platformPools.set(platform, await get(`/api/site/pool?platform=${encodeURIComponent(platform)}`).then((r) => r.json() as Promise<Pool>));
+});
 
 const pages = new Map<string, string>();
-const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "monthly/", "topics/", "starred/", "about/", "terms/", "privacy/", "changelog/", "more/"];
+const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "monthly/", "topics/", "starred/", "about/", "terms/", "privacy/", "changelog/", "more/", "freebies/", "freebies/steam/", "rankings/"];
+for (const ranking of RANKINGS) primary.push(`rankings/${ranking.slug}/`);
 for (const section of ["selected", "all"]) {
   primary.push(`filtered/${section}/first-party/`);
   for (const category of categories) primary.push(`filtered/${section}/${category}/`);
+  for (const key of sections) primary.push(`filtered/${section}/s-${key}/`);
+  for (const key of platforms) primary.push(`filtered/${section}/p-${key}/`);
 }
 for (const page of furtherPoolPages) primary.push(`all/page/${page}/`);
 for (const page of firstPartyPages) primary.push(`filtered/all/first-party/page/${page}/`);
 for (const [category, filtered] of categoryPools) {
   for (let page = 2; page <= Math.min(filtered.pageCount, 50); page++) primary.push(`filtered/all/${category}/page/${page}/`);
+}
+for (const [key, filtered] of sectionPools) {
+  for (let page = 2; page <= Math.min(filtered.pageCount, 50); page++) primary.push(`filtered/all/s-${key}/page/${page}/`);
+}
+for (const [key, filtered] of platformPools) {
+  for (let page = 2; page <= Math.min(filtered.pageCount, 50); page++) primary.push(`filtered/all/p-${key}/page/${page}/`);
 }
 await batches(primary, async (route) => { pages.set(route, await html(inputFor(route))); });
 
@@ -465,9 +497,12 @@ const index = [...poolItems.values()].map((item) => {
     const $ = load(detail);
     sourceLink = $("main a[href]").filter((_i, el) => $(el).text().trim() === "打开原文").first().attr("href") ?? "";
   }
+  const tags = isHardwareReport(item.title, item.tags) && !item.tags.includes("游戏硬件") ? [...item.tags, "游戏硬件"] : item.tags;
   return {
     id: item.id, title: item.title, summary: item.summary, reason: item.reason, category: item.category,
-    tags: isHardwareReport(item.title, item.tags) && !item.tags.includes("游戏硬件") ? [...item.tags, "游戏硬件"] : item.tags,
+    tags,
+    section: sectionOf({ title: item.title, tags, category: item.category }),
+    platforms: platformKeysOf({ title: item.title, tags, url: sourceLink }),
     source: item.source.name, score: item.score, selected: item.selected, firstParty: firstPartyIds.has(item.id),
     time: beijingStamp(item.publishedAt ?? item.timelineAt), day: beijingDate(item.timelineAt), original: original(sourceLink),
     available: pages.has(`items/${item.id}/`),

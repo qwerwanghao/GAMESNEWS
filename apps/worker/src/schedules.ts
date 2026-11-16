@@ -21,6 +21,7 @@ import { recoverStaleWork } from "@aihot/backend/operations/recover";
 import { forwardPendingFeedback } from "@aihot/backend/operations/feedback";
 import { backupConfigured, runBackup } from "@aihot/backend/operations/backup";
 import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
+import { refreshFreeOffers, refreshSteamPrices } from "@aihot/backend/jobs/offers";
 
 const collecting = process.env.COLLECT_ENABLED === "true";
 
@@ -59,6 +60,9 @@ const ENGINE_SCHEDULES: Scheduled[] = [
         { name: "sources.x-renames", cron: "50 4 * * *", missed: "once" as const, run: () => followXRenames() },
         // Icons are read from the sources' own sites, so they stop with collection.
         { name: "sources.icons", cron: "40 4 * * *", missed: "once" as const, run: () => refreshSourceIcons() },
+        // 喜加一: free giveaways and the Steam price watch. Store APIs, no model calls.
+        { name: "offers.free", cron: "0 */3 * * *", run: () => refreshFreeOffers() },
+        { name: "offers.steam-prices", cron: "10 9 * * *", missed: "once" as const, run: () => refreshSteamPrices() },
       ]
     : []),
   // WeChat official accounts through Dajiala (paid), each once per its interval; only with its key.

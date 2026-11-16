@@ -7,7 +7,10 @@ import { beijingTime } from "@aihot/contracts/time";
 import { cachedPage, loadOr404 } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters } from "../lib/seo";
-import { ActiveFilters, CategoryTabs, DiscoveryLinks, FeedBar, SearchField } from "../features/feed/Filters";
+import { ActiveFilters, FeedBar, PlatformLinks, SearchField, SectionTabs } from "../features/feed/Filters";
+import { PLATFORM_GROUPS } from "@aihot/industry/platforms";
+import { sectionRule } from "@aihot/industry/sections";
+import { PicksRail } from "../features/feed/PicksRail";
 import { PillTabs } from "../components/ui/Tabs";
 import { DayList, Pagination } from "../features/feed/DayList";
 import { EmptyState } from "../components/ui/Page";
@@ -86,7 +89,8 @@ export default function AllPage() {
     else sp.delete("tab");
     return `/all?${sp}`;
   };
-  const title = f.q ? `搜索“${f.q}”` : f.tag ? `#${f.tag}` : null;
+  const platformLabel = f.platform ? PLATFORM_GROUPS.flatMap((g) => [g, ...g.platforms]).find((p) => p.key === f.platform)?.label ?? null : null;
+  const title = f.q ? `搜索“${f.q}”` : f.tag ? `#${f.tag}` : f.section ? sectionRule(f.section).title : platformLabel ? `平台：${platformLabel}` : null;
   const updated = beijingTime(data.freshness);
   // Searches are remembered in this browser for the phone search (listed in the privacy notice).
   useEffect(() => {
@@ -111,21 +115,22 @@ export default function AllPage() {
           }
         />
       ) : (
-        <FeedBar base="/all" category={f.category} channel={f.channel} />
+        <FeedBar base="/all" section={f.section ?? null} channel={f.channel} />
       )}
-      <ActiveFilters base="/all" category={f.category} channel={f.channel} tag={f.tag} />
+      <ActiveFilters base="/all" category={f.category} channel={f.channel} section={f.section ?? null} platform={f.platform ?? null} tag={f.tag} />
 
       {/* Desktop, as on 精选: the title, then one filter row with the search field aligned on the right. */}
       <div className="hidden lg:block">
         <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">{title ?? ALL_TITLE}</h1>
         <div className="mb-5 mt-4 flex items-center justify-between gap-4">
-          <CategoryTabs base="/all" category={f.category} channel={f.channel} layoutId="all-cat-desk" className="min-w-0" />
+          <SectionTabs base="/all" section={f.section ?? null} channel={f.channel} layoutId="all-cat-desk" className="min-w-0" />
           <SearchField defaultValue={f.q ?? ""} keep={keep} />
         </div>
         {f.tag && <p className="-mt-3 mb-4 text-[13px] text-ink-3">当前标签：#{f.tag} · <Link to={`/all?${withoutTag}`} className="text-accent hover:underline">取消标签</Link></p>}
       </div>
 
-      {!f.q && <DiscoveryLinks />}
+      {!f.q && f.section === "picks" && <PicksRail />}
+      {!f.q && <PlatformLinks />}
       {f.q && (
         <div className="mb-3 mt-1 flex flex-wrap items-center justify-between gap-2 lg:mt-0">
           <PillTabs

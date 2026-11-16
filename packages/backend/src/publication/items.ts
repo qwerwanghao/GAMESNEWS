@@ -1,7 +1,9 @@
 // Public read layer, item level. Every exit (site API, v1, RSS, MCP, sitemap) reads
 // items through these columns and views; which rows are public is decided by scope.ts.
-import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
-import { HARDWARE_EXCLUDE_PATTERN, HARDWARE_TITLE_PATTERN } from "@aihot/industry/discovery";
+import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PlatformKey, type PublicApiCategoryKey, type SectionKey } from "@aihot/contracts/taxonomy";
+import { HARDWARE_EXCLUDE_PATTERN, HARDWARE_TITLE_PATTERN, isHardwareReport } from "@aihot/industry/discovery";
+import { platformRules } from "@aihot/industry/platforms";
+import { SECTIONS, type SectionRule } from "@aihot/industry/sections";
 import { STORY_INDEX_MIN_REPORTS, type FeedItemSummary, type ItemSummary, type MediaView, type XPostView } from "@aihot/contracts/site";
 import { POLICY } from "@aihot/site";
 import { sql, type Db } from "../db.ts";
@@ -99,6 +101,55 @@ export function tagCondition(tag: string | null | undefined) {
   if (!tag) return sql``;
   if (tag === "游戏硬件") return sql`AND (p.tags @> ${[tag]}::text[] OR (p.title ~* ${HARDWARE_TITLE_PATTERN} AND p.title !~* ${HARDWARE_EXCLUDE_PATTERN}))`;
   return sql`AND p.tags @> ${[tag]}::text[]`;
+}
+
+type Cond = ReturnType<typeof sql>;
+
+function orSql(parts: Cond[]): Cond {
+  return parts.length ? parts.reduce<Cond>((acc, part) => sql`${acc} OR ${part}`, sql`FALSE`) : sql`FALSE`;
+}
+
+function sectionRuleCondition(rule: SectionRule): Cond {
+  const parts: Cond[] = [];
+  if (rule.tags?.length) parts.push(sql`p.tags && ${[...rule.tags]}::text[]`);
+  if (rule.titlePattern) {
+    const excluded = rule.titleExclude ? sql`AND p.title !~* ${rule.titleExclude}` : sql``;
+    parts.push(sql`(p.title ~* ${rule.titlePattern} ${excluded})`);
+  }
+  if (rule.requireEntity) parts.push(sql`EXISTS (SELECT 1 FROM unnest(p.tags) AS tag WHERE tag LIKE 'entity:%')`);
+  if (rule.categories) parts.push(sql`p.category IN ${sql([...rule.categories])}`);
+  if (rule.excludeCategories) parts.push(sql`p.category NOT IN ${sql([...rule.excludeCategories])}`);
+  return parts.length ? parts.reduce<Cond>((acc, part) => sql`${acc} AND ${part}`, sql`TRUE`) : sql`TRUE`;
+}
+
+/**
+ * The website's one-level section filter. A section owns its items: every section ahead of it in
+ * SECTIONS is excluded here, so the same report never appears under two tabs (hardware before esports,
+ * recommendations before reviews and guides).
+ */
+export function sectionCondition(section: SectionKey | null | undefined) {
+  if (!section) return sql``;
+  const index = SECTIONS.findIndex((s) => s.key === section);
+  if (index < 0) return sql``;
+  const own = sectionRuleCondition(SECTIONS[index]!);
+  const higher = SECTIONS.slice(0, index).map(sectionRuleCondition);
+  return higher.length ? sql`AND (${own}) AND NOT (${orSql(higher)})` : sql`AND (${own})`;
+}
+
+/** 按平台找：组是子平台的并集；标签、标题和原文域名任一命中即可。 */
+export function platformCondition(platform: PlatformKey | null | undefined) {
+  if (!platform) return sql``;
+  const parts = platformRules(platform).map((rule) => {
+    const any: ReturnType<typeof sql>[] = [];
+    if (rule.tags?.length) any.push(sql`p.tags && ${[...rule.tags]}::text[]`);
+    if (rule.title) any.push(sql`p.title ~* ${rule.title}`);
+    if (rule.hosts?.length) {
+      const hosts = rule.hosts.map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+      any.push(sql`p.url ~* ${hosts}`);
+    }
+    return orSql(any);
+  });
+  return sql`AND (${orSql(parts)})`;
 }
 
 function mediaView(m: Record<string, any>, mode: "card" | "thumb" | "full" = "thumb", responsive = false): MediaView | null {
@@ -204,7 +255,8 @@ export function toItemSummary(row: ItemRow): ItemSummary {
     discoveredAt: row.discovered_at.toISOString(),
     timelineAt: row.timeline_at.toISOString(),
     category: (row.category as CategoryKey | null) ?? null,
-    tags: displayTags(row.tags),
+    // A hardware report is not an esports story, even when the model tagged it as one.
+    tags: isHardwareReport(row.title, row.tags) ? displayTags(row.tags).filter((t) => t !== "电竞") : displayTags(row.tags),
     score: row.score === null ? null : Math.round(Number(row.score)),
     selected: row.selected,
     channel: row.channel,

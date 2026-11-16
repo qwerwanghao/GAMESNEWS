@@ -1,5 +1,6 @@
-import { useLoaderData } from "react-router";
+import { Link, useLoaderData } from "react-router";
 import { SITE, subjectAfter, withSubject } from "@aihot/site";
+import { RANKINGS } from "@aihot/industry/rankings";
 import type { Route } from "./+types/topics";
 import type { TopicSummary, TopicsResponse } from "@aihot/contracts/site";
 import { apiGet, cachedPage } from "../lib/api.server";
@@ -127,6 +128,24 @@ export default function TopicsPage() {
           </ul>
         </section>
       ))}
+      <section aria-labelledby="topics-rankings" className="pt-10">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <h2 id="topics-rankings" className="text-[15px] font-bold text-ink">排行榜</h2>
+          <p className="text-[12px] text-ink-4">TGA 历年年度游戏，以及按场景整理的编辑推荐</p>
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {RANKINGS.map((ranking) => (
+            <Link key={ranking.slug} to={`/rankings/${ranking.slug}`} className="card group flex flex-col gap-1.5 p-4 hover:border-line-strong">
+              <span className="text-[11.5px] font-semibold text-accent">{ranking.kind === "tga" ? "TGA" : "编辑推荐"}</span>
+              <span className="text-[15px] font-semibold text-ink group-hover:text-accent">{ranking.title}</span>
+              <span className="line-clamp-2 text-[12.5px] leading-relaxed text-ink-3">{ranking.description}</span>
+            </Link>
+          ))}
+          <Link to="/rankings" className="flex min-h-24 items-center justify-center rounded-card border border-dashed border-line px-4 text-[13px] font-medium text-accent hover:bg-well">
+            全部排行榜 →
+          </Link>
+        </div>
+      </section>
     </div>
   );
 }

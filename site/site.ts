@@ -43,7 +43,7 @@ export const SITE = {
   /** 一行小字：分享图、海报下方。 */
   tagline: "值得关注的游戏动态",
   /** 搜索引擎读到的关键词（首页结构化数据）。 */
-  keywords: ["游戏资讯", "游戏新闻", "游戏日报", "PC 游戏", "主机游戏", "手游"] as string[],
+  keywords: ["游戏资讯", "游戏新闻", "游戏日报", "PC 游戏", "主机游戏", "手游", "喜加一", "Steam 史低", "TGA"] as string[],
   /**
    * 搜索引擎站长平台的网站验证（选填）：meta 名 → 平台给的验证码，放在首页的 head 里。
    * 比如 "baidu-site-verification": "codeva-…"、"msvalidate.01": "…"。验证通过后也要留着，平台会定期复查。

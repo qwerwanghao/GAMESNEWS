@@ -7,6 +7,7 @@ import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { loadPool, publicMatchCondition, searchTerms } from "@aihot/backend/publication/pool";
 import { isHardwareReport } from "@aihot/industry/discovery";
+import { inSection, sectionOf } from "@aihot/industry/sections";
 
 const T = `relevance-${tag()}`;
 const now = new Date("2026-01-01T12:00:00Z");
@@ -18,7 +19,7 @@ before(async () => {
 });
 
 async function add(suffix: string, direct: string, body: string, options: {
-  title?: string; age?: number; channel?: "news" | "x"; category?: "game-releases" | "platform-offers"; tags?: string[];
+  title?: string; age?: number; channel?: "news" | "x"; category?: "game-releases" | "game-updates" | "platform-offers" | "industry" | "tip" | "opinion"; tags?: string[];
   visibility?: string; eligible?: boolean; future?: boolean; noSearchRow?: boolean;
 } = {}) {
   const at = new Date(+now - (options.age ?? 60) * 1000);
@@ -99,6 +100,39 @@ test("hardware interest finds tagged and older title-matched reports without tur
   const actual = found.items.filter(item => item.id.includes("hardware-")).map(item => item.id).sort();
   assert.deepEqual(actual, [0, 1, 2, 5, 6, 7].map(i => id(`hardware-${i}`)).sort());
   assert.deepEqual(titles.map((title, i) => isHardwareReport(title, i === 2 ? ["游戏硬件"] : [])), [true, true, true, false, false, true, true, true, false, false, false, false, false, false]);
+});
+
+test("one-level sections keep hardware out of esports and updates out of esports", async () => {
+  await add("section-hardware", "zzsection", "zzsection", { title: "ASUS ROG 发布 47 克电竞鼠标 ROG Harpe II Ace Mini", tags: ["电竞"], category: "platform-offers" });
+  await add("section-esports", "zzsection", "zzsection", { title: "《英雄联盟》世界赛决赛落幕，T1 夺冠", tags: ["电竞"], category: "industry" });
+  await add("section-update", "zzsection", "zzsection", { title: "《英雄联盟》14.23 版本更新", tags: ["电竞"], category: "game-updates" });
+  await add("section-picks", "zzsection", "zzsection", { title: "适合情侣的 10 款双人游戏推荐", category: "opinion" });
+  await add("section-aaa", "zzsection", "zzsection", { title: "《GTA 6》正式发售", tags: ["entity:rockstar"], category: "game-releases" });
+  const ids = async (section: "hardware" | "esports" | "updates" | "picks" | "aaa") =>
+    (await loadPool({ ...query("zzsection"), section })).items.map((item) => item.id).sort();
+  assert.deepEqual(await ids("hardware"), [id("section-hardware")]);
+  assert.deepEqual(await ids("esports"), [id("section-esports")], "a hardware report tagged 电竞 and a champion update stay out of esports");
+  assert.deepEqual(await ids("updates"), [id("section-update")]);
+  assert.deepEqual(await ids("picks"), [id("section-picks")]);
+  assert.deepEqual(await ids("aaa"), [id("section-aaa")]);
+  // The JavaScript decision used by cards and the static snapshot agrees with the SQL filters.
+  assert.equal(sectionOf({ title: "ASUS ROG 发布 47 克电竞鼠标 ROG Harpe II Ace Mini", tags: ["电竞"], category: "platform-offers" }), "hardware");
+  assert.equal(sectionOf({ title: "《英雄联盟》14.23 版本更新", tags: ["电竞"], category: "game-updates" }), "updates");
+  assert.equal(sectionOf({ title: "适合情侣的 10 款双人游戏推荐", tags: [], category: "opinion" }), "picks");
+  assert.equal(inSection("esports", { title: "ASUS ROG 发布 47 克电竞鼠标", tags: ["电竞"], category: "platform-offers" }), false);
+});
+
+test("platform filters match store tags and titles, and a group is the union of its children", async () => {
+  await add("platform-steam", "zzplatform", "zzplatform", { title: "Steam 新品节下周开始", tags: ["Steam"] });
+  await add("platform-epic", "zzplatform", "zzplatform", { title: "Epic Games Store 本周免费游戏", tags: [] });
+  await add("platform-ps", "zzplatform", "zzplatform", { title: "PlayStation 公布新一期 State of Play", tags: ["PlayStation"] });
+  const ids = async (platform: "steam" | "epic" | "pc" | "playstation" | "console") =>
+    (await loadPool({ ...query("zzplatform"), platform })).items.map((item) => item.id).sort();
+  assert.deepEqual(await ids("steam"), [id("platform-steam")]);
+  assert.deepEqual(await ids("epic"), [id("platform-epic")]);
+  assert.deepEqual(await ids("pc"), [id("platform-epic"), id("platform-steam")].sort());
+  assert.deepEqual(await ids("playstation"), [id("platform-ps")]);
+  assert.deepEqual(await ids("console"), [id("platform-ps")]);
 });
 
 test("search terms split where Han meets a Latin word, not before digits", () => {
