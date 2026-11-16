@@ -64,7 +64,7 @@ const SIZES = {
  * options evenly across the available width.
  */
 export function PillTabs({
-  items, active, onSelect, layoutId, size = "md", label, fill = false, className = "",
+  items, active, onSelect, layoutId, size = "md", label, fill = false, wrap = false, className = "",
 }: {
   items: TabItem[];
   active: string;
@@ -74,17 +74,19 @@ export function PillTabs({
   size?: keyof typeof SIZES;
   label?: string;
   fill?: boolean;
+  /** Let the options flow onto a second row instead of scrolling sideways. */
+  wrap?: boolean;
   className?: string;
 }) {
   const links = items.some((t) => t.to);
   const Track = links ? "nav" : "div";
   return (
-    <div className={`scrollbar-none max-w-full overflow-x-auto ${fill ? "w-full" : ""} ${className}`}>
+    <div className={`scrollbar-none max-w-full ${wrap ? "" : "overflow-x-auto"} ${fill ? "w-full" : ""} ${className}`}>
       <Track
         data-pill-track=""
         aria-label={label}
         role={links ? undefined : "tablist"}
-        className={`${fill ? "grid w-full" : "inline-flex w-max"} gap-0.5 rounded-full bg-well p-0.5 lg:p-[3px] ring-1 ring-inset ring-line-soft`}
+        className={`${fill ? "grid w-full" : wrap ? "flex w-fit max-w-full flex-wrap" : "inline-flex w-max"} gap-0.5 ${wrap ? "rounded-2xl" : "rounded-full"} bg-well p-0.5 lg:p-[3px] ring-1 ring-inset ring-line-soft`}
         style={fill ? { gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` } : undefined}
       >
         {items.map((t) => {

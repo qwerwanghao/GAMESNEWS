@@ -81,7 +81,7 @@ export function PlatformLinks() {
 /** Desktop: the one-level tabs beside the search field. */
 export function SectionTabs({ base, section, channel = "all", layoutId, className = "" }: { base: string; section: SectionKey | null; channel?: ChannelKey; layoutId: string; className?: string }) {
   const [params] = useSearchParams();
-  return <PillTabs items={filterOptions(base, params, "全部").map(o => ({ ...o, prefetchOnPress: true }))} active={filterKey(section, channel)} layoutId={layoutId} label="筛选" className={className} />;
+  return <PillTabs wrap items={filterOptions(base, params, "全部").map(o => ({ ...o, prefetchOnPress: true }))} active={filterKey(section, channel)} layoutId={layoutId} label="筛选" className={className} />;
 }
 
 /**
