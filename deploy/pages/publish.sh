@@ -39,6 +39,11 @@ remote="ssh://git@github.com/$GAMEHOT_PAGES_REPO.git"
 checkout="$scratch/checkout"
 git clone --quiet --depth=2 --single-branch --branch main "$remote" "$checkout"
 python3 "$project/deploy/pages/retain-assets.py" "$scratch/site" "$checkout"
+site_kib=$(du -sk "$scratch/site" | awk '{print $1}')
+if (( site_kib > 900 * 1024 )); then
+  printf '%s\n' 'Snapshot and retained assets exceed the safe Pages publishing size; the previous site remains published.' >&2
+  exit 1
+fi
 git -C "$checkout" rm -qr --ignore-unmatch -- .
 cp -a "$scratch/site/." "$checkout/"
 git -C "$checkout" add --all

@@ -33,6 +33,10 @@ site.pathname = site.pathname.replace(/\/?$/, "/");
 const output = path.resolve(values.output);
 await mkdir(output, { recursive: true });
 if ((await readdir(output)).length > 0) throw new Error("The output directory must be empty");
+// Leave room for recently retired assets below GitHub Pages' 1 GB site limit.
+const maxSnapshotBytes = 800 * 1024 * 1024;
+const outputSizes = new Map<string, number>();
+let outputBytes = 0;
 
 const origin = source.origin;
 const categories: ReadonlySet<string> = new Set(CATEGORIES.map((c) => c.key));
@@ -77,6 +81,11 @@ async function emit(file: string, content: string | Uint8Array) {
   if (typeof content === "string" && [origin, "http://localhost:3000", "http://127.0.0.1:3000"].some((address) => content.includes(address))) {
     throw new Error(`${file}: local service address in public output`);
   }
+  const size = typeof content === "string" ? Buffer.byteLength(content) : content.byteLength;
+  const updated = outputBytes - (outputSizes.get(file) ?? 0) + size;
+  if (updated > maxSnapshotBytes) throw new Error("Snapshot exceeds its publishing budget; the previous site remains published");
+  outputBytes = updated;
+  outputSizes.set(file, size);
   await mkdir(path.dirname(destination), { recursive: true });
   await writeFile(destination, content);
 }
@@ -95,7 +104,7 @@ function destination(url: URL): string | null {
     if (category && categories.has(category)) base = `filtered/${section}/${category}/`;
     else if (channel === "firstParty") base = `filtered/${section}/first-party/`;
     const page = Number(url.searchParams.get("page") ?? 1);
-    if (pathname === "/all" && Number.isInteger(page) && page > 1 && page <= 5) base += `page/${page}/`;
+    if (pathname === "/all" && Number.isInteger(page) && page > 1 && page <= 50) base += `page/${page}/`;
     return base;
   }
   if (["/hot", "/daily", "/daily/archive", "/weekly", "/monthly", "/topics", "/starred", "/about", "/terms", "/privacy", "/changelog", "/more"].includes(pathname)) return `${pathname.slice(1)}/`;
@@ -128,8 +137,9 @@ async function readTimeline(query: URLSearchParams): Promise<Timeline> {
   const first = await get(`/api/site/timeline?${query}`).then((r) => r.json() as Promise<Timeline>);
   const seen = new Set(first.cards.map((card) => card.key));
   const seenCursors = new Set<string>();
-  while (first.nextCursor && first.cards.length < 120 && !seenCursors.has(first.nextCursor)) {
+  while (first.nextCursor) {
     const cursor = first.nextCursor;
+    if (seenCursors.has(cursor)) throw new Error("Timeline returned a repeated cursor");
     seenCursors.add(cursor);
     query.set("cursor", cursor);
     const next = await get(`/api/site/timeline?${query}`).then((r) => r.json() as Promise<Timeline>);
@@ -154,15 +164,25 @@ const items = new Map<string, Item>();
 for (const item of [...all.items, ...selected.items]) if (idPattern.test(item.id)) items.set(item.id, item);
 const poolItems = new Map<string, PoolItem>();
 for (const item of pool.items) if (idPattern.test(item.id)) poolItems.set(item.id, item);
-const furtherPoolPages = Array.from({ length: Math.max(0, Math.min(pool.pageCount, 5) - 1) }, (_value, i) => i + 2);
-const furtherPools = await Promise.all(furtherPoolPages.map((page) => get(`/api/site/pool?page=${page}`).then((r) => r.json() as Promise<Pool>)));
+// The upstream pool exposes at most 50 pages. Capture every page it exposes.
+const furtherPoolPages = Array.from({ length: Math.max(0, Math.min(pool.pageCount, 50) - 1) }, (_value, i) => i + 2);
+const furtherPools: Pool[] = [];
+await batches(furtherPoolPages, async (page) => {
+  furtherPools[page - 2] = await get(`/api/site/pool?page=${page}`).then((r) => r.json() as Promise<Pool>);
+});
 for (const result of furtherPools) {
   for (const item of result.items) if (idPattern.test(item.id)) poolItems.set(item.id, item);
 }
 const firstPartyIds = new Set(firstPartyPool.items.map((item) => item.id));
-const firstPartyPages = Array.from({ length: Math.max(0, Math.min(firstPartyPool.pageCount, 5) - 1) }, (_value, i) => i + 2);
-const moreFirstParty = await Promise.all(firstPartyPages.map((page) => get(`/api/site/pool?channel=firstParty&page=${page}`).then((r) => r.json() as Promise<Pool>)));
-for (const result of moreFirstParty) for (const item of result.items) firstPartyIds.add(item.id);
+const firstPartyPages = Array.from({ length: Math.max(0, Math.min(firstPartyPool.pageCount, 50) - 1) }, (_value, i) => i + 2);
+await batches(firstPartyPages, async (page) => {
+  const result = await get(`/api/site/pool?channel=firstParty&page=${page}`).then((r) => r.json() as Promise<Pool>);
+  for (const item of result.items) firstPartyIds.add(item.id);
+});
+const categoryPools = new Map<string, Pool>();
+await batches([...categories], async (category) => {
+  categoryPools.set(category, await get(`/api/site/pool?category=${encodeURIComponent(category)}`).then((r) => r.json() as Promise<Pool>));
+});
 
 const pages = new Map<string, string>();
 const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "monthly/", "topics/", "starred/", "about/", "terms/", "privacy/", "changelog/", "more/"];
@@ -170,7 +190,11 @@ for (const section of ["selected", "all"]) {
   primary.push(`filtered/${section}/first-party/`);
   for (const category of categories) primary.push(`filtered/${section}/${category}/`);
 }
-for (let page = 2; page <= Math.min(pool.pageCount, 5); page++) primary.push(`all/page/${page}/`);
+for (const page of furtherPoolPages) primary.push(`all/page/${page}/`);
+for (const page of firstPartyPages) primary.push(`filtered/all/first-party/page/${page}/`);
+for (const [category, filtered] of categoryPools) {
+  for (let page = 2; page <= Math.min(filtered.pageCount, 50); page++) primary.push(`filtered/all/${category}/page/${page}/`);
+}
 await batches(primary, async (route) => { pages.set(route, await html(inputFor(route))); });
 
 // The original home loads more while scrolling. Render those same cards with the
@@ -215,7 +239,6 @@ for (const [route, currentTimeline] of timelines) {
       $("[data-snapshot-timeline-anchor]").before(wrapped.html(section));
       groupIndex++;
     }
-    if (currentTimeline.nextCursor) $("[data-snapshot-timeline-anchor]").before('<p class="snapshot-caption">展示最近 120 条精选。</p>');
     $("[data-snapshot-timeline-anchor]").remove();
     pages.set(route, $.html());
   }
@@ -245,7 +268,7 @@ if (hot?.entries.length && hot.entries.length < 3) {
   }
 }
 
-// Export linked public detail pages. Bound the amount of work on each half-hourly refresh.
+// Export linked public detail pages. Failed publication leaves the previous snapshot intact.
 const pending = new Set<string>();
 const addLinks = (markup: string) => {
   const $ = load(markup);
@@ -254,16 +277,17 @@ const addLinks = (markup: string) => {
     if (!local) return;
     const dest = destination(local);
     if (dest && /^(?:items|story|topics|daily|weekly|monthly)\/[^/?]+\/$/.test(dest) && !pages.has(dest)) pending.add(dest);
-    if (dest && /^filtered\/all\/[^/]+\/page\/[2-5]\/$/.test(dest) && !pages.has(dest)) pending.add(dest);
+    if (dest && /^filtered\/all\/[^/]+\/page\/\d+\/$/.test(dest) && !pages.has(dest)) pending.add(dest);
   });
 };
 for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) addLinks(markup);
 for (const item of items.values()) pending.add(`items/${item.id}/`);
+for (const item of poolItems.values()) pending.add(`items/${item.id}/`);
 for (const item of stats?.latest ?? []) if (idPattern.test(item.id)) pending.add(`items/${item.id}/`);
 for (const group of groupReports.values()) for (const report of group.reports) if (idPattern.test(report.id)) pending.add(`items/${report.id}/`);
 const failed = new Set<string>();
 while (pending.size) {
-  const batch = [...pending].sort().filter((route) => !pages.has(route) && !failed.has(route)).slice(0, 250 - pages.size);
+  const batch = [...pending].sort().filter((route) => !pages.has(route) && !failed.has(route));
   pending.clear();
   if (!batch.length) break;
   await batches(batch, async (route) => {
@@ -523,6 +547,53 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     if (["/favicon.ico", "/icon.png", "/apple-icon.png", "/feed.xml"].includes(raw)) link.attr("href", publicUrl(raw.slice(1)));
   });
   await emit(`${route}index.html`, $.html());
+}
+// Keep the first screen small while letting the static selected feed load all
+// published timeline cards as the reader scrolls. Chunks contain the same
+// sanitized original components as the first page and are content-addressed.
+const feedChunkSize = 40;
+for (const route of ["", ...selectedFilters]) {
+  const file = `${route}index.html`;
+  const $ = load(await readFile(path.join(output, file), "utf8"));
+  const sections = $("main section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? ""));
+  const root = sections.first().parent();
+  const chunks: string[][] = [];
+  let seen = 0;
+  sections.each((_i, el) => {
+    const section = $(el);
+    const slots = section.find("li[data-card-key]").toArray();
+    let pos = 0;
+    while (pos < slots.length) {
+      if (seen < feedChunkSize) {
+        const count = Math.min(feedChunkSize - seen, slots.length - pos);
+        seen += count; pos += count; continue;
+      }
+      const number = Math.floor((seen - feedChunkSize) / feedChunkSize);
+      const count = Math.min(feedChunkSize - ((seen - feedChunkSize) % feedChunkSize), slots.length - pos);
+      const fragment = section.clone();
+      fragment.find("li[data-card-key]").remove();
+      const list = fragment.find("ol").first();
+      for (const slot of slots.slice(pos, pos + count)) list.append($.html(slot));
+      (chunks[number] ??= []).push($.html(fragment));
+      seen += count; pos += count;
+    }
+    const keep = Math.max(0, feedChunkSize - (seen - slots.length));
+    slots.slice(keep).forEach((slot) => $(slot).remove());
+    if (!section.find("li[data-card-key]").length) section.remove();
+  });
+  if (!chunks.length || !root.length) continue;
+  const paths: string[] = [];
+  for (const fragments of chunks) {
+    const data = JSON.stringify(fragments);
+    const hash = createHash("sha256").update(data).digest("hex").slice(0, 20);
+    const chunkPath = `assets/timeline-${hash}.json`;
+    await emit(chunkPath, data);
+    paths.push(chunkPath);
+  }
+  const loader = $('<div class="snapshot-feed-loader" data-snapshot-feed=""><button type="button" data-snapshot-more="">加载更多</button><span role="status" aria-live="polite"></span></div>');
+  loader.attr("data-snapshot-chunks", JSON.stringify(paths));
+  root.append(loader);
+  await emit(file, $.html());
 }
 // Reuse the already-sanitized, original list rows and day headers in local search.
 // This keeps search visually consistent with the site's own cards and time rail.

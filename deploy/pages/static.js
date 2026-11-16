@@ -162,7 +162,7 @@
         }
         section.append(list); results.append(section);
       }
-      status.textContent = query.trim() ? (matched.length ? `找到 ${matched.length} 条 · 搜索最近五页资讯` : "没有找到相关资讯，试试其他关键词。") : "输入关键词开始搜索。";
+      status.textContent = query.trim() ? (matched.length ? `找到 ${matched.length} 条 · 搜索已收录资讯` : "没有找到相关资讯，试试其他关键词。") : "输入关键词开始搜索。";
       syncStars();
     };
     for (const input of [desktop, mobile]) input.addEventListener("input", () => {
@@ -317,6 +317,47 @@
       row.hidden = unread && seen.has(article.dataset.itemId);
     });
   }
+  function setupTimeline() {
+    const loader = document.querySelector("[data-snapshot-feed]");
+    if (!loader) return;
+    const button = loader.querySelector("[data-snapshot-more]");
+    const status = loader.querySelector('[role="status"]');
+    let chunks;
+    try { chunks = JSON.parse(loader.dataset.snapshotChunks); } catch { return; }
+    if (!button || !status || !Array.isArray(chunks)) return;
+    let next = 0, loading = false, observer;
+    async function more() {
+      if (loading || next >= chunks.length) return;
+      loading = true; button.disabled = true; status.textContent = "正在加载…";
+      try {
+        const response = await fetch(url(chunks[next]), { credentials: "omit" });
+        if (!response.ok) throw new Error("Feed chunk unavailable");
+        const fragments = await response.json();
+        if (!Array.isArray(fragments)) throw new Error("Invalid feed chunk");
+        for (const html of fragments) {
+          const template = document.createElement("template"); template.innerHTML = html;
+          const section = template.content.querySelector("section[aria-label]");
+          const day = section?.getAttribute("aria-label");
+          if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+          const existing = [...loader.parentElement.querySelectorAll("section[aria-label]")].find((el) => el.getAttribute("aria-label") === day);
+          if (existing) {
+            const list = existing.querySelector("ol"), added = section.querySelector("ol");
+            if (list && added) list.append(...added.children);
+          } else loader.before(section);
+        }
+        next++; status.textContent = "";
+        syncStars(); syncUnread();
+        if (next >= chunks.length) { observer?.disconnect(); loader.remove(); }
+      } catch {
+        observer?.disconnect(); status.textContent = "加载失败，请重试。";
+      } finally { loading = false; button.disabled = false; }
+    }
+    button.addEventListener("click", more);
+    if ("IntersectionObserver" in window) {
+      observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) more(); }, { rootMargin: "600px 0px" });
+      observer.observe(loader);
+    }
+  }
   document.addEventListener("click", async (event) => {
     const link = event.target.closest("a[href]");
     if (link) {
@@ -374,6 +415,7 @@
     }
   });
   syncStars();
+  setupTimeline();
   if (document.body.dataset.snapshotView === "search") searchCollection();
   else if (document.body.dataset.snapshotView) collection(document.body.dataset.snapshotView);
 })();
