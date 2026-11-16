@@ -11,7 +11,7 @@ import { CATEGORIES } from "../industry/taxonomy.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
 import { renderReportArchive } from "../deploy/pages/archive-renderer.bundle.mjs";
-import type { GroupReportsResponse, HotResponse, ReportDetail, ReportKind, ReportLatestPage, ReportNavigationResponse, SiteStats, TimelineResponse } from "../packages/contracts/src/site.ts";
+import type { GroupReportsResponse, HotResponse, ReportDetail, ReportKind, ReportLatestPage, ReportNavigationResponse, SiteStats, StoryDetail, TimelineResponse } from "../packages/contracts/src/site.ts";
 import type { V1ItemsResult } from "../packages/backend/src/publication/v1.ts";
 
 type Item = V1ItemsResult["items"][number];
@@ -207,6 +207,22 @@ await batches(selectedFilters, async (route) => {
   const query = routeUrl(inputFor(route)).searchParams;
   timelines.set(route, await readTimeline(query));
 });
+// A grouped event keeps its first report's anchor, but its chosen representative
+// can be a genuinely newer selected report. Show that representative on its own
+// publication day rather than placing today's report under yesterday's heading.
+for (const current of timelines.values()) {
+  current.cards = current.cards.map((card) => {
+    const published = card.item.publishedAt;
+    if (!card.group || !published || !Number.isFinite(Date.parse(published)) ||
+        Date.parse(published) <= Date.parse(card.anchorAt) || beijingDate(published) === beijingDate(card.anchorAt)) return card;
+    return { ...card, anchorAt: published };
+  }).sort((a, b) => Date.parse(b.anchorAt) - Date.parse(a.anchorAt));
+  current.dayCounts = {};
+  for (const card of current.cards) {
+    const day = beijingDate(card.anchorAt);
+    current.dayCounts[day] = (current.dayCounts[day] ?? 0) + 1;
+  }
+}
 for (const [route, currentTimeline] of timelines) {
   const $ = load(pages.get(route)!);
   const first = $("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).first();
@@ -300,6 +316,17 @@ while (pending.size) {
     }
   });
 }
+
+// The static event pages need the same public report metadata that powers their
+// filters, ordering and heat chart in the live reader.
+const stories = new Map<string, StoryDetail>();
+await batches([...pages.keys()].filter((route) => /^story\/[a-zA-Z0-9_-]+\/$/.test(route)), async (route) => {
+  try {
+    const id = route.split("/")[1]!;
+    const story = await get(`/api/site/stories/${encodeURIComponent(id)}`).then((r) => r.json() as Promise<StoryDetail>);
+    if (Array.isArray(story.timeline) && Array.isArray(story.developments) && Array.isArray(story.heat)) stories.set(route, story);
+  } catch { /* Keep the text and links when optional interactive data is unavailable. */ }
+});
 
 // The original report's drawings need its issue number and archive, not a live API.
 // Gather only publicly exported editions; a calendar dot must never lead to a missing page.
@@ -396,6 +423,10 @@ const reportSource = (await readFile(new URL("../deploy/pages/report.bundle.js",
   .replaceAll("http://localhost:3000", publicUrl().replace(/\/$/, ""));
 const reportPath = `assets/report-${createHash("sha256").update(reportSource).digest("hex").slice(0, 12)}.js`;
 await emit(reportPath, reportSource);
+const storySource = (await readFile(new URL("../deploy/pages/story.bundle.js", import.meta.url), "utf8"))
+  .replaceAll("http://localhost:3000", publicUrl().replace(/\/$/, ""));
+const storyPath = `assets/story-${createHash("sha256").update(storySource).digest("hex").slice(0, 12)}.js`;
+await emit(storyPath, storySource);
 for (const visual of reportVisuals.values()) {
   await emit(`report-data/${visual.kind}-${visual.key}.json`, JSON.stringify(visual));
 }
@@ -485,6 +516,66 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   $('meta[property="og:image"], meta[name="twitter:image"]').attr("content", publicUrl("og/site.png"));
   const itemId = route.match(/^items\/([a-zA-Z0-9_-]+)\/$/)?.[1];
   if (itemId) $("body").attr("data-snapshot-item", itemId);
+  // PhoneBar's original back control is a button, so record its destination
+  // before the live application's event handlers are removed.
+  const phoneBack = $("header[data-phone-bar] > div > div").first().children("button").first();
+  const backRoutes: Record<string, string> = { "精选": "", "全部": "all/", "热点": "hot/", "日报": "daily/", "全部主题": "topics/", "我的": "more/" };
+  const backLabel = phoneBack.text().trim();
+  if (Object.hasOwn(backRoutes, backLabel)) phoneBack.attr("data-snapshot-back", backRoutes[backLabel]!);
+  if (route.startsWith("story/")) {
+    const story = stories.get(route);
+    const navTargets: Record<string, string> = { "事件概览": "event-overview", "报道时间线": "event-reports", "热度走势": "event-heat" };
+    $('[aria-label="事件内容导航"] [role="tab"]').each((_i, el) => {
+      const button = $(el);
+      const target = Object.entries(navTargets).find(([label]) => button.text().trim().startsWith(label))?.[1];
+      if (target) button.attr("data-story-nav", target);
+    });
+    if (story) {
+      const reports = new Map(story.timeline.map((report) => [report.id, report]));
+      let mapped = 0;
+      $("#event-reports li").each((_i, el) => {
+        const row = $(el);
+        const href = asLocal(row.find("a[href]").first().attr("href") ?? "");
+        const id = href?.pathname.match(/^\/items\/([a-zA-Z0-9_-]+)\/?$/)?.[1];
+        const report = id ? reports.get(id) : undefined;
+        if (!report) return;
+        mapped++;
+        row.attr({ "data-story-report": report.id, "data-story-official": String(report.source.firstParty), "data-story-selected": String(report.selected), "data-story-at": report.publishedAt });
+        row.parent("ol").parent("div").attr("data-story-day", beijingDate(report.publishedAt));
+      });
+      if (mapped === story.timeline.length) {
+        const filters: Record<string, string> = { "全部报道": "all", "官方一手": "official", "精选报道": "selected" };
+        $('[aria-label="报道筛选"] [role="tab"]').each((_i, el) => {
+          const button = $(el);
+          const filter = Object.entries(filters).find(([label]) => button.text().trim().startsWith(label))?.[1];
+          if (filter) button.attr("data-story-filter", filter);
+        });
+        $("button").filter((_i, el) => $(el).text().trim() === "在时间线筛选全部官方报道").attr("data-story-show-official", "");
+      } else {
+        $('[aria-label="报道筛选"], select[aria-label="报道时间线排序"]').remove();
+        $("button").filter((_i, el) => $(el).text().trim() === "在时间线筛选全部官方报道").remove();
+      }
+      const developments = new Map(story.developments.map((entry) => [entry.representative.id, entry]));
+      const developmentSection = $('select[aria-label="事件进展排序"]').closest("section");
+      let mappedDevelopments = 0;
+      developmentSection.find("ol > li").each((_i, el) => {
+        const row = $(el);
+        const href = asLocal(row.find("a[href]").first().attr("href") ?? "");
+        const id = href?.pathname.match(/^\/items\/([a-zA-Z0-9_-]+)\/?$/)?.[1];
+        const entry = id ? developments.get(id) : undefined;
+        if (entry) { row.attr("data-story-development-at", entry.firstReportAt); mappedDevelopments++; }
+      });
+      if (developmentSection.length && mappedDevelopments !== story.developments.length) developmentSection.find('select[aria-label="事件进展排序"]').remove();
+      const heat = $("#event-heat > div").last();
+      if (heat.length) {
+        heat.attr("data-snapshot-story-heat", JSON.stringify(story.heat));
+        $("head").append(`<script defer src="${publicUrl(storyPath)}"></script>`);
+      }
+    } else {
+      $('[aria-label="报道筛选"], select[aria-label="报道时间线排序"], select[aria-label="事件进展排序"]').remove();
+      $("button").filter((_i, el) => $(el).text().trim() === "在时间线筛选全部官方报道").remove();
+    }
+  }
   if (route === "starred/") $("body").attr("data-snapshot-view", "starred");
   if (route === "changelog/") {
     $("body").attr("data-snapshot-changelog", "");
@@ -635,6 +726,37 @@ for (const route of ["", ...selectedFilters]) {
   loader.attr("data-snapshot-chunks", JSON.stringify(paths));
   root.append(loader);
   await emit(file, $.html());
+}
+// A quiet selection day must not look like a frozen site. When there are no
+// selected stories today, show a clearly labelled sample of today's public
+// ordinary reports using the original all-news cards and without changing scores.
+const today = beijingDate(Date.now());
+for (const route of ["", ...selectedFilters]) {
+  const current = timelines.get(route);
+  if (!current || current.cards.some((card) => beijingDate(card.anchorAt) === today)) continue;
+  const allRoute = route ? route.replace("filtered/selected/", "filtered/all/") : "all/";
+  const sourcePage = load(await readFile(path.join(output, allRoute, "index.html"), "utf8"));
+  const day = sourcePage(`main section[aria-label="${today}"]`).first();
+  if (!day.length) continue;
+  const list = day.find("ol").first();
+  const candidates = list.children("li").toArray().flatMap((el) => {
+    const id = sourcePage(el).find("article[data-item-id]").first().attr("data-item-id") ?? "";
+    const item = poolItems.get(id);
+    return item && !item.selected && pages.has(`items/${id}/`) ? [{ el, item }] : [];
+  }).sort((a, b) => Date.parse(b.item.publishedAt ?? b.item.timelineAt) - Date.parse(a.item.publishedAt ?? a.item.timelineAt)).slice(0, 3);
+  const count = candidates.length;
+  list.empty();
+  for (const candidate of candidates) list.append(candidate.el);
+  if (!count) continue;
+  day.children("div").first().find(".num").text(String(count));
+  const $ = load(await readFile(path.join(output, route, "index.html"), "utf8"));
+  const wrapper = $('<div class="snapshot-today-fallback"><div class="snapshot-today-heading"><p>今日暂无新增精选事件，以下为今日最新动态</p><a>查看全部</a></div></div>');
+  wrapper.find("a").attr("href", publicUrl(allRoute));
+  wrapper.append(sourcePage.html(day));
+  const first = $("main section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).first();
+  if (first.length) first.before(wrapper);
+  else $("main > div > div.pb-6").first().append(wrapper);
+  await emit(`${route}index.html`, $.html());
 }
 // Reuse the already-sanitized, original list rows and day headers in local search.
 // This keeps search visually consistent with the site's own cards and time rail.

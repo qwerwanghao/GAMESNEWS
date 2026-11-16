@@ -45,7 +45,7 @@
   document.querySelectorAll('select[aria-label="字体"]').forEach((select) => select.addEventListener("change", () => font(select.value)));
   function syncStars() {
     const current = saved();
-    document.querySelectorAll('button[aria-label="收藏"], button[aria-label="取消收藏"]').forEach((button) => {
+    document.querySelectorAll('button[aria-label="收藏"], button[aria-label="取消收藏"], nav[aria-label="阅读工具"] button[aria-pressed]').forEach((button) => {
       const active = !!current[itemId(button)];
       button.setAttribute("aria-pressed", String(active));
       button.setAttribute("aria-label", active ? "取消收藏" : "收藏");
@@ -53,6 +53,10 @@
       button.style.color = active ? "var(--accent)" : "";
       const mark = button.querySelector("svg path");
       if (mark) mark.setAttribute("fill", active ? "currentColor" : "none");
+      if (button.closest('nav[aria-label="阅读工具"]')) {
+        const caption = [...button.childNodes].find((child) => child.nodeType === Node.TEXT_NODE && child.textContent.trim());
+        if (caption) caption.textContent = active ? "已收藏" : "收藏";
+      }
     });
   }
   function node(tag, className, text) {
@@ -231,7 +235,7 @@
     const overlay = node("div", "snapshot-modal");
     const panel = node("div", "snapshot-modal-panel");
     panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true");
-    const title = node("h2", "snapshot-modal-title", kind === "search" ? "搜索资讯" : kind === "filter" ? "选择分类" : kind === "participants" ? "参与报道的来源" : kind === "outline" ? detail : "热度怎么算");
+    const title = node("h2", "snapshot-modal-title", kind === "search" ? "搜索资讯" : kind === "filter" ? "选择分类" : kind === "participants" ? "参与报道的来源" : kind === "outline" ? detail : kind === "share" ? "分享链接" : "热度怎么算");
     const close = node("button", "snapshot-modal-close", "关闭"); close.type = "button";
     const top = node("div", "snapshot-modal-top"); top.append(title, close); panel.append(top);
     if (kind === "search") {
@@ -239,6 +243,12 @@
       const input = node("input", "snapshot-search-input"); input.type = "search"; input.name = "q"; input.placeholder = "搜索标题、摘要或来源"; input.setAttribute("aria-label", "搜索标题和摘要");
       const submit = node("button", "snapshot-submit", "搜索"); submit.type = "submit";
       form.append(input, submit); panel.append(form); setTimeout(() => input.focus(), 0);
+    } else if (kind === "share") {
+      panel.append(node("p", "snapshot-caption", "复制下面的链接即可分享："));
+      const input = node("input", "snapshot-search-input");
+      input.type = "text"; input.readOnly = true; input.value = location.href; input.setAttribute("aria-label", "页面链接");
+      input.addEventListener("focus", () => input.select());
+      panel.append(input); setTimeout(() => { input.focus(); input.select(); }, 0);
     } else if (kind === "outline") {
       overlay.classList.add("snapshot-outline-sheet");
       const list = node("ol", "snapshot-outline-list");
@@ -396,6 +406,68 @@
       });
     });
   }
+  function chooseTab(button) {
+    const group = button.closest('[role="tablist"]');
+    if (!group) return;
+    const tabs = [...group.querySelectorAll('[role="tab"]')];
+    const thumb = tabs.map((tab) => tab.querySelector(":scope > span.absolute")).find(Boolean);
+    for (const tab of tabs) {
+      const active = tab === button;
+      tab.setAttribute("aria-selected", String(active));
+      tab.classList.toggle("text-ink", active); tab.classList.toggle("text-ink-3", !active);
+    }
+    if (thumb) button.prepend(thumb);
+  }
+  function setupStory() {
+    const root = document.querySelector("#event-reports");
+    const tabs = [...document.querySelectorAll("[data-story-filter]")];
+    if (!root || !tabs.length) return;
+    const rows = [...root.querySelectorAll("[data-story-report]")];
+    const days = [...root.querySelectorAll("[data-story-day]")];
+    const afterDays = days.at(-1)?.nextSibling || null;
+    const dayParent = days[0]?.parentElement;
+    const notice = node("p", "py-10 text-center text-[13px] text-ink-4", "这个筛选下没有报道。");
+    notice.hidden = true;
+    if (dayParent) dayParent.insertBefore(notice, afterDays);
+    else root.lastElementChild?.append(notice);
+    let filter = "all", order = "desc";
+    const selects = [...document.querySelectorAll('select[aria-label="报道时间线排序"], select[aria-label="事件进展排序"]')];
+    function draw() {
+      rows.forEach((row) => { row.hidden = filter === "official" ? row.dataset.storyOfficial !== "true" : filter === "selected" ? row.dataset.storySelected !== "true" : false; });
+      for (const day of days) {
+        const list = day.querySelector("ol");
+        if (list) [...list.querySelectorAll(":scope > [data-story-report]")].sort((a, b) => (order === "desc" ? -1 : 1) * (Date.parse(a.dataset.storyAt) - Date.parse(b.dataset.storyAt))).forEach((row) => list.append(row));
+        day.hidden = ![...day.querySelectorAll("[data-story-report]")].some((row) => !row.hidden);
+      }
+      if (dayParent) [...days].sort((a, b) => (order === "desc" ? -1 : 1) * a.dataset.storyDay.localeCompare(b.dataset.storyDay)).forEach((day) => dayParent.insertBefore(day, notice));
+      notice.hidden = rows.some((row) => !row.hidden);
+      const developments = [...document.querySelectorAll("[data-story-development-at]")];
+      if (developments.length) developments.sort((a, b) => (order === "desc" ? -1 : 1) * (Date.parse(a.dataset.storyDevelopmentAt) - Date.parse(b.dataset.storyDevelopmentAt))).forEach((row) => row.parentElement.append(row));
+      selects.forEach((select) => { select.value = order; });
+    }
+    for (const button of tabs) button.addEventListener("click", () => { filter = button.dataset.storyFilter; chooseTab(button); draw(); });
+    for (const select of selects) select.addEventListener("change", () => { order = select.value === "asc" ? "asc" : "desc"; draw(); });
+    document.querySelector("[data-story-show-official]")?.addEventListener("click", () => {
+      tabs.find((button) => button.dataset.storyFilter === "official")?.click();
+      root.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+  function toast(message) {
+    document.querySelector(".snapshot-toast")?.remove();
+    const status = node("div", "snapshot-toast", message);
+    status.setAttribute("role", "status"); document.body.append(status);
+    setTimeout(() => status.remove(), 2500);
+  }
+  async function share() {
+    if (navigator.share) {
+      try { await navigator.share({ title: document.title, url: location.href }); return; }
+      catch (error) { if (error?.name === "AbortError") return; }
+    }
+    try {
+      if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(location.href); toast("链接已复制");
+    } catch { modal("share"); }
+  }
   document.addEventListener("click", async (event) => {
     const link = event.target.closest("a[href]");
     if (link) {
@@ -407,6 +479,18 @@
     const button = event.target.closest("button");
     if (!button) return;
     if (button.dataset.snapshotGroup) { event.preventDefault(); event.stopPropagation(); await toggleGroup(button); return; }
+    if (button.hasAttribute("data-snapshot-back")) {
+      const previous = document.referrer ? new URL(document.referrer) : null;
+      const siteRoot = new URL(root);
+      if (previous && previous.origin === siteRoot.origin && previous.pathname.startsWith(siteRoot.pathname)) history.back();
+      else location.href = url(button.dataset.snapshotBack);
+      return;
+    }
+    if (button.dataset.storyNav) {
+      const target = document.getElementById(button.dataset.storyNav);
+      if (target) { chooseTab(button); target.scrollIntoView({ behavior: "smooth", block: "start" }); }
+      return;
+    }
     if (button.getAttribute("role") === "radio" && modes[button.title]) { theme(modes[button.title]); return; }
     const label = button.getAttribute("aria-label") || button.title || button.textContent.trim();
     if (label === "收藏" || label === "取消收藏") {
@@ -425,15 +509,15 @@
       if (document.body.dataset.snapshotView === "starred") collection("starred");
       return;
     }
-    if (label === "搜索") { modal("search"); return; }
+    if (label === "搜索" && button.type !== "submit") { modal("search"); return; }
     if (label === "本期目录" || label === "目录") { modal("outline", label); return; }
-    if (label === "筛选") { modal("filter"); return; }
+    if (label === "筛选" || label === "筛选（已选）") { modal("filter"); return; }
     if (label === "怎么算") { modal("heat"); return; }
     if (/位参与者，查看名单/.test(label)) { event.preventDefault(); event.stopPropagation(); modal("participants", button.title); return; }
     if (label === "回到顶部") { window.scrollTo({ top: 0, behavior: "smooth" }); return; }
     if (label === "返回") { if (document.referrer.startsWith(location.origin)) history.back(); else location.href = root; return; }
     if (label === "我的") { location.href = url("more/"); return; }
-    if (label === "分享") { if (navigator.share) navigator.share({ title: document.title, url: location.href }).catch(() => {}); else navigator.clipboard?.writeText(location.href); return; }
+    if (label === "分享") { await share(); return; }
     if (button.textContent.includes("只看未读")) {
       unread = !unread; document.querySelectorAll("button").forEach((candidate) => {
         if (candidate.textContent.includes("只看未读")) candidate.setAttribute("aria-pressed", String(unread));
@@ -455,6 +539,7 @@
   syncStars();
   setupTimeline();
   setupChangelog();
+  setupStory();
   if (document.body.dataset.snapshotView === "search") searchCollection();
   else if (document.body.dataset.snapshotView) collection(document.body.dataset.snapshotView);
 })();
