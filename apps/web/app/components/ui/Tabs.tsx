@@ -86,7 +86,7 @@ export function PillTabs({
         data-pill-track=""
         aria-label={label}
         role={links ? undefined : "tablist"}
-        className={`${fill ? "grid w-full" : wrap ? "flex w-fit max-w-full flex-wrap" : "inline-flex w-max"} gap-0.5 ${wrap ? "rounded-2xl" : "rounded-full"} bg-well p-0.5 lg:p-[3px] ring-1 ring-inset ring-line-soft`}
+        className={`${fill ? "grid w-full" : wrap ? "flex w-fit max-w-full flex-wrap" : "inline-flex w-max"} gap-0.5 ${wrap ? "rounded-card" : "rounded-full"} bg-well p-0.5 lg:p-[3px] ring-1 ring-inset ring-line-soft`}
         style={fill ? { gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` } : undefined}
       >
         {items.map((t) => {
