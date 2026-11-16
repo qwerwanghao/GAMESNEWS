@@ -243,6 +243,7 @@ for (const [route, currentTimeline] of timelines) {
       for (const card of cards) {
         const rendered = load(renderTimelineSlot(card, currentTimeline.filters));
         const slot = rendered("li[data-card-key]").first();
+        if (card.group?.memberIds?.length) slot.attr("data-snapshot-member-ids", JSON.stringify(card.group.memberIds.filter((id) => idPattern.test(id))));
         if (card.group && idPattern.test(card.group.factId) && (card.group.additionalSourceCount > 0 || card.group.reportCount > 1)) {
           const query = routeUrl(inputFor(route)).searchParams;
           const target = `/api/site/groups/${encodeURIComponent(card.group.factId)}/reports${query.size ? `?${query}` : ""}`;

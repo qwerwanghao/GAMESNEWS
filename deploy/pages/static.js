@@ -334,7 +334,9 @@
     const seen = readItems();
     document.querySelectorAll("article[data-item-id]").forEach((article) => {
       const row = article.closest("li") || article;
-      row.hidden = unread && seen.has(article.dataset.itemId);
+      let members = [];
+      try { members = JSON.parse(row.dataset.snapshotMemberIds || "[]"); } catch { /* A plain report has no group. */ }
+      row.hidden = unread && seen.has(article.dataset.itemId) && !members.some((id) => !seen.has(id));
     });
   }
   function setupTimeline() {
@@ -520,7 +522,16 @@
     if (label === "分享") { await share(); return; }
     if (button.textContent.includes("只看未读")) {
       unread = !unread; document.querySelectorAll("button").forEach((candidate) => {
-        if (candidate.textContent.includes("只看未读")) candidate.setAttribute("aria-pressed", String(unread));
+        if (!candidate.textContent.includes("只看未读")) return;
+        candidate.setAttribute("aria-pressed", String(unread));
+        for (const name of ["border-accent/35", "bg-accent-soft", "text-accent"]) candidate.classList.toggle(name, unread);
+        for (const name of ["border-line-strong", "bg-surface", "text-ink-2", "hover:border-ink-4", "hover:text-ink"]) candidate.classList.toggle(name, !unread);
+        const mark = candidate.querySelector(':scope > span[aria-hidden="true"]');
+        if (mark) {
+          for (const name of ["border-accent", "bg-accent", "text-accent-contrast"]) mark.classList.toggle(name, unread);
+          mark.classList.toggle("border-line-strong", !unread);
+          mark.textContent = unread ? "✓" : ""; mark.style.fontSize = "11px"; mark.style.fontWeight = "700";
+        }
       }); syncUnread(); return;
     }
     const section = button.closest('section[aria-label]');
