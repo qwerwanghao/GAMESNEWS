@@ -1,55 +1,85 @@
 # GAMEHOT
 
-GAMEHOT 是中文游戏资讯站，覆盖全球 PC、主机和手游。站点跟踪平台、厂商和游戏媒体的公开消息，按新作与发售、更新与 DLC、平台与优惠、行业动态组织新闻，并收录有实测价值的攻略与评测。
+**面向游戏玩家的中文资讯站，关注值得了解的游戏动态。**
 
-它使用 AIHOT 的采集、双评分、去重和事件归组流程，提供精选、全部动态、热点榜、主题、搜索、收藏、后台、RSS、公开 API 和 MCP。日报每天 08:00、周报每周一 10:00、月报每月 1 日 10:30 出刊，均为北京时间。站内默认发布中文摘要和原文链接。
+GAMEHOT 基于 [AIHOT](https://github.com/KKKKhazix/AIHOT) 开源框架，覆盖全球 PC、主机和手游。它从平台、厂商公告和游戏媒体采集公开信息，通过模型筛选、评分与撰写摘要，将同一事件的多篇报道归组，生成热点与报告。
 
-[English](README.en.md) · [启动信源](industry/sources.json) · [精选标准](industry/prompts/selection-score.md)
+[访问 GAMEHOT](https://qwerwanghao.github.io/gamehot-pages/) · [English](README.en.md) · [上游 AIHOT](https://github.com/KKKKhazix/AIHOT)
+
+## 读什么
+
+- **精选与全部动态**：浏览发售、更新与 DLC、平台优惠和行业动态，也收录有价值的攻略与评测。
+- **热点与事件**：把同一事件的不同报道组织在一起，查看来源和进展。
+- **报告**：按配置每天 08:00 出日报、每周一 10:00 出周报、每月 1 日 10:30 出月报（北京时间）。实际出刊取决于采集和处理情况。
+- **搜索、主题与收藏**：搜索已收录内容、按主题浏览，并在当前浏览器保存收藏和阅读状态。
+
+默认展示中文摘要和原文链接；原文及其权利归相应来源所有，模型生成内容也可能有误，请以原始报道为准。
+
+## 两个仓库和两种运行方式
+
+| 位置 | 用途 |
+| --- | --- |
+| 本仓库 `qwerwanghao/GAMEHOT` | 私有源码仓库：应用、行业配置、采集与 Pages 导出代码。需要获授权才能访问。 |
+| [`qwerwanghao/gamehot-pages`](https://github.com/qwerwanghao/gamehot-pages) | 公开的静态快照输出仓库，用于 GitHub Pages 阅读；不是源码开发仓库。 |
+
+动态站由 Web、API、worker 和 PostgreSQL 组成，负责采集、处理、后台管理和公开接口。当前读者站是 Ubuntu 定时导出并推送的 GitHub Pages 静态快照，**不是**完整的动态站：采集、模型、数据库和管理后台留在服务器上；收藏和阅读状态保存在各自的浏览器。静态站部分交互使用独立脚本和打包组件，功能仍在逐步完善，不能默认与上游或动态站完全一致。
+
+Pages 发布器会用快照替换输出仓库的 `main` 文件，不要直接在那里改源码或长期维护文件。前端改动需要分别验证动态站和导出的静态站，详见 [Pages 部署说明](deploy/pages/README.md)。
 
 ## 本机试用
 
-准备 Docker 和 Compose，以及 Node.js 24.22.1 或更新的 24.x 版本。从仓库根目录运行：
+需要 Node.js **24.22.1 或更高的 24.x**、Docker 和 Compose。克隆本私有仓库需要 GitHub 访问权限。
 
 ```bash
+git clone git@github.com:qwerwanghao/GAMEHOT.git
+cd GAMEHOT
+npm ci
 node scripts/init-env.ts
 ```
 
-在生成的 `.env` 中填入 OpenAI 兼容的 `LLM_API_KEY`、`LLM_BASE_URL` 和 `LLM_MODEL`，再启动：
+初始化会生成独立的 `.env` 和管理员密码；已有 `.env` 时不会覆盖。模板默认开启采集和模型调用，**启动前**如果只做本地页面开发，在 `.env` 中设置：
 
-```bash
-docker compose up -d --build
+```dotenv
+COLLECT_ENABLED=false
+MODEL_CALLS_ENABLED=false
+PORT=127.0.0.1:3000
 ```
 
-网页在 [localhost:3000](http://localhost:3000)，管理入口是 `/admin`，管理员密码在 `.env` 的 `ADMIN_PASSWORD`。首次启动时 PostgreSQL 会迁移并导入信源，worker 随后开始采集、评分和出刊。只验证页面时，可把 `COLLECT_ENABLED` 和 `MODEL_CALLS_ENABLED` 都设为 `false`。
+然后运行 `docker compose up -d --build`，访问 <http://localhost:3000>；管理入口为 `/admin`。若需要采集和模型处理，先配置 OpenAI 兼容的模型服务并了解相关费用。不要把 `.env`、密码或密钥提交到仓库。
 
-对外分享读者页面时，可用 [GitHub Pages 发布](deploy/pages/README.md) 将静态新闻快照定期推送到独立的公开仓库。
+新设备会创建新的本地数据库，不包含生产环境的新闻、后台设置或信源状态；关闭采集后也不会自动产生新闻。Compose 的 Web 是生产构建；热更新和数据库配置见 [部署文档](docs/deploy.md)。
 
-## 部署到 gamehot.news
+## 开发与检查
 
-在装有 Docker Compose 的服务器上克隆此仓库，按本机试用步骤生成并填写 `.env`，再将 `gamehot.news` 的 DNS 解析到服务器。配置中的 Caddy 使用 TCP 80 和 443 端口签发和续期 HTTPS 证书。
+主要代码和配置：
+
+| 目录 | 内容 |
+| --- | --- |
+| [`apps/web/`](apps/web/) | 动态 Web 界面 |
+| [`apps/api/`](apps/api/)、[`apps/worker/`](apps/worker/) | API、采集和后台任务 |
+| [`packages/`](packages/) | 后端共享逻辑、公开读取层与契约 |
+| [`industry/`](industry/) | 游戏行业的信源、分类、主题和提示词 |
+| [`site/`](site/) | 站点文案、品牌、模型和出刊配置 |
+| [`scripts/export-pages.ts`](scripts/export-pages.ts)、[`deploy/pages/`](deploy/pages/) | 静态快照导出、交互及发布 |
+
+常用检查：
 
 ```bash
-docker compose --env-file .env --env-file deploy/gamehot.news.env --profile https config --quiet
-docker compose --env-file .env --env-file deploy/gamehot.news.env --profile https up -d --build
+npm run typecheck
+npm run build -w @aihot/web
+npm run test:web
 ```
 
-[域名环境配置](deploy/gamehot.news.env) 自动设置公开链接、Caddy 主机名、代理头和本机端口。数据库与附件使用 Docker 卷。查看日志、应用更新时沿用相同的环境文件及 profile。正式对外服务前，请根据实际运营信息填写 [使用规则](site/pages/terms.md) 和 [隐私说明](site/pages/privacy.md)。
+后端 `npm test` 需要独立的 PostgreSQL 测试数据库：`DATABASE_URL` 指向的数据库名必须以 `_test` 或 `_ci` 结尾，账号需具备建库权限。服务启动后还可运行 `node scripts/smoke.ts --base http://localhost:3000`。完整约束和检查见 [AGENTS.md](AGENTS.md)。
 
-站点运行后，可在检出目录安装依赖并检查 HTTPS 和 MCP。
+## 运维注意事项
 
-```bash
-npm ci --no-audit --no-fund
-node scripts/smoke.ts --base https://gamehot.news
-node scripts/mcp-check.ts https://gamehot.news/api/mcp
-```
+- 当前生产服务器的部署目录并非 Git 检出，**向源码仓库推送不会自动部署**。各服务镜像的来源尚未统一到可验证的提交；更新前先确认正在运行的版本并备份。
+- [`industry/sources.json`](industry/sources.json) 只为数据库添加缺失的信源 ID；修改已有条目不会自动覆盖数据库中的配置。运行中信源应在后台核对和维护。
+- 数据库和附件位于 Docker 卷中。不要在生产环境执行 `docker compose down -v`。更新前应确认备份已完成且可恢复；不要假设已配置自动备份。
+- [`deploy/gamehot.news.env`](deploy/gamehot.news.env) 和 Caddy 是备用域名部署方案，不代表当前 GitHub Pages 的线上拓扑。
+- [部署与备份](docs/deploy.md) · [信源配置](docs/sources.md) · [精选与校准](docs/selection.md) · [技术架构](docs/architecture.md)
 
-## 运营与维护
+## 致谢与许可
 
-- 在后台的「信源」页可试抓、调整频率、停用或添加来源。首次启动导入的官方和媒体信源见 [industry/sources.json](industry/sources.json)。
-- 分类、主题与提示词集中在 [industry/](industry/)。入选门槛沿用上游默认值，运营后可用自己的已标注样本通过 `scripts/eval-selection.ts` 校准。
-- 站点的品牌、出刊时间和文案见 [site/](site/)。读者的收藏、阅读状态与主题设置保存在浏览器。
-- [部署、更新与备份](docs/deploy.md) · [信源配置](docs/sources.md) · [精选与校准](docs/selection.md) · [技术架构](docs/architecture.md)
-
-## 来源与许可
-
-基于 [KKKKhazix/AIHOT](https://github.com/KKKKhazix/AIHOT) 的 MIT 开源模板。代码及其原作者署名见 [LICENSE](LICENSE)，字体许可见 [NOTICE](NOTICE)。GAMEHOT 的站点图标与内容配置在本仓库维护；各信源原文归其权利人所有。
+GAMEHOT 基于 [KKKKhazix/AIHOT](https://github.com/KKKKhazix/AIHOT) 的 MIT 开源框架。代码许可和原作者署名见 [LICENSE](LICENSE)，字体许可见 [NOTICE](NOTICE)。GAMEHOT 的站点品牌与游戏行业配置在本项目中维护；原始报道的权利归各自权利人所有。

@@ -27,6 +27,7 @@ runtime_args=(
 docker run "${runtime_args[@]}" gamehot-app node scripts/export-pages.ts \
   --source http://web:3000 --url "$GAMEHOT_PAGES_URL" --output /snapshot
 test -s "$scratch/site/index.html"
+cp "$project/deploy/pages/output-README.md" "$scratch/site/README.md"
 
 ssh_options=(
   ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=12
