@@ -9,6 +9,7 @@ node node_modules/rolldown/bin/cli.mjs deploy/pages/river-entry.tsx --tsconfig a
 node node_modules/rolldown/bin/cli.mjs deploy/pages/report-entry.tsx --tsconfig apps/web/tsconfig.json --platform browser --format iife --minify --transform.define 'process.env.NODE_ENV:"production"' --file deploy/pages/report.bundle.js
 node node_modules/rolldown/bin/cli.mjs deploy/pages/hot-renderer.tsx --tsconfig apps/web/tsconfig.json --platform node --format esm -e react -e react/jsx-runtime -e react-dom -e react-dom/server -e react-router --file deploy/pages/hot-renderer.bundle.mjs
 node node_modules/rolldown/bin/cli.mjs deploy/pages/timeline-renderer.tsx --tsconfig apps/web/tsconfig.json --platform node --format esm -e react -e react/jsx-runtime -e react-dom -e react-dom/server -e react-router --file deploy/pages/timeline-renderer.bundle.mjs
+node node_modules/rolldown/bin/cli.mjs deploy/pages/archive-renderer.tsx --tsconfig apps/web/tsconfig.json --platform node --format esm -e react -e react/jsx-runtime -e react-dom -e react-dom/server -e react-router --file deploy/pages/archive-renderer.bundle.mjs
 ```
 
 发布目标使用独立的公开仓库，默认分支为 `main`，Pages 发布源为 `main` 的根目录。同步器用本次快照替换该分支的文件，因此输出仓库专门存放生成的页面和资源。采集、模型、数据库和管理后台继续在 Ubuntu 上运行。Ubuntu 主动向 GitHub 推送，网页服务在本机回环接口监听。

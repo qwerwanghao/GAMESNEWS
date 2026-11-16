@@ -10,6 +10,7 @@ import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
+import { renderReportArchive } from "../deploy/pages/archive-renderer.bundle.mjs";
 import type { GroupReportsResponse, HotResponse, ReportDetail, ReportKind, ReportLatestPage, ReportNavigationResponse, SiteStats, TimelineResponse } from "../packages/contracts/src/site.ts";
 import type { V1ItemsResult } from "../packages/backend/src/publication/v1.ts";
 
@@ -436,6 +437,19 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     if (halftone.length || dots.length) {
       $("body").attr("data-snapshot-report", `report-data/${reportVisual.kind}-${reportVisual.key}.json`);
       $("head").append(`<script defer src="${publicUrl(reportPath)}"></script>`);
+    }
+    if (reportVisual.kind === "daily") {
+      // In the live app, closed months load their rows after a click. Pre-render
+      // those rows so the native details controls work without a live server.
+      const months = new Map(reportVisual.index.map((entry) => [entry.key.slice(0, 7), entry.key]));
+      for (const key of months.values()) {
+        const rendered = load(renderReportArchive("daily", reportVisual.index, key));
+        const open = rendered("details[open]").first();
+        const title = open.children("summary").text().trim();
+        const target = $('nav[aria-label="日报历史"] details').filter((_i, el) => $(el).children("summary").text().trim() === title).first();
+        const rows = open.children("ul").first();
+        if (target.length && rows.length && !target.children("ul").length) target.append(rendered.html(rows));
+      }
     }
   }
   $('link[rel="stylesheet"]').each((_i, el) => {
