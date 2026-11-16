@@ -184,7 +184,9 @@
       // Set each tab's href and current state before reading the active one for the heading.
       updateLinks();
       page.querySelectorAll('nav[aria-label="按平台找全部动态"] a').forEach((link) => {
-        const active = !!platform && new URL(link.href).searchParams.get("platform") === platform;
+        const target = new URL(link.href);
+        const linked = target.searchParams.get("platform") || decodeURIComponent(target.pathname.match(/\/filtered\/all\/p-([^/]+)\//)?.[1] || "");
+        const active = !!platform && linked === platform;
         if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
         link.classList.toggle("bg-accent-soft", active);
         link.classList.toggle("text-accent", active);
