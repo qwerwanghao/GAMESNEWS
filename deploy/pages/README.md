@@ -19,6 +19,8 @@ node node_modules/rolldown/bin/cli.mjs deploy/pages/archive-renderer.tsx --tscon
 
 发布时保留最近两小时的旧版样式、脚本和图片，让缓存中的旧页面仍能加载资源；过期资源会自动移除。
 
+快照会保存本次引用的全部媒体文件（页面、脚本加图片，目前一次一两千张、二十多 MB），导出加推送需要几分钟；`gamehot-pages.service` 的 `TimeoutStartSec=15min` 为此预留，改小了发布会在导出中途被杀掉。
+
 ## 首次配置
 
 1. 在 GitHub 创建空白公开输出仓库并用 README 初始化。启用 GitHub Pages 的分支发布。

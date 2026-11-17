@@ -99,6 +99,15 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### 新闻与游戏配图、Pages 全量媒体（2026 年 11 月 17 日）
+
+两个在线迁移（`0127`、`0128`）给 `articles` 加可空的 `cover` 和 `card_image`（jsonb），旧数据不动，setup 自动执行；没有新的必填环境变量。
+
+- 普通公开新闻在发布时自动排队准备代表图（沿用现有的媒体下载安全边界和请求预算）；历史文章用 `scripts/backfill-images.ts` 补：默认只读清单，`--apply` 才写入，`NODE_ENV=production` 时拒绝 `--apply`。先在备份恢复的隔离库核对结果，再到生产显式执行 `docker compose run --rm -e NODE_ENV=development worker node scripts/backfill-images.ts --apply --limit 1000 --batch 50`。逐条输出处理结果：没有可用图片的文章如实记为 missing 保留无图，不算成功也不算失败；补图不改标题、正文、时间和 revision。
+- 游戏条目（喜加一、Steam 折扣、TGA 榜单、编辑推荐）的封面来自 `industry/game-images.json` 的官方图，重名歧义时留空，不用相似图顶替。
+- Pages 导出从“只存前 40 张图”改为保存快照实际引用的全部媒体（本站目前一次约 1500 张、20 MB，仍受 800 MB 预算约束），一次发布要几分钟：`deploy/pages/gamehot-pages.service` 的 `TimeoutStartSec` 从 5 分钟放宽到 15 分钟。已部署的站点升级后要把新的 service 文件安装到 `~/.config/systemd/user/` 并 `systemctl --user daemon-reload`，否则发布会在导出中途超时。
+- Steam “史低”按本站开始跟踪以来的最低价计算，页面标注跟踪起点；游戏恢复原价或跌出热门榜不再丢掉已记录的最低价。
+
 #### 百度主动推送（2026 年 11 月 8 日）
 
 没有迁移。新增两个可选的环境变量 `BAIDU_PUSH_ENABLED` 和 `BAIDU_PUSH_TOKEN`：站点在百度搜索资源平台验证后，把「普通收录 · API提交」推送地址末尾的 token 填进 `BAIDU_PUSH_TOKEN`，开关设成 `true`，worker 每小时把新出现的页面推给百度。第一次只记下已有页面、不推送（它们靠站点地图），之后每个地址只推一次，不超过百度当天给的配额；连续失败一天会出现在每天的跟进清单里。不用就不填，什么都不会发出去。
