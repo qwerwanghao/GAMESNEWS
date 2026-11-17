@@ -12,8 +12,6 @@ export const OFFERS = {
   itadApi: "https://api.isthereanydeal.com",
   /** GamerPower's public aggregator API (no key): console, mobile and other-platform giveaways with no official feed. */
   gamerPowerGiveaways: "https://www.gamerpower.com/api/giveaways",
-  /** Official free-to-play directory; attribution link is required, no key, one request per refresh. */
-  freeToGameWindows: "https://www.freetogame.com/api/games?platform=windows",
   /** US blog; monthly membership entitlements, not unconditional giveaways. */
   playStationPlusFeed: "https://blog.playstation.com/category/ps-plus/feed/",
   userAgent: "GAMEHOTBot/1.0 (+free-games and price watch)",

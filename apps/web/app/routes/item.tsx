@@ -582,7 +582,7 @@ function ItemView({ item, followups }: Loaded) {
           {!isPost && item.originalTitle && <p className="mt-2.5 text-[14px] leading-relaxed text-ink-4">{item.originalTitle}</p>}
 
           {!isPost && (
-            <ContentImage image={leadImage} alt={`${item.title}配图`} priority
+            <ContentImage image={leadImage} alt={`${item.title}配图`} priority nativeRatio
               sizes="(min-width: 1180px) 720px, calc(100vw - 48px)"
               className="mt-6 w-full lg:mt-7" />
           )}

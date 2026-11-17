@@ -24,6 +24,14 @@ import type { ImageSource } from "../publication/images.ts";
 
 export type CardImage = ImageSource;
 
+/** Only the publisher CDN whose resize URL and original bytes have been verified. Keep all other query parameters. */
+export function originalCardImageUrl(url: string): string | null {
+  const u = URL.parse(url);
+  if (!u || !["http:", "https:"].includes(u.protocol) || u.hostname !== "image.gcores.com" || !u.searchParams.get("x-oss-process")?.startsWith("image/resize,")) return null;
+  u.searchParams.delete("x-oss-process");
+  return u.toString();
+}
+
 /** Where a card image candidate came from, in the order they are tried. */
 export type CardImageOrigin = "cover" | "media" | "body" | "page";
 
@@ -105,8 +113,22 @@ export function cardCandidates(input: { url: string; cover: Cover | null; media:
 
 /** The pictures a page declares for this article: its share picture, then its structured data. */
 async function pageCandidates(articleUrl: string): Promise<Candidate[]> {
+  if (process.env.COLLECT_ENABLED !== "true") return [];
+  const budget = {
+    check() {
+      const allowed = upstreamAllowed();
+      if (!allowed.ok) throw new ImageBudgetExceeded(allowed.reason);
+    },
+    record: recordUpstream,
+  };
+  budget.check();
   const res = await guardedFetch(articleUrl, { timeoutMs: 15_000, maxBytes: 1024 * 1024, truncate: true });
+  budget.record(res.body.length);
   if (res.status !== 200 || !/html/i.test(res.headers.get("content-type") ?? "")) return [];
+  const requested = new URL(articleUrl);
+  const resolved = new URL(res.url);
+  // A removed article can redirect to another story or the home page; the query can identify the story too.
+  if (requested.hostname !== resolved.hostname || requested.pathname.replace(/\/+$/, "") !== resolved.pathname.replace(/\/+$/, "") || requested.search !== resolved.search) return [];
   const { document } = parseHTML(res.text());
   const out: Candidate[] = [];
   const declared = declaredCover(document, res.url);
@@ -138,7 +160,7 @@ async function pageCandidates(articleUrl: string): Promise<Candidate[]> {
   // is the site's own, its section's or another article's is not this article's card.
   const own: Candidate[] = [];
   for (const candidate of out) {
-    if (usable(candidate) && await articleCover({ url: candidate.url, width: candidate.width, height: candidate.height, alt: candidate.alt }, articleUrl, res.url)) own.push(candidate);
+    if (usable(candidate) && await articleCover({ url: candidate.url, width: candidate.width, height: candidate.height, alt: candidate.alt }, articleUrl, res.url, budget)) own.push(candidate);
   }
   return own;
 }
@@ -182,6 +204,25 @@ export async function verifyCardImage(url: string): Promise<{ width: number; hei
 
 /** The collection valve: an external read for a picture happens only when collection is on. */
 const collectEnabled = () => process.env.COLLECT_ENABLED === "true";
+
+type ImageSize = { width: number; height: number };
+const largerImage = (after: ImageSize, before: ImageSize) => after.width > before.width && after.width * after.height > before.width * before.height;
+
+/** A declared article image, not a guessed filename. An unreadable page leaves a verified fallback intact. */
+async function largerPageImage(articleUrl: string, sourceKind: string, before: ImageSize, exclude: string): Promise<{ url: string; size: ImageSize } | null> {
+  if (!collectEnabled() || !pageFetchable(articleUrl, sourceKind)) return null;
+  try {
+    for (const candidate of await pageCandidates(articleUrl)) {
+      const url = originalCardImageUrl(candidate.url) ?? candidate.url;
+      if (url === exclude) continue;
+      const size = await verifyCardImage(url);
+      if (size && largerImage(size, before)) return { url, size };
+    }
+  } catch (error) {
+    if (error instanceof ImageBudgetExceeded) throw error;
+  }
+  return null;
+}
 
 export type EnsureCardImageResult = {
   status: "present" | "set" | "would-set" | "missing";
@@ -235,10 +276,24 @@ export async function ensureCardImage(articleId: string, opts: { dryRun?: boolea
       if (i >= candidates.length) break;
     }
     const candidate = candidates[i]!;
-    const size = await verifyCardImage(candidate.url);
+    const original = originalCardImageUrl(candidate.url);
+    let url = original ?? candidate.url;
+    let size = await verifyCardImage(url);
+    if (!size && original) { url = candidate.url; size = await verifyCardImage(url); }
     if (!size) continue;
+    if (size.width < 720 && !pageTried) {
+      pageTried = true;
+      try {
+        const larger = await largerPageImage(row.url, row.source_kind, size, url);
+        if (larger) { url = larger.url; size = larger.size; }
+      } catch (error) {
+        // The source image already decoded: budget exhaustion is not permission for another read,
+        // nor a reason to discard that verified fallback.
+        if (!(error instanceof ImageBudgetExceeded)) throw error;
+      }
+    }
     const image: CardImage = {
-      url: candidate.url, width: size.width, height: size.height, alt: candidate.alt,
+      url, width: size.width, height: size.height, alt: candidate.alt,
       sourceUrl: row.url, type: "article",
     };
     if (opts.dryRun) return { status: "would-set", from: candidate.from, image, checked: i + 1 };
@@ -250,6 +305,42 @@ export async function ensureCardImage(articleId: string, opts: { dryRun?: boolea
   }
   // Candidates the material carried but none decoded, or nothing anywhere: not the same defect.
   return await missing(articleId, candidates.length > 0 ? "not-decodable" : pageTried ? "no-candidates" : "no-page", candidates.length, opts.dryRun);
+}
+
+export interface UpgradeCardImageResult {
+  status: "would-upgrade" | "upgraded" | "remaining" | "changed";
+  reason?: string;
+  before?: { width: number; height: number };
+  after?: { width: number; height: number };
+  image?: CardImage;
+}
+
+/** Explicit maintenance only: prove both sizes, replace presentation metadata with compare-and-swap. */
+export async function upgradeCardImage(articleId: string, opts: { apply?: boolean } = {}): Promise<UpgradeCardImageResult> {
+  const [row] = await sql<{ card_image: CardImage | null; url: string; source_kind: string }[]>`
+    SELECT a.card_image, a.url, s.kind AS source_kind FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
+  const old = row?.card_image;
+  if (!old || !row) return { status: "remaining", reason: "no-image" };
+  if (!collectEnabled()) return { status: "remaining", reason: "collect-disabled" };
+  const before = await verifyCardImage(old.url);
+  if (!before) return { status: "remaining", reason: "current-not-decodable" };
+  if (before.width >= 720) return { status: "remaining", reason: "already-large", before };
+  const original = originalCardImageUrl(old.url);
+  const originalSize = original ? await verifyCardImage(original) : null;
+  const larger = original && originalSize && largerImage(originalSize, before)
+    ? { url: original, size: originalSize }
+    : await largerPageImage(row.url, row.source_kind, before, old.url);
+  if (!larger) return { status: "remaining", reason: "no-larger-image", before };
+  const after = larger.size;
+  const image: CardImage = { ...old, url: larger.url, ...after };
+  if (!opts.apply) return { status: "would-upgrade", before, after, image };
+  const written = await sql.begin(async tx => {
+    const rows = await tx`UPDATE articles SET card_image = ${tx.json(image as never)}
+      WHERE id = ${articleId} AND card_image = ${tx.json(old as never)} RETURNING id`;
+    if (rows.length) await emit("articleChanged", { id: articleId, kind: "detail", reason: "card image upgrade" }, tx);
+    return rows.length > 0;
+  });
+  return { status: written ? "upgraded" : "changed", before, after, image };
 }
 
 async function missing(articleId: string, reason: NonNullable<EnsureCardImageResult["reason"]>, checked: number, dryRun: boolean | undefined): Promise<EnsureCardImageResult> {

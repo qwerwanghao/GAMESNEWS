@@ -11,7 +11,7 @@ export type ResponsiveImageKind = "avatar" | "card" | "body" | "hero";
 
 export const RESPONSIVE_MODES = {
   avatar: ["avatar-48", "avatar"],
-  card: ["card", "thumb"],
+  card: ["card", "thumb", "image-1200", "full"],
   body: ["thumb", "image-1200", "full"],
   hero: ["thumb", "image-1200", "full"],
 } as const satisfies Record<ResponsiveImageKind, readonly ProxyMode[]>;

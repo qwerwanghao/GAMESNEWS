@@ -35,7 +35,16 @@ function verifiedHistoricalLow(low: SteamPriceWatch["historicalLow"]): low is St
     && url.pathname.startsWith("/game/") && !url.searchParams.has("key");
 }
 
+/** Retired source identities must not reappear from a database or one-time file import. */
+export function withoutFreeToGame(snapshot: OffersSnapshot): OffersSnapshot {
+  return { ...snapshot,
+    free: snapshot.free.filter(offer => String(offer.sourceId) !== "freetogame"),
+    ...(snapshot.freeSources ? { freeSources: snapshot.freeSources.filter(source => String(source.id) !== "freetogame") } : {}),
+  };
+}
+
 function normalizeSnapshot(snapshot: OffersSnapshot): OffersSnapshot {
+  snapshot = withoutFreeToGame(snapshot);
   const clean = (games: SteamPriceWatch[]) => games.filter((game) => game.currency === "CNY").map((entry) => {
     const { usdAllTimeLow: _discarded, ...game } = entry as SteamPriceWatch & { usdAllTimeLow?: unknown };
     return { ...game, historicalLow: verifiedHistoricalLow(game.historicalLow) ? game.historicalLow : undefined };

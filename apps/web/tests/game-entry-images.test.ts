@@ -143,12 +143,11 @@ test("free page separates F2P after limited activities and exposes conditions, e
   const { default: Page } = await import("../app/routes/freebies.tsx");
   const base = { store: "other", storeName: "PC", originalPrice: null, currency: "USD", startsAt: null, endsAt: null, image: image("game") };
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steam: [], free: [
-    { ...base, title: "F2P directory", kind: "f2p", url: "https://www.freetogame.com/open/overwatch", sourceUrl: "https://www.freetogame.com/overwatch", sourceNote: "FreeToGame", condition: "长期免费/F2P，可能内购、地区以官方为准；非本站逐项实领核验" },
+    { ...base, title: "F2P directory", kind: "f2p", url: "https://www.gamerpower.com/open/f2p-fixture", sourceUrl: "https://www.gamerpower.com/f2p-fixture", sourceNote: "GamerPower（社区聚合）", condition: "长期免费/F2P，可能内购、地区以官方为准；非本站逐项实领核验" },
     { ...base, title: "Trial game", kind: "trial", url: "https://www.gamerpower.com/open/beta", sourceUrl: "https://www.gamerpower.com/beta", sourceNote: "GamerPower（社区聚合）", rawEndDate: "2026-11-20 16:00:00", endsOn: "2026-11-20" },
     { ...base, title: "US membership game", kind: "perk", url: "https://blog.playstation.com/example/", sourceUrl: "https://blog.playstation.com/example/", region: "US", startsOn: "2026-11-03", endsOn: "2026-11-30", condition: "美服 PS Plus 有效订阅期间可玩，非无条件永久赠送" },
     { ...base, title: "Limited Epic", store: "epic", kind: "keep", url: "https://store.epicgames.com/p/game" },
   ], freeSources: [
-    { id: "freetogame", name: "FreeToGame", url: "https://www.freetogame.com/", checkedAt: "2026-11-17T12:00:00Z", fetchedAt: "2026-11-17T12:00:00Z", status: "ok", count: 1 },
     { id: "gamerpower", name: "GamerPower", url: "https://www.gamerpower.com/", checkedAt: "2026-11-17T12:00:00Z", fetchedAt: "2026-11-15T12:00:00Z", status: "error", count: 1 },
   ] };
   const html = await renderPage(Page, { data, steam: false });
@@ -160,7 +159,7 @@ test("free page separates F2P after limited activities and exposes conditions, e
   assert.ok(html.includes("可能内购"));
   assert.ok(html.includes("非本站逐项实领核验"));
   assert.ok(html.includes('href="https://www.gamerpower.com/beta"'));
-  assert.ok(html.includes('href="https://www.freetogame.com/overwatch"'));
+  assert.ok(html.includes('href="https://www.gamerpower.com/f2p-fixture"'));
   assert.ok(html.includes("查看权益"));
   assert.ok(html.includes("查看活动"));
   assert.ok(html.includes("2026-11-03"));
@@ -230,6 +229,25 @@ test("ranking detail loader requests the HTTP endpoint and preserves 404", async
 test("picks rail retains a rankings link when the API has not loaded", async () => {
   const { PicksRail } = await import("../app/features/feed/PicksRail.tsx");
   assert.ok(render(PicksRail).includes('href="/rankings"'));
+});
+
+test("wide free-game cards request enough image pixels on high-DPI desktops", async () => {
+  const cover = { ...image("wide"), url: "https://cdn.example/336.png",
+    srcSet: [336, 720, 1200, 1600].map(width => `https://cdn.example/${width}.png ${width}w`).join(", ") };
+  const offer = { store: "epic", storeName: "Epic", title: "免费游戏", url: "https://store.example/free", originalPrice: 100, currency: "CNY", startsAt: null, endsAt: null, image: cover };
+  const web = await startWebServer(fakeApi(url => {
+    if (url.pathname === "/api/site/offers") return { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [offer, { ...offer, title: "第二款游戏", url: "https://store.example/second" }], steam: [] };
+  }));
+  const browser = await chromium.launch({ channel: "chromium" });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
+    await page.route("https://cdn.example/**", route => route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") }));
+    await visit(page, web.origin + "/freebies");
+    const picture = page.getByAltText("wide画面").first();
+    await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && !!img.currentSrc)).toBe(true);
+    const pixels = await picture.evaluate((img: HTMLImageElement) => ({ selected: Number(new URL(img.currentSrc).pathname.match(/\d+/)?.[0]), needed: img.clientWidth * devicePixelRatio }));
+    assert.ok(pixels.selected >= Math.min(1600, pixels.needed), JSON.stringify(pixels));
+  } finally { await browser.close(); await web.stop(); }
 });
 
 test("game image pages fit phones and Steam history fits desktop without losing covers", async () => {

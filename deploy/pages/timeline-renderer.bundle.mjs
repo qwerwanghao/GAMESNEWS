@@ -1891,7 +1891,7 @@ function Sheet({ open, onClose, title, children, label, centered = false }) {
 //#endregion
 //#region apps/web/app/components/ui/ContentImage.tsx
 /** Content artwork, never an avatar or a decorative substitute for a missing picture. */
-function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100vw - 32px)", priority = false, linked = true, className = "" }) {
+function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100vw - 32px)", priority = false, linked = true, nativeRatio = false, className = "" }) {
 	const [failed, setFailed] = useState(null);
 	const [loaded, setLoaded] = useState(null);
 	if (!image) return null;
@@ -1921,7 +1921,7 @@ function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100v
 		"data-content-image": "",
 		"data-image-status": broken ? "error" : loaded === image.url ? "loaded" : "pending",
 		className: `relative block shrink-0 overflow-hidden rounded-control bg-bg-sunk ${className}`,
-		style: { aspectRatio: `${width} / ${height}` },
+		style: { aspectRatio: nativeRatio ? `${width} / ${height}` : "16 / 9" },
 		children: linked ? /* @__PURE__ */ jsx("a", {
 			href: image.sourceUrl,
 			target: "_blank",

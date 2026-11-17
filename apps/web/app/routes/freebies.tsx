@@ -63,7 +63,7 @@ function FreeCard({ offer }: { offer: FreeOffer }) {
   const kind = offer.kind ?? "keep";
   return (
     <article className="card flex flex-col gap-3 p-4 lg:p-5">
-      <ContentImage image={offer.image} alt={offer.title} className="w-full" sizes="(min-width: 640px) 360px, calc(100vw - 64px)" />
+      <ContentImage image={offer.image} alt={offer.title} className="w-full" sizes="auto, (min-width: 640px) 50vw, calc(100vw - 64px)" />
       <div className="flex items-center gap-2 text-[12px]">
         <span className="rounded-full bg-accent-soft px-2 py-0.5 font-semibold text-accent">{offer.storeName}</span>
         {kind === "keep"
@@ -196,7 +196,7 @@ export default function FreebiesPage() {
               </section>;
             })}
             <p className="mt-4 text-[12px] leading-relaxed text-ink-4">
-              名单包括 Epic 商店公开活动、PlayStation 美服月度会员权益、FreeToGame 的 Windows F2P 目录与 GamerPower 社区聚合活动，不保证覆盖所有平台。领取条件、地区与期限以商店页面为准。
+              名单包括 Epic 商店公开活动、PlayStation 美服月度会员权益与 GamerPower 社区聚合活动，不保证覆盖所有平台。领取条件、地区与期限以商店页面为准。
             </p>
           </>
         ) : (

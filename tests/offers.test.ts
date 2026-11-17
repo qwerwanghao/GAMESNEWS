@@ -412,9 +412,6 @@ for (const failure of ["none", "process", "connection"] as const) test(`cross-pr
     await rm(dir, { recursive: true, force: true });
   }
 });
-// Compact fields from the real FreeToGame Windows response read on 2026-11-17; not invented game metadata.
-const freeToGameSample = { id: 540, title: "Overwatch", thumbnail: "https://www.freetogame.com/g/540/thumbnail.jpg",
-  game_url: "https://www.freetogame.com/open/overwatch", platform: "PC (Windows)", freetogame_profile_url: "https://www.freetogame.com/overwatch" };
 
 // Facts and heading/image ordering from the official 2026-10-28 RSS entry; descriptions omitted.
 const psMonthlyFeed = (year = 2026, range = "from Tuesday November 3 to Monday, November 30") => `<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item>
@@ -433,7 +430,7 @@ const psMonthlyFeed = (year = 2026, range = "from Tuesday November 3 to Monday, 
 
 function emptyOtherFreeSource(input: unknown): Response | null {
   if (String(input).includes("blog.playstation.com")) return new Response(psMonthlyFeed(2020));
-  return String(input).includes("freetogame.com/api/") ? Response.json([]) : null;
+  return null;
 }
 
 test("PS Plus monthly facts have exact edition images, US membership conditions and date-only windows", async (t) => {
@@ -464,43 +461,76 @@ test("PS Plus monthly facts have exact edition images, US membership conditions 
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("FreeToGame collects the complete F2P directory even when GamerPower fails and retains only that failed source", async () => {
+test("retired FreeToGame rows are hidden from database and legacy-file snapshots", async () => {
+  const base = { store: "other", storeName: "PC", title: "Legacy", url: "https://example.com/game", originalPrice: null, currency: "USD", startsAt: null, endsAt: null, kind: "f2p" };
+  const snapshot = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steam: [],
+    free: [{ ...base, sourceId: "freetogame" }, { ...base, title: "Other F2P", sourceId: "gamerpower" }],
+    freeSources: [{ id: "freetogame", count: 354 }, { id: "gamerpower", count: 1 }] };
+  const dir = await mkdtemp(path.join(tmpdir(), "offers-retired-"));
+  const originalDir = config.dataDir;
+  config.dataDir = dir;
+  try {
+    await sql`INSERT INTO settings (key, value) VALUES ('offers.snapshot', ${sql.json(snapshot as never)})`;
+    assert.deepEqual((await loadOffers()).free.map(offer => offer.title), ["Other F2P"]);
+    assert.deepEqual((await loadOffersSnapshot()).freeSources?.map(source => source.id), ["gamerpower"]);
+    await sql`DELETE FROM settings WHERE key = 'offers.snapshot'`;
+    await writeFile(path.join(dir, "offers.json"), JSON.stringify(snapshot));
+    assert.deepEqual((await loadOffersSnapshot()).free.map(offer => offer.title), ["Other F2P"]);
+    const [row] = await sql`SELECT value FROM settings WHERE key = 'offers.snapshot'`;
+    assert.deepEqual(row.value.freeSources.map((source: { id: string }) => source.id), ["gamerpower"]);
+  } finally { config.dataDir = originalDir; await rm(dir, { recursive: true, force: true }); }
+});
+
+test("FreeToGame cleanup defaults to dry-run and deletes only its 354 rows and source metadata", async () => {
+  const base = { store: "other", storeName: "PC", title: "Legacy", url: "https://example.com/game", originalPrice: null, currency: "USD", startsAt: null, endsAt: null, kind: "f2p" };
+  const survivor = { ...base, title: "Other F2P", sourceId: "gamerpower" };
+  const source = { id: "gamerpower", count: 1, custom: "preserved" };
+  const snapshot = { freeFetchedAt: "unchanged", pricesFetchedAt: "unchanged", priceSince: "2020-01-01",
+    steam: [{ appid: 1, custom: "do not normalize prices" }], steamHistory: [{ appid: 2 }], extra: { preserve: true },
+    free: [survivor, ...Array.from({ length: 354 }, (_, index) => ({ ...base, title: `Retired ${index}`, sourceId: "freetogame" }))],
+    freeSources: [source, { id: "freetogame", count: 354 }] };
+  const read = async () => (await sql`SELECT value FROM settings WHERE key = 'offers.snapshot'`)[0]?.value;
+  const run = async (...args: string[]) => {
+    const child = spawn(process.execPath, ["scripts/remove-freetogame.ts", ...args], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    let errors = "";
+    child.stdout.on("data", chunk => { output += chunk; });
+    child.stderr.on("data", chunk => { errors += chunk; });
+    const [code] = await once(child, "exit");
+    assert.equal(code, 0, errors);
+    return JSON.parse(output);
+  };
+  await sql`INSERT INTO settings (key, value) VALUES ('offers.snapshot', ${sql.json(snapshot as never)})`;
+  try {
+    const dry = await run();
+    assert.equal(dry.mode, "dry-run");
+    assert.equal(dry.removedOffers, 354);
+    assert.equal(dry.removedSources, 1);
+    assert.deepEqual(await read(), snapshot);
+    const applied = await run("--apply");
+    assert.equal(applied.mode, "apply");
+    assert.equal(applied.removedOffers, 354);
+    assert.deepEqual(await read(), { ...snapshot, free: [survivor], freeSources: [source] });
+    assert.equal((await run("--apply")).removedOffers, 0, "cleanup is idempotent");
+    await sql`DELETE FROM settings WHERE key = 'offers.snapshot'`;
+    assert.equal((await run("--apply")).found, false);
+    assert.equal(await read(), undefined, "cleanup must not import or initialize a missing snapshot");
+  } finally { await sql`DELETE FROM settings WHERE key = 'offers.snapshot'`; }
+});
+
+test("refresh no longer contacts the retired FreeToGame service", async () => {
   const originalFetch = globalThis.fetch;
-  const old = { store: "other" as const, storeName: "Old", originalPrice: null, currency: "USD", startsAt: null, endsAt: null, kind: "trial" as const };
-  await saveOffers({ freeFetchedAt: "2020-01-01", pricesFetchedAt: null, priceSince: null, steam: [], free: [
-    { ...old, title: "GP retained", url: "https://www.gamerpower.com/old", sourceId: "gamerpower", sourceNote: "GamerPower（社区聚合）" },
-    { ...old, title: "Old F2P", url: "https://www.freetogame.com/old", sourceId: "freetogame", kind: "f2p" },
-  ] });
-  // One real product plus generated rows exercise full-directory handling independently of live catalog size.
-  const items = [freeToGameSample, ...Array.from({ length: 353 }, (_, i) => ({ ...freeToGameSample, id: 10000 + i,
-    title: `Synthetic capacity ${i}`, game_url: `https://www.freetogame.com/open/fixture-${i}`, freetogame_profile_url: `https://www.freetogame.com/fixture-${i}` }))];
-  globalThis.fetch = async (input) => {
-    if (String(input).includes("freetogame")) {
-      assert.equal(String(input), "https://www.freetogame.com/api/games?platform=windows");
-      return Response.json([...items, freeToGameSample]);
-    }
-    return Response.json({ error: "rate limited" }, { status: 429 });
+  const hosts: string[] = [];
+  globalThis.fetch = async input => {
+    const host = new URL(String(input)).hostname;
+    hosts.push(host);
+    if (host === "blog.playstation.com") return new Response(psMonthlyFeed(2020));
+    if (host === "www.gamerpower.com") return Response.json([]);
+    throw new Error(`retired or unexpected service: ${host}`);
   };
   try {
-    await assert.rejects(refreshMoreFreeOffers(), /GamerPower.*429/);
-    const data = await loadOffers();
-    const f2p = data.free.filter(offer => offer.sourceId === "freetogame");
-    assert.equal(f2p.length, 354, "the complete directory is collected and deduped, never silently sliced");
-    assert.ok(data.free.some(offer => offer.title === "GP retained"));
-    assert.ok(!data.free.some(offer => offer.title === "Old F2P"));
-    const first = f2p.find(offer => offer.title === "Overwatch")!;
-    assert.equal(first.kind, "f2p");
-    assert.equal(first.url, freeToGameSample.game_url);
-    assert.equal(first.sourceUrl, freeToGameSample.freetogame_profile_url);
-    assert.equal(first.image?.sourceUrl, freeToGameSample.freetogame_profile_url);
-    assert.equal(first.originalPrice, null);
-    assert.equal(first.endsAt, null);
-    assert.match(first.condition ?? "", /可能内购/);
-    assert.match(first.condition ?? "", /非本站逐项实领核验/);
-    assert.equal(data.freeSources?.find(source => source.id === "freetogame")?.count, 354);
-    assert.equal(data.freeSources?.find(source => source.id === "gamerpower")?.status, "error");
-    assert.equal(data.freeSources?.find(source => source.id === "gamerpower")?.fetchedAt, null);
-    assert.equal(data.freeFetchedAt, "2020-01-01", "another source does not mark Epic fresh");
+    await refreshMoreFreeOffers();
+    assert.deepEqual(hosts.sort(), ["blog.playstation.com", "www.gamerpower.com"]);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -627,24 +657,6 @@ test("PS Plus resolves December announcements into next January without resettin
     t.mock.timers.setTime(Date.parse("2027-03-01T12:00:00Z"));
     await refreshMoreFreeOffers();
     assert.deepEqual((await loadOffers()).free, []);
-  } finally { globalThis.fetch = originalFetch; }
-});
-
-for (const invalid of ["body", "404", "429"]) test(`FreeToGame ${invalid} response retains its previous directory and last success`, async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async input => emptyOtherFreeSource(input) && !String(input).includes("freetogame") ? emptyOtherFreeSource(input)!
-    : Response.json(String(input).includes("freetogame") ? [freeToGameSample] : []);
-  try {
-    await refreshMoreFreeOffers();
-    const at = (await loadOffers()).freeSources?.find(source => source.id === "freetogame")?.fetchedAt;
-    globalThis.fetch = async input => String(input).includes("freetogame")
-      ? Response.json({ error: "unavailable" }, { status: invalid === "body" ? 200 : Number(invalid) })
-      : emptyOtherFreeSource(input) ?? Response.json([]);
-    await assert.rejects(refreshMoreFreeOffers());
-    const data = await loadOffers();
-    assert.equal(data.free.find(offer => offer.sourceId === "freetogame")?.title, "Overwatch");
-    assert.equal(data.freeSources?.find(source => source.id === "freetogame")?.status, "error");
-    assert.equal(data.freeSources?.find(source => source.id === "freetogame")?.fetchedAt, at);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -1014,7 +1026,6 @@ test("GamerPower console and mobile giveaways are classified, deduped and labell
     await rm(dir, { recursive: true, force: true });
   }
 });
-
 
 test("legacy USD lows are removed on snapshot read and write, including history", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));

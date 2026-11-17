@@ -347,33 +347,6 @@ async function collectGamerPower(): Promise<FreeOffer[]> {
   return collected;
 }
 
-interface FreeToGameItem {
-  id: number;
-  title: string;
-  thumbnail: string;
-  game_url: string;
-  freetogame_profile_url: string;
-  platform: string;
-}
-
-async function collectFreeToGame(): Promise<FreeOffer[]> {
-  const items = await getJson<FreeToGameItem[]>(OFFERS.freeToGameWindows);
-  if (!Array.isArray(items) || items.some(item => !item || !Number.isSafeInteger(item.id) || item.id <= 0
-    || typeof item.title !== "string" || !item.title.trim() || !validImageUrl(item.game_url)
-    || !validImageUrl(item.freetogame_profile_url) || new URL(item.freetogame_profile_url).hostname !== "www.freetogame.com"
-    || !validImageUrl(item.thumbnail) || typeof item.platform !== "string" || !item.platform.includes("Windows"))) {
-    throw new Error("FreeToGame response is invalid");
-  }
-  const unique = new Map(items.map(item => [item.id, item]));
-  return [...unique.values()].map(item => ({
-    sourceId: "freetogame", store: "other", storeName: "PC（Windows）", kind: "f2p",
-    title: item.title.trim(), url: item.game_url, sourceUrl: item.freetogame_profile_url, sourceNote: "FreeToGame",
-    image: { url: item.thumbnail, width: null, height: null, alt: item.title, sourceUrl: item.freetogame_profile_url, type: "game-cover" },
-    originalPrice: null, currency: "USD", startsAt: null, endsAt: null,
-    condition: "长期免费/F2P，可能内购、地区以官方为准；按 FreeToGame 目录收录，非本站逐项实领核验，不承诺永不收费或永久运营。",
-  }));
-}
-
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /** Strict, observed PS Blog monthly format. Persist public facts only, not the article body. */
@@ -460,7 +433,6 @@ async function refreshFreeSource(source: Pick<FreeSource, "id" | "name" | "url">
 export async function refreshMoreFreeOffers(): Promise<OffersResponse> {
   const results = await Promise.allSettled([
     refreshFreeSource({ id: "gamerpower", name: "GamerPower（社区聚合）", url: "https://www.gamerpower.com/" }, collectGamerPower),
-    refreshFreeSource({ id: "freetogame", name: "FreeToGame", url: "https://www.freetogame.com/" }, collectFreeToGame),
     refreshFreeSource({ id: "playstation-plus", name: "PlayStation Plus（美服月度权益）", url: "https://blog.playstation.com/category/ps-plus/" }, collectPlayStationPlus),
   ]);
   const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");

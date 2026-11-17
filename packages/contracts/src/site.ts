@@ -182,7 +182,7 @@ export interface FreeOffer {
   condition?: string | null;
   region?: string | null;
   /** Collection identity, separate from the store; old Epic snapshots may omit it. */
-  sourceId?: "epic" | "gamerpower" | "freetogame" | "playstation-plus";
+  sourceId?: "epic" | "gamerpower" | "playstation-plus";
   /** 活动类型：keep=限时保留（喜加一），f2p=长期免费/F2P，trial=限时试玩，perk=订阅/会员权益；旧 Epic 快照缺省按 keep 读。 */
   kind?: "keep" | "f2p" | "trial" | "perk";
   /** 非官方接口来源的标注（如“GamerPower（社区聚合）”）；官方来源为空。 */

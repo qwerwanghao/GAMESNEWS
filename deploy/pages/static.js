@@ -93,7 +93,7 @@
           picture.src = asset.href;
           picture.alt = typeof image.alt === "string" ? image.alt : "";
           picture.loading = "lazy"; picture.decoding = "async";
-          picture.style.maxWidth = "100%"; picture.style.maxHeight = "200px"; picture.style.objectFit = "cover";
+          picture.style.width = "100%"; picture.style.aspectRatio = "16 / 9"; picture.style.objectFit = "cover";
           article.append(picture);
         }
       } catch { /* Ignore malformed or obsolete saved images. */ }

@@ -99,6 +99,16 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### 移除 FreeToGame 与图片清晰度修复（2026 年 11 月 18 日）
+
+移除 FreeToGame 的 Windows F2P 目录采集和来源状态，不影响 Epic、PlayStation Plus、GamerPower、Steam 当前价格及已记录的历史价。已有部署须先备份 `settings` 中的 `offers.snapshot`，再执行本次提供的定向清理脚本（先 dry-run 核对，后显式 `--apply`）；这是删除已收录目录数据的操作，回退代码不会自动恢复目录。不要清空整个优惠快照或数据库。
+
+替换旧 worker 和 API 后执行 `docker compose exec -T api node scripts/remove-freetogame.ts` 核对范围，再运行同一命令加 `--apply`。最后再次 dry-run，应报告目标条目和来源状态均为 0；其他来源和价格历史须与备份逐项一致。后续快照读取、写入及旧文件导入也会排除已退休目录，防止旧数据重新公开。
+
+内容卡片统一横向比例，详情头图保留原图比例；公开图片投影提供更大的响应式候选，静态快照须重新导出并保存新图片，不能只替换样式。机核旧记录中带 200 像素缩放参数的缩略图通过显式维护脚本验证原图后升级；仅调整图片元数据，不重跑模型、不修改新闻时间和正文。原站只有低清图片时不会插值放大后冒充高清。
+
+存量图片维护使用 `node scripts/upgrade-card-images.ts --limit 1000` 离线盘点；加 `--verify` 联网验证但不写入，加 `--apply` 验证后只更新图片。联网模式需显式设置 `COLLECT_ENABLED=true`，同时保持 `MODEL_CALLS_ENABLED=false`；沿用正式容器的安全 DNS，不放宽私网访问限制。先在恢复副本核对前后解码尺寸及正文、时间、revision、公开记录不变，再备份后执行生产操作。预算停止时按输出 cursor 用 `--after <id>` 续跑；没有可靠更大图的记录保留原图并单列，不能计为高清升级成功。
+
 #### 免费活动独立来源与类型（2026 年 11 月 17 日）
 
 免费活动增加 FreeToGame Windows 长期免费/F2P 目录和 PlayStation Blog 美服 PS Plus 月度权益，无新增密钥、环境变量或数据库迁移。F2P 不是限时赠送或永不收费的承诺；会员权益需有效订阅，其他地区不能从美服公告推定。每项保留来源回链、条件和各自的封面。只有日期、没有截止时区的来源保留原始日期，不补 UTC；为避免过期误报，截止日期到来前保守停止展示。来源公告格式无法识别时报告失败，不猜测权益。

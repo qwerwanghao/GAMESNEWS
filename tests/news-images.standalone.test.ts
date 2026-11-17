@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import sharp from "sharp";
+import { resizeImage } from "@aihot/backend/media/images";
 import { config } from "@aihot/backend/config";
 import { verifyCardImage } from "@aihot/backend/content/card-image";
 import { toFeedItemSummary, toItemSummary, type ItemRow } from "@aihot/backend/publication/items";
@@ -26,9 +27,27 @@ test("a summary-only article keeps its attributed picture on cards and details w
     assert.ok(image, "the ordinary news picture is projected");
     assert.equal(new URL(image.url, "https://gamehot.example").searchParams.get("u"), row.card_image.url);
     assert.ok(image.srcSet, "cards have responsive source candidates");
+    const candidates = image.srcSet.split(", ").map(candidate => {
+      const [url, width] = candidate.split(" ");
+      return [new URL(url!, "https://gamehot.example").searchParams.get("mode"), width];
+    });
+    assert.deepEqual(candidates, [["card", "336w"], ["thumb", "720w"], ["image-1200", "1200w"], ["full", "1600w"]],
+      "shared card/detail images must offer enough pixels for wide and high-DPI displays");
     assert.equal(image.alt, "Update artwork");
     assert.equal(image.sourceUrl, row.url);
     assert.ok(!("body_html" in item), "a thumbnail must not expose the article body");
+  }
+});
+
+test("large news candidates contain real pixels, while small originals are never enlarged", async () => {
+  for (const sourceWidth of [1920, 640]) {
+    const source = await sharp({ create: { width: sourceWidth, height: sourceWidth * 9 / 16, channels: 3, background: "#126789" } }).jpeg().toBuffer();
+    for (const [mode, width] of [["image-1200", 1200], ["full", 1600]] as const) {
+      const rendition = await resizeImage(source, "image/jpeg", mode);
+      const decoded = await sharp(rendition.body).metadata();
+      assert.equal(decoded.width, Math.min(sourceWidth, width));
+      assert.equal(decoded.height, Math.min(sourceWidth, width) * 9 / 16);
+    }
   }
 });
 

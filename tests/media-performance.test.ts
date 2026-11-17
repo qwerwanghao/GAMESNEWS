@@ -214,8 +214,8 @@ test("responsive URLs and web body candidates retain exact signatures and stable
     assert.deepEqual([...u.searchParams.keys()].sort(), ["exp", "mode", "sig", "u"]);
     const query = Object.fromEntries(u.searchParams);
     assert.equal(verifyProxyRequest(query, now).ok, true);
-    assert.equal(width, query.mode === "card" ? "336w" : "720w");
-    assert.equal(verifyProxyRequest({ ...query, mode: "full" }, now).ok, false);
+    assert.equal(width, ({ card: "336w", thumb: "720w", "image-1200": "1200w", full: "1600w" } as Record<string, string>)[query.mode!]);
+    assert.equal(verifyProxyRequest({ ...query, mode: "avatar" }, now).ok, false);
   }
   const html = '<p><img src="https://example.org/image.png?a=1&amp;b=2" width="800" height="400"></p>';
   assert.ok(!proxyBodyImages('<img src="https://example.org/small.png" width="160" height="80">').includes('srcset='));
