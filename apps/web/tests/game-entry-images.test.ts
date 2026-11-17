@@ -38,18 +38,17 @@ test("free and Steam offers show their own covers and keep store links", async (
   }
 });
 
-test("steam rows show the aggregated USD low beside the site's tracked CNY low", async () => {
+test("Steam rows ignore obsolete USD records and explain the China-region tracking limit", async () => {
   const { default: Page } = await import("../app/routes/freebies.tsx");
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [], steam: [
     { appid: 1, title: "With record", url: "https://store.example/steam", discountPercent: 50, finalPrice: 100, normalPrice: 200, trackedLow: 100, trackedLowAt: "2026-01-01", currency: "CNY", image: image("steam"), usdAllTimeLow: { price: 775, at: "2026-09-20T12:00:00.000Z" } },
     { appid: 2, title: "No record", url: "https://store.example/none", discountPercent: 30, finalPrice: 300, normalPrice: 400, trackedLow: 300, trackedLowAt: "2026-01-01", currency: "CNY", image: image("none"), usdAllTimeLow: null },
   ] };
   const html = await renderPage(Page, { data, steam: true });
-  assert.ok(html.includes("全网最低"), "the column is labelled");
-  assert.ok(html.includes("7.75"), "the USD figure is formatted from cents");
-  assert.ok(html.includes("CheapShark"), "the external source is attributed");
+  assert.ok(!html.includes("CheapShark"), "obsolete USD records are not shown");
+  assert.ok(!html.includes("7.75"), "the USD price is not presented as a China-region price");
   assert.ok(html.includes("跟踪最低"), "the tracked CNY low stays");
-  assert.equal((html.match(/7\.75/g) ?? []).length, 1, "only the row with a record carries the figure");
+  assert.ok(html.includes("不包含此前历史"), "the history limitation is explicit");
 });
 
 test("free offers show their activity kind and aggregated source label", async () => {
@@ -62,10 +61,20 @@ test("free offers show their activity kind and aggregated source label", async (
     offer({ store: "nintendo" as const, storeName: "Nintendo Switch", title: "Try it", kind: "trial" as const, sourceNote: "GamerPower（社区聚合）" }),
   ], steam: [] };
   const html = await renderPage(Page, { data, steam: false });
+  assert.ok(!html.includes("覆盖 GOG、主机、手机和 itch.io"), "coverage is not claimed without verified sources");
+  assert.ok(html.includes("以商店页面为准"));
   assert.ok(html.includes("永久免费"));
   assert.ok(html.includes("限时试玩"));
   assert.ok(html.includes("现在可领"), "the default keep kind keeps its claim label");
   assert.ok((html.match(/GamerPower（社区聚合）/g) ?? []).length >= 3, "every aggregated row names its source");
+});
+
+test("an empty free-offer snapshot does not assert stores have no promotions", async () => {
+  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [], steam: [] };
+  const html = await renderPage(Page, { data, steam: false });
+  assert.ok(!html.includes("商店暂时没有进行中的免费活动"));
+  assert.ok(html.includes("没有可展示的活动"));
 });
 
 test("an upcoming free offer shows when it starts, not its deadline as a start", async () => {

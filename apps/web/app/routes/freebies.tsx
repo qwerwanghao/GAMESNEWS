@@ -30,7 +30,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
   return pageMeta({
     title: steam ? "Steam 史低：热门游戏价格跟踪" : "喜加一：免费领取的游戏",
     description: steam
-      ? `${SITE.name} 跟踪 Steam 热门游戏的到手价：本站记录的最低价（人民币）与 CheapShark 全网历史最低（美元）并列展示，两套口径不互相换算。`
+      ? `${SITE.name} 跟踪 Steam 中国区热门游戏的到手价，展示本站开始跟踪以来的最低价格，不包含此前历史。`
       : `当前可在各平台免费领取的游戏，含原价、截止时间与活动类型；来源与期限以商店为准。`,
     path: steam ? "/freebies/steam" : "/freebies",
     image: "/og/pages/daily.png",
@@ -91,9 +91,8 @@ function FreeCard({ offer }: { offer: FreeOffer }) {
 
 function SteamRow({ game }: { game: SteamPriceWatch }) {
   const newLow = game.isNewLow === true;
-  const usd = game.usdAllTimeLow ?? null;
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_64px_96px_110px_120px] lg:px-5">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_64px_96px_110px] lg:px-5">
       <div className="flex min-w-0 items-center gap-3">
       <ContentImage image={game.image} alt={game.title} className="w-20 sm:w-24" sizes="96px" />
       <a href={game.url} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent">
@@ -111,13 +110,6 @@ function SteamRow({ game }: { game: SteamPriceWatch }) {
         <br />
         {newLow ? "跟踪期新低" : beijingDay(game.trackedLowAt)}
       </span>
-      {usd && (
-        <span className="col-span-2 text-[12px] text-ink-4 lg:col-span-1 lg:block lg:text-right">
-          全网最低 {price(usd.price, "USD")} · {usd.at ? beijingDay(usd.at) : "历史最低"}
-          <span className="hidden lg:inline"><br />（CheapShark）</span>
-        </span>
-      )}
-      {!usd && <span className="hidden text-right text-[12px] text-ink-4 lg:block">—</span>}
     </li>
   );
 }
@@ -136,7 +128,7 @@ export default function FreebiesPage() {
         <span className="text-[12px] text-ink-4">
           {tab === "steam"
             ? data.pricesFetchedAt ? `价格更新于 ${fullDateTime(data.pricesFetchedAt)}` : "价格数据正在建立"
-            : data.freeFetchedAt ? `名单更新于 ${fullDateTime(data.freeFetchedAt)}` : "名单正在建立"}
+            : data.freeFetchedAt ? `Epic 名单更新于 ${fullDateTime(data.freeFetchedAt)}` : "名单正在建立"}
         </span>
       </div>
 
@@ -159,26 +151,26 @@ export default function FreebiesPage() {
               {data.free.map((offer) => <FreeCard key={`${offer.store}-${offer.title}`} offer={offer} />)}
             </div>
             <p className="mt-4 text-[12px] leading-relaxed text-ink-4">
-              名单来自商店官方接口（Epic、Steam 限免）与社区聚合（GamerPower，覆盖 GOG、主机、手机和 itch.io），每条标注来源与活动类型。领取后是否永久保留、是否需要订阅，以商店页面为准。
+              名单包括 Epic 商店公开活动和社区聚合的部分活动，不保证覆盖所有平台。领取条件、地区与期限以商店页面为准。
             </p>
           </>
         ) : (
-          <EmptyState title="当前没有可领取的免费游戏">
-            商店暂时没有进行中的免费活动。名单每 3 小时刷新一次；也可以到 <Link to="/all?section=picks" className="text-accent hover:underline">游戏推荐</Link> 看看值得玩的。
+          <EmptyState title="当前没有可展示的活动">
+            暂无已收录的免费活动，可能是来源暂不可用或暂无符合条件的结果；也可以到 <Link to="/all?section=picks" className="text-accent hover:underline">游戏推荐</Link> 看看值得玩的。
           </EmptyState>
         )
       ) : data.steam.length ? (
         <>
           <div className="card overflow-hidden">
-            <div className="hidden grid-cols-[minmax(0,1fr)_64px_96px_110px_120px] gap-x-3 border-b border-line-soft px-5 py-2.5 text-[12px] font-semibold text-ink-4 lg:grid">
-              <span>游戏</span><span className="text-center">折扣</span><span className="text-right">现价</span><span className="text-right">跟踪最低</span><span className="text-right">全网最低</span>
+            <div className="hidden grid-cols-[minmax(0,1fr)_64px_96px_110px] gap-x-3 border-b border-line-soft px-5 py-2.5 text-[12px] font-semibold text-ink-4 lg:grid">
+              <span>游戏</span><span className="text-center">折扣</span><span className="text-right">现价</span><span className="text-right">跟踪最低</span>
             </div>
             <ul className="divide-y divide-line-soft">
               {data.steam.map((game) => <SteamRow key={game.appid} game={game} />)}
             </ul>
           </div>
           <p className="mt-4 text-[12px] leading-relaxed text-ink-4">
-            “跟踪最低”是本站从 {data.priceSince ?? "开始跟踪"} 起记录的最低到手价（人民币）；“全网最低”来自 CheapShark 的跨店历史记录（美元），两套口径独立、不互相换算，没有记录的只显示跟踪口径。价格取自 Steam 中国区，按降幅排序，实际购买价以商店结算为准。
+            “跟踪最低”是本站从 {data.priceSince ?? "开始跟踪"} 起记录的 Steam 中国区最低到手价，不包含此前历史；实际购买价以商店结算为准。
           </p>
         </>
       ) : (

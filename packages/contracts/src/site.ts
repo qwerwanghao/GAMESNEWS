@@ -194,8 +194,6 @@ export interface SteamPriceWatch {
   trackedLowAt: string;
   /** True only when this reading is below an earlier one; the first snapshot is not a new low. */
   isNewLow?: boolean;
-  /** 全网历史最低（CheapShark 跨店记录，美元分）；与本站人民币跟踪口径并列、不互相换算。null=查过没有记录，缺省=未查询或查询失败。 */
-  usdAllTimeLow?: { price: number; at: string | null } | null;
   image?: ImageView | null;
 }
 
