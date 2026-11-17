@@ -99,6 +99,20 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### 免费活动独立来源与类型（2026 年 11 月 17 日）
+
+免费活动增加 FreeToGame Windows 长期免费/F2P 目录和 PlayStation Blog 美服 PS Plus 月度权益，无新增密钥、环境变量或数据库迁移。F2P 不是限时赠送或永不收费的承诺；会员权益需有效订阅，其他地区不能从美服公告推定。每项保留来源回链、条件和各自的封面。只有日期、没有截止时区的来源保留原始日期，不补 UTC；为避免过期误报，截止日期到来前保守停止展示。来源公告格式无法识别时报告失败，不猜测权益。
+
+各来源独立保存最后核查、最后成功时间和状态；成功空结果只替换该来源，失败保留该来源仍有效的旧记录，不清掉其他平台。GamerPower 的 HTTP 201 按文档视为成功空结果，不将 Early Access 或未核实的 Game 自动当作永久领取。部署后执行一次 `refreshFreeOffers()` 和 `refreshMoreFreeOffers()`，再发布 Pages；网页及 Pages 只读快照、不调用外部采集或模型。动态站与静态站均按限时领取、试玩、会员权益、F2P 排序展示，来源目录并非全平台清单。
+
+#### ITAD Steam 国区历史价格（2026 年 11 月 17 日）
+
+新增选填的 `ITAD_API_KEY`，在 [ITAD 应用页](https://isthereanydeal.com/apps/) 免费注册应用获得，遵守其公开 API 使用条款。密钥放在后端环境或现有 `collectors.env` 凭据组，不能放进前端、Git 或 Pages 发布配置；不要在命令参数或日志里回显密钥。不填时保留原有 Steam 国区跟踪最低价功能，不会请求历史价格服务。没有数据库结构迁移，也不删除本站已有的 CNY 最低价和日期。
+
+每日 Steam 价格任务在更新当前 CNY 价格后，用精确 Steam AppID 映射查询 `/games/storelow/v2?country=CN&shops=61`，并用游戏详情核对 AppID 和原始来源链接；不使用跨店历史最低或货币换算。历史价单独保存来源、币种、低价发生时间及核验时间；发生时间不是历史覆盖起点。页面标为“ITAD记录史低”，只代表提供方收录记录中的最低，不保证发售以来全部历史，豪华版、升级包和捆绑包不由基础 App 的记录推定。
+
+历史接口故障保留之前已核实的历史记录及原核验时间；Steam 本次成功取得的价格仍保存，任务报告来源失败。升级后重新创建 worker 使新环境生效，执行一次 `docker compose run --rm worker node --input-type=module -e 'const { refreshSteamPrices } = await import("@aihot/backend/jobs/offers"); await refreshSteamPrices();'`，然后触发 Pages 发布。网页和 Pages 只读已有快照，读者访问不消耗 API 配额；Pages 保存署名、来源链接和数据，不包含密钥。升级前仍须备份、恢复验证并保留回滚镜像；生产环境不要执行 `docker compose down -v`。
+
 #### Steam 国区价格口径修正（2026 年 11 月 17 日）
 
 移除美元跨店最低价采集和定时任务。优惠与价格快照改存 PostgreSQL `settings` 的 `offers.snapshot`，不再由多个进程读改写同一 JSON 文件；没有数据库结构迁移。首次读取会一次性导入数据目录中的旧 `offers.json`，仅文件不存在时建立空快照；损坏或读取失败会报错，不覆盖旧数据。导入时去掉旧 `usdAllTimeLow`、币种不明确的价格和未经核实的旧免费许可；已有人民币记录及其跟踪起点保留。

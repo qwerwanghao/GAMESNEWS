@@ -15,6 +15,217 @@ import { loadOffers, loadOffersSnapshot, saveOffers } from "@aihot/backend/publi
 after(closeDb);
 beforeEach(async () => { await sql`DELETE FROM settings WHERE key = 'offers.snapshot'`; });
 
+test("Steam prices include the matching app's China-region Steam historical low from ITAD", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.ITAD_API_KEY;
+  process.env.ITAD_API_KEY = "test-itad-key";
+  const id = "018d937f-21e1-728e-86d7-9acb3c59f2bb";
+  const at = "2019-06-26T03:09:50+02:00";
+  const calls: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    calls.push(url.pathname);
+    assert.equal(url.searchParams.has("key"), false, "API keys never travel in a URL");
+    if (url.pathname.includes("GetMostPlayedGames")) return Response.json({ response: { ranks: [{ appid: 620 }] } });
+    if (url.pathname.includes("appdetails")) return Response.json({ 620: { success: true, data: { name: "Fixture game", price_overview: { currency: "CNY", initial: 4200, final: 2100, discount_percent: 50 } } } });
+    assert.equal(new Headers(init?.headers).get("ITAD-API-Key"), "test-itad-key");
+    assert.equal(init?.redirect, "error", "a redirect must not forward the API key to another origin");
+    if (url.pathname === "/lookup/id/shop/61/v1") {
+      assert.deepEqual(JSON.parse(String(init?.body)), ["app/620"]);
+      return Response.json({ "app/620": id });
+    }
+    if (url.pathname === "/games/info/v2") {
+      assert.equal(url.searchParams.get("id"), id);
+      return Response.json({ id, appid: 620, type: "game", urls: { game: "https://isthereanydeal.com/game/portal-2/" } });
+    }
+    assert.equal(url.pathname, "/games/storelow/v2");
+    assert.equal(url.searchParams.get("country"), "CN");
+    assert.equal(url.searchParams.get("shops"), "61");
+    assert.deepEqual(JSON.parse(String(init?.body)), [id]);
+    return Response.json([{ id, lows: [{ shop: { id: 61, name: "Steam" }, price: { amount: 3, amountInt: 300, currency: "CNY" }, timestamp: at }] }]);
+  };
+  try {
+    await refreshSteamPrices();
+    const game = (await loadOffersSnapshot()).steam[0] as { historicalLow?: { price: number; at: string; country: string; currency: string; shop: string; source: string; checkedAt: string; url: string; coverageSince: null } };
+    assert.equal(game.historicalLow?.price, 300);
+    assert.equal(game.historicalLow?.at, at);
+    assert.equal(game.historicalLow?.country, "CN");
+    assert.equal(game.historicalLow?.currency, "CNY");
+    assert.equal(game.historicalLow?.shop, "Steam");
+    assert.equal(game.historicalLow?.source, "itad");
+    assert.equal(game.historicalLow?.url, "https://isthereanydeal.com/game/portal-2/");
+    assert.equal(game.historicalLow?.coverageSince, null, "a low's date is not the beginning of historical coverage");
+    assert.ok(Number.isFinite(Date.parse(game.historicalLow?.checkedAt ?? "")));
+    assert.ok(calls.includes("/games/storelow/v2"));
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.ITAD_API_KEY;
+    else process.env.ITAD_API_KEY = originalKey;
+  }
+});
+
+for (const timing of ["older", "equal"] as const) test(`overlapping ITAD refreshes retain the committed low when a delayed result has an ${timing} checkedAt`, async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.ITAD_API_KEY;
+  process.env.ITAD_API_KEY = "test-itad-key";
+  const id = "018d937f-21e1-728e-86d7-9acb3c59f2bb";
+  const checkedA = "2026-11-17T12:00:00.000Z";
+  const checkedB = timing === "older" ? "2026-11-17T12:01:00.000Z" : checkedA;
+  const atB = "2020-06-26T03:09:50+02:00";
+  let at = "2019-06-26T03:09:50+02:00";
+  let price = 300;
+  let finalPrice = 2100;
+  let infoCalls = 0;
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let first: ReturnType<typeof refreshSteamPrices> | undefined;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(checkedA) });
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("GetMostPlayedGames")) return Response.json({ response: { ranks: [{ appid: 620 }] } });
+    if (url.pathname.includes("appdetails")) return Response.json({ 620: { success: true, data: { name: "Portal 2", price_overview: { currency: "CNY", initial: 4200, final: finalPrice } } } });
+    if (url.pathname === "/lookup/id/shop/61/v1") return Response.json({ "app/620": id });
+    if (url.pathname === "/games/storelow/v2") return Response.json([{ id, lows: [{ shop: { id: 61 }, price: { amount: price / 100, amountInt: price, currency: "CNY" }, timestamp: at }] }]);
+    if (url.pathname === "/games/info/v2") {
+      if (++infoCalls === 1) { started.resolve(); await release.promise; }
+      return Response.json({ id, appid: 620, urls: { game: "https://isthereanydeal.com/game/portal-2/" } });
+    }
+    throw new Error(`unexpected request ${url}`);
+  };
+  const readPrices = async () => {
+    const snapshot = await loadOffersSnapshot();
+    return [snapshot.steam[0], snapshot.steamHistory?.[0]].map((game) => ({
+      price: game?.historicalLow?.price, at: game?.historicalLow?.at, checkedAt: game?.historicalLow?.checkedAt, finalPrice: game?.finalPrice,
+    }));
+  };
+  try {
+    first = refreshSteamPrices();
+    // A has read its low and checkedAt, but its app identity check cannot finish yet.
+    await Promise.race([started.promise, first.then(() => assert.fail("first refresh did not wait for its app details"))]);
+    t.mock.timers.setTime(Date.parse(checkedB));
+    price = 200;
+    at = atB;
+    finalPrice = 1750;
+    await refreshSteamPrices();
+    const expected = { price: 200, at: atB, checkedAt: checkedB, finalPrice: 1750 };
+    assert.deepEqual(await readPrices(), [expected, expected], "B commits the current and retained history before A resumes");
+    release.resolve();
+    await first;
+    assert.deepEqual(await readPrices(), [expected, expected], "A must not overwrite B's verified record or fresh Steam price");
+
+    // A newer provider correction may raise the low; checkedAt, not price, decides freshness.
+    t.mock.timers.setTime(Date.parse("2026-11-17T12:02:00.000Z"));
+    price = 400;
+    at = "2021-06-26T03:09:50+02:00";
+    await refreshSteamPrices();
+    const corrected = { price: 400, at, checkedAt: "2026-11-17T12:02:00.000Z", finalPrice: 1750 };
+    assert.deepEqual(await readPrices(), [corrected, corrected]);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([first]);
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.ITAD_API_KEY;
+    else process.env.ITAD_API_KEY = originalKey;
+  }
+});
+
+test("ITAD rejects inconsistent CNY minor units without losing current Steam prices", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.ITAD_API_KEY;
+  process.env.ITAD_API_KEY = "test-itad-key";
+  const id = "018d937f-21e1-728e-86d7-9acb3c59f2bb";
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("GetMostPlayedGames")) return Response.json({ response: { ranks: [{ appid: 620 }] } });
+    if (url.pathname.includes("appdetails")) return Response.json({ 620: { success: true, data: { name: "Portal 2", price_overview: { currency: "CNY", initial: 3500, final: 1750, discount_percent: 50 } } } });
+    if (url.pathname === "/lookup/id/shop/61/v1") return Response.json({ "app/620": id });
+    if (url.pathname === "/games/info/v2") return Response.json({ id, appid: 620, urls: { game: "https://isthereanydeal.com/game/portal-2/" } });
+    return Response.json([{ id, lows: [{ shop: { id: 61 }, price: { amount: 3, amountInt: 301, currency: "CNY" }, timestamp: "2019-06-26T03:09:50+02:00" }] }]);
+  };
+  try {
+    await refreshSteamPrices();
+    const game = (await loadOffersSnapshot()).steam[0];
+    assert.equal(game.finalPrice, 1750);
+    assert.equal(game.historicalLow, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.ITAD_API_KEY;
+    else process.env.ITAD_API_KEY = originalKey;
+  }
+});
+
+test("public Steam history rejects invalid external records but preserves China tracking lows", async () => {
+  const low = { source: "itad", country: "CN", currency: "CNY", shop: "Steam", itadId: "018d937f-21e1-728e-86d7-9acb3c59f2bb",
+    price: 300, at: "2019-06-26T03:09:50+02:00", checkedAt: "2026-11-17T12:00:00Z", url: "https://isthereanydeal.com/game/portal-2/", coverageSince: null };
+  const corruptions = [{ country: "US" }, { currency: "USD" }, { shop: "GOG" }, { source: "unknown" }, { price: -1 }, { price: 3.5 },
+    { itadId: "not-an-id" }, { at: "invalid" }, { checkedAt: "invalid" }, { url: "https://example.com/game/portal-2/" },
+    { url: "https://isthereanydeal.com/game/portal-2/?key=fixture-secret" }];
+  for (const corruption of corruptions) {
+    const game = { appid: 620, title: "Portal 2", url: "https://store.steampowered.com/app/620/", currency: "CNY", normalPrice: 3500,
+      finalPrice: 1750, discountPercent: 50, trackedLow: 1750, trackedLowAt: "2026-11-17T12:00:00Z", historicalLow: { ...low, ...corruption } };
+    await sql`INSERT INTO settings (key, value) VALUES ('offers.snapshot', ${sql.json({ freeFetchedAt: null, pricesFetchedAt: null,
+      priceSince: "2026-11-17", free: [], steam: [game], steamHistory: [game] } as never)}) ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
+    const publicGame = (await loadOffers()).steam[0];
+    assert.equal(publicGame.historicalLow, undefined, JSON.stringify(corruption));
+    assert.equal(publicGame.trackedLow, 1750);
+    assert.equal((await loadOffersSnapshot()).steamHistory?.[0].historicalLow, undefined);
+  }
+});
+
+test("ITAD does not attach a low belonging to a different Steam app", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.ITAD_API_KEY;
+  process.env.ITAD_API_KEY = "test-itad-key";
+  const id = "018d937f-21e1-728e-86d7-9acb3c59f2bb";
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("GetMostPlayedGames")) return Response.json({ response: { ranks: [{ appid: 620 }] } });
+    if (url.pathname.includes("appdetails")) return Response.json({ 620: { success: true, data: { name: "Fixture game", price_overview: { currency: "CNY", initial: 3500, final: 1750, discount_percent: 50 } } } });
+    if (url.pathname === "/lookup/id/shop/61/v1") return Response.json({ "app/620": id });
+    if (url.pathname === "/games/info/v2") return Response.json({ id, appid: 621, urls: { game: "https://isthereanydeal.com/game/portal-2/" } });
+    return Response.json([{ id, lows: [{ shop: { id: 61 }, price: { amount: 3, amountInt: 300, currency: "CNY" }, timestamp: "2019-06-26T03:09:50+02:00" }] }]);
+  };
+  try {
+    await refreshSteamPrices();
+    assert.equal((await loadOffersSnapshot()).steam[0].historicalLow, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.ITAD_API_KEY;
+    else process.env.ITAD_API_KEY = originalKey;
+  }
+});
+
+test("ITAD failure retains verified history and fresh Steam observations without exposing the key", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.ITAD_API_KEY;
+  const key = "fixture-itad-private-key";
+  process.env.ITAD_API_KEY = key;
+  const historicalLow = { source: "itad", country: "CN", currency: "CNY", shop: "Steam", itadId: "018d937f-21e1-728e-86d7-9acb3c59f2bb",
+    price: 300, at: "2019-06-26T03:09:50+02:00", checkedAt: "2026-11-16T12:00:00Z", url: "https://isthereanydeal.com/game/portal-2/", coverageSince: null } as const;
+  const previous = { appid: 620, title: "Fixture game", url: "https://store.steampowered.com/app/620/", currency: "CNY", normalPrice: 10000,
+    finalPrice: 8000, discountPercent: 20, trackedLow: 6000, trackedLowAt: "2026-11-16T12:00:00Z", historicalLow };
+  await saveOffers({ freeFetchedAt: null, pricesFetchedAt: null, priceSince: "2026-11-16", free: [], steam: [previous], steamHistory: [previous] });
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("GetMostPlayedGames")) return Response.json({ response: { ranks: [{ appid: 620 }] } });
+    if (url.pathname.includes("appdetails")) return Response.json({ 620: { success: true, data: { name: "Fixture game", price_overview: { currency: "CNY", initial: 10000, final: 5000, discount_percent: 50 } } } });
+    throw new Error(`provider details must not be logged: ${key}`);
+  };
+  try {
+    await assert.rejects(refreshSteamPrices(), (error: Error) => error.message === "ITAD: request failed" && !error.message.includes(key));
+    const snapshot = await loadOffersSnapshot();
+    assert.equal(snapshot.steam[0].finalPrice, 5000);
+    assert.equal(snapshot.steam[0].trackedLow, 5000);
+    assert.equal(snapshot.steam[0].isNewLow, true);
+    assert.deepEqual(snapshot.steam[0].historicalLow, historicalLow);
+    assert.equal(JSON.stringify(snapshot).includes(key), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.ITAD_API_KEY;
+    else process.env.ITAD_API_KEY = originalKey;
+  }
+});
+
 test("legacy snapshot is imported only once and a broken file is never replaced", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "offers-import-"));
   const originalDir = config.dataDir;
@@ -201,6 +412,242 @@ for (const failure of ["none", "process", "connection"] as const) test(`cross-pr
     await rm(dir, { recursive: true, force: true });
   }
 });
+// Compact fields from the real FreeToGame Windows response read on 2026-11-17; not invented game metadata.
+const freeToGameSample = { id: 540, title: "Overwatch", thumbnail: "https://www.freetogame.com/g/540/thumbnail.jpg",
+  game_url: "https://www.freetogame.com/open/overwatch", platform: "PC (Windows)", freetogame_profile_url: "https://www.freetogame.com/overwatch" };
+
+// Facts and heading/image ordering from the official 2026-10-28 RSS entry; descriptions omitted.
+const psMonthlyFeed = (year = 2026, range = "from Tuesday November 3 to Monday, November 30") => `<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item>
+<title>PlayStation Plus Monthly Games for November: Dead Island 2, Tomb Raider IV – VI Remastered, Monster Train 2</title>
+<link>https://blog.playstation.com/${year}/10/28/playstation-plus-monthly-games-for-november-dead-island-2-tomb-raider-iv-vi-remastered-monster-train-2/</link>
+<content:encoded><![CDATA[
+<p>Dead Island 2, Tomb Raider IV – VI Remastered, Monster Train 2 form your PlayStation Plus Monthly Games for November, with all available to play ${range}.</p>
+<div class="ps-image-modal__wrapper"><figure class="wp-block-image"><img src="https://blog.playstation.com/tachyon/2026/10/2c7339f1eb2120dc035b6cf966466b10eb243945-scaled.jpeg" width="2560" height="1440"></figure></div>
+<h2 class="wp-block-heading"><strong>Dead Island 2 | PS5, PS4</strong></h2><p>Description omitted.</p>
+<div class="ps-image-modal__wrapper"><figure class="wp-block-image"><img src="https://blog.playstation.com/tachyon/2026/10/e3fcf7e2648fbf2a9088abe339bbaf216adde4d6-scaled.jpeg" width="2560" height="1440"></figure></div>
+<h2 class="wp-block-heading"><strong>Tomb Raider IV – VI Remastered | PS5, PS4</strong></h2><p>Description omitted.</p>
+<div class="ps-image-modal__wrapper"><figure class="wp-block-image"><img src="https://blog.playstation.com/tachyon/2026/10/5142098b9fe908ee2068029a22023ae6650f04ce-scaled.jpeg" width="2560" height="1440"></figure></div>
+<h2 class="wp-block-heading"><strong>Monster Train 2 | PS5</strong></h2>
+<h2 class="wp-block-heading">Last chance to add the PlayStation Plus Monthly Games for October</h2>
+]]></content:encoded></item></channel></rss>`;
+
+function emptyOtherFreeSource(input: unknown): Response | null {
+  if (String(input).includes("blog.playstation.com")) return new Response(psMonthlyFeed(2020));
+  return String(input).includes("freetogame.com/api/") ? Response.json([]) : null;
+}
+
+test("PS Plus monthly facts have exact edition images, US membership conditions and date-only windows", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-17T12:00:00Z") });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => String(input).includes("blog.playstation.com") ? new Response(psMonthlyFeed()) : Response.json([]);
+  try {
+    await refreshMoreFreeOffers();
+    const data = await loadOffers();
+    const ps = data.free.filter(offer => offer.sourceId === "playstation-plus");
+    assert.deepEqual(ps.map(offer => offer.title), ["Dead Island 2", "Tomb Raider IV – VI Remastered", "Monster Train 2"]);
+    assert.equal(new Set(ps.map(offer => offer.image?.url)).size, 3);
+    for (const offer of ps) {
+      assert.equal(offer.kind, "perk");
+      assert.equal(offer.region, "US");
+      assert.equal(offer.startsOn, "2026-11-03");
+      assert.equal(offer.endsOn, "2026-11-30");
+      assert.equal(offer.startsAt, null);
+      assert.equal(offer.endsAt, null);
+      assert.equal(offer.originalPrice, null);
+      assert.match(offer.condition ?? "", /有效订阅期间/);
+      assert.match(offer.condition ?? "", /美服/);
+      assert.equal(offer.image?.sourceUrl, offer.sourceUrl);
+    }
+    t.mock.timers.setTime(Date.parse("2026-11-29T10:00:00Z"));
+    assert.equal((await loadOffers()).free.length, 0, "unknown final-day cutoff is not advertised as currently claimable");
+    assert.equal((await loadOffers()).freeSources?.find(source => source.id === "playstation-plus")?.count, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("FreeToGame collects the complete F2P directory even when GamerPower fails and retains only that failed source", async () => {
+  const originalFetch = globalThis.fetch;
+  const old = { store: "other" as const, storeName: "Old", originalPrice: null, currency: "USD", startsAt: null, endsAt: null, kind: "trial" as const };
+  await saveOffers({ freeFetchedAt: "2020-01-01", pricesFetchedAt: null, priceSince: null, steam: [], free: [
+    { ...old, title: "GP retained", url: "https://www.gamerpower.com/old", sourceId: "gamerpower", sourceNote: "GamerPower（社区聚合）" },
+    { ...old, title: "Old F2P", url: "https://www.freetogame.com/old", sourceId: "freetogame", kind: "f2p" },
+  ] });
+  // One real product plus generated rows exercise full-directory handling independently of live catalog size.
+  const items = [freeToGameSample, ...Array.from({ length: 353 }, (_, i) => ({ ...freeToGameSample, id: 10000 + i,
+    title: `Synthetic capacity ${i}`, game_url: `https://www.freetogame.com/open/fixture-${i}`, freetogame_profile_url: `https://www.freetogame.com/fixture-${i}` }))];
+  globalThis.fetch = async (input) => {
+    if (String(input).includes("freetogame")) {
+      assert.equal(String(input), "https://www.freetogame.com/api/games?platform=windows");
+      return Response.json([...items, freeToGameSample]);
+    }
+    return Response.json({ error: "rate limited" }, { status: 429 });
+  };
+  try {
+    await assert.rejects(refreshMoreFreeOffers(), /GamerPower.*429/);
+    const data = await loadOffers();
+    const f2p = data.free.filter(offer => offer.sourceId === "freetogame");
+    assert.equal(f2p.length, 354, "the complete directory is collected and deduped, never silently sliced");
+    assert.ok(data.free.some(offer => offer.title === "GP retained"));
+    assert.ok(!data.free.some(offer => offer.title === "Old F2P"));
+    const first = f2p.find(offer => offer.title === "Overwatch")!;
+    assert.equal(first.kind, "f2p");
+    assert.equal(first.url, freeToGameSample.game_url);
+    assert.equal(first.sourceUrl, freeToGameSample.freetogame_profile_url);
+    assert.equal(first.image?.sourceUrl, freeToGameSample.freetogame_profile_url);
+    assert.equal(first.originalPrice, null);
+    assert.equal(first.endsAt, null);
+    assert.match(first.condition ?? "", /可能内购/);
+    assert.match(first.condition ?? "", /非本站逐项实领核验/);
+    assert.equal(data.freeSources?.find(source => source.id === "freetogame")?.count, 354);
+    assert.equal(data.freeSources?.find(source => source.id === "gamerpower")?.status, "error");
+    assert.equal(data.freeSources?.find(source => source.id === "gamerpower")?.fetchedAt, null);
+    assert.equal(data.freeFetchedAt, "2020-01-01", "another source does not mark Epic fresh");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("GamerPower HTTP 201 is a successful empty source, not a failure or a reason to clear other sources", async () => {
+  const originalFetch = globalThis.fetch;
+  const base = { store: "xbox" as const, storeName: "Xbox", originalPrice: null, currency: "USD", startsAt: null, endsAt: null, kind: "trial" as const };
+  await saveOffers({ freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steam: [], free: [
+    { ...base, title: "Old aggregator", url: "https://www.gamerpower.com/old", sourceNote: "GamerPower（社区聚合）" },
+    { ...base, title: "Independent source", url: "https://example.com/other", sourceId: "epic" },
+  ] });
+  globalThis.fetch = async (input) => emptyOtherFreeSource(input) ?? Response.json({ status: 201, status_message: "No active giveaways" }, { status: 201 });
+  try {
+    await refreshMoreFreeOffers();
+    assert.deepEqual((await loadOffersSnapshot()).free.map(offer => offer.title), ["Independent source"]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("GamerPower keeps timezone-free deadlines as dates and never lets Active override an ended window", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-17T12:00:00Z") });
+  const entry = (title: string, end_date: string, type = "Beta") => ({ title, end_date, status: "Active", type,
+    platforms: "Nintendo Switch", image: "https://www.gamerpower.com/offers/beta.jpg",
+    gamerpower_url: `https://www.gamerpower.com/${title}`, open_giveaway_url: `https://www.gamerpower.com/open/${title}` });
+  globalThis.fetch = async (input) => emptyOtherFreeSource(input) ?? Response.json([
+    entry("Unknown-zone", "2026-11-20 16:00:00"), entry("Explicit-zone", "2026-11-20T16:00:00+02:00"),
+    entry("Ended-instant", "2026-11-16T16:00:00Z"), entry("Ended-date", "2026-11-16 16:00:00"),
+    entry("End-day-unknown", "2026-11-17 23:59:59"), entry("Software-service", "N/A", "Early Access"),
+    entry("Ownership-unknown", "N/A", "Game"),
+  ]);
+  try {
+    await refreshMoreFreeOffers();
+    const free = (await loadOffers()).free;
+    assert.deepEqual(free.map(offer => offer.title).sort(), ["Explicit-zone", "Unknown-zone"]);
+    const unknown = free.find(offer => offer.title === "Unknown-zone")!;
+    assert.equal(unknown.endsAt, null);
+    assert.equal(unknown.endsOn, "2026-11-20");
+    assert.equal(unknown.rawEndDate, "2026-11-20 16:00:00");
+    assert.equal(free.find(offer => offer.title === "Explicit-zone")?.endsAt, "2026-11-20T14:00:00.000Z");
+    assert.equal(unknown.sourceUrl, "https://www.gamerpower.com/Unknown-zone");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("PS Plus ignores already-ended announcements before inspecting retired markup", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-17T12:00:00Z") });
+  const originalFetch = globalThis.fetch;
+  const old = psMonthlyFeed(2020).replace(/h2/g, "h3");
+  globalThis.fetch = async input => String(input).includes("blog.playstation.com") ? new Response(old) : Response.json([]);
+  try {
+    await refreshMoreFreeOffers();
+    assert.deepEqual((await loadOffers()).free, []);
+    assert.equal((await loadOffers()).freeSources?.find(source => source.id === "playstation-plus")?.status, "ok");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Epic reports its own failed refresh and retains its last successful time", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ data: { Catalog: { searchStore: { elements: [] } } } });
+  try {
+    await refreshFreeOffers();
+    const before = (await loadOffers()).freeSources?.find(source => source.id === "epic");
+    assert.equal(before?.status, "ok");
+    assert.ok(before?.fetchedAt);
+    globalThis.fetch = async () => Response.json({}, { status: 429 });
+    await assert.rejects(refreshFreeOffers(), /429/);
+    const after = (await loadOffers()).freeSources?.find(source => source.id === "epic");
+    assert.equal(after?.status, "error");
+    assert.equal(after?.fetchedAt, before?.fetchedAt);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("GamerPower malformed array rows preserve valid prior records and independent successful sources", async () => {
+  const originalFetch = globalThis.fetch;
+  await saveOffers({ freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steam: [], free: [
+    { store: "xbox", storeName: "Xbox", title: "Existing trial", url: "https://www.gamerpower.com/old", originalPrice: null, currency: "USD", startsAt: null, endsAt: null, kind: "trial", sourceId: "gamerpower" },
+  ] });
+  globalThis.fetch = async input => emptyOtherFreeSource(input) ?? Response.json([{ unexpected: "bad schema" }]);
+  try {
+    await assert.rejects(refreshMoreFreeOffers(), /GamerPower.*invalid/);
+    assert.equal((await loadOffers()).free[0]?.title, "Existing trial");
+    assert.equal((await loadOffers()).freeSources?.find(source => source.id === "gamerpower")?.status, "error");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+for (const invalid of ["not-a-date", "2026-02-31 12:00:00", "2026-11-20 99:00:00"]) test(`GamerPower malformed deadline ${invalid} fails without erasing its previous source`, async () => {
+  const originalFetch = globalThis.fetch;
+  await saveOffers({ freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steam: [], free: [
+    { store: "xbox", storeName: "Xbox", title: "Prior trial", url: "https://www.gamerpower.com/old", originalPrice: null, currency: "USD", startsAt: null, endsAt: null, kind: "trial", sourceId: "gamerpower" },
+  ] });
+  globalThis.fetch = async input => emptyOtherFreeSource(input) ?? Response.json([{ title: "Bad date", type: "Beta", status: "Active", platforms: "Xbox One", end_date: invalid, gamerpower_url: "https://www.gamerpower.com/bad" }]);
+  try {
+    await assert.rejects(refreshMoreFreeOffers(), /GamerPower.*deadline/);
+    assert.equal((await loadOffers()).free[0]?.title, "Prior trial");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("PS Plus fails closed when an edition image disappears rather than borrowing another game's artwork", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-17T12:00:00Z") });
+  const originalFetch = globalThis.fetch;
+  let body = psMonthlyFeed();
+  globalThis.fetch = async input => String(input).includes("blog.playstation.com") ? new Response(body) : Response.json([]);
+  try {
+    await refreshMoreFreeOffers();
+    const lastSuccess = (await loadOffers()).freeSources?.find(source => source.id === "playstation-plus")?.fetchedAt;
+    body = body.replace(/<div class="ps-image-modal__wrapper"><figure class="wp-block-image"><img src="https:\/\/blog.playstation.com\/tachyon\/2026\/10\/e3fcf7e2648fbf2a9088abe339bbaf216adde4d6-scaled.jpeg"[^]*?<\/div>/, "");
+    await assert.rejects(refreshMoreFreeOffers(), /artwork/);
+    const data = await loadOffers();
+    assert.equal(data.free.filter(offer => offer.sourceId === "playstation-plus").length, 3);
+    assert.equal(data.freeSources?.find(source => source.id === "playstation-plus")?.status, "error");
+    assert.equal(data.freeSources?.find(source => source.id === "playstation-plus")?.fetchedAt, lastSuccess);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("PS Plus resolves December announcements into next January without resetting history to the current month", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-01T12:00:00Z") });
+  const originalFetch = globalThis.fetch;
+  const body = psMonthlyFeed(2026, "from Tuesday January 5 until Monday February 1")
+    .replaceAll("for November", "for January").replace("/2026/10/28/", "/2026/12/29/");
+  globalThis.fetch = async input => String(input).includes("blog.playstation.com") ? new Response(body) : Response.json([]);
+  try {
+    await refreshMoreFreeOffers();
+    const free = (await loadOffers()).free;
+    assert.equal(free.length, 3);
+    assert.ok(free.every(offer => offer.startsOn === "2027-01-05" && offer.endsOn === "2027-02-01"));
+    t.mock.timers.setTime(Date.parse("2027-03-01T12:00:00Z"));
+    await refreshMoreFreeOffers();
+    assert.deepEqual((await loadOffers()).free, []);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+for (const invalid of ["body", "404", "429"]) test(`FreeToGame ${invalid} response retains its previous directory and last success`, async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => emptyOtherFreeSource(input) && !String(input).includes("freetogame") ? emptyOtherFreeSource(input)!
+    : Response.json(String(input).includes("freetogame") ? [freeToGameSample] : []);
+  try {
+    await refreshMoreFreeOffers();
+    const at = (await loadOffers()).freeSources?.find(source => source.id === "freetogame")?.fetchedAt;
+    globalThis.fetch = async input => String(input).includes("freetogame")
+      ? Response.json({ error: "unavailable" }, { status: invalid === "body" ? 200 : Number(invalid) })
+      : emptyOtherFreeSource(input) ?? Response.json([]);
+    await assert.rejects(refreshMoreFreeOffers());
+    const data = await loadOffers();
+    assert.equal(data.free.find(offer => offer.sourceId === "freetogame")?.title, "Overwatch");
+    assert.equal(data.freeSources?.find(source => source.id === "freetogame")?.status, "error");
+    assert.equal(data.freeSources?.find(source => source.id === "freetogame")?.fetchedAt, at);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("a failed aggregator preserves its previous offers and reports failure", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
   const originalDir = config.dataDir;
@@ -230,6 +677,7 @@ test("overlapping Epic and more-free refreshes retain both sources", async () =>
   const waiting = new Promise<void>((resolve) => { started = resolve; });
   globalThis.fetch = async (input) => {
     const url = String(input);
+    if (emptyOtherFreeSource(input)) return emptyOtherFreeSource(input)!;
     if (url.includes("gamerpower")) { started(); await gate; return Response.json([]); }
     if (url.includes("freeGamesPromotions")) return Response.json({ data: { Catalog: { searchStore: { elements: [{ title: "Epic", productSlug: "epic", price: { totalPrice: { originalPrice: 100, discountPrice: 0 } }, promotions: { promotionalOffers: [{ promotionalOffers: [{ startDate: "2020-01-01", endDate: "2099-01-01" }] }] } }] } } } });
     throw new Error(`unexpected request ${url}`);
@@ -268,6 +716,7 @@ test("invalid Epic feed does not erase the previous snapshot or mark success", a
     const snapshot = await loadOffersSnapshot();
     assert.equal(snapshot.free[0]?.title, "Existing");
     assert.equal(snapshot.freeFetchedAt, "2020-01-01");
+    assert.equal(snapshot.freeSources?.find(source => source.id === "epic")?.fetchedAt, "2020-01-01", "legacy Epic's real last success remains available after the first failed refresh");
   } finally { globalThis.fetch = originalFetch; config.dataDir = originalDir; await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -290,7 +739,7 @@ test("aggregator refresh does not mark Epic as fetched", async () => {
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   config.dataDir = dir;
-  globalThis.fetch = async () => Response.json([]);
+  globalThis.fetch = async (input) => emptyOtherFreeSource(input) ?? Response.json([]);
   try {
     await refreshMoreFreeOffers();
     assert.equal((await loadOffersSnapshot()).freeFetchedAt, null);
@@ -496,6 +945,7 @@ test("unverified Steam free licenses are not published and stale entries are rem
       price_overview: { currency: "CNY", initial: 12000, final: 0, discount_percent: 100 } } } });
     if (url.includes("appids=222")) return Response.json({ 222: { success: true, data: { name: "Always Free", is_free: true,
       header_image: "https://images.example.com/f2p.jpg", package_groups: [{ subs: [{ is_free_license: true }] }] } } });
+    if (emptyOtherFreeSource(input)) return emptyOtherFreeSource(input)!;
     if (url.includes("gamerpower")) return Response.json([]);
     throw new Error(`unexpected request ${url}`);
   };
@@ -528,6 +978,7 @@ test("GamerPower console and mobile giveaways are classified, deduped and labell
   globalThis.fetch = async (input) => {
     const url = String(input);
     if (url.includes("maxprice=free")) return Response.json({ success: 1, total_count: 0, results_html: "" });
+    if (emptyOtherFreeSource(input)) return emptyOtherFreeSource(input)!;
     if (url.includes("gamerpower")) return Response.json([
       entry({ title: "Console Game", type: "Beta", platforms: "Xbox One, Xbox Series X|S", open_giveaway_url: "https://www.gamerpower.com/open/console" }),
       entry({ title: "Switch Beta", worth: "N/A", platforms: "Nintendo Switch", type: "Beta", open_giveaway_url: "https://www.gamerpower.com/open/beta" }),
@@ -550,7 +1001,9 @@ test("GamerPower console and mobile giveaways are classified, deduped and labell
     assert.equal(console?.kind, "trial");
     assert.equal(console?.originalPrice, 1999);
     assert.equal(console?.currency, "USD");
-    assert.equal(console?.endsAt, "2099-01-15T16:00:00.000Z");
+    assert.equal(console?.endsAt, null);
+    assert.equal(console?.endsOn, "2099-01-15");
+    assert.equal(console?.rawEndDate, "2099-01-15 16:00:00");
     assert.equal(console?.sourceNote, "GamerPower（社区聚合）");
     assert.equal(console?.image?.url, "https://www.gamerpower.com/offers/1b/x.jpg");
     assert.equal(result.free.find((offer) => offer.title === "Switch Beta")?.kind, "trial");

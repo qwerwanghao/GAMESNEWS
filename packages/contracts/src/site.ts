@@ -174,14 +174,40 @@ export interface FreeOffer {
   currency: string;
   startsAt: string | null;
   endsAt: string | null;
-  /** 活动类型：keep=限时保留（喜加一），f2p=永久免费，trial=限时试玩，perk=订阅/会员权益；旧快照缺省按 keep 读。 */
+  /** Date-only source facts, never invented UTC instants. The unknown final day is not advertised as claimable. */
+  startsOn?: string | null;
+  endsOn?: string | null;
+  rawEndDate?: string | null;
+  sourceUrl?: string | null;
+  condition?: string | null;
+  region?: string | null;
+  /** Collection identity, separate from the store; old Epic snapshots may omit it. */
+  sourceId?: "epic" | "gamerpower" | "freetogame" | "playstation-plus";
+  /** 活动类型：keep=限时保留（喜加一），f2p=长期免费/F2P，trial=限时试玩，perk=订阅/会员权益；旧 Epic 快照缺省按 keep 读。 */
   kind?: "keep" | "f2p" | "trial" | "perk";
   /** 非官方接口来源的标注（如“GamerPower（社区聚合）”）；官方来源为空。 */
   sourceNote?: string | null;
   image?: ImageView | null;
 }
 
-/** 喜加一 · Steam 史低：the lowest price this site has recorded since `priceSince`. */
+/** Steam China's historical low recorded by ITAD, separate from this site's observations. */
+export interface SteamHistoricalLow {
+  source: "itad";
+  country: "CN";
+  currency: "CNY";
+  shop: "Steam";
+  itadId: string;
+  /** CNY minor units, not a converted USD price. */
+  price: number;
+  at: string;
+  checkedAt: string;
+  /** Provider's original game page for attribution and verification. */
+  url: string;
+  /** The low's timestamp does not establish when complete coverage began. */
+  coverageSince: null;
+}
+
+/** 喜加一 · Steam 价格：native CNY prices and separately attributed historical records. */
 export interface SteamPriceWatch {
   appid: number;
   title: string;
@@ -194,6 +220,7 @@ export interface SteamPriceWatch {
   trackedLowAt: string;
   /** True only when this reading is below an earlier one; the first snapshot is not a new low. */
   isNewLow?: boolean;
+  historicalLow?: SteamHistoricalLow | null;
   image?: ImageView | null;
 }
 
@@ -234,8 +261,18 @@ export interface RankingsResponse { rankings: RankingView[] }
 export interface RankingResponse { ranking: RankingView }
 
 export interface OffersResponse {
-  /** When the free-game list and the price watch were last refreshed. */
+  /** Legacy Epic-only last success; other sources have independent freshness below. */
   freeFetchedAt: string | null;
+  freeSources?: Array<{
+    id: NonNullable<FreeOffer["sourceId"]>;
+    name: string;
+    url: string;
+    checkedAt: string;
+    fetchedAt: string | null;
+    status: "ok" | "error";
+    /** Number currently publishable, including valid retained entries after a failure. */
+    count: number;
+  }>;
   pricesFetchedAt: string | null;
   /** The first day of the site's own price history; never claims earlier lows. */
   priceSince: string | null;

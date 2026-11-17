@@ -2,7 +2,7 @@
 // imported once; page reads never contact stores or invoke models.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { OffersResponse, SteamPriceWatch } from "@aihot/contracts/site";
+import type { FreeOffer, OffersResponse, SteamHistoricalLow, SteamPriceWatch } from "@aihot/contracts/site";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
 import { imageView } from "./images.ts";
@@ -24,10 +24,21 @@ function valid(data: unknown): data is OffersResponse {
   return Array.isArray(d.free) && Array.isArray(d.steam) && (d.steamHistory === undefined || Array.isArray(d.steamHistory));
 }
 
+function verifiedHistoricalLow(low: SteamPriceWatch["historicalLow"]): low is SteamHistoricalLow {
+  const url = typeof low?.url === "string" ? URL.parse(low.url) : null;
+  return !!low && low.source === "itad" && low.country === "CN" && low.currency === "CNY" && low.shop === "Steam"
+    && typeof low.itadId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(low.itadId)
+    && Number.isSafeInteger(low.price) && low.price >= 0 && low.coverageSince === null
+    && typeof low.at === "string" && Number.isFinite(Date.parse(low.at))
+    && typeof low.checkedAt === "string" && Number.isFinite(Date.parse(low.checkedAt))
+    && !!url && url.protocol === "https:" && url.hostname === "isthereanydeal.com" && !url.username && !url.password
+    && url.pathname.startsWith("/game/") && !url.searchParams.has("key");
+}
+
 function normalizeSnapshot(snapshot: OffersSnapshot): OffersSnapshot {
   const clean = (games: SteamPriceWatch[]) => games.filter((game) => game.currency === "CNY").map((entry) => {
     const { usdAllTimeLow: _discarded, ...game } = entry as SteamPriceWatch & { usdAllTimeLow?: unknown };
-    return game;
+    return { ...game, historicalLow: verifiedHistoricalLow(game.historicalLow) ? game.historicalLow : undefined };
   });
   const steam = clean(snapshot.steam);
   const steamHistory = snapshot.steamHistory ? clean(snapshot.steamHistory) : undefined;
@@ -37,7 +48,8 @@ function normalizeSnapshot(snapshot: OffersSnapshot): OffersSnapshot {
     priceSince: removedAllPrices ? null : snapshot.priceSince,
     // Retired free-license guesses and aggregator rows never established permanent ownership.
     free: snapshot.free.filter((offer) => offer.store !== "steam"
-      && (!offer.sourceNote || (offer.kind !== undefined && offer.kind !== "keep"))),
+      && (!offer.sourceNote || (offer.kind !== undefined && offer.kind !== "keep")))
+      .map((offer) => ({ ...offer, sourceId: offer.sourceId ?? (offer.sourceNote === "GamerPower（社区聚合）" ? "gamerpower" : offer.store === "epic" ? "epic" : undefined) })),
   };
 }
 
@@ -64,14 +76,23 @@ async function legacySnapshot(): Promise<OffersSnapshot> {
   return normalizeSnapshot(parsed);
 }
 
+/** With no cutoff time/zone, stop before the earliest possible final day (UTC+14). */
+export function isCurrentFreeOffer(offer: FreeOffer, now = Date.now()): boolean {
+  if (offer.endsAt && (!Number.isFinite(Date.parse(offer.endsAt)) || Date.parse(offer.endsAt) <= now)) return false;
+  return !offer.endsOn || (/^\d{4}-\d{2}-\d{2}$/.test(offer.endsOn)
+    && new Date(now + 14 * 3_600_000).toISOString().slice(0, 10) < offer.endsOn);
+}
+
 export async function loadOffers(): Promise<OffersResponse> {
   const snapshot = await loadOffersSnapshot();
   const { steamHistory: _history, ...publicSnapshot } = snapshot;
+  const free = snapshot.free.filter((game) => game.store !== "steam" && isCurrentFreeOffer(game))
+    .map((game) => ({ ...game, kind: game.kind ?? ("keep" as const), image: imageView(game.image, game.url) }));
   // The public page shows deals, not full-price games.
   return {
     ...publicSnapshot,
-    free: snapshot.free.filter((game) => game.store !== "steam" && (!game.endsAt || Date.parse(game.endsAt) > Date.now()))
-      .map((game) => ({ ...game, kind: game.kind ?? ("keep" as const), image: imageView(game.image, game.url) })),
+    free,
+    ...(snapshot.freeSources ? { freeSources: snapshot.freeSources.map(source => ({ ...source, count: free.filter(offer => offer.sourceId === source.id).length })) } : {}),
     steam: snapshot.steam.filter((game) => game.discountPercent > 0).map((game) => ({ ...game, image: imageView(game.image, game.url) })),
   };
 }
