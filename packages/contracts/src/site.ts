@@ -166,7 +166,7 @@ export interface PoolResponse {
 
 /** 喜加一 · 免费领取：one store promotion, prices in the store's minor unit (cents). */
 export interface FreeOffer {
-  store: "epic" | "steam" | "gog" | "other";
+  store: "epic" | "steam" | "gog" | "xbox" | "playstation" | "nintendo" | "mobile" | "itch" | "other";
   storeName: string;
   title: string;
   url: string;
@@ -174,6 +174,10 @@ export interface FreeOffer {
   currency: string;
   startsAt: string | null;
   endsAt: string | null;
+  /** 活动类型：keep=限时保留（喜加一），f2p=永久免费，trial=限时试玩，perk=订阅/会员权益；旧快照缺省按 keep 读。 */
+  kind?: "keep" | "f2p" | "trial" | "perk";
+  /** 非官方接口来源的标注（如“GamerPower（社区聚合）”）；官方来源为空。 */
+  sourceNote?: string | null;
   image?: ImageView | null;
 }
 
@@ -190,6 +194,8 @@ export interface SteamPriceWatch {
   trackedLowAt: string;
   /** True only when this reading is below an earlier one; the first snapshot is not a new low. */
   isNewLow?: boolean;
+  /** 全网历史最低（CheapShark 跨店记录，美元分）；与本站人民币跟踪口径并列、不互相换算。null=查过没有记录，缺省=未查询或查询失败。 */
+  usdAllTimeLow?: { price: number; at: string | null } | null;
   image?: ImageView | null;
 }
 

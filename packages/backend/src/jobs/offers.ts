@@ -39,6 +39,16 @@ interface EpicElement {
   } | null;
 }
 
+/** Active offers first by deadline, then upcoming by start time — one order for every refresh. */
+function sortFreeOffers(offers: FreeOffer[]): FreeOffer[] {
+  return [...offers].sort((a, b) => {
+    const aStarted = !a.startsAt || Date.parse(a.startsAt) <= Date.now();
+    const bStarted = !b.startsAt || Date.parse(b.startsAt) <= Date.now();
+    if (aStarted !== bStarted) return aStarted ? -1 : 1;
+    return (a.endsAt ? Date.parse(a.endsAt) : Number.MAX_SAFE_INTEGER) - (b.endsAt ? Date.parse(b.endsAt) : Number.MAX_SAFE_INTEGER);
+  });
+}
+
 export async function refreshFreeOffers(): Promise<OffersResponse> {
   const data = await getJson<{ data?: { Catalog?: { searchStore?: { elements?: EpicElement[] } } } }>(OFFERS.epicFreeGames);
   const elements = data.data?.Catalog?.searchStore?.elements ?? [];
@@ -79,14 +89,10 @@ export async function refreshFreeOffers(): Promise<OffersResponse> {
     });
   }
   const unique = new Map(offers.map((offer) => [`${offer.url}:${offer.startsAt}`, offer]));
-  const sorted = [...unique.values()].sort((a, b) => {
-    const aStarted = !a.startsAt || Date.parse(a.startsAt) <= Date.now();
-    const bStarted = !b.startsAt || Date.parse(b.startsAt) <= Date.now();
-    if (aStarted !== bStarted) return aStarted ? -1 : 1;
-    return (a.endsAt ? Date.parse(a.endsAt) : Number.MAX_SAFE_INTEGER) - (b.endsAt ? Date.parse(b.endsAt) : Number.MAX_SAFE_INTEGER);
-  });
   const previous = await loadOffersSnapshot();
-  const next: OffersResponse = { ...previous, free: sorted, freeFetchedAt: new Date().toISOString() };
+  // Stores other than Epic are owned by refreshMoreFreeOffers; an Epic refresh never drops them.
+  const others = previous.free.filter((offer) => offer.store !== "epic");
+  const next: OffersResponse = { ...previous, free: sortFreeOffers([...unique.values(), ...others]), freeFetchedAt: new Date().toISOString() };
   await saveOffers(next);
   return next;
 }
@@ -115,6 +121,8 @@ interface SteamAppDetails {
   data?: {
     name?: string;
     header_image?: string;
+    is_free?: boolean;
+    package_groups?: Array<{ subs?: Array<{ is_free_license?: boolean }> }>;
     price_overview?: { currency?: string; initial?: number; final?: number; discount_percent?: number };
   };
 }
@@ -169,4 +177,176 @@ export async function primeOffers(): Promise<void> {
   const current = await loadOffersSnapshot();
   if (!current.freeFetchedAt) await refreshFreeOffers().catch((error) => console.error("[offers] free", error));
   if (!current.pricesFetchedAt) await refreshSteamPrices().catch((error) => console.error("[offers] prices", error));
+}
+
+interface CheapSharkMatch { gameID?: string | number; steamAppID?: string }
+
+interface CheapSharkDetail { cheapestPriceEver?: { price?: string | number; date?: number } }
+
+/**
+ * Annotates the price watch with CheapShark's cross-store all-time low in USD, matched by Steam appid.
+ * A clean miss is recorded as null; a failed lookup leaves the entry untouched, so price data is never lost.
+ * The USD figure is a separate scale from the site's CNY tracking low; the page shows both, unconverted.
+ */
+export async function refreshAllTimeLows(): Promise<OffersResponse> {
+  const previous = await loadOffersSnapshot();
+  const steam: SteamPriceWatch[] = [];
+  for (const game of previous.steam) {
+    try {
+      const matches = await getJson<CheapSharkMatch[]>(`${OFFERS.cheapsharkGames}?steamAppID=${game.appid}&limit=1`);
+      const id = matches[0]?.gameID;
+      let low: SteamPriceWatch["usdAllTimeLow"] = null;
+      if (id !== undefined && id !== "") {
+        const detail = await getJson<CheapSharkDetail>(`${OFFERS.cheapsharkGames}?id=${id}`);
+        const cents = Math.round(Number(detail.cheapestPriceEver?.price) * 100);
+        if (Number.isFinite(cents) && cents > 0) {
+          const seconds = detail.cheapestPriceEver?.date;
+          low = { price: cents, at: seconds && seconds > 0 ? new Date(seconds * 1000).toISOString() : null };
+        }
+      }
+      steam.push({ ...game, usdAllTimeLow: low });
+    } catch {
+      // One lookup failing must not lose the price data it annotates.
+      steam.push(game);
+    }
+    await sleep(OFFERS.cheapsharkPauseMs);
+  }
+  const next: OffersSnapshot = { ...previous, steam };
+  await saveOffers(next);
+  return next;
+}
+
+/** Platforms that already have an official feed here; aggregator entries touching them are duplicates. */
+const OFFICIAL_FREE_PLATFORMS = new Set(["pc", "steam", "epic-games-store"]);
+
+const STORE_BY_PLATFORM: Record<string, { store: FreeOffer["store"]; name: string }> = {
+  "ps4": { store: "playstation", name: "PlayStation" },
+  "ps5": { store: "playstation", name: "PlayStation" },
+  "ps-vr": { store: "playstation", name: "PlayStation" },
+  "xbox-one": { store: "xbox", name: "Xbox" },
+  "xbox-series-x": { store: "xbox", name: "Xbox" },
+  "xbox-series-s": { store: "xbox", name: "Xbox" },
+  "switch": { store: "nintendo", name: "Nintendo Switch" },
+  "android": { store: "mobile", name: "Android / iOS" },
+  "ios": { store: "mobile", name: "Android / iOS" },
+  "itch.io": { store: "itch", name: "itch.io" },
+  "gog": { store: "gog", name: "GOG" },
+};
+
+function parseSteamFreeAppids(html: string): number[] {
+  const appids: number[] = [];
+  for (const segment of html.split(/data-ds-appid="/).slice(1)) {
+    const appid = Number(segment.slice(0, segment.indexOf('"')));
+    if (appid > 0 && !appids.includes(appid)) appids.push(appid);
+  }
+  return appids.slice(0, OFFERS.steamFreeLimit);
+}
+
+/** Steam's own storefront search lists 100%-off specials; appdetails tells a limited free license from a permanently free game. */
+async function collectSteamFree(): Promise<FreeOffer[]> {
+  const search = await getJson<{ success?: number; results_html?: string }>(
+    `${OFFERS.steamFreeSearch}?query&start=0&count=50&dynamic_data=&sort_by=&sort_order=0&specials=1&maxprice=free&infinite=1&cc=cn&l=schinese`);
+  const collected: FreeOffer[] = [];
+  for (const appid of parseSteamFreeAppids(search.results_html ?? "")) {
+    try {
+      const details = await getJson<Record<string, SteamAppDetails>>(`${OFFERS.steamAppDetails}?appids=${appid}&cc=cn&l=schinese`);
+      const entry = details[String(appid)];
+      const data = entry?.data;
+      // A giveaway is a paid game handing out free licenses; free-to-play and demos are not promos.
+      if (!entry?.success || !data?.name?.trim() || data.is_free) continue;
+      const limitedFree = (data.package_groups ?? []).some((group) => (group.subs ?? []).some((sub) => sub.is_free_license));
+      if (!limitedFree) continue;
+      const title = data.name.trim();
+      const url = `https://store.steampowered.com/app/${appid}/`;
+      collected.push({
+        store: "steam", storeName: "Steam", title, url,
+        image: validImageUrl(data.header_image) ? { url: data.header_image, width: null, height: null, alt: title, sourceUrl: url, type: "game-cover" } : null,
+        originalPrice: typeof data.price_overview?.initial === "number" ? data.price_overview.initial : null,
+        currency: data.price_overview?.currency ?? "CNY",
+        // Steam's public interfaces expose no promotion deadline; the store page stays authoritative.
+        startsAt: null, endsAt: null, kind: "keep", sourceNote: null,
+      });
+    } catch {
+      // One app failing (removed, region-locked) must not lose the rest.
+    }
+    await sleep(OFFERS.steamPauseMs);
+  }
+  return collected;
+}
+
+interface GamerPowerItem {
+  title?: string;
+  worth?: string;
+  image?: string;
+  open_giveaway_url?: string;
+  gamerpower_url?: string;
+  platforms?: string;
+  type?: string;
+  end_date?: string;
+  status?: string;
+  open_gift?: boolean;
+}
+
+/** GamerPower's dates are UTC with a space separator ("2099-01-15 16:00:00"); anything else parses to null. */
+function gamerPowerEndsAt(value: string | undefined): string | null {
+  if (!value) return null;
+  const parsed = Date.parse(`${value.replace(" ", "T")}Z`);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+}
+
+function gamerPowerWorth(worth: string | undefined): { originalPrice: number | null; kind: "keep" | "f2p" } {
+  const match = /^\$?([\d,]+(?:\.\d+)?)$/.exec((worth ?? "").trim());
+  if (!match) return { originalPrice: null, kind: "f2p" };
+  return { originalPrice: Math.round(Number(match[1].replace(/,/g, "")) * 100), kind: "keep" };
+}
+
+/** The aggregator covers the platforms without an official feed here (GOG, consoles, mobile, itch.io); its PC-store rows duplicate Epic/Steam. */
+async function collectGamerPower(): Promise<FreeOffer[]> {
+  const items = await getJson<GamerPowerItem[]>(OFFERS.gamerPowerGiveaways);
+  const collected: FreeOffer[] = [];
+  for (const item of items) {
+    const title = item.title?.trim();
+    const platforms = (item.platforms ?? "").split(",").map((platform) => platform.trim()).filter(Boolean);
+    if (!title || item.status !== "Active" || item.open_gift === false) continue;
+    if (item.type !== "Game" && item.type !== "Beta") continue; // Loot, keys and DLC are not free games.
+    if (platforms.some((platform) => OFFICIAL_FREE_PLATFORMS.has(platform))) continue;
+    const url = validImageUrl(item.open_giveaway_url) ? item.open_giveaway_url!
+      : validImageUrl(item.gamerpower_url) ? item.gamerpower_url! : null;
+    if (!url || collected.some((offer) => offer.url === url)) continue;
+    const store = platforms.map((platform) => STORE_BY_PLATFORM[platform]).find(Boolean);
+    const perk = platforms.includes("amazon-prime");
+    const worth = gamerPowerWorth(item.worth);
+    collected.push({
+      store: perk ? "other" : store?.store ?? "other",
+      storeName: perk ? "Prime Gaming" : store?.name ?? "社区聚合",
+      title, url,
+      image: validImageUrl(item.image) ? { url: item.image, width: null, height: null, alt: title, sourceUrl: item.gamerpower_url ?? url, type: "game-cover" } : null,
+      originalPrice: worth.originalPrice,
+      currency: "USD",
+      startsAt: null, endsAt: gamerPowerEndsAt(item.end_date),
+      kind: item.type === "Beta" ? "trial" : perk ? "perk" : worth.kind,
+      sourceNote: "GamerPower（社区聚合）",
+    });
+  }
+  return collected;
+}
+
+/**
+ * Fills the stores Epic's official feed does not cover. Epic entries pass through untouched;
+ * every other store is replaced by this run, so promotions that ended disappear instead of going stale.
+ */
+export async function refreshMoreFreeOffers(): Promise<OffersResponse> {
+  const previous = await loadOffersSnapshot();
+  const epic = previous.free.filter((offer) => offer.store === "epic");
+  const collected: FreeOffer[] = [];
+  for (const collect of [collectSteamFree, collectGamerPower]) {
+    try {
+      collected.push(...await collect());
+    } catch (error) {
+      console.error("[offers] more-free", error);
+    }
+  }
+  const next: OffersSnapshot = { ...previous, free: sortFreeOffers([...epic, ...collected]), freeFetchedAt: new Date().toISOString() };
+  await saveOffers(next);
+  return next;
 }

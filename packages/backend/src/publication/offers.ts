@@ -41,7 +41,7 @@ export async function loadOffers(): Promise<OffersResponse> {
   return {
     ...publicSnapshot,
     free: snapshot.free.filter((game) => !game.endsAt || Date.parse(game.endsAt) > Date.now())
-      .map((game) => ({ ...game, image: imageView(game.image, game.url) })),
+      .map((game) => ({ ...game, kind: game.kind ?? ("keep" as const), image: imageView(game.image, game.url) })),
     steam: snapshot.steam.filter((game) => game.discountPercent > 0).map((game) => ({ ...game, image: imageView(game.image, game.url) })),
   };
 }

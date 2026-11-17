@@ -158,6 +158,26 @@ Pages 导出必须：
 
 用户已明确授权本轮执行。后续只按以上任务推进；外部授权缺失、无法取得的真实图片或历史价格单独列出，不把计划完成或脚本退出 0 当作交付完成。
 
+## 10. 第二轮：多平台限免与全网史低（2026-11-17 起）
+
+用户确认执行两项；TGA 全奖项扩展本轮不做（用户明确搁置）；不申请 ITAD key。
+
+### 范围与边界（均已实测数据源）
+
+1. **Steam 全网史低（CheapShark，免 key）**：`/api/1.0/games?steamAppID=` 精确映射（实测 TWWH3→1142710 与本站一致）；`/games?id=` 返回 `cheapestPriceEver{price:"7.75", date:unix秒}`。逐 appid 查询后写入 `usdAllTimeLow`（美元分+日期）；公开页与“本站跟踪最低（CNY）”并列展示，不换算、不合并；未命中为 null、查询异常保留原值。新任务 `offers.all-time-lows`（每日 09:40）。
+2. **多平台限免**：
+   - Steam 限免：官方搜索 `maxprice=free&specials=1`（实测可用）+ appdetails `is_free_license` 判定限时保留，`is_free` 排除 F2P；无公开截止时间，如实留空。
+   - 其他平台：GamerPower 聚合 API（免 key，实测可用），仅收未被官方源覆盖的平台（GOG/主机/手机/itch），排除 pc/steam/epic 重复与 Loot/非 Active；标注“社区聚合”来源。
+   - 类型 kind：keep（限时保留）/f2p（永久免费）/trial（限时试玩）/perk（会员权益）；旧快照无 kind 读作 keep。
+   - Epic 由 `offers.free` 管理并在 `refreshMoreFreeOffers`（`offers.free-more`，每 3 小时）中保留；两类条目合并排序：进行中在前按截止时间。
+3. GOG 官方接口、ITAD 全历史不做；GOG 活动经聚合来源覆盖。
+
+### 验收
+
+- 快照/DTO：steam 条目可选 `usdAllTimeLow`；free 条目可选 `kind`/`sourceNote`；旧快照兼容。
+- 页面：Steam 表新增“全网最低（USD）”；免费卡类型徽章+来源标注；页脚写清两套口径与来源清单；手机无溢出。
+- 测试并入 `tests/offers.standalone.test.ts` 与 `apps/web/tests/game-entry-images.test.ts`；全量套件、CI、部署、Pages 发布与线上核对。
+
 ---
 
 # 附录：第一轮分类与导航设计（历史归档，不是待执行清单）

@@ -8,5 +8,15 @@ export const OFFERS = {
   steamTopLimit: 100,
   /** Price watch reads one app at a time with this pause, so the store does not throttle it. */
   steamPauseMs: 350,
+  /** CheapShark's public API (no key, descriptive user-agent required): maps a Steam appid to its cross-store all-time low in USD. */
+  cheapsharkGames: "https://www.cheapshark.com/api/1.0/games",
+  /** All-time-low lookups pause between games the same way the price watch does. */
+  cheapsharkPauseMs: 250,
+  /** Steam's own storefront search page: limited free-to-keep promotions (100% off specials), no key. */
+  steamFreeSearch: "https://store.steampowered.com/search/results/",
+  /** How many rows of the free search are verified against appdetails per run. */
+  steamFreeLimit: 12,
+  /** GamerPower's public aggregator API (no key): console, mobile and other-platform giveaways with no official feed. */
+  gamerPowerGiveaways: "https://www.gamerpower.com/api/giveaways",
   userAgent: "GAMEHOTBot/1.0 (+free-games and price watch)",
 } as const;

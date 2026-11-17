@@ -21,7 +21,7 @@ import { recoverStaleWork } from "@aihot/backend/operations/recover";
 import { forwardPendingFeedback } from "@aihot/backend/operations/feedback";
 import { backupConfigured, runBackup } from "@aihot/backend/operations/backup";
 import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
-import { refreshFreeOffers, refreshSteamPrices } from "@aihot/backend/jobs/offers";
+import { refreshAllTimeLows, refreshFreeOffers, refreshMoreFreeOffers, refreshSteamPrices } from "@aihot/backend/jobs/offers";
 
 const collecting = process.env.COLLECT_ENABLED === "true";
 
@@ -63,6 +63,10 @@ const ENGINE_SCHEDULES: Scheduled[] = [
         // 喜加一: free giveaways and the Steam price watch. Store APIs, no model calls.
         { name: "offers.free", cron: "0 */3 * * *", run: () => refreshFreeOffers() },
         { name: "offers.steam-prices", cron: "10 9 * * *", missed: "once" as const, run: () => refreshSteamPrices() },
+        // Steam's own limited-free search and the GamerPower aggregator cover the stores Epic's feed does not.
+        { name: "offers.free-more", cron: "10 */3 * * *", run: () => refreshMoreFreeOffers() },
+        // CheapShark's cross-store all-time low, read once a day after the price watch.
+        { name: "offers.all-time-lows", cron: "40 9 * * *", missed: "once" as const, run: () => refreshAllTimeLows() },
       ]
     : []),
   // WeChat official accounts through Dajiala (paid), each once per its interval; only with its key.

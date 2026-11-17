@@ -38,6 +38,36 @@ test("free and Steam offers show their own covers and keep store links", async (
   }
 });
 
+test("steam rows show the aggregated USD low beside the site's tracked CNY low", async () => {
+  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [], steam: [
+    { appid: 1, title: "With record", url: "https://store.example/steam", discountPercent: 50, finalPrice: 100, normalPrice: 200, trackedLow: 100, trackedLowAt: "2026-01-01", currency: "CNY", image: image("steam"), usdAllTimeLow: { price: 775, at: "2026-09-20T12:00:00.000Z" } },
+    { appid: 2, title: "No record", url: "https://store.example/none", discountPercent: 30, finalPrice: 300, normalPrice: 400, trackedLow: 300, trackedLowAt: "2026-01-01", currency: "CNY", image: image("none"), usdAllTimeLow: null },
+  ] };
+  const html = await renderPage(Page, { data, steam: true });
+  assert.ok(html.includes("全网最低"), "the column is labelled");
+  assert.ok(html.includes("7.75"), "the USD figure is formatted from cents");
+  assert.ok(html.includes("CheapShark"), "the external source is attributed");
+  assert.ok(html.includes("跟踪最低"), "the tracked CNY low stays");
+  assert.equal((html.match(/7\.75/g) ?? []).length, 1, "only the row with a record carries the figure");
+});
+
+test("free offers show their activity kind and aggregated source label", async () => {
+  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const offer = (over: Record<string, unknown>) => ({ store: "epic", storeName: "Epic Games Store", title: "Game", url: "https://store.example/g", originalPrice: 100, currency: "CNY", startsAt: null, endsAt: "2099-01-01T00:00:00.000Z", image: image("g"), ...over });
+  const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [
+    offer({}),
+    offer({ store: "xbox" as const, storeName: "Xbox", title: "Console keep", sourceNote: "GamerPower（社区聚合）" }),
+    offer({ store: "mobile" as const, storeName: "Android / iOS", title: "Forever free", kind: "f2p" as const, sourceNote: "GamerPower（社区聚合）" }),
+    offer({ store: "nintendo" as const, storeName: "Nintendo Switch", title: "Try it", kind: "trial" as const, sourceNote: "GamerPower（社区聚合）" }),
+  ], steam: [] };
+  const html = await renderPage(Page, { data, steam: false });
+  assert.ok(html.includes("永久免费"));
+  assert.ok(html.includes("限时试玩"));
+  assert.ok(html.includes("现在可领"), "the default keep kind keeps its claim label");
+  assert.ok((html.match(/GamerPower（社区聚合）/g) ?? []).length >= 3, "every aggregated row names its source");
+});
+
 test("an upcoming free offer shows when it starts, not its deadline as a start", async () => {
   const { default: Page } = await import("../app/routes/freebies.tsx");
   const startsAt = "2099-06-01T16:00:00.000Z";
