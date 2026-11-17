@@ -8,6 +8,7 @@ import { IconClose, IconSearch } from "../../components/icons";
 import { inNav } from "../../components/shell/nav";
 import { addRecentSearch, clearRecentSearches, useRecentSearches } from "../../lib/local-state";
 import { useModal } from "../../components/ui/modal";
+import { ContentImage } from "../../components/ui/ContentImage";
 import { filterParams, readFilters } from "../../lib/seo";
 
 // One overlay for the whole site, opened from any bar.
@@ -218,7 +219,10 @@ export function SearchOverlay() {
                   <li key={h.to}>
                     <Link viewTransition to={h.to} className="grid h-12 grid-cols-[18px_minmax(0,1fr)] items-center gap-x-3 active:opacity-60">
                       <span className={`num text-center text-[15px] font-black ${RANK_COLOR[i] ?? "text-rank-rest"}`}>{h.rank}</span>
-                      <span className="truncate text-[15px] text-ink">{h.title}</span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <ContentImage image={h.image} alt={`${h.title}配图`} linked={false} sizes="40px" className="w-10 max-h-10" />
+                        <span className="truncate text-[15px] text-ink">{h.title}</span>
+                      </span>
                     </Link>
                   </li>
                 ))}

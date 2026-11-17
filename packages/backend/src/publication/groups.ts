@@ -6,6 +6,7 @@ import { sql } from "../db.ts";
 import { categoryCondition, channelCondition, platformCondition, sectionCondition, tagCondition } from "./items.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
 import { publicSourceName } from "./rules.ts";
+import { imageView } from "./images.ts";
 
 export interface GroupReportsQuery {
   factPublicId: string;
@@ -21,10 +22,11 @@ const MAX_REPORTS = 100;
 
 /** The fact's public reports under the filters, newest first; null when it has none. */
 export async function loadGroupReports(q: GroupReportsQuery, now = new Date()): Promise<GroupReportsResponse | null> {
-  const members = await sql<{ id: string; title: string; timeline_at: Date; url: string; source_name: string }[]>`
-    SELECT p.article_id AS id, p.title, p.timeline_at, p.url, s.name AS source_name
+  const members = await sql<{ id: string; title: string; timeline_at: Date; url: string; source_name: string; card_image: unknown }[]>`
+    SELECT p.article_id AS id, p.title, p.timeline_at, p.url, s.name AS source_name,
+      a.card_image
     FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
-    JOIN sources s ON s.id = p.source_id
+    JOIN sources s ON s.id = p.source_id LEFT JOIN articles a ON a.id = p.article_id
     WHERE f.public_id = ${q.factPublicId} AND ${evidenceCondition()} AND ${listedCondition(now)}
       ${channelCondition(q.channel)} ${categoryCondition(q.category)} ${tagCondition(q.tag)}
       ${sectionCondition(q.section)} ${platformCondition(q.platform)}
@@ -39,6 +41,7 @@ export async function loadGroupReports(q: GroupReportsQuery, now = new Date()): 
       source: { name: publicSourceName(m.source_name) },
       timelineAt: m.timeline_at.toISOString(),
       originalUrl: m.url,
+      image: imageView(m.card_image, m.url),
     })),
   };
 }

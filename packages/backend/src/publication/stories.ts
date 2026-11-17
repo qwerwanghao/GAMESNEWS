@@ -10,11 +10,12 @@ import { relatedEvidence, RELATED_MIN_REPORTS } from "../events/related.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity } from "./representative.ts";
 import { compositeCondition, evidenceCondition, listedCondition, storyReportCondition } from "./scope.ts";
 import { publicSourceName } from "./rules.ts";
-import { latestHotRanking, rankingExtras } from "./hot.ts";
+import { latestHotRanking, rankingExtras, rankingImages } from "./hot.ts";
 import { storyTexts } from "./story-text.ts";
 import { topicsOfStory } from "./topics.ts";
 import { mentionsIn } from "./mentions.ts";
 import { itemUrl, storyUrl, v1StoryApiUrl } from "./links.ts";
+import { imageView } from "./images.ts";
 
 export type StoryLookup = { kind: "found"; storyId: number; publicId: string } | { kind: "merged"; target: string } | { kind: "not_found" };
 
@@ -63,6 +64,7 @@ interface ReportRow extends RepresentativeIdentity {
   source_name: string;
   first_party: boolean;
   fact_id: number;
+  card_image: unknown;
 }
 
 /**
@@ -73,12 +75,12 @@ interface ReportRow extends RepresentativeIdentity {
  */
 async function storyReports(storyId: number, now: Date): Promise<ReportRow[]> {
   return sql<ReportRow[]>`
-    SELECT DISTINCT ON (p.article_id) p.article_id AS id, p.title, p.summary, p.url, p.selected,
+    SELECT DISTINCT ON (p.article_id) p.article_id AS id, p.title, p.summary, p.url, p.selected, a.card_image,
       coalesce(p.published_at, p.discovered_at) AS at, s.id AS source_id, s.name AS source_name,
       (s.tier = 'T1') AS first_party, f.id AS fact_id,
       CASE WHEN ${compositeCondition()} THEN 'mention' ELSE fa.role END AS role, p.body_mode, p.score, p.timeline_at, ${REPRESENTATIVE_COLUMNS}
     FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
-    JOIN sources s ON s.id = p.source_id
+    JOIN articles a ON a.id = p.article_id JOIN sources s ON s.id = p.source_id
     WHERE f.story_id = ${storyId} AND ${storyReportCondition(now)}
     ORDER BY p.article_id, (fa.role = 'primary') DESC, (fa.role <> 'mention') DESC, f.id`;
 }
@@ -86,6 +88,7 @@ async function storyReports(storyId: number, now: Date): Promise<ReportRow[]> {
 function reportView(r: ReportRow): StoryReportView {
   return {
     id: r.id,
+    image: imageView(r.card_image, r.url),
     title: r.title,
     summary: r.summary,
     source: { name: publicSourceName(r.source_name), firstParty: r.first_party },
@@ -246,13 +249,14 @@ export async function loadHot(): Promise<HotResponse> {
   const ranking = await latestHotRanking();
   if (!ranking) return { computedAt: null, windowHours: 48, entries: [] };
   const at = new Date(ranking.computedAt);
-  const [sparks, covers, extras] = await Promise.all([
+  const [sparks, covers, extras, images] = await Promise.all([
     sparklines(
       ranking.entries.map((e) => e.storyId),
       at,
     ),
     hotCovers(ranking),
     rankingExtras(ranking),
+    rankingImages(ranking),
   ]);
   return {
     computedAt: ranking.computedAt,
@@ -266,6 +270,7 @@ export async function loadHot(): Promise<HotResponse> {
       return {
         rank: e.rank,
         story: { publicId: e.storyPublicId, title: e.title },
+        image: images.get(e.storyId) ?? null,
         heat: e.heat,
         trend: e.trend,
         trendPct: e.trendPct,

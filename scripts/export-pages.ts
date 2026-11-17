@@ -6,6 +6,7 @@ import { isIP } from "node:net";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { load } from "cheerio";
+import { mediaIdentity } from "./pages-media.ts";
 import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
 import { isHardwareReport } from "../industry/discovery.ts";
@@ -20,8 +21,9 @@ import type { V1ItemsResult } from "../packages/backend/src/publication/v1.ts";
 
 type Item = V1ItemsResult["items"][number];
 type Timeline = TimelineResponse;
-type PoolItem = Pick<Item, "id" | "title" | "summary" | "reason" | "category" | "source" | "score" | "selected" | "publishedAt"> & { timelineAt: string; tags: string[] };
+type PoolItem = Pick<Item, "id" | "title" | "summary" | "reason" | "category" | "source" | "score" | "selected" | "publishedAt"> & { timelineAt: string; tags: string[]; image?: unknown };
 type Pool = { pageCount: number; items: PoolItem[] };
+type OffersJson = { free?: Array<{ image?: unknown }>; steam?: Array<{ image?: unknown }> };
 
 const { values } = parseArgs({ options: {
   source: { type: "string", default: "http://127.0.0.1:3000" },
@@ -175,7 +177,7 @@ async function readTimeline(query: URLSearchParams): Promise<Timeline> {
   return first;
 }
 
-const [selected, all, timeline, pool, firstPartyPool, hot, stats] = await Promise.all([
+const [selected, all, timeline, pool, firstPartyPool, hot, stats, offers] = await Promise.all([
   get("/api/v1/items?mode=selected&window=7d&limit=100").then((r) => r.json() as Promise<V1ItemsResult>),
   get("/api/v1/items?mode=all&window=7d&limit=100").then((r) => r.json() as Promise<V1ItemsResult>),
   readTimeline(new URLSearchParams()),
@@ -183,6 +185,7 @@ const [selected, all, timeline, pool, firstPartyPool, hot, stats] = await Promis
   get("/api/site/pool?channel=firstParty").then((r) => r.json() as Promise<Pool>),
   get("/api/site/hot").then((r) => r.json() as Promise<HotResponse>).catch(() => null),
   get("/api/site/stats").then((r) => r.json() as Promise<SiteStats>).catch(() => null),
+  get("/api/site/offers").then((r) => r.json() as Promise<OffersJson>).catch(() => null),
 ]);
 if (selected.schemaVersion !== 1 || all.schemaVersion !== 1 || !Array.isArray(timeline.cards)) throw new Error("Unexpected publication data");
 const items = new Map<string, Item>();
@@ -373,7 +376,7 @@ await batches([...pages.keys()].filter((route) => /^story\/[a-zA-Z0-9_-]+\/$/.te
 
 // The original report's drawings need its issue number and archive, not a live API.
 // Gather only publicly exported editions; a calendar dot must never lead to a missing page.
-type ReportVisual = { kind: ReportKind; key: string; issueNumber: number; index: ReportLatestPage["index"] };
+type ReportVisual = { kind: ReportKind; key: string; issueNumber: number; index: ReportLatestPage["index"]; report: ReportDetail | null };
 const reportVisuals = new Map<string, ReportVisual>();
 const reportRoutes = [...pages].filter(([route, markup]) => /^(daily|weekly|monthly)\/(?:[0-9W-]+\/)?$/.test(route) && markup.includes('id="report-start"') && markup.includes("<canvas"));
 await batches(reportRoutes, async ([route]) => {
@@ -394,6 +397,7 @@ await batches(reportRoutes, async ([route]) => {
     if (report && /^[0-9W-]+$/.test(report.key)) reportVisuals.set(route, {
       kind, key: report.key, issueNumber: report.issueNumber,
       index: index.filter((item) => item.key === report!.key || pages.has(`${kind}/${item.key}/`)),
+      report,
     });
   } catch { /* Textual report remains usable if its optional drawings cannot load. */ }
 });
@@ -415,43 +419,147 @@ for (const markup of pages.values()) {
 }
 const vectors = new Set<string>();
 await batches([...vectorRoutes], async (route) => {
-  try {
-    const response = await get(route);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length > 1_000_000) return;
-    await emit(route.slice(1), bytes);
-    vectors.add(route);
-  } catch { /* An optional illustration must not stop news publication. */ }
+  let bytes: Uint8Array;
+  try { bytes = new Uint8Array(await (await get(route)).arrayBuffer()); }
+  catch { return; /* An optional illustration must not stop news publication. */ }
+  if (bytes.length > 1_000_000) return;
+  await emit(route.slice(1), bytes);
+  vectors.add(route);
 });
 for (const asset of ["/favicon.ico", "/icon.png", "/apple-icon.png"]) {
-  try { await emit(asset.slice(1), new Uint8Array(await (await get(asset)).arrayBuffer())); } catch { /* An optional icon can be absent. */ }
+  let bytes: Uint8Array;
+  try { bytes = new Uint8Array(await (await get(asset)).arrayBuffer()); }
+  catch { continue; /* An optional icon can be absent. */ }
+  await emit(asset.slice(1), bytes);
 }
 const shareImage = await (await get("/og/site.png")).arrayBuffer();
 await emit("og/site.png", new Uint8Array(shareImage));
-// Cache a bounded set of the original site's public image proxies so the static reader never
-// points visitors back to the private server. Responsive variants fall back to the saved image.
-const mediaRoutes = new Set<string>();
+// Cache the original site's public image proxies so the static reader never points visitors back to
+// the private server. Collection covers every snapshot surface, not only initial HTML: emitted JSON
+// (search index, groups, report data) and the search/starred fallback card markup use the same map.
+const mediaRoutes = new Map<string, Set<string>>();
+const collectMedia = (raw: string | null | undefined) => {
+  const local = raw ? asLocal(raw) : null;
+  if (local && /^\/(?:api\/img-proxy|media\/)/.test(local.pathname)) {
+    const identity = mediaIdentity(local);
+    const routes = mediaRoutes.get(identity) ?? new Set<string>();
+    routes.add(local.pathname + local.search);
+    mediaRoutes.set(identity, routes);
+  }
+};
+const srcsetCandidates = (value: string) => value.split(",").flatMap((part) => {
+  const match = part.trim().match(/^(\S+)(?:\s+(\d+w|(?:\d+(?:\.\d+)?|\.\d+)x))?$/);
+  return match ? [{ url: match[1]!, descriptor: match[2] ?? "" }] : [];
+});
+const collectMediaTree = (value: unknown, depth = 0, key = "") => {
+  if (!value || depth > 8) return;
+  if (typeof value === "string") {
+    if (key.toLowerCase() === "srcset") for (const candidate of srcsetCandidates(value)) collectMedia(candidate.url);
+    else collectMedia(value);
+    return;
+  }
+  if (typeof value !== "object") return;
+  for (const [name, child] of Object.entries(value)) collectMediaTree(child, depth + 1, name);
+};
 for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
   const $ = load(markup);
-  $("img[src]").each((_i, el) => {
-    const local = asLocal($(el).attr("src") ?? "");
-    if (local && /^\/(?:api\/img-proxy|media\/)/.test(local.pathname)) mediaRoutes.add(local.pathname + local.search);
-  });
+  $("img[src], video[poster]").each((_i, el) => { collectMedia($(el).attr("src")); collectMedia($(el).attr("poster")); });
+  $("img[srcset], source[srcset]").each((_i, el) => { for (const candidate of srcsetCandidates($(el).attr("srcset") ?? "")) collectMedia(candidate.url); });
 }
+// The pool, offer, hot and report JSON surfaces ship in the snapshot or feed its client-side
+// redraws; their images are part of the export even when no server page rendered them.
+for (const item of poolItems.values()) collectMediaTree(item.image);
+for (const entry of offers?.free ?? []) collectMediaTree(entry.image);
+for (const entry of offers?.steam ?? []) collectMediaTree(entry.image);
+for (const entry of hot?.entries ?? []) { collectMediaTree(entry.image); collectMediaTree((entry as unknown as { cover?: unknown }).cover); }
+for (const group of groupReports.values()) for (const report of group.reports) collectMediaTree(report.image);
+for (const visual of reportVisuals.values()) collectMediaTree(visual);
+if (stats) for (const entry of stats.latest) collectMediaTree((entry as unknown as { image?: unknown }).image);
 const media = new Map<string, string>();
-await batches([...mediaRoutes].slice(0, 40), async (route) => {
-  try {
-    const response = await get(route);
-    const type = response.headers.get("content-type")?.split(";")[0];
-    const extensions: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif", "image/gif": "gif" };
-    if (!type || !extensions[type]) return;
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length > 1_000_000) return;
-    const file = `media/${createHash("sha256").update(route).digest("hex").slice(0, 20)}.${extensions[type]}`;
-    await emit(file, bytes);
-    media.set(route, file);
-  } catch { /* A missing optional image must not stop news publication. */ }
+const mediaFailures: string[] = [];
+const mediaSkip = (route: string, reason: string) => { mediaFailures.push(`${route} (${reason})`); };
+await batches([...mediaRoutes], async ([identity, routes]) => {
+  let bytes: Uint8Array | undefined;
+  let type: string | undefined;
+  let reason = "download failed";
+  // Prefer the latest expiry, then try any other captured signature if it is rejected.
+  const candidates = [...routes].sort((a, b) => Number(routeUrl(b).searchParams.get("exp") ?? 0) - Number(routeUrl(a).searchParams.get("exp") ?? 0));
+  for (const route of candidates) {
+    try {
+      const response = await get(route);
+      type = response.headers.get("content-type")?.split(";")[0];
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("empty image response");
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        size += part.value.byteLength;
+        if (size > 1_000_000) { await reader.cancel(); throw new Error(`too large (over 1000000 bytes)`); }
+        chunks.push(part.value);
+      }
+      bytes = Buffer.concat(chunks, size);
+      break;
+    } catch (error) { reason = error instanceof Error ? error.message : "download failed"; }
+  }
+  if (!bytes) return mediaSkip(identity, reason);
+  const extensions: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif", "image/gif": "gif" };
+  if (!type || !extensions[type]) return mediaSkip(identity, `unsupported content type ${type ?? "none"}`);
+  if (bytes.length > 1_000_000) return mediaSkip(identity, `too large (${bytes.length} bytes)`);
+  const file = `media/${createHash("sha256").update(bytes).digest("hex").slice(0, 20)}.${extensions[type]}`;
+  await emit(file, bytes);
+  media.set(identity, file);
 });
+/** One saved snapshot asset for a proxy URL, or null when the download did not succeed. */
+const mediaFile = (raw: string): string | null => {
+  const local = asLocal(raw);
+  return local ? media.get(mediaIdentity(local)) ?? null : null;
+};
+const externalMedia = (raw: string): string | null => {
+  const safe = original(raw);
+  if (!safe) return null;
+  const url = new URL(safe);
+  if (url.pathname === "/api/img-proxy" || [...url.searchParams.keys()].some((key) => /^(?:sig|signature|exp|expires|x-amz-.+|x-goog-.+)$/i.test(key))) return null;
+  return safe;
+};
+const rewriteSrcset = (value: string) => srcsetCandidates(value).flatMap(({ url, descriptor }) => {
+  const file = mediaFile(url);
+  const rewritten = file ? publicUrl(file) : !asLocal(url) ? externalMedia(url) : null;
+  return rewritten ? [`${rewritten}${descriptor ? ` ${descriptor}` : ""}`] : [];
+}).join(", ");
+function rewriteMediaTree(value: unknown, key = ""): unknown {
+  if (typeof value === "string") {
+    if (key.toLowerCase() === "srcset") return rewriteSrcset(value) || null;
+    const local = asLocal(value);
+    if (local && /^\/(?:api\/img-proxy|media\/)/.test(local.pathname)) {
+      const file = mediaFile(value);
+      return file ? publicUrl(file) : null;
+    }
+    if (/^(?:url|src|poster|fullUrl|sourceUrl)$/i.test(key) && !local) return externalMedia(value);
+    return value;
+  }
+  if (Array.isArray(value)) return value.map((entry) => rewriteMediaTree(entry));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, rewriteMediaTree(entry, name)]));
+  return value;
+}
+/** The search/starred card's image view, resolved to public snapshot assets when they exist. */
+function mediaImage(source: unknown): { url: string; width?: number; height?: number; alt?: string } | null {
+  if (!source || typeof source !== "object") return null;
+  const view = source as { url?: unknown; srcSet?: unknown; width?: unknown; height?: unknown; alt?: unknown };
+  const url = typeof view.url === "string" ? view.url : null;
+  if (!url) return null;
+  const file = mediaFile(url);
+  if (!file) return null;
+  const candidates = typeof view.srcSet === "string" ? rewriteSrcset(view.srcSet) : "";
+  return {
+    url: publicUrl(file),
+    ...(candidates ? { srcSet: candidates } : {}),
+    ...(typeof view.width === "number" ? { width: view.width } : {}),
+    ...(typeof view.height === "number" ? { height: view.height } : {}),
+    ...(typeof view.alt === "string" && view.alt.trim() ? { alt: view.alt.trim() } : {}),
+  };
+}
 const clientSource = await readFile(new URL("../deploy/pages/static.js", import.meta.url), "utf8");
 const clientHash = createHash("sha256").update(clientSource).digest("hex").slice(0, 12);
 const clientPath = `assets/snapshot-${clientHash}.js`;
@@ -471,11 +579,11 @@ const storySource = (await readFile(new URL("../deploy/pages/story.bundle.js", i
 const storyPath = `assets/story-${createHash("sha256").update(storySource).digest("hex").slice(0, 12)}.js`;
 await emit(storyPath, storySource);
 for (const visual of reportVisuals.values()) {
-  await emit(`report-data/${visual.kind}-${visual.key}.json`, JSON.stringify(visual));
+  await emit(`report-data/${visual.kind}-${visual.key}.json`, JSON.stringify(rewriteMediaTree(visual)));
 }
 await emit("about-data.json", JSON.stringify({
   sources: stats?.sampleSources ?? [],
-  latest: (stats?.latest ?? []).filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`)),
+  latest: (stats?.latest ?? []).filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`)).map((item) => rewriteMediaTree(item)),
 }));
 for (const [key, group] of groupReports) {
   await emit(`groups/${key}.json`, JSON.stringify({ reports: group.reports.flatMap((report) => {
@@ -498,6 +606,7 @@ const index = [...poolItems.values()].map((item) => {
     sourceLink = $("main a[href]").filter((_i, el) => $(el).text().trim() === "打开原文").first().attr("href") ?? "";
   }
   const tags = isHardwareReport(item.title, item.tags) && !item.tags.includes("游戏硬件") ? [...item.tags, "游戏硬件"] : item.tags;
+  const image = mediaImage(item.image);
   return {
     id: item.id, title: item.title, summary: item.summary, reason: item.reason, category: item.category,
     tags,
@@ -505,6 +614,7 @@ const index = [...poolItems.values()].map((item) => {
     platforms: platformKeysOf({ title: item.title, tags, url: sourceLink }),
     source: item.source.name, score: item.score, selected: item.selected, firstParty: firstPartyIds.has(item.id),
     time: beijingStamp(item.publishedAt ?? item.timelineAt), day: beijingDate(item.timelineAt), original: original(sourceLink),
+    image,
     available: pages.has(`items/${item.id}/`),
   };
 }).filter((item) => item.available || item.original);
@@ -679,18 +789,23 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     label.find("svg").remove();
     button.replaceWith(label);
   });
-  $("img[src], source[srcset]").each((_i, el) => {
+  $("img[src], video[poster]").each((_i, el) => {
     const node = $(el);
-    const raw = node.attr("src");
+    const attribute = node.is("video") ? "poster" : "src";
+    const raw = node.attr(attribute);
     const local = raw ? asLocal(raw) : null;
     if (local) {
-      const file = media.get(local.pathname + local.search);
-      if (file) node.attr("src", publicUrl(file));
-      else node.attr("hidden", "").removeAttr("src");
-    } else if (raw && !original(raw)) {
-      node.attr("hidden", "").removeAttr("src");
+      const file = media.get(mediaIdentity(local));
+      if (file) node.attr(attribute, publicUrl(file));
+      else { node.removeAttr(attribute); if (attribute === "src") node.attr("hidden", ""); }
+    } else if (raw && !externalMedia(raw)) {
+      node.removeAttr(attribute); if (attribute === "src") node.attr("hidden", "");
     }
-    node.removeAttr("srcset");
+  });
+  $("img[srcset], source[srcset]").each((_i, el) => {
+    const node = $(el);
+    const rewritten = rewriteSrcset(node.attr("srcset") ?? "");
+    if (rewritten) node.attr("srcset", rewritten); else node.removeAttr("srcset");
   });
   $("use[href]").each((_i, el) => {
     const use = $(el);
@@ -841,10 +956,14 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
   await emit("search/index.html", $.html());
 }
 for (const feedPath of ["feed.xml", "feed/all.xml"]) {
-  try {
-    const feed = await (await get(`/${feedPath}`)).text();
-    await emit(feedPath, feed.replaceAll("http://localhost:3000/", publicUrl()));
-  } catch { /* The reader pages remain usable if an optional feed is unavailable. */ }
+  let feed: string;
+  try { feed = await (await get(`/${feedPath}`)).text(); }
+  catch { continue; /* The reader pages remain usable if an optional feed is unavailable. */ }
+  await emit(feedPath, feed.replaceAll("http://localhost:3000/", publicUrl()));
 }
 await emit(".nojekyll", "");
-console.log(`Exported ${pages.size} original reader pages, ${timeline.cards.length} selected cards and ${index.length} searchable items (${failed.size} unavailable detail pages).`);
+if (mediaFailures.length) {
+  console.warn(`Media not saved (${mediaFailures.length}):`);
+  for (const failure of mediaFailures.sort()) console.warn(`  ${failure}`);
+}
+console.log(`Exported ${pages.size} original reader pages, ${timeline.cards.length} selected cards, ${index.length} searchable items, ${media.size} images (${failed.size} unavailable detail pages, ${mediaFailures.length} images not saved).`);

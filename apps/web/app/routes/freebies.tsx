@@ -12,6 +12,7 @@ import { beijingDay } from "@aihot/contracts/time";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { PillTabs } from "../components/ui/Tabs";
 import { EmptyState } from "../components/ui/Page";
+import { ContentImage } from "../components/ui/ContentImage";
 import { IconExternal } from "../components/icons";
 import type { Screen } from "../components/shell/screens";
 
@@ -54,8 +55,10 @@ function deadline(offer: FreeOffer): string | null {
 function FreeCard({ offer }: { offer: FreeOffer }) {
   const until = deadline(offer);
   const upcoming = offer.startsAt ? Date.parse(offer.startsAt) > Date.now() : false;
+  const from = upcoming ? deadline({ ...offer, endsAt: offer.startsAt }) : null;
   return (
     <article className="card flex flex-col gap-3 p-4 lg:p-5">
+      <ContentImage image={offer.image} alt={offer.title} className="w-full" sizes="(min-width: 640px) 360px, calc(100vw - 64px)" />
       <div className="flex items-center gap-2 text-[12px]">
         <span className="rounded-full bg-accent-soft px-2 py-0.5 font-semibold text-accent">{offer.storeName}</span>
         {upcoming ? <span className="text-ink-4">即将开始</span> : <span className="text-ok">现在可领</span>}
@@ -66,7 +69,8 @@ function FreeCard({ offer }: { offer: FreeOffer }) {
           {offer.originalPrice !== null && (
             <p><span className="text-ink-4 line-through">{price(offer.originalPrice, offer.currency)}</span> <span className="font-semibold text-accent">免费</span></p>
           )}
-          {until && <p className="mt-0.5 text-ink-4">{upcoming ? "开始" : "截至"} {until}</p>}
+          {from && <p className="mt-0.5 text-ink-4">开始 {from}</p>}
+          {until && <p className="mt-0.5 text-ink-4">截至 {until}</p>}
         </div>
         <a href={offer.url} target="_blank" rel="noopener noreferrer nofollow"
           className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full bg-accent px-3.5 text-[13px] font-semibold text-white">
@@ -82,9 +86,12 @@ function SteamRow({ game }: { game: SteamPriceWatch }) {
   const newLow = game.isNewLow === true;
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_64px_96px_110px] lg:px-5">
+      <div className="flex min-w-0 items-center gap-3">
+      <ContentImage image={game.image} alt={game.title} className="w-20 sm:w-24" sizes="96px" />
       <a href={game.url} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent">
         <span className="line-clamp-2">{game.title}</span>
       </a>
+      </div>
       <span className="justify-self-end rounded-full bg-hot/10 px-2 py-0.5 text-[12px] font-bold text-hot lg:justify-self-center">-{game.discountPercent}%</span>
       <span className="col-span-2 flex items-baseline gap-2 text-[13px] text-ink-3 lg:col-span-1 lg:justify-self-end">
         <span className="num text-[15px] font-semibold text-ink">{price(game.finalPrice, game.currency)}</span>

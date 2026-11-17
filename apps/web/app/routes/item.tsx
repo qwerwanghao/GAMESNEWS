@@ -23,6 +23,7 @@ import { StoryFollowups } from "../features/item/StoryFollowups";
 import { MediaGallery } from "../features/item/MediaGallery";
 import { QuotedPost } from "../features/item/QuotedPost";
 import { ArticleBody } from "../features/item/ArticleBody";
+import { ContentImage } from "../components/ui/ContentImage";
 import { MentionText } from "../components/ui/MentionText";
 import { ActionsSheet, ReaderToolbar, type ActionRow } from "../features/item/ReaderTools";
 import { OutlineSheet } from "../components/ui/OutlineSheet";
@@ -36,6 +37,23 @@ export const handle: Screen = { home: "featured", toolbar: true };
 export { pageHeaders as headers } from "../lib/api.server";
 
 const PosterSheet = lazy(() => import("../features/item/PosterSheet"));
+
+// Body HTML is sanitized server-side. Compare image sources, not signed rendition URLs:
+// body images use full mode while the card image uses card mode and can expire independently.
+function imageSource(src: string): string {
+  const decoded = src.replace(/&amp;/gi, "&");
+  const url = URL.parse(decoded, "https://image.local");
+  return url?.pathname === "/api/img-proxy" ? url.searchParams.get("u") ?? decoded : decoded;
+}
+
+function bodyContainsImage(html: string, src: string): boolean {
+  const source = imageSource(src);
+  for (const tag of html.matchAll(/<img\b[^>]*>/gi)) {
+    const match = /\ssrc\s*=\s*(["'])(.*?)\1/i.exec(tag[0]);
+    if (match && imageSource(match[2]!) === source) return true;
+  }
+  return false;
+}
 
 export async function loader({ params, request }: Route.LoaderArgs) {
   const item = await loadOr404<SiteItemDetail>(`/api/site/items/${encodeURIComponent(params.id)}`, { signal: request.signal });
@@ -348,6 +366,8 @@ function ItemView({ item, followups }: Loaded) {
   };
 
   const bodyHtml = lang === "zh" ? (item.body?.zh ?? item.body?.original) : (item.body?.original ?? item.body?.zh);
+  // Avoid repeating the representative picture when it is already in the body.
+  const leadImage = item.image && bodyHtml && bodyContainsImage(bodyHtml, item.image.url) ? null : item.image;
   const bodyLabel = !item.body ? null : lang === "zh" && item.body.zhKind === "translation" ? "正文 · AI 翻译" : lang === "original" ? "正文 · 原文" : "正文";
   const isX = item.channel === "x" && !!item.x;
   // A post reads under its author; one that publishes a long X Article reads like an article, under its headline.
@@ -560,6 +580,12 @@ function ItemView({ item, followups }: Loaded) {
           </div>
           {!isPost && <h1 data-page-title="" className="text-[26px] font-bold leading-[1.38] tracking-[-0.01em] text-ink lg:text-[32px] lg:leading-[1.34] xl:text-[36px] xl:leading-[1.3]">{item.title}</h1>}
           {!isPost && item.originalTitle && <p className="mt-2.5 text-[14px] leading-relaxed text-ink-4">{item.originalTitle}</p>}
+
+          {!isPost && (
+            <ContentImage image={leadImage} alt={`${item.title}配图`} priority
+              sizes="(min-width: 1180px) 720px, calc(100vw - 48px)"
+              className="mt-6 w-full lg:mt-7" />
+          )}
 
           {item.summary && (!isPost || item.summary.replace(/\s+/g, " ").trim() !== item.title) && (
             <section className={isPost ? "mt-4" : "mt-7 xl:mt-8"}>

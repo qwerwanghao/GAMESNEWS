@@ -1,0 +1,975 @@
+[
+  {
+    "name": "Dragon Age: Inquisition",
+    "aliases": [
+      "龙腾世纪：审判"
+    ],
+    "storeId": 1222690,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1222690/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1222690/header.jpg?t=1779987585",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Bayonetta 2",
+    "aliases": [
+      "猎天使魔女2"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/bayonetta-2-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000001107/fc38578b345af43fbc7bd1eb5be84594ab6c28bd8927ce8fca97e08071f2705d",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Dark Souls II",
+    "aliases": [
+      "黑暗之魂2"
+    ],
+    "storeId": 236430,
+    "sourceUrl": "https://store.steampowered.com/app/236430/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/236430/header.jpg?t=1726158600",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Hearthstone",
+    "aliases": [
+      "炉石传说"
+    ],
+    "sourceUrl": "https://hearthstone.blizzard.com/en-us",
+    "url": "https://d39zum0jwvcigt.cloudfront.net/_next/static/images/default-475d770302527dbab7708dca2af05afd.jpg",
+    "width": 1200,
+    "height": 628
+  },
+  {
+    "name": "Middle-earth: Shadow of Mordor",
+    "aliases": [
+      "中土世界：暗影魔多"
+    ],
+    "storeId": 241930,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/241930/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/241930/header.jpg?t=1794606033",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "The Witcher 3: Wild Hunt",
+    "aliases": [
+      "巫师3：狂猎"
+    ],
+    "sourceUrl": "https://blog.playstation.com/2015/05/17/the-drop-new-playstation-games-for-5192015/",
+    "url": "https://blog.playstation.com/tachyon/2015/05/witcher-iii.jpg",
+    "width": 640,
+    "height": 394
+  },
+  {
+    "name": "Bloodborne",
+    "aliases": [
+      "血源诅咒"
+    ],
+    "sourceUrl": "https://www.playstation.com/en-us/games/bloodborne/",
+    "url": "https://image.api.playstation.com/vulcan/img/rnd/202011/0713/WSZqsrnejjt85wYmUqeBQvMQ.png",
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "name": "Fallout 4",
+    "aliases": [
+      "辐射4"
+    ],
+    "storeId": 377160,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/377160/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/377160/header.jpg?t=1786648137",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Metal Gear Solid V: The Phantom Pain",
+    "aliases": [
+      "合金装备5：幻痛"
+    ],
+    "storeId": 287700,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/287700/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/287700/header.jpg?t=1778872866",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Super Mario Maker",
+    "aliases": [
+      "超级马力欧制造"
+    ],
+    "sourceUrl": "https://www.nintendo.com/en-gb/Games/Wii-U-games/Super-Mario-Maker-892704.html",
+    "url": "https://www.nintendo.com/eu/media/images/10_share_images/games_15/wiiu_14/SI_WiiU_SuperMarioMaker_v01_image1280w.jpg",
+    "width": 1280,
+    "height": 640
+  },
+  {
+    "name": "Overwatch",
+    "aliases": [
+      "守望先锋"
+    ],
+    "sourceUrl": "https://overwatch.blizzard.com/en-us/news/19942648/",
+    "url": "https://bnetcmsus-a.akamaihd.net/cms/blog_header/XQ40L3H1PVLF1446520655680.jpg",
+    "width": 900,
+    "height": 320
+  },
+  {
+    "name": "Doom",
+    "aliases": [
+      "毁灭战士"
+    ],
+    "storeId": 379720,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/379720/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/379720/header.jpg?t=1750784856",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Inside",
+    "aliases": [
+      "INSIDE"
+    ],
+    "storeId": 304430,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/304430/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/304430/header.jpg?t=1793958852",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Titanfall 2",
+    "aliases": [
+      "泰坦陨落2"
+    ],
+    "storeId": 1237970,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1237970/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1237970/header.jpg?t=1779987598",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Uncharted 4: A Thief's End",
+    "aliases": [
+      "神秘海域4：盗贼末路"
+    ],
+    "sourceUrl": "https://www.playstation.com/en-us/games/uncharted-4-a-thiefs-end/",
+    "url": "https://image.api.playstation.com/vulcan/img/rnd/202011/1018/SGqMZHd7WWmN4XIcLfYMxJsc.png",
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "name": "The Legend of Zelda: Breath of the Wild",
+    "aliases": [
+      "塞尔达传说：旷野之息"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/the-legend-of-zelda-breath-of-the-wild-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000000025/7137262b5a64d921e193653f8aa0b722925abc5680380ca0e18a5cfd91697f58",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Horizon Zero Dawn",
+    "aliases": [
+      "地平线：零之曙光"
+    ],
+    "sourceUrl": "https://store.playstation.com/en-us/product/UP9000-CUSA10237_00-HRZCE00000000000",
+    "url": "https://image.api.playstation.com/vulcan/ap/rnd/202010/0221/1jE1dG7sSfbJnhoRfAeVc2rs.png",
+    "width": 3840,
+    "height": 2160
+  },
+  {
+    "name": "Persona 5",
+    "aliases": [
+      "女神异闻录5"
+    ],
+    "sourceUrl": "https://www.playstation.com/en-us/games/persona-5/",
+    "url": "https://image.api.playstation.com/vulcan/img/cfn/11307XlqDFlHmHWGjBPndSappCDTnE9OmnP2P-dSzcvLX9i0pvH_okJOl6dP1AnZefxthD-2k3RrsdzYU_BqUy9K5_sv-Tnx.png",
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "name": "PlayerUnknown's Battlegrounds",
+    "aliases": [
+      "绝地求生"
+    ],
+    "sourceUrl": "https://pubg.com/en/main",
+    "url": "https://wstatic-prod.pubg.com/web/live/static/og/img-og-pubg.jpg",
+    "width": 1200,
+    "height": 630
+  },
+  {
+    "name": "Super Mario Odyssey",
+    "aliases": [
+      "超级马力欧：奥德赛"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/super-mario-odyssey-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000001130/c42553b4fd0312c31e70ec7468c6c9bccd739f340152925b9600631f2d29f8b5",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "God of War",
+    "aliases": [
+      "战神"
+    ],
+    "storeId": 1593500,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1593500/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1593500/header.jpg?t=1763059412",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Assassin's Creed Odyssey",
+    "aliases": [
+      "刺客信条：奥德赛"
+    ],
+    "storeId": 812140,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/812140/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/812140/header.jpg?t=1793886405",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Celeste",
+    "aliases": [
+      "蔚蓝"
+    ],
+    "storeId": 504230,
+    "sourceUrl": "https://store.steampowered.com/app/504230/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/504230/header.jpg?t=1714089525",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Marvel's Spider-Man",
+    "aliases": [
+      "漫威蜘蛛侠"
+    ],
+    "sourceUrl": "https://blog.playstation.com/2018/04/04/marvels-spider-man-swings-to-ps4-september-7-collectors-digital-deluxe-editions-detailed/",
+    "url": "https://blog.playstation.com/tachyon/2018/04/spidey-lead.png",
+    "width": 1280,
+    "height": 720
+  },
+  {
+    "name": "Monster Hunter: World",
+    "aliases": [
+      "怪物猎人：世界"
+    ],
+    "storeId": 582010,
+    "sourceUrl": "https://store.steampowered.com/app/582010/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/582010/header.jpg?t=1791439347",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Red Dead Redemption 2",
+    "aliases": [
+      "荒野大镖客：救赎2"
+    ],
+    "storeId": 1174180,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1174180/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1174180/header.jpg?t=1759502961",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Sekiro: Shadows Die Twice",
+    "aliases": [
+      "只狼：影逝二度"
+    ],
+    "sourceUrl": "https://www.sekirothegame.com/",
+    "url": "https://www.sekirothegame.com/content/dam/atvi/sekiro/gallery/Sekiro_01.jpg",
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "name": "Control",
+    "aliases": [
+      "控制"
+    ],
+    "sourceUrl": "https://www.remedygames.com/games/control",
+    "url": "https://cdn.prod.website-files.com/64630b03551142e3347ae3da/67cacfac6b531f63531e1984_Control_main_2.jpg",
+    "width": 2000,
+    "height": 1125
+  },
+  {
+    "name": "Death Stranding",
+    "aliases": [
+      "死亡搁浅"
+    ],
+    "sourceUrl": "https://blog.playstation.com/2019/07/20/death-stranding-hideo-kojima-reveals-cover-art-more-at-sdcc/",
+    "url": "https://blog.playstation.com/tachyon/2019/07/Death-Stranding-featured.jpg",
+    "width": 1280,
+    "height": 720
+  },
+  {
+    "name": "Resident Evil 2",
+    "aliases": [
+      "生化危机2 重制版"
+    ],
+    "storeId": 883710,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/883710/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/883710/header.jpg?t=1779433152",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Super Smash Bros. Ultimate",
+    "aliases": [
+      "任天堂明星大乱斗 特别版"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/super-smash-bros-ultimate-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000012332/ac4d1fc9824876ce756406f0525d50c57ded4b2a666f6dfe40a6ac5c3563fad9",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "The Outer Worlds",
+    "aliases": [
+      "天外世界"
+    ],
+    "storeId": 578650,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/578650/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/578650/header.jpg?t=1779901907",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "The Last of Us Part II",
+    "aliases": [
+      "最后生还者 第二部"
+    ],
+    "sourceUrl": "https://www.playstation.com/en-us/games/the-last-of-us-part-ii/",
+    "url": "https://image.api.playstation.com/vulcan/img/rnd/202010/2618/w48z6bzefZPrRcJHc7L8SO66.png",
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "name": "Animal Crossing: New Horizons",
+    "aliases": [
+      "集合啦！动物森友会"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/animal-crossing-new-horizons-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000027619/9989957eae3a6b545194c42fec2071675c34aadacd65e6b33fdfe7b3b6a86c3a",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Doom Eternal",
+    "aliases": [
+      "毁灭战士：永恒"
+    ],
+    "storeId": 782330,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/782330/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/782330/feaf8293bcd2d078422faa547bc0d707c08f606e/header.jpg?t=1783432602",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Final Fantasy VII Remake",
+    "aliases": [
+      "最终幻想7 重制版"
+    ],
+    "sourceUrl": "https://www.playstation.com/en-us/games/final-fantasy-vii-remake/",
+    "url": "https://image.api.playstation.com/vulcan/img/cfn/11307-dNapclgq_VqNtQ98Xp_LxovvAdjd5AknZhd_-k2Cckq9FPtKDXAHk-ODCfvDKChH6hkEO0VLtj7Vk4E-Z8G707oe0N.png",
+    "width": 2048,
+    "height": 2048
+  },
+  {
+    "name": "Ghost of Tsushima",
+    "aliases": [
+      "对马岛之魂"
+    ],
+    "sourceUrl": "https://store.playstation.com/en-us/product/UP9000-CUSA11456_00-GHOSTDIRECTORPS4",
+    "url": "https://image.api.playstation.com/vulcan/ap/rnd/202010/0222/niMUubpU9y1PxNvYmDfb8QFD.png",
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "name": "Hades",
+    "aliases": [
+      "哈迪斯"
+    ],
+    "storeId": 1145360,
+    "sourceUrl": "https://store.steampowered.com/app/1145360/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1145360/header.jpg?t=1758127023",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "It Takes Two",
+    "aliases": [
+      "双人成行"
+    ],
+    "storeId": 1426210,
+    "sourceUrl": "https://store.steampowered.com/app/1426210/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1426210/header.jpg?t=1777395376",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Deathloop",
+    "aliases": [
+      "死亡循环"
+    ],
+    "storeId": 1252330,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1252330/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1252330/header.jpg?t=1750785409",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Metroid Dread",
+    "aliases": [
+      "密特罗德 生存恐惧"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/metroid-dread-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000042924/4f2c683f0196210ec212a2ab8bf6952223c0b88e827b820953407a2ba61c9cb2",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Psychonauts 2",
+    "aliases": [
+      "脑航员2"
+    ],
+    "storeId": 607080,
+    "sourceUrl": "https://store.steampowered.com/app/607080/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/607080/header.jpg?t=1793210474",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Ratchet & Clank: Rift Apart",
+    "aliases": [
+      "瑞奇与叮当：时空跳转"
+    ],
+    "storeId": 1895880,
+    "sourceUrl": "https://store.steampowered.com/app/1895880/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1895880/header.jpg?t=1787838873",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Resident Evil Village",
+    "aliases": [
+      "生化危机8：村庄"
+    ],
+    "storeId": 1196590,
+    "sourceUrl": "https://store.steampowered.com/app/1196590/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1196590/header.jpg?t=1776927117",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Elden Ring",
+    "aliases": [
+      "艾尔登法环"
+    ],
+    "storeId": 1245620,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1245620/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1245620/header.jpg?t=1790290043",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "A Plague Tale: Requiem",
+    "aliases": [
+      "瘟疫传说：安魂曲"
+    ],
+    "storeId": 1182900,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1182900/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1182900/header.jpg?t=1784712272",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "God of War Ragnarök",
+    "aliases": [
+      "战神：诸神黄昏"
+    ],
+    "storeId": 2322010,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/2322010/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2322010/header.jpg?t=1776465233",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Horizon Forbidden West",
+    "aliases": [
+      "地平线：西之绝境"
+    ],
+    "sourceUrl": "https://www.playstation.com/en-us/games/horizon-forbidden-west/",
+    "url": "https://image.api.playstation.com/vulcan/ap/rnd/202107/3100/HO8vkO9pfXhwbHi5WHECQJdN.png",
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "name": "Stray",
+    "aliases": [
+      "迷失"
+    ],
+    "storeId": 1332010,
+    "sourceUrl": "https://store.steampowered.com/app/1332010/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1332010/71daca1910d664d31240b9623a495e0c0828807f/header.jpg?t=1785424330",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Xenoblade Chronicles 3",
+    "aliases": [
+      "异度神剑3"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/xenoblade-chronicles-3-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000053336/e933b48650b33b355e9cf2583da5c94b77180e40fb02d050041083dd62f4df39",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Baldur's Gate 3",
+    "aliases": [
+      "博德之门3"
+    ],
+    "storeId": 1086940,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1086940/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1086940/48a2fcbda8565bb45025e98fd8ebde8a7203f6a0/header.jpg?t=1777363040",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Alan Wake 2",
+    "aliases": [
+      "心灵杀手2"
+    ],
+    "sourceUrl": "https://www.alanwake.com/",
+    "url": "https://www.alanwake.com/wp-content/uploads/2023/05/aw2-standard.png",
+    "width": 1236,
+    "height": 624
+  },
+  {
+    "name": "Marvel's Spider-Man 2",
+    "aliases": [
+      "漫威蜘蛛侠2"
+    ],
+    "storeId": 2651280,
+    "sourceUrl": "https://store.steampowered.com/app/2651280/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2651280/header.jpg?t=1763569811",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Resident Evil 4",
+    "aliases": [
+      "生化危机4 重制版"
+    ],
+    "storeId": 2050650,
+    "sourceUrl": "https://store.steampowered.com/app/2050650/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2050650/header.jpg?t=1772502922",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Super Mario Bros. Wonder",
+    "aliases": [
+      "超级马力欧兄弟 惊奇"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/super-mario-bros-wonder-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000068688/87e8aa5f1fdc950b88eae7d7c62ed185c8a6373c845090bbdb2e2cf039b38da1",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "The Legend of Zelda: Tears of the Kingdom",
+    "aliases": [
+      "塞尔达传说：王国之泪"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/the-legend-of-zelda-tears-of-the-kingdom-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000063714/fb30eab428df3fc993b41c76e20f72e4d76d49734d17d31996b5ab61c414b117",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Astro Bot",
+    "aliases": [
+      "宇宙机器人"
+    ],
+    "sourceUrl": "https://www.playstation.com/en-us/games/astro-bot/",
+    "url": "https://image.api.playstation.com/vulcan/ap/rnd/202406/0500/8f15268257b878597757fcc5f2c9545840867bc71fc863b1.png",
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "name": "Balatro",
+    "aliases": [
+      "小丑牌"
+    ],
+    "storeId": 2379780,
+    "sourceUrl": "https://store.steampowered.com/app/2379780/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2379780/7a85430784e4d613cdb0547414d8cf16ffa45747/header.jpg?t=1790693638",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Black Myth: Wukong",
+    "aliases": [
+      "黑神话：悟空"
+    ],
+    "storeId": 2358720,
+    "sourceUrl": "https://store.steampowered.com/app/2358720/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2358720/header.jpg?t=1760601605",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Elden Ring Shadow of the Erdtree",
+    "aliases": [
+      "艾尔登法环：黄金树幽影"
+    ],
+    "storeId": 2778580,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/2778580/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2778580/header.jpg?t=1787586064",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Final Fantasy VII Rebirth",
+    "aliases": [
+      "最终幻想7 重生"
+    ],
+    "storeId": 2909400,
+    "sourceUrl": "https://store.steampowered.com/app/2909400/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2909400/64a1006a85342c7d3e4b1e1b8e562fee2dc86578/header.jpg?t=1793774936",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Metaphor: ReFantazio",
+    "aliases": [
+      "暗喻幻想：ReFantazio"
+    ],
+    "storeId": 2679460,
+    "sourceUrl": "https://store.steampowered.com/app/2679460/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2679460/header.jpg?t=1764776325",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Clair Obscur: Expedition 33",
+    "aliases": [
+      "光与影：33号远征队"
+    ],
+    "storeId": 1903340,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1903340/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1903340/be3305b02d4db0dffa3458537118423bf2792d7e/header.jpg?t=1793903997",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Death Stranding 2: On the Beach",
+    "aliases": [
+      "死亡搁浅2：冥滩之上"
+    ],
+    "storeId": 3280350,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/3280350/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3280350/6270c77b0729e2df0a17d660286eeddfd9169386/header.jpg?t=1774022345",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Donkey Kong Bananza",
+    "aliases": [
+      "咚奇刚 蕉力全开"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/donkey-kong-bananza-switch-2/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch2/70010000096809/3c8219fbdcd3bdd0ebd6239cf32c651fe10f2157aa7730fcc6a7d96cd27460e5",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Hades II",
+    "aliases": [
+      "哈迪斯2"
+    ],
+    "storeId": 1145350,
+    "sourceUrl": "https://store.steampowered.com/app/1145350/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1145350/91ac334a2c137d08968ccc0bc474a02579602100/header.jpg?t=1779901265",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Hollow Knight: Silksong",
+    "aliases": [
+      "空洞骑士：丝之歌"
+    ],
+    "storeId": 1030300,
+    "sourceUrl": "https://store.steampowered.com/app/1030300/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1030300/7983574d464e6559ac7e24275727f73a8bcca1f3/header.jpg?t=1776125736",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Kingdom Come: Deliverance II",
+    "aliases": [
+      "天国：拯救2"
+    ],
+    "storeId": 1771300,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1771300/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1771300/header.jpg?t=1777975568",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Split Fiction",
+    "aliases": [
+      "双影奇境"
+    ],
+    "storeId": 2001120,
+    "sourceUrl": "https://store.steampowered.com/app/2001120/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2001120/header.jpg?t=1763484567",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Overcooked! 2",
+    "aliases": [
+      "胡闹厨房2"
+    ],
+    "storeId": 728880,
+    "sourceUrl": "https://store.steampowered.com/app/728880/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/728880/9305414f49b2f7aee7f7198dc507d6b66383fdd6/header.jpg?t=1789548883",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Portal 2",
+    "aliases": [
+      "传送门2"
+    ],
+    "storeId": 620,
+    "sourceUrl": "https://store.steampowered.com/app/620/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/620/faffc0f560786e2f05104a8d2fac837c6969bf13/header.jpg?t=1790187113",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Unravel Two",
+    "aliases": [
+      "毛线小精灵2"
+    ],
+    "storeId": 1225570,
+    "sourceUrl": "https://store.steampowered.com/app/1225570/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1225570/header.jpg?t=1777389655",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "A Way Out",
+    "aliases": [
+      "逃出生天"
+    ],
+    "storeId": 1222700,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1222700/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1222700/header.jpg?t=1777323433",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Stardew Valley",
+    "aliases": [
+      "星露谷物语"
+    ],
+    "storeId": 413150,
+    "sourceUrl": "https://store.steampowered.com/app/413150/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/413150/header.jpg?t=1786554168",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Minecraft",
+    "aliases": [
+      "我的世界"
+    ],
+    "sourceUrl": "https://www.minecraft.net/en-us/about-minecraft",
+    "url": "https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/About-Minecraft_Featured-Image-0_570x321.jpg",
+    "width": 570,
+    "height": 321
+  },
+  {
+    "name": "Cuphead",
+    "aliases": [
+      "茶杯头"
+    ],
+    "storeId": 268910,
+    "sourceUrl": "https://store.steampowered.com/app/268910/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/268910/header.jpg?t=1709068852",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Human: Fall Flat",
+    "aliases": [
+      "人类一败涂地"
+    ],
+    "storeId": 477160,
+    "sourceUrl": "https://store.steampowered.com/app/477160/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/477160/9258286b309480a3ce438c07cb51fadf3ea2f1d1/header_alt_assets_27.jpg?t=1793018738",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Moving Out",
+    "aliases": [
+      "胡闹搬家"
+    ],
+    "storeId": 996770,
+    "sourceUrl": "https://store.steampowered.com/app/996770/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/996770/header.jpg?t=1781014487",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Mario Kart 8 Deluxe",
+    "aliases": [
+      "马力欧卡丁车8 豪华版"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/mario-kart-8-deluxe-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000000153/de697f487a36d802dd9a5ff0341f717c8486221f2f1219b675af37aca63bc453",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Kirby and the Forgotten Land",
+    "aliases": [
+      "星之卡比 探索发现"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/kirby-and-the-forgotten-land-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000046405/d1cf83dea46094b85247f40ca30ea4557730a319be0bfe544a4fa929144cf6c2",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Super Mario 3D World + Bowser's Fury",
+    "aliases": [
+      "超级马力欧 3D 世界 + 狂怒世界"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/super-mario-3d-world-plus-bowsers-fury-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000034439/ccb69a8bf2746b2dc0a9b11a9e48c9893baa1631486326f0d681b7a36385221f",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Pokémon Scarlet / Violet",
+    "aliases": [
+      "宝可梦 朱／紫"
+    ],
+    "sourceUrl": "https://scarletviolet.pokemon.com/en-us/",
+    "url": "https://scarletviolet.pokemon.com/images/meta/en/share-fb.jpg",
+    "width": 1240,
+    "height": 702
+  },
+  {
+    "name": "Mario Party Superstars",
+    "aliases": [
+      "马力欧派对 超级巨星"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/mario-party-superstars-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000042934/ae43ce2e25afbc4c069c2920075ead01a84f02dfe55b87876268409f6ccc0304",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Yoshi's Crafted World",
+    "aliases": [
+      "耀西的手工世界"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/yoshis-crafted-world-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000000734/db8a252a84301594bdc4eed1be3dbd8d3de5086bc79f6ee1f8060c9a5630101f",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Captain Toad: Treasure Tracker",
+    "aliases": [
+      "蘑菇队长：宝藏追踪"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/captain-toad-treasure-tracker-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000002722/7d17e538e855a6214e27ce1eb782068d09bffa6ccbc75fb7a4e61773040c1ab5",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "New Super Mario Bros. U Deluxe",
+    "aliases": [
+      "新超级马力欧兄弟U 豪华版"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/new-super-mario-bros-u-deluxe-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/store/software/switch/70010000006411/73d58198e35bf94be752cf3d9ba0b44dea877cab1487e2cc1b7eeb02157f066f",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Ring Fit Adventure",
+    "aliases": [
+      "健身环大冒险"
+    ],
+    "sourceUrl": "https://www.nintendo.com/us/store/products/ring-fit-adventure-switch/",
+    "url": "https://assets.nintendo.com/image/upload/c_fill,w_1200/q_auto/f_auto/dpr_2.0/ncom/en_US/products/games/switch/ring-fit-adventure/110583-switch-ring-fit-adventure-1200x675",
+    "width": 2400,
+    "height": 1350
+  },
+  {
+    "name": "Marvel's Spider-Man Remastered",
+    "aliases": [
+      "漫威蜘蛛侠 重制版"
+    ],
+    "storeId": 1817070,
+    "sourceUrl": "https://store.steampowered.com/app/1817070/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1817070/header.jpg?t=1787838689",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Cyberpunk 2077",
+    "aliases": [
+      "赛博朋克2077"
+    ],
+    "storeId": 1091500,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1091500/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1091500/48a93d6445a67520ea49833c93dae8f2e68fc540/header_alt_assets_9.jpg?t=1794474878",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "The Last of Us Part I",
+    "aliases": [
+      "最后生还者 第一部"
+    ],
+    "storeId": 1888930,
+    "sourceUrl": "https://store.steampowered.com/agecheck/app/1888930/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1888930/header.jpg?t=1750959031",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Forza Horizon 5",
+    "aliases": [
+      "极限竞速：地平线5"
+    ],
+    "storeId": 1551360,
+    "sourceUrl": "https://store.steampowered.com/app/1551360/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1551360/header.jpg?t=1788546569",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Star Wars Jedi: Fallen Order",
+    "aliases": [
+      "星球大战 绝地：陨落的武士团"
+    ],
+    "storeId": 1172380,
+    "sourceUrl": "https://store.steampowered.com/app/1172380/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1172380/header.jpg?t=1788256986",
+    "width": 460,
+    "height": 215
+  }
+]

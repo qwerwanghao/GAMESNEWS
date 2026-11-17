@@ -36,6 +36,14 @@ const IconMinus = (p) => /* @__PURE__ */ jsx(Svg, {
 	children: /* @__PURE__ */ jsx("path", { d: "M5 12h14" })
 });
 //#endregion
+//#region packages/contracts/src/site.ts
+/** The image proxy's AVIF variant of a rendition: its mode with this suffix, under the rendition's own signature. */
+const AVIF_MODE_SUFFIX = "-avif";
+/** A proxied srcset's candidates as their AVIF variants, for a <picture> source ahead of the img's own. */
+function avifCandidates(srcSet) {
+	return srcSet.replace(/([?&]mode=[a-z0-9-]+)(?=&)/g, `$1${AVIF_MODE_SUFFIX}`);
+}
+//#endregion
 //#region apps/web/app/lib/format.ts
 function sourceInitial(name) {
 	return (name.replace(/^[^\p{L}\p{N}]+/u, "")[0] ?? "A").toUpperCase();
@@ -186,6 +194,74 @@ function FacesButton({ participants, total, names, children }) {
 	});
 }
 //#endregion
+//#region apps/web/app/components/ui/Picture.tsx
+/**
+* A proxied image whose responsive set is offered as AVIF first; browsers without AVIF load the img's own
+* candidates. The picture lays out as if the img stood alone.
+*/
+function Picture({ srcSet, sizes, ...img }) {
+	if (!srcSet) return /* @__PURE__ */ jsx("img", {
+		sizes,
+		...img
+	});
+	return /* @__PURE__ */ jsxs("picture", {
+		className: "contents",
+		children: [/* @__PURE__ */ jsx("source", {
+			type: "image/avif",
+			srcSet: avifCandidates(srcSet),
+			sizes
+		}), /* @__PURE__ */ jsx("img", {
+			srcSet,
+			sizes,
+			...img
+		})]
+	});
+}
+//#endregion
+//#region apps/web/app/components/ui/ContentImage.tsx
+/** Content artwork, never an avatar or a decorative substitute for a missing picture. */
+function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100vw - 32px)", priority = false, linked = true, className = "" }) {
+	const [failed, setFailed] = useState(null);
+	const [loaded, setLoaded] = useState(null);
+	if (!image) return null;
+	const width = image.width && image.width > 0 ? image.width : 640;
+	const height = image.height && image.height > 0 ? image.height : 360;
+	const description = image.alt?.trim() || alt;
+	const broken = failed === image.url;
+	const picture = broken ? /* @__PURE__ */ jsx("span", {
+		role: "status",
+		className: "flex size-full items-center justify-center px-2 text-center text-[12px] text-ink-4",
+		children: "图片暂不可用"
+	}) : /* @__PURE__ */ jsx(Picture, {
+		src: image.url,
+		srcSet: image.srcSet,
+		sizes,
+		width,
+		height,
+		alt: description,
+		loading: priority ? "eager" : "lazy",
+		fetchPriority: priority ? "high" : "auto",
+		decoding: "async",
+		onLoad: () => setLoaded(image.url),
+		onError: () => setFailed(image.url),
+		className: "size-full object-cover"
+	});
+	return /* @__PURE__ */ jsx("span", {
+		"data-content-image": "",
+		"data-image-status": broken ? "error" : loaded === image.url ? "loaded" : "pending",
+		className: `relative block shrink-0 overflow-hidden rounded-control bg-bg-sunk ${className}`,
+		style: { aspectRatio: `${width} / ${height}` },
+		children: linked ? /* @__PURE__ */ jsx("a", {
+			href: image.sourceUrl,
+			target: "_blank",
+			rel: "noopener noreferrer",
+			"aria-label": `图片来源：${description}`,
+			className: "relative z-10 block size-full",
+			children: picture
+		}) : picture
+	});
+}
+//#endregion
 //#region apps/web/app/features/feed/HotTopics.tsx
 const RANK_COLOR = [
 	"text-[15px] font-black text-rank-1",
@@ -261,9 +337,18 @@ function HotTopics({ entries }) {
 						className: `num text-center leading-none ${RANK_COLOR[i] ?? "text-[14px] font-bold text-rank-rest"}`,
 						children: e.rank
 					}),
-					/* @__PURE__ */ jsx("span", {
-						className: "line-clamp-1 min-w-0 text-[14.5px] font-semibold leading-[1.5] text-ink transition-colors group-hover:text-accent lg:text-[14px]",
-						children: e.title
+					/* @__PURE__ */ jsxs("span", {
+						className: "flex min-w-0 items-center gap-2",
+						children: [/* @__PURE__ */ jsx(ContentImage, {
+							image: e.image,
+							alt: `${e.title}配图`,
+							linked: false,
+							sizes: "40px",
+							className: "w-10 max-h-10"
+						}), /* @__PURE__ */ jsx("span", {
+							className: "line-clamp-1 min-w-0 text-[14.5px] font-semibold leading-[1.5] text-ink transition-colors group-hover:text-accent lg:text-[14px]",
+							children: e.title
+						})]
 					}),
 					/* @__PURE__ */ jsx("span", {
 						className: "hidden justify-end sm:flex",

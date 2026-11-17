@@ -409,6 +409,10 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
     await enqueue(QUEUES.notifySelected, { articleId }, { singletonKey: `selected:${articleId}`, startAfter: new Date(now.getTime() + 5_000) }, tx);
     // Prepare its images alongside the newly confirmed selection.
     await enqueue(QUEUES.prepareMedia, { articleId }, { singletonKey: `media:${articleId}` }, tx);
+  } else if ((!previous || !previous.eligible || previous.visibility !== "public") && eligible && visibility === "public"
+    && channel === "news" && source.participation_mode === "editorial" && !article.backfill && !options.releasedAt) {
+    // Prepare live news on its first eligible public projection, including an earlier pending projection.
+    await enqueue(QUEUES.prepareMedia, { articleId }, { singletonKey: `media:${articleId}` }, tx);
   }
 
   // Seats of the fact this article reports (and of the one it left), then its place in the sync ledger.

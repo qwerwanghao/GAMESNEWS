@@ -129,6 +129,30 @@ test("mentions cannot choose a timeline origin, anchor, representative, or a lat
   assert.ok(!firstParty.cards.some(c => c.item.id === official), "a stale true projection flag cannot put T1_5 into first-party channel");
 });
 
+test("expanded report thumbnails stay separate from body access and require public evidence", async () => {
+  const s = await source("group-image", "T1");
+  const g = await story();
+  const full = await report(s, g, { title: "Licensed image", hours: 4 });
+  const restricted = await report(s, g, { title: "Restricted image", hours: 3 });
+  const removed = await report(s, g, { title: "Withdrawn image", hours: 2 });
+  const invalid = await report(s, g, { title: "Invalid image", hours: 1 });
+  const image = { url: "https://images.example.com/game.jpg", width: 800, height: 600, alt: "Group image", sourceUrl: "https://example.org/source" };
+  await sql`UPDATE articles SET card_image = ${sql.json(image)}, body_text = 'PRIVATE GROUP BODY' WHERE id = ANY(${[full, restricted, removed]}::text[])`;
+  await sql`UPDATE articles SET card_image = ${sql.json({ ...image, url: 'javascript:alert(1)' })} WHERE id = ${invalid}`;
+  await sql`UPDATE publications SET body_mode = 'summary' WHERE article_id = ${restricted}`;
+  await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${removed}`;
+  const group = (await loadGroupReports({ factPublicId: g.factPublicId, channel: "all", category: null, tag: null }, now))!;
+  assert.equal(group.reports.find((r) => r.id === full)!.image?.alt, "Group image");
+  assert.ok(group.reports.find((r) => r.id === full)!.image?.url.includes('/api/'));
+  assert.equal(group.reports.find((r) => r.id === restricted)!.image?.alt, "Group image", "a prepared thumbnail does not publish the restricted body");
+  assert.ok(!group.reports.find((r) => r.id === invalid)!.image);
+  assert.ok(!group.reports.some((r) => r.id === removed));
+  assert.ok(!JSON.stringify(group).includes('PRIVATE GROUP BODY'));
+  await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${full}`;
+  const after = (await loadGroupReports({ factPublicId: g.factPublicId, channel: "all", category: null, tag: null }, now))!;
+  assert.ok(!after.reports.some((r) => r.id === full));
+});
+
 // The detail's group badge and its expanded report list must count the same evidence, even while
 // an old projection still points to a fact after a report became a mention or composite.
 test("item detail counts the same fact evidence as its expanded group", async () => {

@@ -21,6 +21,17 @@ export interface MediaView {
   srcSet?: string;
 }
 
+/** A related, attributed picture prepared before publication; never a generated placeholder. */
+export interface ImageView {
+  url: string;
+  srcSet?: string;
+  width: number | null;
+  height: number | null;
+  alt: string | null;
+  sourceUrl: string;
+  type?: "article" | "game-cover" | "product";
+}
+
 /** The image proxy's AVIF variant of a rendition: its mode with this suffix, under the rendition's own signature. */
 export const AVIF_MODE_SUFFIX = "-avif";
 
@@ -78,10 +89,11 @@ export interface ItemSummary {
   selected: boolean;
   channel: "news" | "x";
   story: StoryRef | null;
+  image?: ImageView | null;
 }
 
 /** The fields rendered by a site feed card; full original text lives in the item detail. */
-export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel"> {
+export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel" | "image"> {
   x: (Pick<XPostView, "authorName" | "handle" | "avatarUrl" | "avatarSrcSet" | "media" | "article"> & {
     quoted: Omit<NonNullable<XPostView["quoted"]>, "url"> | null;
   }) | null;
@@ -121,6 +133,7 @@ export interface HotStripEntry {
   itemId: string | null;
   participants: HotParticipant[];
   participantCount: number;
+  image?: ImageView | null;
 }
 
 export interface TimelineFilters {
@@ -161,6 +174,7 @@ export interface FreeOffer {
   currency: string;
   startsAt: string | null;
   endsAt: string | null;
+  image?: ImageView | null;
 }
 
 /** 喜加一 · Steam 史低：the lowest price this site has recorded since `priceSince`. */
@@ -176,7 +190,44 @@ export interface SteamPriceWatch {
   trackedLowAt: string;
   /** True only when this reading is below an earlier one; the first snapshot is not a new low. */
   isNewLow?: boolean;
+  image?: ImageView | null;
 }
+
+export interface RankingNomineeView {
+  name: string;
+  zh?: string;
+  image?: ImageView | null;
+}
+
+export interface RankingYearView {
+  year: number;
+  winner: string;
+  winnerZh?: string;
+  winnerImage?: ImageView | null;
+  nominees: RankingNomineeView[];
+  sourceUrl?: string;
+}
+
+export interface RankingItemView extends RankingNomineeView {
+  rank: number;
+  platforms?: string[];
+  note?: string;
+}
+
+export interface RankingView {
+  slug: string;
+  kind: "tga" | "editorial";
+  title: string;
+  description: string;
+  sourceUrl?: string;
+  updatedAt: string;
+  image?: ImageView | null;
+  years?: RankingYearView[];
+  items?: RankingItemView[];
+}
+
+export interface RankingsResponse { rankings: RankingView[] }
+export interface RankingResponse { ranking: RankingView }
 
 export interface OffersResponse {
   /** When the free-game list and the price watch were last refreshed. */
@@ -233,6 +284,7 @@ export interface GroupReport {
   source: SourceRef;
   timelineAt: string;
   originalUrl: string;
+  image?: ImageView | null;
 }
 
 export interface GroupReportsResponse {
@@ -257,6 +309,7 @@ export interface HotParticipant {
 export interface HotEntryView {
   rank: number;
   story: StoryRef;
+  image?: ImageView | null;
   heat: number;
   trend: "up" | "down" | "flat" | "new" | "unknown";
   trendPct: number | null;
@@ -294,6 +347,7 @@ export interface StoryReportView {
   source: SourceRef & { firstParty: boolean };
   publishedAt: string;
   selected: boolean;
+  image?: ImageView | null;
 }
 
 export interface StoryFactView {
@@ -374,6 +428,7 @@ export interface ReportCitation {
   publishedAt: string | null;
   /** False once the item was withdrawn; the citation then shows as removed. */
   available: boolean;
+  image?: ImageView | null;
   /** A daily entry: other sources that reported the event by the issue's cutoff. */
   otherSources?: number;
   /** That event's page (publicId). */
@@ -499,6 +554,7 @@ export interface StoryFollowupsResponse { items: StoryFollowup[]; more: boolean 
 export interface ItemAvailability {
   status: "public" | "summary-only" | "unavailable";
   sourceName?: string;
+  image?: ImageView | null;
 }
 
 /** An issue in the archive and the calendar, numbered in its whole series; closed daily months omit their titles. */
@@ -553,7 +609,7 @@ export interface TopicsResponse {
 /** Phone search only needs links, not the topic pages or full hot ranking. */
 export interface SearchSuggestions {
   topics: Array<TopicLink & { group: TopicGroupKey }>;
-  hot: Array<{ rank: number; title: string; to: string }>;
+  hot: Array<{ rank: number; title: string; to: string; image?: ImageView | null }>;
 }
 
 export interface TopicPage {

@@ -60,6 +60,50 @@ async function dailyOf(itemId: string) {
   return (JSON.parse(res.body) as SiteItemDetail).daily;
 }
 
+test('report citations project prepared card thumbnails independently of body access but never withdrawn images', async () => {
+  const full = await citation('Image licensed');
+  const related = await citation('Image related');
+  const restricted = await citation('Image restricted');
+  const removed = await citation('Image withdrawn');
+  const pending = await citation('Image pending');
+  const image = { url: 'https://images.example.com/game.jpg', width: 800, height: 600, alt: 'Game', sourceUrl: full.sourceUrl };
+  const ids = [full, related, restricted, removed, pending].map((c) => c.itemId);
+  await sql`UPDATE articles SET card_image = ${sql.json(image)}, body_text = 'PRIVATE BODY MARKER', body_html = '<p>PRIVATE BODY MARKER</p>' WHERE id = ANY(${ids}::text[])`;
+  await sql`UPDATE publications SET body_mode = 'full' WHERE article_id = ANY(${[full.itemId, related.itemId, removed.itemId, pending.itemId]}::text[])`;
+  await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${removed.itemId}`;
+  await sql`UPDATE publications SET visible_after = '2100-01-01' WHERE article_id = ${pending.itemId}`;
+  const missing = { itemId: `missing-${T}`, title: 'Historical', image };
+  for (const [kind, key] of [['daily', '2094-01-01'], ['weekly', '2094-W01'], ['monthly', '2094-01']] as const) {
+    const entries = [{ ...full, related: [related, removed] }, restricted, removed, pending, missing];
+    await issue(kind, key, kind === 'daily' ? { sections: [{ label: 'News', items: entries }], flashes: [related] }
+      : { themes: [{ heading: 'News', storyRefs: entries }] });
+    const result = (await loadReport(kind, key))!;
+    const items = result.sections[0]!.items;
+    assert.equal(items[0]!.image?.alt, 'Game');
+    assert.ok(items[0]!.image?.url.includes('/api/'), 'image uses the proxy');
+    assert.equal(items[0]!.related![0]!.image?.alt, 'Game');
+    assert.ok(!items[0]!.related![1]!.image, 'withdrawn related citation');
+    assert.equal(items[1]!.image?.alt, 'Game', 'a summary-only body still has its separately prepared thumbnail');
+    for (const item of items.slice(2)) assert.ok(!item.image, `${item.title} has no image`);
+    if (kind === 'daily') assert.equal(result.flashes[0]!.image?.alt, 'Game');
+    assert.ok(!JSON.stringify(result).includes('PRIVATE BODY MARKER'));
+    const site = await app.inject({ method: 'GET', url: `/api/site/reports/${kind}/${key}` });
+    assert.equal(site.statusCode, 200);
+    assert.equal(site.json().sections[0].items[0].image.alt, 'Game');
+    assert.ok(!site.body.includes('PRIVATE BODY MARKER'));
+    const machine = kind === 'daily' ? await v1Daily(key) : await v1Period(kind, key);
+    assert.ok(!JSON.stringify(machine).includes('PRIVATE BODY MARKER'));
+    assert.ok(!JSON.stringify(machine).includes('images.example.com/game.jpg'), 'machine API keeps its existing image-free shape');
+  }
+  await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${full.itemId}`;
+  for (const [kind, key] of [['daily', '2094-01-01'], ['weekly', '2094-W01'], ['monthly', '2094-01']] as const) {
+    const site = await app.inject({ method: 'GET', url: `/api/site/reports/${kind}/${key}` });
+    assert.equal(site.statusCode, 200);
+    assert.equal(site.json().sections[0].items[0].available, false);
+    assert.ok(!site.json().sections[0].items[0].image, 'withdrawal removes a previously visible image');
+  }
+});
+
 test('withdrawing a named lead preserves the replacement headline and its own frozen paragraph everywhere', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 600_001 });
   const removed = await citation('Withdrawn lead');

@@ -1,14 +1,14 @@
 import { Link, useLoaderData } from "react-router";
 import { SITE, subjectAfter, withSubject } from "@aihot/site";
-import { RANKINGS } from "@aihot/industry/rankings";
 import type { Route } from "./+types/topics";
-import type { TopicSummary, TopicsResponse } from "@aihot/contracts/site";
+import type { RankingsResponse, TopicSummary, TopicsResponse } from "@aihot/contracts/site";
 import { apiGet, cachedPage } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { breadcrumbLd, pageMeta, siteUrl } from "../lib/seo";
 import { relativeTime } from "../lib/format";
 import { IconChevronRight } from "../components/icons";
 import { IntentLink } from "../components/ui/IntentLink";
+import { ContentImage } from "../components/ui/ContentImage";
 import { BrandMark } from "../components/BrandMark";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { navUp } from "../components/shell/nav";
@@ -19,7 +19,11 @@ export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ request }: { request: Request }) {
-  return cachedPage(300, await apiGet<TopicsResponse>("/api/site/topics", { signal: request.signal }));
+  const [topics, rankings] = await Promise.all([
+    apiGet<TopicsResponse>("/api/site/topics", { signal: request.signal }),
+    apiGet<RankingsResponse>("/api/site/rankings", { signal: request.signal }),
+  ]);
+  return cachedPage(300, { ...topics, rankings: rankings.rankings });
 }
 
 export function meta({ loaderData }: Route.MetaArgs) {
@@ -98,7 +102,7 @@ function TopicCard({ t }: { t: TopicSummary }) {
 }
 
 export default function TopicsPage() {
-  const { groups, topics } = useLoaderData<typeof loader>();
+  const { groups, topics, rankings } = useLoaderData<typeof loader>();
   return (
     <div className="pb-10">
       <PhoneBar back={{ to: "/more", label: "我的" }} title="主题" />
@@ -134,8 +138,9 @@ export default function TopicsPage() {
           <p className="text-[12px] text-ink-4">TGA 历年年度游戏，以及按场景整理的编辑推荐</p>
         </div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {RANKINGS.map((ranking) => (
+          {rankings.map((ranking) => (
             <Link key={ranking.slug} to={`/rankings/${ranking.slug}`} className="card group flex flex-col gap-1.5 p-4 hover:border-line-strong">
+              <ContentImage image={ranking.image ?? ranking.years?.find((year) => year.winnerImage)?.winnerImage ?? ranking.items?.find((item) => item.image)?.image} alt={ranking.title} linked={false} className="w-full" sizes="(min-width: 1024px) 300px, (min-width: 640px) 45vw, calc(100vw - 64px)" />
               <span className="text-[11.5px] font-semibold text-accent">{ranking.kind === "tga" ? "TGA" : "编辑推荐"}</span>
               <span className="text-[15px] font-semibold text-ink group-hover:text-accent">{ranking.title}</span>
               <span className="line-clamp-2 text-[12.5px] leading-relaxed text-ink-3">{ranking.description}</span>

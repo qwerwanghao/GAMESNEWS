@@ -21,6 +21,7 @@ import { Halftone } from "./Halftone";
 import { Nameplate } from "./Nameplate";
 import { IssueDots } from "./IssueDots";
 import { Picture } from "../../components/ui/Picture";
+import { ContentImage } from "../../components/ui/ContentImage";
 import { monthDay } from "../../lib/format.ts";
 import { EDITION, MOTTO, dateLine, dateMark, headline, metricItems, neighbourLabel, reportPath, shortDay } from "./format";
 
@@ -119,6 +120,7 @@ function Related({ items, className = "" }: { items: ReportCitation[]; className
         <li key={keyOf(r)} className="flex gap-2.5 text-[13.5px] leading-[1.65]">
           <span className="mt-[9px] size-1 shrink-0 rounded-full bg-ink-4" aria-hidden="true" />
           <span className="min-w-0">
+            {r.available && r.image && <ContentImage image={r.image} alt={r.title} className="mb-2 w-28 max-w-full" />}
             {r.available && r.itemId ? (
               <IntentLink viewTransition to={`/items/${r.itemId}`} className="text-ink-2 transition-colors hover:text-accent">
                 {r.title}
@@ -166,6 +168,7 @@ function Story({ c, slot, dated, className = "" }: { c: ReportCitation; slot: st
               c.title
             )}
           </h3>
+          {c.image && <ContentImage image={c.image} alt={c.title} className="mt-3 w-40 max-w-full" />}
           {c.summary && <p className="mt-2 line-clamp-4 text-[15px] leading-[1.85] text-ink-2 @[560px]:text-justify"><Prose slot={slot} text={c.summary} /></p>}
           {!!c.related?.length && <Related items={c.related} className="mt-3" />}
           <div className="mt-auto pt-3">
@@ -317,6 +320,7 @@ function FrontPage({ report, pages, leadStory, count }: { report: ReportDetail; 
             title
           )}
         </h2>
+        {leadStory?.image && leadStory.image.url !== cover?.url && <ContentImage image={leadStory.image} alt={leadStory.title} className="order-2 mt-5 w-40 max-w-full" />}
         {dek && (
           <div className={cover && !wide ? "order-3 mt-6 grid gap-6 @[640px]:grid-cols-[minmax(0,1fr)_minmax(0,38%)] @[880px]:mt-7" : "order-3"}>
             <p className={`text-[16.5px] leading-[1.9] text-ink-2 @[880px]:text-[17.5px] ${cover && !wide ? "" : "mt-6 @[560px]:text-justify @[880px]:mt-7"}`}><Prose slot="dek" text={dek} /></p>
@@ -361,6 +365,7 @@ function FrontPage({ report, pages, leadStory, count }: { report: ReportDetail; 
                         <span className="mt-1.5 block truncate text-[12px] text-ink-4">{h.sourceName}</span>
                       </span>
                     </Link>
+                    {h.image && <ContentImage image={h.image} alt={h.title} className="mb-4 ml-10 w-28 max-w-full" />}
                   </li>
                 );
               })}
@@ -531,6 +536,7 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
               <li key={`${keyOf(f)}-${i}`} className="flex break-inside-avoid gap-2.5 border-b border-line py-3 text-[14.5px] leading-[1.65]">
                 <span className="mt-[9px] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
                 <span className="min-w-0">
+                  {f.available && f.image && <ContentImage image={f.image} alt={f.title} className="mb-2 w-28 max-w-full" />}
                   {!f.available ? (
                     <span className="text-ink-4">
                       <span className="line-through">{f.title}</span>

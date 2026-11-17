@@ -1,19 +1,22 @@
 // 一份榜单：TGA 按年列出获奖者与提名；编辑推荐按名次列出游戏与一句话理由。
 import { Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/ranking";
-import { rankingBySlug } from "@aihot/industry/rankings";
-import type { RankingYear } from "@aihot/industry/rankings";
+import type { RankingResponse, RankingYearView } from "@aihot/contracts/site";
+import { cachedPage, loadOr404 } from "../lib/api.server";
+import { pageReuse } from "../lib/page-reuse";
+import { ContentImage } from "../components/ui/ContentImage";
 import { pageMeta } from "../lib/seo";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { navUp } from "../components/shell/nav";
 import type { Screen } from "../components/shell/screens";
 
 export const handle: Screen = { home: navUp("/rankings").tab, name: "排行榜" };
+export { pageHeaders as headers } from "../lib/api.server";
+export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
-export async function loader({ params }: Route.LoaderArgs) {
-  const ranking = params.slug ? rankingBySlug(params.slug) : null;
-  if (!ranking) throw new Response("Not Found", { status: 404 });
-  return { ranking };
+export async function loader({ params, request }: Route.LoaderArgs) {
+  if (!params.slug) throw new Response("Not Found", { status: 404 });
+  return cachedPage(300, await loadOr404<RankingResponse>(`/api/site/rankings/${encodeURIComponent(params.slug)}`, { signal: request.signal }));
 }
 
 export function meta({ loaderData }: Route.MetaArgs) {
@@ -27,22 +30,28 @@ export function meta({ loaderData }: Route.MetaArgs) {
   });
 }
 
-function YearBlock({ year }: { year: RankingYear }) {
+function YearBlock({ year }: { year: RankingYearView }) {
   return (
     <section className="card p-5 lg:p-6">
       <div className="flex items-baseline gap-3 border-b border-line-soft pb-3">
         <h2 className="num text-[20px] font-bold text-ink">{year.year}</h2>
         <span className="text-[12px] text-ink-4">年度游戏</span>
       </div>
-      <p className="mt-3 text-[16px] font-semibold text-accent">
-        {year.winnerZh && year.winnerZh !== year.winner ? `${year.winnerZh}（${year.winner}）` : year.winner}
-      </p>
+      <div className="mt-3 flex items-center gap-3">
+        <ContentImage image={year.winnerImage} alt={year.winnerZh || year.winner} className="w-24 sm:w-32" sizes="128px" />
+        <p className="min-w-0 text-[16px] font-semibold text-accent">
+          {year.winnerZh && year.winnerZh !== year.winner ? `${year.winnerZh}（${year.winner}）` : year.winner}
+        </p>
+      </div>
       {year.nominees.length > 0 && (
         <>
           <p className="mt-4 text-[12px] font-semibold text-ink-4">其余提名</p>
-          <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[13.5px] text-ink-3">
+          <ul className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 text-[13.5px] text-ink-3">
             {year.nominees.map((nominee) => (
-              <li key={nominee.name}>{nominee.zh && nominee.zh !== nominee.name ? `${nominee.zh}（${nominee.name}）` : nominee.name}</li>
+              <li key={nominee.name} className="min-w-0">
+                <ContentImage image={nominee.image} alt={nominee.zh || nominee.name} className="w-full" sizes="(min-width: 1024px) 180px, 45vw" />
+                <p className="mt-1 break-words">{nominee.zh && nominee.zh !== nominee.name ? `${nominee.zh}（${nominee.name}）` : nominee.name}</p>
+              </li>
             ))}
           </ul>
         </>
@@ -80,10 +89,13 @@ export default function RankingPage() {
           {(ranking.items ?? []).map((item) => (
             <li key={`${item.rank}-${item.name}`} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3 px-5 py-4">
               <span className="num pt-0.5 text-[15px] font-black text-ink-4">{item.rank}</span>
-              <div className="min-w-0">
+              <div className="flex min-w-0 items-start gap-3">
+                <ContentImage image={item.image} alt={item.zh || item.name} className="w-20 sm:w-32" sizes="128px" />
+                <div className="min-w-0">
                 <p className="text-[15px] font-semibold text-ink">{item.zh && item.zh !== item.name ? `${item.zh}（${item.name}）` : item.name}</p>
                 {item.platforms?.length ? <p className="mt-0.5 text-[12px] text-ink-4">{item.platforms.join(" · ")}</p> : null}
                 {item.note && <p className="mt-1 text-[13.5px] leading-relaxed text-ink-3">{item.note}</p>}
+                </div>
               </div>
             </li>
           ))}

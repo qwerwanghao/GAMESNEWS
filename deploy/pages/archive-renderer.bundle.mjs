@@ -211,16 +211,16 @@ const SIZES = {
 * switch looks and moves the same. Scrolls sideways when it runs out of room; `fill` spreads the
 * options evenly across the available width.
 */
-function PillTabs({ items, active, onSelect, layoutId, size = "md", label, fill = false, className = "" }) {
+function PillTabs({ items, active, onSelect, layoutId, size = "md", label, fill = false, wrap = false, className = "" }) {
 	const links = items.some((t) => t.to);
 	const Track = links ? "nav" : "div";
 	return /* @__PURE__ */ jsx("div", {
-		className: `scrollbar-none max-w-full overflow-x-auto ${fill ? "w-full" : ""} ${className}`,
+		className: `scrollbar-none max-w-full ${wrap ? "" : "overflow-x-auto"} ${fill ? "w-full" : ""} ${className}`,
 		children: /* @__PURE__ */ jsx(Track, {
 			"data-pill-track": "",
 			"aria-label": label,
 			role: links ? void 0 : "tablist",
-			className: `${fill ? "grid w-full" : "inline-flex w-max"} gap-0.5 rounded-full bg-well p-0.5 lg:p-[3px] ring-1 ring-inset ring-line-soft`,
+			className: `${fill ? "grid w-full" : wrap ? "flex w-fit max-w-full flex-wrap" : "inline-flex w-max"} gap-0.5 ${wrap ? "rounded-card" : "rounded-full"} bg-well p-0.5 lg:p-[3px] ring-1 ring-inset ring-line-soft`,
 			style: fill ? { gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` } : void 0,
 			children: items.map((t) => {
 				const on = t.key === active;
@@ -322,7 +322,10 @@ const SITE = {
 		"游戏日报",
 		"PC 游戏",
 		"主机游戏",
-		"手游"
+		"手游",
+		"喜加一",
+		"Steam 史低",
+		"TGA"
 	],
 	/**
 	* 搜索引擎站长平台的网站验证（选填）：meta 名 → 平台给的验证码，放在首页的 head 里。

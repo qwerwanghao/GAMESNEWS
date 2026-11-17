@@ -13,6 +13,7 @@ import { loadGroupReports } from "@aihot/backend/publication/groups";
 import { hotSearchLinks, loadHotStrip } from "@aihot/backend/publication/hot";
 import { loadChangelog, siteMeta } from "@aihot/backend/site/meta";
 import { loadOffers } from "@aihot/backend/publication/offers";
+import { loadRanking, loadRankings } from "@aihot/backend/publication/rankings";
 import { loadContact, loadMakerAvatar } from "@aihot/backend/site/contact";
 import { loadSiteStats } from "@aihot/backend/site/stats";
 import { itemAvailability } from "@aihot/backend/publication/availability";
@@ -67,6 +68,16 @@ export function parseFilters(q: Record<string, string>): FilterParams {
 export function registerSite(app: FastifyInstance) {
   app.get("/api/site/meta", siteHandler(async (req, reply) => {
     return sendJsonWithEtag(req, reply, siteMeta(), { etagPrefix: "meta", cacheControl: "public, max-age=60, s-maxage=60" });
+  }));
+
+  app.get("/api/site/rankings", siteHandler(async (req, reply) => {
+    return sendJsonWithEtag(req, reply, loadRankings(), { etagPrefix: "rankings", cacheControl: "public, max-age=300, s-maxage=300" });
+  }));
+
+  app.get("/api/site/rankings/:slug", siteHandler(async (req, reply) => {
+    const ranking = loadRanking((req.params as { slug: string }).slug);
+    if (!ranking) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "ranking not found", cacheControl: "public, max-age=60" });
+    return sendJsonWithEtag(req, reply, { ranking }, { etagPrefix: "ranking", cacheControl: "public, max-age=300, s-maxage=300" });
   }));
 
   app.get("/api/site/offers", siteHandler(async (req, reply) => {

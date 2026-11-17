@@ -1,9 +1,251 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import sharp from "sharp";
+import { load } from "cheerio";
+import { chromium } from "@playwright/test";
+
+const published = "https://example.invalid/gamehot/";
+const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
+const documentHtml = (body = "") => `<html><head><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div class="pb-6">${body}<div class="transition-opacity"></div></div></div></main></body></html>`;
+
+async function exportFixture(options: { home?: string; reportPage?: string; pool?: unknown[]; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; padding?: number } = {}) {
+  const directory = await mkdtemp(path.join(tmpdir(), "gamehot-pages-media-"));
+  const output = path.join(directory, "snapshot");
+  const requested: string[] = [];
+  const images = new Map<string, Buffer>();
+  const server = createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url!, "http://127.0.0.1");
+      if (url.pathname === "/api/img-proxy") {
+        const id = new URL(url.searchParams.get("u")!).pathname.slice(1, -4);
+        requested.push(url.pathname + url.search);
+        if (options.fail?.includes(id) || options.expired?.includes(url.searchParams.get("exp") ?? "")) { response.writeHead(502).end("missing image"); return; }
+        if (options.unending === id) { response.writeHead(200, { "content-type": "image/png" }); response.write(Buffer.alloc(1_010_000)); return; }
+        if (!images.has(id)) images.set(id, await sharp({ create: { width: 90, height: 60, channels: 3, background: { r: Number(id.replace(/\D/g, "")) % 255 || 1, g: 100, b: 150 } } }).png().toBuffer());
+        response.writeHead(200, { "content-type": "image/png" }).end(Buffer.concat([images.get(id)!, Buffer.alloc(options.padding ?? 0)])); return;
+      }
+      if (url.pathname === "/assets/site.css") { response.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
+      if (/^\/(?:og\/site\.png|favicon.ico|icon.png|apple-icon.png)$/.test(url.pathname)) {
+        response.writeHead(200, { "content-type": "image/png" }).end(await sharp({ create: { width: 8, height: 8, channels: 3, background: "red" } }).png().toBuffer()); return;
+      }
+      if (url.pathname.startsWith("/api/")) {
+        const known = options.json?.[url.pathname];
+        if (known !== undefined) {
+          response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(known)); return;
+        }
+        const data = url.pathname === "/api/v1/items" ? { schemaVersion: 1, items: [] }
+          : url.pathname === "/api/site/timeline" ? options.timeline ?? { cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } }
+          : url.pathname === "/api/site/pool" ? { pageCount: 1, items: options.pool ?? [] }
+          : url.pathname === "/api/site/hot" ? { entries: [] }
+          : url.pathname === "/api/site/stats" ? options.stats ?? { latest: [], sampleSources: [] }
+          : url.pathname.startsWith("/api/site/groups/") ? options.group ?? { reports: [] }
+          : url.pathname.includes("/navigation/") ? { items: [] }
+          : url.pathname.startsWith("/api/site/reports/") ? { report: options.report ?? null, index: [] }
+          : {};
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data)); return;
+      }
+      if (url.pathname.startsWith("/feed")) { response.writeHead(404).end(); return; }
+      response.writeHead(200, { "content-type": "text/html" }).end(documentHtml(url.pathname === "/" && !url.search ? options.home ?? "" : url.pathname === "/daily" ? options.reportPage ?? "" : ""));
+    } catch (error) { response.writeHead(500).end(String(error)); }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const source = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const args: string[] = [];
+  if (options.budget !== undefined) {
+    // Lower only the production constant in this isolated process; exercise the real emit/catch path.
+    const hook = path.join(directory, "budget-hook.mjs");
+    await writeFile(hook, `import { registerHooks } from 'node:module';\nregisterHooks({ load(url, context, nextLoad) { const result = nextLoad(url, context); if (url.endsWith('/scripts/export-pages.ts')) { const source = String(result.source); const original = 'const maxSnapshotBytes = 800 * 1024 * 1024;'; if (!source.includes(original)) throw new Error('budget constant not found'); return { ...result, source: source.replace(original, 'const maxSnapshotBytes = ${options.budget};') }; } return result; } });`);
+    args.push("--import", pathToFileURL(hook).href);
+  }
+  const child = spawn(process.execPath, [...args, "scripts/export-pages.ts", "--source", source, "--url", published, "--output", output], { stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "", stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += chunk; }); child.stderr.on("data", (chunk) => { stderr += chunk; });
+  const status = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return { output, requested, source, status, stdout, stderr, cleanup: () => rm(directory, { recursive: true, force: true }) };
+}
+
+test("Pages saves every referenced image beyond forty instead of hiding later news", async () => {
+  const fixture = await exportFixture({ home: Array.from({ length: 45 }, (_, i) => `<img src="${proxy(String(i + 1)).replaceAll("&", "&amp;")}" alt="news ${i + 1}">`).join("") });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    assert.equal((await readdir(path.join(fixture.output, "media"))).length, 45);
+    const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    assert.equal($("img[src^='https://example.invalid/gamehot/media/']:not([hidden])").length, 45);
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages reuses one stable public asset for the same image under different daily signatures", async () => {
+  const first = await exportFixture({ home: `<img src="${proxy("1")}"><img src="${proxy("1", "2100000000")}">` });
+  const second = await exportFixture({ home: `<img src="${proxy("1", "2200000000")}">` });
+  try {
+    assert.equal(first.status, 0, first.stderr); assert.equal(second.status, 0, second.stderr);
+    assert.equal(first.requested.length, 1, "one download per original/rendition, not per signature");
+    const firstFiles = await readdir(path.join(first.output, "media"));
+    assert.equal(firstFiles.length, 1);
+    assert.deepEqual(await readdir(path.join(second.output, "media")), firstFiles, "daily signing must not churn immutable asset URLs");
+    const $ = load(await readFile(path.join(first.output, "index.html"), "utf8"));
+    assert.equal($("img").eq(0).attr("src"), $("img").eq(1).attr("src"));
+  } finally { await first.cleanup(); await second.cleanup(); }
+});
+
+test("Pages prefers a working signature over an expired duplicate regardless of order", async () => {
+  const fixture = await exportFixture({ home: `<img src="${proxy("14", "2200000000")}"><img src="${proxy("14", "1000000000")}">`, expired: ["1000000000"] });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    assert.match($("img").eq(0).attr("src") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\//);
+    assert.equal($("img").eq(0).attr("src"), $("img").eq(1).attr("src"));
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages removes private and expired proxy URLs from about data", async () => {
+  const stats = { sampleSources: [], latest: [{ id: "x1", image: { url: proxy("15"), srcSet: `${proxy("16")} 720w` } }] };
+  const fixture = await exportFixture({ stats, fail: ["16"] });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const data = JSON.parse(await readFile(path.join(fixture.output, "about-data.json"), "utf8"));
+    assert.match(data.latest[0].image.url, /^https:\/\/example\.invalid\/gamehot\/media\//);
+    assert.equal(data.latest[0].image.srcSet, null);
+    assert.ok(!JSON.stringify(data).includes("img-proxy"));
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages omits external signed proxies and private image references from HTML and JSON", async () => {
+  const stale = "https://public.example/api/img-proxy?u=foo&exp=1&sig=old";
+  const privateUrl = "http://192.168.1.10/media/old.png";
+  const fixture = await exportFixture({ home: `<img src="${stale}" srcset="${stale} 2x"><video poster="${privateUrl}"></video>`, stats: { sampleSources: [], latest: [{ id: "x2", image: { url: stale, fullUrl: stale, sourceUrl: privateUrl, srcSet: `${privateUrl} 720w` } }] } });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const html = await readFile(path.join(fixture.output, "index.html"), "utf8");
+    const data = await readFile(path.join(fixture.output, "about-data.json"), "utf8");
+    for (const text of [html, data]) { assert.ok(!text.includes("sig=old")); assert.ok(!text.includes("192.168.1.10")); }
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages aborts immediately when an image exceeds the snapshot budget", async () => {
+  const fixture = await exportFixture({ home: Array.from({ length: 7 }, (_, i) => `<img src="${proxy(String(i + 70))}">`).join(""), budget: 1000, padding: 2000 });
+  try {
+    assert.notEqual(fixture.status, 0);
+    assert.match(fixture.stderr, /Snapshot exceeds its publishing budget/);
+    assert.ok(fixture.requested.length > 0 && fixture.requested.length <= 6, `later media batch must not run: ${fixture.requested.length} downloads`);
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages reports and omits images larger than the per-image limit", async () => {
+  const fixture = await exportFixture({ home: `<img src="${proxy("88")}"><video poster="${proxy("88")}"></video>`, padding: 1_000_000 });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    assert.match(fixture.stderr, /too large/);
+    const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    assert.equal($("img").attr("src"), undefined);
+    assert.notEqual($("img").attr("hidden"), undefined);
+    assert.equal($("video").attr("poster"), undefined);
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages stops reading an oversized image before the response ends", async () => {
+  const fixture = await exportFixture({ home: `<img src="${proxy("89")}">`, unending: "89" });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    assert.match(fixture.stderr, /too large/);
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages saves and rewrites responsive candidates and video posters", async () => {
+  const item = { id: "responsive1", title: "测试", summary: "", reason: null, category: "game-releases", source: { name: "源" }, score: 5, selected: false, publishedAt: new Date().toISOString(), timelineAt: new Date().toISOString(), tags: [], image: { url: proxy("51"), srcSet: `${proxy("52")} 720w, ${proxy("53")} 2x` } };
+  const fixture = await exportFixture({ home: `<picture><source srcset="${proxy("54")} 720w, ${proxy("55")} 2x"><img src="${proxy("51")}" srcset="${proxy("52")} 720w, ${proxy("99")} 2x"></picture><video poster="${proxy("56")}"></video>`, pool: [item], fail: ["99"] });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    assert.match($("source").attr("srcset") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 720w, https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 2x$/);
+    assert.match($("img").attr("srcset") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 720w$/);
+    assert.match($("video").attr("poster") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\//);
+    const rows = JSON.parse(await readFile(path.join(fixture.output, "search-index.json"), "utf8"));
+    assert.match(rows[0].image.srcSet, /^https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 720w, https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 2x$/);
+    assert.match(fixture.stderr, /99\.png|99%2Epng/);
+    assert.match(fixture.stderr, /Media not saved \(1\):/, "only the deliberately missing candidate fails");
+    assert.equal(fixture.requested.length, 7, "each individual candidate is fetched once");
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages report JSON rewrites saved media and removes missing proxy references", async () => {
+  const report = { key: "2026-11-16", issueNumber: 1, cover: { url: proxy("61"), srcSet: `${proxy("62")} 720w, ${proxy("63")} 2x` }, highlights: [{ image: { url: proxy("64") } }], sections: [] };
+  const fixture = await exportFixture({ reportPage: '<div id="report-start"><canvas></canvas></div>', report, fail: ["64", "63"] });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const text = await readFile(path.join(fixture.output, "report-data/daily-2026-11-16.json"), "utf8");
+    const data = JSON.parse(text);
+    assert.match(data.report.cover.url, /^https:\/\/example\.invalid\/gamehot\/media\//);
+    assert.match(data.report.cover.srcSet, /^https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 720w$/);
+    assert.ok(!JSON.stringify(data.report.highlights).includes("img-proxy"));
+    assert.ok(!text.includes("img-proxy"));
+    assert.match(fixture.stderr, /64\.png/);
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages exports images referenced only by exported JSON and reports download failures", async () => {
+  const image = (id: string) => ({ url: proxy(id), srcSet: `${proxy(id, "2000000000", "thumb")} 720w, ${proxy(id)} 336w`, width: 90, height: 60, alt: `图 ${id}`, sourceUrl: "https://images.example/" });
+  const poolItem = (id: string, photo: string) => ({ id, title: `${id} 标题`, summary: "", reason: null, category: "game-releases", source: { name: "测试源" }, score: 5, selected: false, publishedAt: new Date().toISOString(), timelineAt: new Date().toISOString(), tags: [], image: image(photo) });
+  const fixture = await exportFixture({
+    pool: [poolItem("a1b2c3d4e5f6g7h8i9j0", "41"), poolItem("z9y8x7w6v5u4t3s2r1q0", "42")],
+    json: {
+      "/api/site/offers": { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [{ store: "epic", storeName: "Epic", title: "免费游戏", url: "https://store.example/", originalPrice: 1099, currency: "USD", startsAt: null, endsAt: null, image: image("43") }], steam: [] },
+      "/api/site/hot": { entries: [{ rank: 1, story: { publicId: "story-1", title: "热点事件" }, image: image("44"), heat: 9, trend: "new", trendPct: null, badges: [], participantCount: 2, sourceCount: 2, sourceNames: [], participants: [], spark: [], summary: null, latest: null, cover: null }] },
+    },
+    reportPage: '<div id="report-start"><canvas></canvas></div>',
+    report: { kind: "daily", key: "2026-11-16", issueNumber: 1, title: "日报", generatedAt: new Date().toISOString(), lead: null, leadItemId: null, overview: null, highlights: [], sections: [], flashes: [], cover: { url: proxy("45"), srcSet: undefined, width: 90, height: 60, caption: "头图" }, metrics: {}, readingMinutes: 1, prev: null, next: null, mentions: [] },
+    fail: ["45"],
+  });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    assert.ok(fixture.requested.some((route) => decodeURIComponent(route).includes("images.example/41.png")), "pool item image downloaded");
+    assert.ok(fixture.requested.some((route) => decodeURIComponent(route).includes("images.example/43.png")), "offer image downloaded");
+    assert.ok(fixture.requested.some((route) => decodeURIComponent(route).includes("images.example/44.png")), "hot entry image downloaded");
+    const searchIndex = JSON.parse(await readFile(path.join(fixture.output, "search-index.json"), "utf8")) as Array<{ image?: { url: string } }>;
+    assert.equal(searchIndex.filter((row) => row.image?.url?.startsWith(published)).length, 2, "search rows carry public media paths");
+    assert.ok(fixture.stderr.includes("45"), "download failures are reported");
+  } finally { await fixture.cleanup(); }
+});
 
 // Run the real publisher against an isolated snapshot and simulated external commands.
 // No Docker service, Git repository, network, or production credentials are used.
+test("Pages search and saved cards show current snapshot images, never stale private URLs", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3000);
+    const imageUrl = `${published}media/12345678901234567890.png`;
+    const item = { id: "item1", title: "搜索测试", available: true, image: { url: imageUrl, alt: "封面" } };
+    const html = '<meta name="gamehot-site-root" content="https://example.invalid/gamehot/"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6"><input id="site-search"><p data-search-status></p><div data-search-results></div></div></div></main></body>';
+    const image = await sharp({ create: { width: 90, height: 60, channels: 3, background: "red" } }).png().toBuffer();
+    await page.route("https://example.invalid/**", async (route) => {
+      if (route.request().url().endsWith("search-index.json")) await route.fulfill({ json: [item] });
+      else if (route.request().url().endsWith("search-feed.json")) await route.fulfill({ json: { cards: {}, days: {} } });
+      else if (route.request().url() === imageUrl) await route.fulfill({ contentType: "image/png", body: image });
+      else await route.fulfill({ contentType: "text/html", body: html });
+    });
+    await page.goto(`${published}search/?q=搜索`);
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    await page.locator("article img").waitFor();
+    assert.equal(await page.locator("article img").getAttribute("src"), imageUrl);
+    await page.waitForFunction(() => (document.querySelector("article img") as HTMLImageElement)?.naturalWidth === 90);
+    await page.evaluate(() => localStorage.setItem("gamehot.saved.v1", JSON.stringify({ item1: { id: "item1", title: "旧收藏", image: { url: "http://192.168.1.10/api/img-proxy?exp=1" } }, gone: { id: "gone", title: "已过期", image: { url: "http://192.168.1.10/media/a.png" } } })));
+    await page.goto(`${published}starred/`);
+    await page.evaluate(() => { document.body.dataset.snapshotView = "starred"; });
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    await page.locator("article").first().waitFor();
+    assert.equal(await page.locator('article[data-item-id="item1"] img').getAttribute("src"), imageUrl);
+    assert.equal(await page.locator('article[data-item-id="gone"] img').count(), 0);
+  } finally { await browser.close(); }
+});
+
 test("Pages publishes the repository README on every replacement of the snapshot", () => {
   const script = String.raw`
 set -euo pipefail

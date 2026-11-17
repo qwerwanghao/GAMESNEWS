@@ -9,6 +9,7 @@ import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
 import { publicSourceName } from "./rules.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
 import { storyTexts } from "./story-text.ts";
+import { imageView } from "./images.ts";
 
 // Concurrent reads are shared, nothing more: public words follow withdrawals and regrouping at once.
 const ranking = shared<void, HotRanking | null>(() => "latest", queryLatestHotRanking);
@@ -20,7 +21,9 @@ export function latestHotRanking(): Promise<HotRanking | null> {
 /** Search links follow the same current public evidence as every hot-ranking surface. */
 export async function hotSearchLinks() {
   const ranking = await latestHotRanking();
-  return (ranking?.entries ?? []).slice(0, 5).map(e => ({ rank: e.rank, title: e.title, to: `/story/${e.storyPublicId}` }));
+  if (!ranking) return [];
+  const images = await rankingImages(ranking);
+  return ranking.entries.slice(0, 5).map(e => ({ rank: e.rank, title: e.title, to: `/story/${e.storyPublicId}`, image: images.get(e.storyId) ?? null }));
 }
 
 async function queryLatestHotRanking(): Promise<HotRanking | null> {
@@ -109,12 +112,29 @@ export async function rankingExtras(ranking: HotRanking) {
   };
 }
 
+// Recheck representative evidence in one read so withdrawals and regrouping also remove its image.
+export async function rankingImages(ranking: HotRanking) {
+  const entries = ranking.entries.filter((e) => e.representativeItemId);
+  if (!entries.length) return new Map<number, ReturnType<typeof imageView>>();
+  const now = new Date();
+  const rows = await sql<{ story_id: number; article_id: string; url: string; card_image: unknown }[]>`
+    SELECT DISTINCT f.story_id, p.article_id, p.url, a.card_image
+    FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
+    JOIN articles a ON a.id = p.article_id
+    WHERE f.story_id = ANY(${entries.map((e) => e.storyId)}::bigint[])
+      AND p.article_id = ANY(${entries.map((e) => e.representativeItemId)}::text[])
+      AND ${evidenceCondition()} AND ${listedCondition(now)}`;
+  const byPair = new Map(rows.map((r) => [`${r.story_id}:${r.article_id}`, imageView(r.card_image, r.url)]));
+  return new Map(entries.map((e) => [e.storyId, byPair.get(`${e.storyId}:${e.representativeItemId}`) ?? null]));
+}
+
 /** Home "current hot" strip: 3–5 entries from the same ranking, hidden when there are fewer than 3. */
 export async function loadHotStrip(): Promise<HotStripEntry[] | null> {
   const ranking = await latestHotRanking();
   if (!ranking || ranking.entries.length < 3) return null;
-  const extras = await rankingExtras(ranking);
+  const [extras, images] = await Promise.all([rankingExtras(ranking), rankingImages(ranking)]);
   return ranking.entries.slice(0, 5).map((e) => ({
+    image: images.get(e.storyId) ?? null,
     rank: e.rank,
     title: e.title,
     heat: e.heat,

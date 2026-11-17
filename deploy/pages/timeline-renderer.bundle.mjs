@@ -272,10 +272,10 @@ const CATEGORIES = [
 	{
 		key: "platform-offers",
 		tagColor: "violet",
-		label: "平台",
+		label: "平台与优惠",
 		feedLabel: "平台与优惠",
 		section: "平台与优惠",
-		guide: "游戏主机、掌机和游戏相关 PC 硬件的发布，数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。"
+		guide: "游戏主机、掌机和游戏相关 PC 硬件的发布及系统、驱动更新，数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。"
 	},
 	{
 		key: "industry",
@@ -549,6 +549,244 @@ Object.values({
 	}
 }).flatMap(({ displayTag }) => displayTag ? [displayTag] : []);
 //#endregion
+//#region industry/platforms.ts
+const PLATFORM_GROUPS = [
+	{
+		key: "pc",
+		label: "PC",
+		blurb: "PC 游戏与各数字商店",
+		platforms: [
+			{
+				key: "steam",
+				label: "Steam",
+				tags: ["Steam"],
+				title: "Steam|蒸汽平台",
+				hosts: [
+					"store.steampowered.com",
+					"steamcommunity.com",
+					"steampowered.com"
+				]
+			},
+			{
+				key: "epic",
+				label: "Epic",
+				tags: ["Epic Games"],
+				title: "Epic(?: Games)?(?: Store)?|堡垒之夜|虚幻引擎",
+				hosts: ["epicgames.com", "store.epicgames.com"]
+			},
+			{
+				key: "ubisoft",
+				label: "Ubisoft",
+				tags: ["育碧"],
+				title: "育碧|Ubisoft|刺客信条",
+				hosts: ["ubisoft.com"]
+			},
+			{
+				key: "gog",
+				label: "GOG",
+				tags: ["GOG"],
+				title: "GOG",
+				hosts: ["gog.com"]
+			},
+			{
+				key: "ea-app",
+				label: "EA App",
+				tags: ["EA"],
+				title: "EA App|Origin|艺电|Electronic Arts",
+				hosts: ["ea.com", "origin.com"]
+			},
+			{
+				key: "battlenet",
+				label: "Battle.net",
+				tags: ["暴雪"],
+				title: "战网|Battle\\.net|暴雪",
+				hosts: ["battle.net", "blizzard.com"]
+			},
+			{
+				key: "pc-other",
+				label: "其他 PC",
+				tags: ["PC"],
+				title: "\\bPC\\b|电脑|单机|端游",
+				hosts: []
+			}
+		]
+	},
+	{
+		key: "console",
+		label: "主机",
+		blurb: "PlayStation 与 Xbox",
+		platforms: [
+			{
+				key: "playstation",
+				label: "PlayStation",
+				tags: ["PlayStation"],
+				title: "PlayStation|PS5|PS4|索尼互动娱乐",
+				hosts: ["playstation.com", "blog.playstation.com"]
+			},
+			{
+				key: "xbox",
+				label: "Xbox",
+				tags: ["Xbox"],
+				title: "Xbox|微软游戏",
+				hosts: ["xbox.com", "news.xbox.com"]
+			},
+			{
+				key: "console-other",
+				label: "其他主机",
+				tags: ["主机"],
+				title: "主机|console",
+				hosts: []
+			}
+		]
+	},
+	{
+		key: "mobile",
+		label: "手游",
+		blurb: "Google Play 与 App Store",
+		platforms: [
+			{
+				key: "google-play",
+				label: "Google Play",
+				tags: ["Google Play"],
+				title: "Google Play|谷歌商店|安卓|Android",
+				hosts: ["play.google.com"]
+			},
+			{
+				key: "app-store",
+				label: "App Store",
+				tags: ["App Store"],
+				title: "App Store|苹果商店|\\biOS\\b|iPhone",
+				hosts: ["apps.apple.com", "itunes.apple.com"]
+			},
+			{
+				key: "mobile-other",
+				label: "其他手游",
+				tags: ["手游"],
+				title: "手游|手机游戏|移动端",
+				hosts: []
+			}
+		]
+	},
+	{
+		key: "handheld",
+		label: "掌机",
+		blurb: "Switch、Steam Deck 与 PS Vita",
+		platforms: [
+			{
+				key: "switch",
+				label: "Switch",
+				tags: ["Switch"],
+				title: "Switch|任天堂",
+				hosts: ["nintendo.com"]
+			},
+			{
+				key: "switch2",
+				label: "Switch 2",
+				tags: [],
+				title: "Switch\\s?2",
+				hosts: ["nintendo.com"]
+			},
+			{
+				key: "steam-deck",
+				label: "Steam Deck",
+				tags: ["掌机"],
+				title: "Steam Deck|SteamOS",
+				hosts: ["steampowered.com"]
+			},
+			{
+				key: "ps-vita",
+				label: "PS Vita",
+				tags: ["PS Vita"],
+				title: "PS\\s?Vita|PSV",
+				hosts: []
+			},
+			{
+				key: "handheld-other",
+				label: "其他掌机",
+				tags: ["掌机"],
+				title: "掌机|ROG Ally|Legion Go|AYANEO|GPD",
+				hosts: []
+			}
+		]
+	}
+];
+const PLATFORMS = PLATFORM_GROUPS.flatMap((g) => g.platforms.map((p) => ({
+	...p,
+	group: g.key
+})));
+const PLATFORM_KEYS = [...PLATFORM_GROUPS.map((g) => g.key), ...PLATFORMS.map((p) => p.key)];
+new Set(PLATFORM_KEYS);
+[
+	{
+		key: "hardware",
+		label: "硬件与外设",
+		title: "PC 主机 DIY 硬件与外设",
+		blurb: "显卡、CPU、主板、显示器、键鼠手柄和掌机硬件；游戏登陆某平台不算。",
+		tags: ["游戏硬件"],
+		titlePattern: "显卡|图形处理器|游戏硬件|游戏掌机|游戏主机|游戏显示器|电竞显示器|电竞鼠标|游戏鼠标|机械键盘|游戏键盘|无线手柄|游戏手柄|手柄评测|手柄[：:]|桌面 ?CPU|Steam Deck|ROG Xbox Ally|GeForce|Radeon|GPU|RTX[ -]?[0-9]|RX[ -]?[0-9]",
+		titleExclude: "奖品|奖池|抽奖|中奖|奖项|GeForce[ -]?NOW|销量|登陆|登录"
+	},
+	{
+		key: "picks",
+		label: "游戏推荐",
+		title: "游戏推荐",
+		blurb: "值得一玩的清单与盘点：情侣双人、小朋友的 Switch 游戏和 3A 入门。",
+		tags: ["游戏推荐"],
+		titlePattern: "推荐|盘点|必玩|值得玩|值得一玩|游戏清单|合集|有哪些|TOP\\s?\\d+|Top\\s?\\d+|最佳.{0,8}游戏|入门.{0,6}游戏",
+		titleExclude: "推荐配置|配置推荐|推荐理由|推荐信"
+	},
+	{
+		key: "esports",
+		label: "电竞新闻",
+		title: "电竞新闻",
+		blurb: "赛事、战队、选手和赛事运营；硬件与外设不在这里。",
+		tags: ["电竞"],
+		titlePattern: "赛事|战队|选手|联赛|杯赛|锦标赛|决赛|半决赛|小组赛|季后赛|世界赛|LPL|LCK|KPL|LEC|LCS|MSI|电竞|eSports|Valorant Champions",
+		excludeCategories: [
+			"game-releases",
+			"game-updates",
+			"tip",
+			"opinion"
+		]
+	},
+	{
+		key: "aaa",
+		label: "大厂新作",
+		title: "大厂新作",
+		blurb: "大厂与知名发行商的新作公布、发售和首次登陆。",
+		categories: ["game-releases"],
+		requireEntity: true
+	},
+	{
+		key: "updates",
+		label: "重要更新",
+		title: "重要游戏更新",
+		blurb: "赛季、资料片、大型补丁和游戏服务的重大变更。",
+		categories: ["game-updates"]
+	},
+	{
+		key: "industry",
+		label: "行业工作室",
+		title: "行业与工作室新闻",
+		blurb: "并购、人员变动、立项与取消、财报、监管和工作室经营。",
+		categories: ["industry"]
+	},
+	{
+		key: "reviews",
+		label: "游戏评测",
+		title: "游戏评测",
+		blurb: "有实测结论的独立评测与分析。",
+		categories: ["opinion"]
+	},
+	{
+		key: "guides",
+		label: "游戏攻略",
+		title: "游戏攻略",
+		blurb: "有清楚前提、能解决具体问题的玩法与性能指南。",
+		categories: ["tip"]
+	}
+].map((s) => s.key);
+//#endregion
 //#region site/site.ts
 /**
 * 日报、周报、月报什么时候出（北京时间，HH:mm）：日报收这个时间之前的 24 小时，周报在每个自然周之后的周一出，
@@ -597,7 +835,10 @@ const SITE = {
 		"游戏日报",
 		"PC 游戏",
 		"主机游戏",
-		"手游"
+		"手游",
+		"喜加一",
+		"Steam 史低",
+		"TGA"
 	],
 	/**
 	* 搜索引擎站长平台的网站验证（选填）：meta 名 → 平台给的验证码，放在首页的 head 里。
@@ -1648,6 +1889,50 @@ function Sheet({ open, onClose, title, children, label, centered = false }) {
 	}), document.body);
 }
 //#endregion
+//#region apps/web/app/components/ui/ContentImage.tsx
+/** Content artwork, never an avatar or a decorative substitute for a missing picture. */
+function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100vw - 32px)", priority = false, linked = true, className = "" }) {
+	const [failed, setFailed] = useState(null);
+	const [loaded, setLoaded] = useState(null);
+	if (!image) return null;
+	const width = image.width && image.width > 0 ? image.width : 640;
+	const height = image.height && image.height > 0 ? image.height : 360;
+	const description = image.alt?.trim() || alt;
+	const broken = failed === image.url;
+	const picture = broken ? /* @__PURE__ */ jsx("span", {
+		role: "status",
+		className: "flex size-full items-center justify-center px-2 text-center text-[12px] text-ink-4",
+		children: "图片暂不可用"
+	}) : /* @__PURE__ */ jsx(Picture, {
+		src: image.url,
+		srcSet: image.srcSet,
+		sizes,
+		width,
+		height,
+		alt: description,
+		loading: priority ? "eager" : "lazy",
+		fetchPriority: priority ? "high" : "auto",
+		decoding: "async",
+		onLoad: () => setLoaded(image.url),
+		onError: () => setFailed(image.url),
+		className: "size-full object-cover"
+	});
+	return /* @__PURE__ */ jsx("span", {
+		"data-content-image": "",
+		"data-image-status": broken ? "error" : loaded === image.url ? "loaded" : "pending",
+		className: `relative block shrink-0 overflow-hidden rounded-control bg-bg-sunk ${className}`,
+		style: { aspectRatio: `${width} / ${height}` },
+		children: linked ? /* @__PURE__ */ jsx("a", {
+			href: image.sourceUrl,
+			target: "_blank",
+			rel: "noopener noreferrer",
+			"aria-label": `图片来源：${description}`,
+			className: "relative z-10 block size-full",
+			children: picture
+		}) : picture
+	});
+}
+//#endregion
 //#region apps/web/app/lib/session-cache.ts
 const MAX_MEMORY_ENTRIES = 20;
 function sessionCache(prefix, maxAge) {
@@ -1735,7 +2020,9 @@ function filterParams(f) {
 	return {
 		channel: f.channel === "all" ? null : f.channel,
 		category: f.category,
-		tag: f.tag
+		tag: f.tag,
+		section: f.section ?? null,
+		platform: f.platform ?? null
 	};
 }
 //#endregion
@@ -1891,8 +2178,14 @@ function GroupSources({ group, filters, parentId }) {
 		children: [/* @__PURE__ */ jsx("ul", {
 			className: "divide-y divide-line-soft",
 			children: others.map((r) => /* @__PURE__ */ jsxs("li", {
-				className: "flex items-baseline gap-2 py-1.5 text-[13px]",
+				className: "flex items-center gap-2 py-1.5 text-[13px]",
 				children: [
+					/* @__PURE__ */ jsx(ContentImage, {
+						image: r.image,
+						alt: `${r.title}配图`,
+						sizes: "48px",
+						className: "w-12 max-h-12"
+					}),
 					/* @__PURE__ */ jsx("span", {
 						className: "w-[108px] shrink-0 truncate text-ink-4",
 						children: r.source.name
@@ -1961,31 +2254,40 @@ function GroupSheet({ open, onClose, group, filters, parentId }) {
 				className: "divide-y divide-line-soft",
 				children: others.map((r) => /* @__PURE__ */ jsxs("li", {
 					className: "flex items-start gap-2 py-3",
-					children: [/* @__PURE__ */ jsxs(Link, {
-						to: `/items/${r.id}`,
-						className: "min-w-0 flex-1 active:opacity-60",
-						children: [/* @__PURE__ */ jsxs("span", {
-							className: "block text-[12.5px] text-ink-4",
-							children: [
-								r.source.name,
-								" · ",
-								/* @__PURE__ */ jsx("span", {
-									className: "num",
-									children: monthDayTime(r.timelineAt)
-								})
-							]
-						}), /* @__PURE__ */ jsx("span", {
-							className: `mt-0.5 line-clamp-2 text-[15px] leading-[1.5] ${readTone(read.has(r.id), "text-ink-2")}`,
-							children: r.title
-						})]
-					}), /* @__PURE__ */ jsx("a", {
-						href: r.originalUrl,
-						target: "_blank",
-						rel: "noopener noreferrer",
-						"aria-label": "打开原文",
-						className: "-mr-2 grid size-11 shrink-0 place-items-center rounded-full text-ink-4 active:bg-bg-sunk",
-						children: /* @__PURE__ */ jsx(IconArrowUpRight, { size: 16 })
-					})]
+					children: [
+						/* @__PURE__ */ jsx(ContentImage, {
+							image: r.image,
+							alt: `${r.title}配图`,
+							sizes: "64px",
+							className: "mt-1 w-16 max-h-16"
+						}),
+						/* @__PURE__ */ jsxs(Link, {
+							to: `/items/${r.id}`,
+							className: "min-w-0 flex-1 active:opacity-60",
+							children: [/* @__PURE__ */ jsxs("span", {
+								className: "block text-[12.5px] text-ink-4",
+								children: [
+									r.source.name,
+									" · ",
+									/* @__PURE__ */ jsx("span", {
+										className: "num",
+										children: monthDayTime(r.timelineAt)
+									})
+								]
+							}), /* @__PURE__ */ jsx("span", {
+								className: `mt-0.5 line-clamp-2 text-[15px] leading-[1.5] ${readTone(read.has(r.id), "text-ink-2")}`,
+								children: r.title
+							})]
+						}),
+						/* @__PURE__ */ jsx("a", {
+							href: r.originalUrl,
+							target: "_blank",
+							rel: "noopener noreferrer",
+							"aria-label": "打开原文",
+							className: "-mr-2 grid size-11 shrink-0 place-items-center rounded-full text-ink-4 active:bg-bg-sunk",
+							children: /* @__PURE__ */ jsx(IconArrowUpRight, { size: 16 })
+						})
+					]
 				}, r.id))
 			}), /* @__PURE__ */ jsx("div", {
 				className: "py-2",
@@ -2119,6 +2421,12 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 				className: "mt-1 line-clamp-2 text-[14.5px] leading-[1.7] text-ink-3 lg:mt-2 lg:line-clamp-3 lg:text-[15px] lg:leading-[1.75]",
 				children: shortAddresses(item.summary)
 			})] }),
+			!isX && /* @__PURE__ */ jsx(ContentImage, {
+				image: item.image,
+				alt: `${item.title}配图`,
+				sizes: "(min-width: 700px) 240px, 160px",
+				className: "mt-2.5 w-40 lg:w-60"
+			}),
 			isX && item.x.media.length > 0 && /* @__PURE__ */ jsx(MediaThumbs, {
 				media: item.x.media,
 				className: "mt-2.5"

@@ -16,6 +16,7 @@ import { MediaThumbs, SourceLine, StarButton, readTone } from "./parts";
 import { GroupButton, GroupSources } from "./ReadingGroup";
 import { QuotedLine } from "../item/QuotedPost";
 import { rememberPreview } from "../item/preview";
+import { ContentImage } from "../../components/ui/ContentImage";
 
 export interface FeedItemProps {
   item: FeedItemSummary;
@@ -83,6 +84,7 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
         </>
       )}
 
+      {!isX && <ContentImage image={item.image} alt={`${item.title}配图`} sizes="(min-width: 700px) 240px, 160px" className="mt-2.5 w-40 lg:w-60" />}
       {isX && item.x!.media.length > 0 && <MediaThumbs media={item.x!.media} className="mt-2.5" />}
       {isX && item.x!.quoted?.text && <QuotedLine quoted={item.x!.quoted} />}
 

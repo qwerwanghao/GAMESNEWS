@@ -82,6 +82,22 @@
     title.append(link); article.append(header, title);
     if (item.summary) article.append(node("p", "snapshot-result-summary", item.summary));
     if (item.reason) article.append(node("p", "snapshot-result-reason", `推荐理由：${item.reason}`));
+    // Saved records can outlive an export; only accept immutable assets from this snapshot.
+    const image = item.image;
+    if (image && typeof image.url === "string") {
+      try {
+        const asset = new URL(image.url);
+        const base = new URL(root);
+        if (asset.origin === base.origin && asset.pathname.startsWith(`${base.pathname}media/`) && !asset.search && !asset.hash) {
+          const picture = node("img");
+          picture.src = asset.href;
+          picture.alt = typeof image.alt === "string" ? image.alt : "";
+          picture.loading = "lazy"; picture.decoding = "async";
+          picture.style.maxWidth = "100%"; picture.style.maxHeight = "200px"; picture.style.objectFit = "cover";
+          article.append(picture);
+        }
+      } catch { /* Ignore malformed or obsolete saved images. */ }
+    }
     return article;
   }
   async function searchCollection() {
@@ -271,7 +287,10 @@
     const available = new Set(entries.filter((entry) => entry.available).map((entry) => entry.id));
     const draw = () => {
       let displayed;
-      if (view === "starred") displayed = Object.values(saved()).reverse();
+      if (view === "starred") {
+        const current = new Map(entries.map((entry) => [entry.id, entry]));
+        displayed = Object.values(saved()).reverse().map((item) => ({ ...item, image: current.get(item.id)?.image ?? null }));
+      }
       else {
         const words = input.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
         displayed = words.length ? entries.filter((entry) => {

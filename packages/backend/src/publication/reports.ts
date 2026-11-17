@@ -10,6 +10,7 @@ import { dailyUrl, itemUrl, periodUrl, siteUrl } from "./links.ts";
 import { publicSourceName } from "./rules.ts";
 import { listedCondition } from "./scope.ts";
 import { mentionsIn } from "./mentions.ts";
+import { imageView } from "./images.ts";
 
 export type { ReportKind };
 
@@ -32,15 +33,19 @@ interface Availability {
   sourceIcon: string | null;
   publishedAt: Date | null;
   storyId: string | null;
+  image: ReturnType<typeof imageView>;
 }
 
 async function availability(ids: string[]): Promise<Map<string, Availability>> {
   const out = new Map<string, Availability>();
   if (ids.length === 0) return out;
-  const rows = await sql<{ id: string; available: boolean; summary: string | null; first_party: boolean; source_id: string; source_name: string | null; icon_url: string | null; story_id: string | null; at: Date | null }[]>`
+  const rows = await sql<{ id: string; available: boolean; summary: string | null; first_party: boolean; source_id: string; source_name: string | null; icon_url: string | null; story_id: string | null; at: Date | null; url: string; card_image: unknown }[]>`
     SELECT p.article_id AS id, (${listedCondition(new Date())}) AS available, p.summary, (s.tier = 'T1') AS first_party, p.source_id, s.name AS source_name, s.icon_url,
-      st.public_id::text AS story_id, coalesce(p.published_at, p.discovered_at) AS at
+      st.public_id::text AS story_id, coalesce(p.published_at, p.discovered_at) AS at, p.url,
+      -- A prepared thumbnail is separate from body access; withdrawn or unreleased reports lend neither.
+      CASE WHEN (${listedCondition(new Date())}) THEN a.card_image END AS card_image
     FROM publications p LEFT JOIN sources s ON s.id = p.source_id LEFT JOIN stories st ON st.id = p.story_id
+    LEFT JOIN articles a ON a.id = p.article_id
     WHERE p.article_id IN ${sql(ids)}`;
   for (const r of rows) {
     out.set(r.id, {
@@ -52,6 +57,7 @@ async function availability(ids: string[]): Promise<Map<string, Availability>> {
       sourceIcon: r.icon_url,
       publishedAt: r.at,
       storyId: r.story_id,
+      image: imageView(r.card_image, r.url),
     });
   }
   return out;
@@ -239,6 +245,7 @@ function citationFrom(raw: Record<string, any>, avail: Map<string, Availability>
     ...(iconSrcSet ? { sourceIconSrcSet: iconSrcSet } : {}),
     firstParty: a?.firstParty ?? false,
     available: true,
+    image: a?.image ?? null,
   };
 }
 

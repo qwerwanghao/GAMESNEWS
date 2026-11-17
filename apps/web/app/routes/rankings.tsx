@@ -1,7 +1,10 @@
-// 排行榜目录：TGA 年度游戏与编辑推荐榜单。数据在 industry/rankings.ts，人工维护。
+// 排行榜目录：TGA 年度游戏与编辑推荐榜单。
 import { Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/rankings";
-import { RANKINGS } from "@aihot/industry/rankings";
+import type { RankingsResponse } from "@aihot/contracts/site";
+import { apiGet, cachedPage } from "../lib/api.server";
+import { pageReuse } from "../lib/page-reuse";
+import { ContentImage } from "../components/ui/ContentImage";
 import { SITE } from "@aihot/site";
 import { pageMeta } from "../lib/seo";
 import { PhoneBar } from "../components/shell/PhoneBar";
@@ -10,9 +13,11 @@ import { IconChevronRight } from "../components/icons";
 import type { Screen } from "../components/shell/screens";
 
 export const handle: Screen = { home: navUp("/rankings").tab, name: "排行榜" };
+export { pageHeaders as headers } from "../lib/api.server";
+export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
-export async function loader() {
-  return { rankings: RANKINGS };
+export async function loader({ request }: Route.LoaderArgs) {
+  return cachedPage(300, await apiGet<RankingsResponse>("/api/site/rankings", { signal: request.signal }));
 }
 
 export function meta({ loaderData }: Route.MetaArgs) {
@@ -43,6 +48,7 @@ export default function RankingsPage() {
       <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:mt-0 lg:gap-4">
         {rankings.map((ranking) => (
           <Link key={ranking.slug} to={`/rankings/${ranking.slug}`} className="card group flex flex-col gap-2 p-5 transition-colors hover:border-line-strong">
+            <ContentImage image={ranking.image ?? ranking.years?.find((year) => year.winnerImage)?.winnerImage ?? ranking.items?.find((item) => item.image)?.image} alt={ranking.title} linked={false} className="w-full" sizes="(min-width: 640px) 360px, calc(100vw - 64px)" />
             <span className="text-[12px] font-semibold text-accent">{ranking.kind === "tga" ? "TGA" : "编辑推荐"}</span>
             <h2 className="text-[17px] font-semibold text-ink group-hover:text-accent">{ranking.title}</h2>
             <p className="text-[13px] leading-relaxed text-ink-3">{ranking.description}</p>

@@ -4,6 +4,7 @@ import type { ItemAvailability } from "@aihot/contracts/site";
 import { shortAddresses } from "@aihot/contracts/addresses";
 import { SITE } from "@aihot/site";
 import { Presence } from "../components/ui/Presence";
+import { ContentImage } from "../components/ui/ContentImage";
 import { edgeTtl } from "../lib/api.server";
 import { pageMeta } from "../lib/seo";
 import { exportBundle, importBundle, removeStar, useStarred, type ImportReport } from "../lib/local-state";
@@ -171,6 +172,7 @@ export default function StarredPage() {
                   )}
                 </h2>
                 {s.summary && <p className="mt-1.5 line-clamp-2 text-[14px] leading-[1.75] text-ink-3">{shortAddresses(s.summary)}</p>}
+                {!unavailable && <ContentImage image={current?.image} alt={`${s.title}配图`} sizes="(min-width: 700px) 240px, 160px" className="mt-2.5 w-40 lg:w-60" />}
                 {unavailable && <p className="mt-2 text-[12.5px] text-hot">这条内容已经下架，收藏会一直保留，直到你手动移除。</p>}
                 {status === "summary-only" && <p className="mt-2 text-[12.5px] text-amber-ink">应来源方要求，这条内容现在只提供摘要。</p>}
               </li>

@@ -10,6 +10,7 @@ import { toFeedItemSummary } from "../publication/items.ts";
 import { loadItemOgCard } from "../publication/og.ts";
 import { renderOg } from "./og.ts";
 import { logError } from "../lib/log-error.ts";
+import { ensureCardImage } from "../content/card-image.ts";
 
 /** The (source, mode) pairs the proxy URLs in these public answers point at. AVIF variants are made from their rendition. */
 export function proxiedRenditions(answers: unknown[]): Array<{ url: string; mode: string }> {
@@ -24,6 +25,10 @@ export function proxiedRenditions(answers: unknown[]): Array<{ url: string; mode
 }
 
 export async function prepareArticleMedia(articleId: string): Promise<{ renditions: number; failed: number; animatedSaved: number; avifSaved: number }> {
+  if (process.env.COLLECT_ENABLED !== "true") return { renditions: 0, failed: 0, animatedSaved: 0, avifSaved: 0 };
+  // The representative card image first: what the detail below reads includes it, so its renditions
+  // are prepared in the same run (content/card-image.ts).
+  await ensureCardImage(articleId);
   const [zh, original] = await Promise.all([loadItemDetail(articleId), loadItemDetail(articleId, "original")]);
   if (zh.kind !== "found" || original.kind !== "found") return { renditions: 0, failed: 0, animatedSaved: 0, avifSaved: 0 };
   let failed = 0;
