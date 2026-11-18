@@ -99,6 +99,12 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### 独立「游戏推荐」与 20 大类型 Steam 热度「排行榜」（2026 年 11 月 18 日）
+
+原排行榜中的 3 份场景推荐（情侣双人、小朋友 Switch 游戏、3A 入门）与历年 TGA 年度游戏（2014–2025）迁至独立板块「游戏推荐」（`/picks`、`/picks/:slug`、`GET /api/site/picks`、`GET /api/site/picks/:slug`），并在电脑侧栏与手机“我的”页新增入口；每款推荐游戏补充权威媒体深度评测原文链接与提炼中文简述，静态页面只读不调用模型。
+
+`/rankings` 与 `/rankings/:slug` 重新设计为覆盖全部 20 个游戏类型的 Steam 国区当前热销前十排行榜（页面顶部 20 类型芯片切换直看 Top 10），数据由 worker 通过 Steam 官方 `IStoreQueryService` 接口每日（北京时间 09:25 定时任务 `rankings.steam-genres` 及开启采集时启动预热 `primeRankings()`）写入 `settings` 表的 `'rankings.snapshot'`。无需数据库迁移或新环境变量；部署上线后先核实 `refreshGenreRankings()` 已生成完整 20 类榜单并由公开接口返回 200 条记录，再触发重新发布 GitHub Pages。
+
 #### Steam 国区热销史低最多展示 100 款（2026 年 11 月 18 日）
 
 采集器改用 Steam 国区热销折扣结果（`filter=topsellers`），保持商店排序，并沿用同 App、同商店、同地区及人民币价格核对。动态站和 Pages 只展示前 100 个符合条件的游戏，每页 20 款，最多 5 页，不生成空白页；更多优惠跳转 IsThereAnyDeal。旧折扣排序快照保留到首次成功的热销采集，但不会被标成热销。部署 worker、API 和 Web 后，确认 `refreshSteamStoreLows()` 已成功并且公开接口返回热销列表，再重新发布 Pages。无需数据库迁移或新环境变量。

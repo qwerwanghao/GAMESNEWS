@@ -12,7 +12,8 @@ import { CATEGORIES } from "../industry/taxonomy.ts";
 import { isHardwareReport } from "../industry/discovery.ts";
 import { PLATFORM_KEYS, platformKeysOf } from "../industry/platforms.ts";
 import { SECTION_KEYS, sectionOf } from "../industry/sections.ts";
-import { RANKINGS } from "../industry/rankings.ts";
+import { GENRE_RANKINGS } from "../industry/rankings.ts";
+import { PICKS } from "../industry/picks.ts";
 import { OFFERS, steamLowPageCount } from "../industry/offers.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
@@ -139,8 +140,8 @@ function destination(url: URL): string | null {
     return Number.isSafeInteger(page) && page > 1 && page <= steamLowPageCount(OFFERS.steamLowLimit)
       ? `freebies/steam/page/${page}/` : "freebies/steam/";
   }
-  if (["/hot", "/daily", "/daily/archive", "/weekly", "/monthly", "/topics", "/starred", "/about", "/terms", "/privacy", "/changelog", "/more", "/freebies", "/rankings"].includes(pathname)) return `${pathname.slice(1)}/`;
-  const detail = pathname.match(/^\/(items|story|topics|rankings|daily|weekly|monthly)\/([a-zA-Z0-9_-]+)$/);
+  if (["/hot", "/daily", "/daily/archive", "/weekly", "/monthly", "/topics", "/starred", "/about", "/terms", "/privacy", "/changelog", "/more", "/freebies", "/rankings", "/picks"].includes(pathname)) return `${pathname.slice(1)}/`;
+  const detail = pathname.match(/^\/(items|story|topics|rankings|picks|daily|weekly|monthly)\/([a-zA-Z0-9_-]+)$/);
   if (!detail || !topicPattern.test(detail[2]!)) return null;
   if (detail[1] === "items" && !idPattern.test(detail[2]!)) return null;
   return `${detail[1]}/${detail[2]}/`;
@@ -229,8 +230,9 @@ await batches([...platforms], async (platform) => {
 });
 
 const pages = new Map<string, string>();
-const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "monthly/", "topics/", "starred/", "about/", "terms/", "privacy/", "changelog/", "more/", "freebies/", "freebies/steam/", "rankings/"];
-for (const ranking of RANKINGS) primary.push(`rankings/${ranking.slug}/`);
+const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "monthly/", "topics/", "starred/", "about/", "terms/", "privacy/", "changelog/", "more/", "freebies/", "freebies/steam/", "rankings/", "picks/"];
+for (const genre of GENRE_RANKINGS) primary.push(`rankings/${genre.slug}/`);
+for (const pick of PICKS) primary.push(`picks/${pick.slug}/`);
 const steamPages = steamLowPageCount(offers?.steamLows?.length ?? 0);
 for (let page = 2; page <= steamPages; page++) primary.push(`freebies/steam/page/${page}/`);
 for (const section of ["selected", "all"]) {
@@ -687,7 +689,7 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   // PhoneBar's original back control is a button, so record its destination
   // before the live application's event handlers are removed.
   const phoneBack = $("header[data-phone-bar] > div > div").first().children("button").first();
-  const backRoutes: Record<string, string> = { "精选": "", "全部": "all/", "热点": "hot/", "日报": "daily/", "全部主题": "topics/", "我的": "more/" };
+  const backRoutes: Record<string, string> = { "精选": "", "全部": "all/", "热点": "hot/", "日报": "daily/", "全部主题": "topics/", "排行榜": "rankings/", "游戏推荐": "picks/", "我的": "more/" };
   const backLabel = phoneBack.text().trim();
   if (Object.hasOwn(backRoutes, backLabel)) phoneBack.attr("data-snapshot-back", backRoutes[backLabel]!);
   if (route.startsWith("story/")) {

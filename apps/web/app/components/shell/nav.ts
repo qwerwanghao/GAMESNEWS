@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { NAV, subjectAfter, withSubject } from "@aihot/site";
 import { webModules } from "../../site-modules";
 import {
-  IconBolt, IconBookmark, IconChart, IconDoc, IconFlame, IconGift, IconGrid, IconHeart, IconHistory, IconList, IconMessage, IconPlug, IconUser,
+  IconBolt, IconBookmark, IconChart, IconDoc, IconFlame, IconGamepad, IconGift, IconGrid, IconHeart, IconHistory, IconList, IconMessage, IconPlug, IconUser,
 } from "../icons";
 
 export interface NavItem {
@@ -30,6 +30,7 @@ const SECTIONS: Array<{ title: string; items: NavItem[] }> = [
       { to: "/freebies", label: "喜加一", icon: IconGift },
       { to: "/topics", label: "主题", icon: IconGrid },
       { to: "/rankings", label: "排行榜", icon: IconChart },
+      { to: "/picks", label: "游戏推荐", icon: IconGamepad },
       { to: "/starred", label: "收藏", icon: IconBookmark },
     ],
   },
@@ -51,6 +52,7 @@ const UP = {
   "/hot": { name: "热点榜", back: "热点", tab: "hot" },
   "/topics": { name: "主题", back: "全部主题", tab: "me" },
   "/rankings": { name: "排行榜", back: "排行榜", tab: "me" },
+  "/picks": { name: "游戏推荐", back: "游戏推荐", tab: "me" },
 } as const;
 
 /**

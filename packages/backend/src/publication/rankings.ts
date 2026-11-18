@@ -1,41 +1,123 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import type { ImageView, RankingView, RankingsResponse } from "@aihot/contracts/site";
-import { RANKINGS, type Ranking } from "@aihot/industry/rankings";
-import { REPO_ROOT } from "../config.ts";
+// 全类型游戏热度排行榜的只读快照读取与原子更新。页面只读 PostgreSQL settings 快照，不请求外部接口。
+import type { GenreRankingGame, GenreRankingView, RankingResponse, RankingsResponse } from "@aihot/contracts/site";
+import { GENRE_RANKINGS, genreBySlug, RANKING_GROUPS, RANKINGS_SOURCE } from "@aihot/industry/rankings";
+import { sql } from "../db.ts";
 import { imageView, type ImageSource } from "./images.ts";
 
-type Candidate = Omit<ImageSource, "alt"> & { name: string };
-const candidates = JSON.parse(readFileSync(path.join(REPO_ROOT, "industry/game-images.json"), "utf8")) as Candidate[];
-const byName = new Map<string, Candidate | null>();
-for (const candidate of candidates) {
-  // Ambiguous duplicate names are not sufficient evidence to choose a cover.
-  byName.set(candidate.name, byName.has(candidate.name) ? null : candidate);
+export interface StoredGenreGame extends Omit<GenreRankingGame, "image"> {
+  image: ImageSource | null;
 }
 
-function cover(name: string, alt?: string): ImageView | null {
-  const candidate = byName.get(name);
-  if (!candidate) return null;
-  return imageView({ ...candidate, alt: alt ?? name, type: "game-cover" });
+export interface StoredGenreBucket {
+  fetchedAt: string | null;
+  items: StoredGenreGame[];
 }
 
-function rankingView(ranking: Ranking): RankingView {
+export interface RankingsSnapshot {
+  fetchedAt: string | null;
+  genres: Record<string, StoredGenreBucket>;
+}
+
+const SETTINGS_KEY = "rankings.snapshot";
+
+export function emptyRankingsSnapshot(): RankingsSnapshot {
+  return { fetchedAt: null, genres: {} };
+}
+
+function validTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function validGame(entry: unknown): entry is StoredGenreGame {
+  if (!entry || typeof entry !== "object") return false;
+  const g = entry as Partial<StoredGenreGame>;
+  if (!Number.isSafeInteger(g.rank) || (g.rank ?? 0) < 1 || (g.rank ?? 0) > RANKINGS_SOURCE.topLimit) return false;
+  if (!Number.isSafeInteger(g.appid) || (g.appid ?? 0) <= 0) return false;
+  if (typeof g.title !== "string" || g.title.trim() === "") return false;
+  const url = typeof g.url === "string" ? URL.parse(g.url) : null;
+  if (!url || url.protocol !== "https:" || url.hostname !== "store.steampowered.com" || url.username || url.password
+    || !url.pathname.startsWith(`/app/${g.appid}`)) return false;
+  if (typeof g.isFree !== "boolean" || g.currency !== "CNY") return false;
+  if (g.isFree) {
+    if (g.finalPrice !== null || g.normalPrice !== null || g.discountPercent !== 0) return false;
+  } else {
+    if (!Number.isSafeInteger(g.finalPrice) || (g.finalPrice ?? 0) <= 0) return false;
+    if (g.normalPrice !== null && (!Number.isSafeInteger(g.normalPrice) || g.normalPrice! < g.finalPrice!)) return false;
+    if (!Number.isSafeInteger(g.discountPercent) || g.discountPercent! < 0 || g.discountPercent! > 100) return false;
+  }
+  return true;
+}
+
+function normalizeSnapshot(raw: unknown): RankingsSnapshot {
+  if (!raw || typeof raw !== "object") return emptyRankingsSnapshot();
+  const data = raw as Partial<RankingsSnapshot>;
+  const fetchedAt = validTimestamp(data.fetchedAt) ? data.fetchedAt : null;
+  const genres: Record<string, StoredGenreBucket> = {};
+  if (data.genres && typeof data.genres === "object") {
+    for (const cfg of GENRE_RANKINGS) {
+      const bucket = data.genres[cfg.slug];
+      if (!bucket || typeof bucket !== "object" || !Array.isArray(bucket.items)) continue;
+      const items = bucket.items.filter(validGame).slice(0, RANKINGS_SOURCE.topLimit)
+        .map((item, idx) => ({ ...item, rank: idx + 1 }));
+      genres[cfg.slug] = {
+        fetchedAt: validTimestamp(bucket.fetchedAt) ? bucket.fetchedAt : null,
+        items,
+      };
+    }
+  }
+  return { fetchedAt, genres };
+}
+
+export async function loadRankingsSnapshot(): Promise<RankingsSnapshot> {
+  const [row] = await sql<{ value: unknown }[]>`SELECT value FROM settings WHERE key = ${SETTINGS_KEY}`;
+  return row ? normalizeSnapshot(row.value) : emptyRankingsSnapshot();
+}
+
+export async function loadRankings(): Promise<RankingsResponse> {
+  const snapshot = await loadRankingsSnapshot();
+  const genres: GenreRankingView[] = GENRE_RANKINGS.map((cfg) => {
+    const bucket = snapshot.genres[cfg.slug];
+    const items: GenreRankingGame[] = (bucket?.items ?? []).map((item) => ({
+      ...item,
+      image: item.image ? imageView(item.image, item.url) : null,
+    }));
+    return {
+      slug: cfg.slug,
+      label: cfg.label,
+      title: cfg.title,
+      group: cfg.group,
+      description: cfg.description,
+      sourceUrl: cfg.sourceUrl,
+      fetchedAt: bucket?.fetchedAt ?? null,
+      items,
+    };
+  });
   return {
-    ...ranking,
-    ...(ranking.years && { years: ranking.years.map((year) => ({
-      ...year,
-      winnerImage: cover(year.winner, year.winnerZh),
-      nominees: year.nominees.map((nominee) => ({ ...nominee, image: cover(nominee.name, nominee.zh) })),
-    })) }),
-    ...(ranking.items && { items: ranking.items.map((item) => ({ ...item, image: cover(item.name, item.zh) })) }),
+    fetchedAt: snapshot.fetchedAt,
+    groups: [...RANKING_GROUPS],
+    genres,
   };
 }
 
-export function loadRankings(): RankingsResponse {
-  return { rankings: RANKINGS.map(rankingView) };
+export async function loadRanking(slug: string): Promise<RankingResponse | null> {
+  if (!genreBySlug(slug)) return null;
+  const all = await loadRankings();
+  const genre = all.genres.find((g) => g.slug === slug);
+  return genre ? { fetchedAt: all.fetchedAt, genre } : null;
 }
 
-export function loadRanking(slug: string): RankingView | null {
-  const ranking = RANKINGS.find((entry) => entry.slug === slug);
-  return ranking ? rankingView(ranking) : null;
+/** Lock and update the rankings snapshot atomically inside a transaction. */
+export async function updateRankings(update: (current: RankingsSnapshot) => RankingsSnapshot): Promise<RankingsSnapshot> {
+  return sql.begin(async (tx) => {
+    let [row] = await tx<{ value: unknown }[]>`SELECT value FROM settings WHERE key = ${SETTINGS_KEY} FOR UPDATE`;
+    if (!row) {
+      const initial = emptyRankingsSnapshot();
+      await tx`INSERT INTO settings (key, value) VALUES (${SETTINGS_KEY}, ${tx.json(initial as never)}) ON CONFLICT (key) DO NOTHING`;
+      [row] = await tx<{ value: unknown }[]>`SELECT value FROM settings WHERE key = ${SETTINGS_KEY} FOR UPDATE`;
+    }
+    const current = normalizeSnapshot(row?.value);
+    const next = normalizeSnapshot(update(current));
+    await tx`UPDATE settings SET value = ${tx.json(next as never)}, updated_at = now() WHERE key = ${SETTINGS_KEY}`;
+    return next;
+  }) as Promise<RankingsSnapshot>;
 }

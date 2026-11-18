@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { after, beforeEach, test } from "node:test";
+import Fastify from "fastify";
+import { closeDb, sql } from "@aihot/backend/db";
+import { GENRE_RANKINGS, RANKING_GROUPS } from "@aihot/industry/rankings";
+import { refreshGenreRankings } from "@aihot/backend/jobs/rankings";
+import { loadRanking, loadRankings, loadRankingsSnapshot } from "@aihot/backend/publication/rankings";
+import { registerSite } from "../apps/api/src/routes/site.ts";
+
+process.env.IMG_PROXY_SIGN_SECRET = "test-img-secret-0123456789";
+
+after(closeDb);
+beforeEach(async () => {
+  await sql`DELETE FROM settings WHERE key = 'rankings.snapshot'`;
+});
+
+test("all 20 genres belong to declared groups and have unique slugs", () => {
+  assert.equal(GENRE_RANKINGS.length, 20);
+  const groupKeys = new Set(RANKING_GROUPS.map((g) => g.key));
+  const slugs = new Set<string>();
+  for (const genre of GENRE_RANKINGS) {
+    assert.ok(groupKeys.has(genre.group), `${genre.slug}: unknown group ${genre.group}`);
+    assert.equal(slugs.has(genre.slug), false, `duplicate slug ${genre.slug}`);
+    slugs.add(genre.slug);
+    assert.ok(genre.primaryTagIds.length > 0, genre.slug);
+  }
+});
+
+test("public rankings read stays pure read-only when snapshot is empty and answers HTTP API cleanly", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("public reads must not fetch"); };
+  const app = Fastify();
+  registerSite(app);
+  try {
+    const empty = await loadRankings();
+    assert.equal(empty.fetchedAt, null);
+    assert.equal(empty.genres.length, 20);
+    assert.ok(empty.genres.every((g) => g.items.length === 0));
+    const [row] = await sql`SELECT 1 FROM settings WHERE key = 'rankings.snapshot'`;
+    assert.equal(row, undefined, "public read does not insert into settings");
+
+    const listRes = await app.inject({ url: "/api/site/rankings" });
+    assert.equal(listRes.statusCode, 200);
+    assert.equal(listRes.json().genres.length, 20);
+
+    const detailRes = await app.inject({ url: "/api/site/rankings/action" });
+    assert.equal(detailRes.statusCode, 200);
+    assert.equal(detailRes.json().genre.slug, "action");
+
+    const missing = await app.inject({ url: "/api/site/rankings/unknown-genre" });
+    assert.equal(missing.statusCode, 404);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
+
+test("refreshGenreRankings parses top-10 Steam games, filters noise, and persists snapshot", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const parsed = new URL(String(input));
+    const query = JSON.parse(parsed.searchParams.get("input_json")!);
+    const firstGroup = query.query.filters.tagids_must_match[0].tagids as number[];
+    const genre = GENRE_RANKINGS.find((g) => g.mustTagIds[0]!.every((t, idx) => firstGroup[idx] === t))!;
+    const primary = genre.primaryTagIds[0]!;
+    const items = [
+      // Filtered out: coming soon
+      { appid: 9001, type: 0, name: "Unreleased", tagids: [primary], release: { is_coming_soon: true }, is_free: true },
+      // Filtered out: subscription pass (EA Play)
+      {
+        appid: 1289670, type: 0, name: "EA Play", tagids: [primary],
+        release: { is_coming_soon: false },
+        best_purchase_option: { final_price_in_cents: "3800", formatted_final_price: "¥38.00", package_group: "subscriptions", recurrence_info: { packageid: 1 } },
+      },
+      // Filtered out: adult tag in top 3
+      { appid: 9002, type: 0, name: "Adult", tagids: [12095, primary], release: { is_coming_soon: false }, is_free: true },
+      // Filtered out: non-CNY price
+      {
+        appid: 9003, type: 0, name: "USD Game", tagids: [primary], release: { is_coming_soon: false },
+        best_purchase_option: { final_price_in_cents: "1999", formatted_final_price: "$19.99" },
+      },
+      // Filtered out: primary tag outside primaryTopN
+      { appid: 9004, type: 0, name: "Off Genre", tagids: [1, 2, 3, 4, 5, 6, 7, 8, primary], release: { is_coming_soon: false }, is_free: true },
+      // Valid #1 free game
+      {
+        appid: 730, type: 0, name: `${genre.label} Free Top`, tagids: [primary],
+        release: { is_coming_soon: false, steam_release_date: 1700000000 }, is_free: true,
+        assets: { asset_url_format: "steam/apps/730/${FILENAME}", header: "header_schinese.jpg" },
+        reviews: { summary_filtered: { review_count: 12000, percent_positive: 94, review_score_label: "特别好评" } },
+      },
+      // Valid #2..#12 paid discounted CNY games
+      ...Array.from({ length: 11 }, (_, idx) => {
+        const appid = 10000 + idx;
+        return {
+          appid, type: 0, name: `${genre.label} Game ${idx + 2}`, tagids: [primary],
+          release: { is_coming_soon: false, steam_release_date: 1750000000 },
+          best_purchase_option: {
+            final_price_in_cents: String(5000 + idx * 100),
+            original_price_in_cents: "10000",
+            formatted_final_price: `¥${((5000 + idx * 100) / 100).toFixed(2)}`,
+            discount_pct: 50 - idx,
+            package_group: "default",
+          },
+          assets: { asset_url_format: `steam/apps/${appid}/\${FILENAME}`, header: "header.jpg" },
+          reviews: { summary_filtered: { review_count: 500 + idx, percent_positive: 88, review_score_label: "特别好评" } },
+        };
+      }),
+    ];
+    return Response.json({ response: { store_items: items } });
+  };
+
+  const app = Fastify();
+  registerSite(app);
+  try {
+    const snap = await refreshGenreRankings({ pauseMs: 0, retryDelayMs: 0 });
+    assert.ok(snap.fetchedAt);
+    assert.equal(Object.keys(snap.genres).length, 20);
+    const action = snap.genres.action!;
+    assert.equal(action.items.length, 10);
+    assert.equal(action.items[0]!.rank, 1);
+    assert.equal(action.items[0]!.isFree, true);
+    assert.equal(action.items[0]!.finalPrice, null);
+    assert.equal(action.items[1]!.rank, 2);
+    assert.equal(action.items[1]!.isFree, false);
+    assert.equal(action.items[1]!.finalPrice, 5000);
+    assert.equal(action.items[1]!.normalPrice, 10000);
+    assert.equal(action.items[1]!.discountPercent, 50);
+
+    // Public API returns signed image proxies without touching fetch
+    globalThis.fetch = async () => { throw new Error("public reads must not fetch"); };
+    const apiAction = await loadRanking("action");
+    assert.ok(apiAction);
+    assert.equal(apiAction.genre.items.length, 10);
+    assert.match(apiAction.genre.items[0]!.image?.url ?? "", /\/api\/img-proxy\?/);
+
+    const detail = await app.inject({ url: "/api/site/rankings/rpg" });
+    assert.equal(detail.statusCode, 200);
+    const cached = await app.inject({ url: "/api/site/rankings/rpg", headers: { "if-none-match": detail.headers.etag! } });
+    assert.equal(cached.statusCode, 304);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
+
+test("partial Steam failures preserve prior genre snapshot and report error", async () => {
+  const originalFetch = globalThis.fetch;
+  let failRpg = false;
+  globalThis.fetch = async (input) => {
+    const parsed = new URL(String(input));
+    const query = JSON.parse(parsed.searchParams.get("input_json")!);
+    const firstGroup = query.query.filters.tagids_must_match[0].tagids as number[];
+    const genre = GENRE_RANKINGS.find((g) => g.mustTagIds[0]!.every((t, idx) => firstGroup[idx] === t))!;
+    if (failRpg && genre.slug === "rpg") {
+      return new Response("upstream down", { status: 502 });
+    }
+    const primary = genre.primaryTagIds[0]!;
+    return Response.json({
+      response: {
+        store_items: [{
+          appid: 20000, type: 0, name: `Initial ${genre.label}`, tagids: [primary],
+          release: { is_coming_soon: false }, is_free: true,
+        }],
+      },
+    });
+  };
+  try {
+    await refreshGenreRankings({ pauseMs: 0, retryDelayMs: 0 });
+    failRpg = true;
+    await assert.rejects(
+      refreshGenreRankings({ pauseMs: 0, retryDelayMs: 0 }),
+      /incomplete \(19\/20\): Steam genre rpg: HTTP 502/,
+    );
+    const saved = await loadRankingsSnapshot();
+    assert.equal(saved.genres.rpg?.items[0]?.title, "Initial 角色扮演", "failed genre keeps previous snapshot");
+    assert.equal(saved.genres.action?.items[0]?.title, "Initial 动作", "healthy genres still updated");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

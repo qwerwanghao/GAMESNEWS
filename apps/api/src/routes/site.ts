@@ -13,6 +13,7 @@ import { loadGroupReports } from "@aihot/backend/publication/groups";
 import { hotSearchLinks, loadHotStrip } from "@aihot/backend/publication/hot";
 import { loadChangelog, siteMeta } from "@aihot/backend/site/meta";
 import { loadOffers } from "@aihot/backend/publication/offers";
+import { loadPick, loadPicks } from "@aihot/backend/publication/picks";
 import { loadRanking, loadRankings } from "@aihot/backend/publication/rankings";
 import { loadContact, loadMakerAvatar } from "@aihot/backend/site/contact";
 import { loadSiteStats } from "@aihot/backend/site/stats";
@@ -71,13 +72,23 @@ export function registerSite(app: FastifyInstance) {
   }));
 
   app.get("/api/site/rankings", siteHandler(async (req, reply) => {
-    return sendJsonWithEtag(req, reply, loadRankings(), { etagPrefix: "rankings", cacheControl: "public, max-age=300, s-maxage=300" });
+    return sendJsonWithEtag(req, reply, await loadRankings(), { etagPrefix: "rankings", cacheControl: "public, max-age=300, s-maxage=300" });
   }));
 
   app.get("/api/site/rankings/:slug", siteHandler(async (req, reply) => {
-    const ranking = loadRanking((req.params as { slug: string }).slug);
-    if (!ranking) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "ranking not found", cacheControl: "public, max-age=60" });
-    return sendJsonWithEtag(req, reply, { ranking }, { etagPrefix: "ranking", cacheControl: "public, max-age=300, s-maxage=300" });
+    const data = await loadRanking((req.params as { slug: string }).slug);
+    if (!data) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "ranking not found", cacheControl: "public, max-age=60" });
+    return sendJsonWithEtag(req, reply, data, { etagPrefix: "ranking", cacheControl: "public, max-age=300, s-maxage=300" });
+  }));
+
+  app.get("/api/site/picks", siteHandler(async (req, reply) => {
+    return sendJsonWithEtag(req, reply, loadPicks(), { etagPrefix: "picks", cacheControl: "public, max-age=300, s-maxage=300" });
+  }));
+
+  app.get("/api/site/picks/:slug", siteHandler(async (req, reply) => {
+    const pick = loadPick((req.params as { slug: string }).slug);
+    if (!pick) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "pick collection not found", cacheControl: "public, max-age=60" });
+    return sendJsonWithEtag(req, reply, { pick }, { etagPrefix: "pick", cacheControl: "public, max-age=300, s-maxage=300" });
   }));
 
   app.get("/api/site/offers", siteHandler(async (req, reply) => {

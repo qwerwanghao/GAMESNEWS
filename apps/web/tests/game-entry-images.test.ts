@@ -5,12 +5,48 @@ import { chromium, expect } from "@playwright/test";
 import { fakeApi, startWebServer, visit } from "./web-server.ts";
 
 const image = (name: string) => ({ url: `https://cdn.example/${name}.jpg`, width: 640, height: 360, alt: `${name}画面`, sourceUrl: `https://source.example/${name}` });
-const ranking = { slug: "example", kind: "tga", title: "榜单", description: "介绍", updatedAt: "2026-01-01", years: [{ year: 2026, winner: "Winner", winnerImage: image("winner"), nominees: [{ name: "Nominee", image: image("nominee") }, { name: "No image", image: null }], sourceUrl: "https://source.example/award" }] };
+const review = (name: string) => ({
+  title: `${name}深度评测`,
+  source: "游民星空",
+  url: `https://review.example/${name}`,
+  summary: `${name}凭借严谨的关卡节奏、清晰的分工配合与极易上手的引导体验获得深度好评，本文梳理了核心玩法亮点与适用场景。`,
+});
+const pick = {
+  slug: "example",
+  kind: "tga",
+  title: "推荐",
+  description: "介绍",
+  updatedAt: "2026-01-01",
+  years: [{ year: 2026, winner: "Winner", winnerImage: image("winner"), review: review("winner"), nominees: [{ name: "Nominee", image: image("nominee") }, { name: "No image", image: null }], sourceUrl: "https://source.example/award" }],
+};
+const genreRanking = (slug = "action", label = "动作") => ({
+  slug,
+  label,
+  title: `${label}游戏热度榜`,
+  group: "core",
+  description: "说明",
+  sourceUrl: `https://store.steampowered.com/category/${slug}/`,
+  fetchedAt: "2026-11-18T09:25:00.000Z",
+  items: [
+    {
+      rank: 1, appid: 730, title: "Counter-Strike 2", url: "https://store.steampowered.com/app/730/",
+      isFree: true, finalPrice: null, normalPrice: null, discountPercent: 0, currency: "CNY" as const,
+      reviewLabel: "特别好评", percentPositive: 88, reviewCount: 1423005, releaseDate: "2012-08-21",
+      image: image("game"),
+    },
+    {
+      rank: 2, appid: 1771300, title: "天国：拯救2", url: "https://store.steampowered.com/app/1771300/",
+      isFree: false, finalPrice: 7524, normalPrice: 22800, discountPercent: 67, currency: "CNY" as const,
+      reviewLabel: "特别好评", percentPositive: 92, reviewCount: 31780, releaseDate: "2025-02-04",
+      image: image("game"),
+    },
+  ],
+});
 const portal2HistoricalLow = { source: "itad", country: "CN", currency: "CNY", shop: "Steam", itadId: "018d937f-21e1-728e-86d7-9acb3c59f2bb", price: 300, at: "2019-06-26T03:09:50+02:00", checkedAt: "2026-11-17T08:00:00.000Z", url: "https://isthereanydeal.com/game/portal-2/", coverageSince: null };
 
-test("ranking pages show the winner and every available nominee image with attribution", async () => {
-  const { default: Page } = await import("../app/routes/ranking.tsx");
-  const html = await renderPage(Page, { ranking });
+test("pick TGA pages show the winner, nominee covers, and in-depth review summary", async () => {
+  const { default: Page } = await import("../app/routes/pick.tsx");
+  const html = await renderPage(Page, { pick, tabs: [pick] });
   for (const name of ["winner", "nominee"]) {
     assert.ok(html.includes(`src="https://cdn.example/${name}.jpg"`));
     assert.ok(html.includes(`alt="${name}画面"`));
@@ -18,14 +54,43 @@ test("ranking pages show the winner and every available nominee image with attri
   }
   assert.ok(html.includes("No image"));
   assert.ok(html.includes('href="https://source.example/award"'));
+  assert.ok(html.includes("深度评测简述 · 游民星空"));
+  assert.ok(html.includes('href="https://review.example/winner"'));
   assert.equal((html.match(/<img\b/g) ?? []).length, 2);
 });
 
-test("editorial rankings show each game cover and its note", async () => {
-  const { default: Page } = await import("../app/routes/ranking.tsx");
-  const html = await renderPage(Page, { ranking: { ...ranking, kind: "editorial", years: undefined, items: [{ rank: 1, name: "Game", note: "说明", image: image("game") }] } });
+test("editorial picks show each game cover, note, and authoritative review link", async () => {
+  const { default: Page } = await import("../app/routes/pick.tsx");
+  const html = await renderPage(Page, {
+    pick: { ...pick, kind: "editorial", years: undefined, items: [{ rank: 1, name: "Game", note: "说明", review: review("game"), image: image("game") }] },
+    tabs: [pick],
+  });
   assert.ok(html.includes('src="https://cdn.example/game.jpg"'));
   assert.ok(html.includes("说明"));
+  assert.ok(html.includes("阅读《game深度评测》原文"));
+  assert.ok(html.includes('href="https://review.example/game"'));
+});
+
+test("genre rankings show Steam Top 10 covers, review stats, prices, and genre chips", async () => {
+  const { default: Page } = await import("../app/routes/rankings.tsx");
+  const action = genreRanking("action", "动作");
+  const rpg = genreRanking("rpg", "角色扮演");
+  const html = await renderPage(Page, {
+    fetchedAt: "2026-11-18T09:25:00.000Z",
+    groups: [{ key: "core", name: "核心动作与角色扮演" }],
+    genres: [action, rpg],
+    activeSlug: "action",
+    isDetail: false,
+  });
+  assert.ok(html.includes("动作游戏热度榜"));
+  assert.ok(html.includes('href="/rankings/action"'));
+  assert.ok(html.includes('href="/rankings/rpg"'));
+  assert.ok(html.includes("免费开玩"));
+  assert.ok(html.includes("-67%"));
+  assert.ok(html.includes("75.24"));
+  assert.ok(html.includes("特别好评 · 88%"));
+  assert.ok(html.includes('src="https://cdn.example/game.jpg"'));
+  assert.ok(html.includes('href="https://store.steampowered.com/app/730/"'));
 });
 
 test("free and Steam offers show their own covers and keep store links", async () => {
@@ -182,37 +247,51 @@ test("an upcoming free offer shows when it starts, not its deadline as a start",
   assert.ok(html.includes("截至"), "the deadline stays visible too");
 });
 
-test("ranking directory uses a representative entry image without nested links", async () => {
-  const { default: Page } = await import("../app/routes/rankings.tsx");
-  const html = await renderPage(Page, { rankings: [ranking] });
+test("picks directory uses a representative entry image without nested links", async () => {
+  const { default: Page } = await import("../app/routes/picks.tsx");
+  const html = await renderPage(Page, { picks: [pick] });
   assert.ok(html.includes('src="https://cdn.example/winner.jpg"'));
-  assert.ok(html.includes('href="/rankings/example"'));
+  assert.ok(html.includes('href="/picks/example"'));
   assert.ok(!html.includes('href="https://source.example/winner"'));
 });
 
-test("topics ranking entries show representative pictures linking to the list", async () => {
+test("topics page shows picks cards and genre ranking links", async () => {
   const { default: Page } = await import("../app/routes/topics.tsx");
-  const html = await renderPage(Page, { groups: [], topics: [], rankings: [ranking] });
+  const html = await renderPage(Page, { groups: [], topics: [], picks: [pick] });
   assert.ok(html.includes('src="https://cdn.example/winner.jpg"'));
-  assert.ok(html.includes('href="/rankings/example"'));
+  assert.ok(html.includes('href="/picks/example"'));
+  assert.ok(html.includes('href="/rankings/action"'));
   assert.ok(!html.includes('href="https://source.example/winner"'));
 });
 
-test("ranking detail loader requests the HTTP endpoint and preserves 404", async () => {
-  const { loader } = await import("../app/routes/ranking.tsx");
+test("pick detail and genre ranking loaders request HTTP endpoints and preserve 404", async () => {
+  const { loader: pickLoader } = await import("../app/routes/pick.tsx");
+  const { loader: rankingsLoader } = await import("../app/routes/rankings.tsx");
   const originalFetch = globalThis.fetch;
   const seen: string[] = [];
   globalThis.fetch = async (input) => {
-    seen.push(String(input));
-    return seen.length === 1 ? Response.json({ ranking }) : Response.json({ error: "not found" }, { status: 404 });
+    const url = String(input);
+    seen.push(url);
+    if (url.includes("/api/site/picks/example")) return Response.json({ pick });
+    if (url.includes("/api/site/picks/missing")) return Response.json({ error: "not found" }, { status: 404 });
+    if (url.endsWith("/api/site/picks")) return Response.json({ picks: [pick] });
+    if (url.endsWith("/api/site/rankings")) return Response.json({ fetchedAt: null, groups: [{ key: "core", name: "核心" }], genres: [genreRanking("action", "动作")] });
+    return Response.json({ error: "not found" }, { status: 404 });
   };
   try {
-    const request = new Request("http://localhost/rankings/example");
-    const result = await loader({ params: { slug: "example" }, request } as never);
-    assert.equal(result.data.ranking.years?.[0]?.winnerImage?.url, image("winner").url);
-    await assert.rejects(() => loader({ params: { slug: "missing" }, request } as never), (error: any) => error.init?.status === 404);
-    assert.ok(seen[0]?.endsWith("/api/site/rankings/example"));
-    assert.ok(seen[1]?.endsWith("/api/site/rankings/missing"));
+    const request = new Request("http://localhost/picks/example");
+    const result = await pickLoader({ params: { slug: "example" }, request } as never);
+    assert.equal(result.data.pick.years?.[0]?.winnerImage?.url, image("winner").url);
+    await assert.rejects(() => pickLoader({ params: { slug: "missing" }, request } as never), (error: any) => error.init?.status === 404);
+    assert.ok(seen.some((u) => u.endsWith("/api/site/picks/example")));
+    assert.ok(seen.some((u) => u.endsWith("/api/site/picks/missing")));
+
+    const rankRes = await rankingsLoader({ params: { slug: "action" }, request: new Request("http://localhost/rankings/action") } as never);
+    assert.equal(rankRes.data.activeSlug, "action");
+    await assert.rejects(
+      () => rankingsLoader({ params: { slug: "missing-genre" }, request: new Request("http://localhost/rankings/missing-genre") } as never),
+      (error: any) => error.init?.status === 404,
+    );
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -237,15 +316,25 @@ test("wide free-game cards request enough image pixels on high-DPI desktops", as
 
 test("game image pages fit phones and Steam history fits desktop without losing covers", async () => {
   const cover = { ...image("game"), url: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" };
-  const editor = { slug: "editor", kind: "editorial", title: "编辑榜单", description: "介绍", updatedAt: "2026-01-01", items: [{ rank: 1, name: "游戏", image: cover }] };
+  const editorPick = {
+    slug: "editor",
+    kind: "editorial",
+    title: "编辑推荐榜单",
+    description: "介绍",
+    updatedAt: "2026-01-01",
+    items: [{ rank: 1, name: "游戏", note: "一句介绍", review: review("game"), image: cover }],
+  };
+  const actionGenre = { ...genreRanking("action", "动作"), items: [{ ...genreRanking("action", "动作").items[1]!, image: cover }] };
+  const rpgGenre = { ...genreRanking("rpg", "角色扮演"), items: [{ ...genreRanking("rpg", "角色扮演").items[0]!, image: cover }] };
   const offer = { store: "epic", storeName: "Epic", title: "免费游戏", url: "https://store.example/free", originalPrice: 100, currency: "CNY", startsAt: null, endsAt: null, image: cover };
   const game = { appid: 620, title: "Portal 2 / 传送门 2", url: "https://store.steampowered.com/app/620/", discountPercent: 80, finalPrice: 900, normalPrice: 4500, trackedLow: 900, trackedLowAt: "2026-11-01", currency: "CNY", image: cover, historicalLow: portal2HistoricalLow };
   const unverified = { ...game, appid: 2, title: "Steam 游戏：较长的游戏名称与版本信息，用于检查价格记录布局", url: "https://store.example/none", historicalLow: null };
   const deal = { ...game, appid: 3, title: "国区热销史低游戏", url: "https://store.steampowered.com/app/3/", lowPrice: 900,
     lowAt: "2026-11-01T00:00:00Z", itadUrl: "https://isthereanydeal.com/game/ranked-deal/" };
   const api = fakeApi((url) => {
-    if (url.pathname === "/api/site/rankings") return { rankings: [editor] };
-    if (url.pathname === "/api/site/rankings/editor") return { ranking: editor };
+    if (url.pathname === "/api/site/rankings") return { fetchedAt: "2026-11-18T09:25:00.000Z", groups: [{ key: "core", name: "核心动作与角色扮演" }], genres: [actionGenre, rpgGenre] };
+    if (url.pathname === "/api/site/picks") return { picks: [editorPick] };
+    if (url.pathname === "/api/site/picks/editor") return { pick: editorPick };
     if (url.pathname === "/api/site/topics") return { groups: [], topics: [] };
     if (url.pathname === "/api/site/offers") return { freeFetchedAt: null, pricesFetchedAt: null, priceSince: "2026-11-01", free: [offer], steam: [game, unverified], steamLows: [deal] };
   });
@@ -253,14 +342,24 @@ test("game image pages fit phones and Steam history fits desktop without losing 
   const browser = await chromium.launch({ channel: "chromium" });
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 720 }, isMobile: true });
-    for (const path of ["/freebies", "/freebies/steam", "/rankings", "/rankings/editor", "/topics"]) {
+    for (const path of ["/freebies", "/freebies/steam", "/rankings", "/rankings/rpg", "/picks", "/picks/editor", "/topics", "/more"]) {
       await visit(page, web.origin + path);
-      await expect(page.getByAltText("game画面").first()).toBeVisible();
+      if (path !== "/more") {
+        await expect(page.getByAltText("game画面").first()).toBeVisible();
+      } else {
+        await expect(page.getByRole("link", { name: /排行榜/ })).toBeVisible();
+        await expect(page.getByRole("link", { name: /游戏推荐/ })).toBeVisible();
+      }
       const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, viewport: innerWidth }));
       assert.ok(dimensions.scroll <= dimensions.viewport + 1, `${path}: ${JSON.stringify(dimensions)}`);
     }
     for (const width of [320, 390, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
+      for (const path of ["/rankings", "/picks/editor"]) {
+        await visit(page, web.origin + path);
+        const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, viewport: innerWidth }));
+        assert.ok(dimensions.scroll <= dimensions.viewport + 1, `${path} at ${width}: ${JSON.stringify(dimensions)}`);
+      }
       await visit(page, web.origin + "/freebies/steam");
       const more = page.getByRole("link", { name: "去 IsThereAnyDeal 看更多优惠" });
       await expect(more).toBeVisible();
@@ -285,4 +384,54 @@ test("game image pages fit phones and Steam history fits desktop without losing 
       assert.equal(clipped, false, `Steam historical and tracked prices fit their row at ${width}`);
     }
   } finally { await browser.close(); await web.stop(); }
+});
+
+test("navigation highlights, chip switching, and mobile back targets work for picks and genre rankings", async () => {
+  const cover = { ...image("navgame"), url: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" };
+  const editorPick = {
+    slug: "couples",
+    kind: "editorial",
+    title: "适合情侣的双人游戏",
+    description: "介绍",
+    updatedAt: "2026-11-18",
+    items: [{ rank: 1, name: "It Takes Two", zh: "双人成行", platforms: ["PC"], note: "说明", review: review("ItTakesTwo"), image: cover }],
+  };
+  const actionGenre = { ...genreRanking("action", "动作"), items: [{ ...genreRanking("action", "动作").items[0]!, image: cover }] };
+  const rpgGenre = { ...genreRanking("rpg", "角色扮演"), items: [{ ...genreRanking("rpg", "角色扮演").items[1]!, image: cover }] };
+  const web = await startWebServer(fakeApi((url) => {
+    if (url.pathname === "/api/site/rankings") return { fetchedAt: "2026-11-18T09:25:00.000Z", groups: [{ key: "core", name: "核心动作与角色扮演" }], genres: [actionGenre, rpgGenre] };
+    if (url.pathname === "/api/site/picks") return { picks: [editorPick] };
+    if (url.pathname === "/api/site/picks/couples") return { pick: editorPick };
+    if (url.pathname === "/api/site/topics") return { groups: [], topics: [] };
+  }));
+  const browser = await chromium.launch({ channel: "chromium" });
+  try {
+    const desktop = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await visit(desktop, web.origin + "/picks");
+    await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/rankings"]')).toBeVisible();
+    await desktop.locator('a[href="/picks/couples"]').first().click();
+    await expect(desktop).toHaveURL(/\/picks\/couples$/);
+    await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.getByText("深度评测简述 · 游民星空")).toBeVisible();
+
+    await visit(desktop, web.origin + "/rankings");
+    await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/rankings"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.getByRole("heading", { name: "动作游戏热度榜" })).toBeVisible();
+    await desktop.locator('nav[aria-label="游戏类型排行榜"] a[href="/rankings/rpg"]').click();
+    await expect(desktop).toHaveURL(/\/rankings\/rpg$/);
+    await expect(desktop.getByRole("heading", { name: "角色扮演游戏热度榜" })).toBeVisible();
+
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
+    await visit(phone, web.origin + "/more");
+    await phone.getByRole("link", { name: /游戏推荐/ }).click();
+    await expect(phone).toHaveURL(/\/picks$/);
+    await visit(phone, web.origin + "/picks/couples");
+    await expect(phone.locator("header[data-phone-bar] button", { hasText: "游戏推荐" })).toBeVisible();
+    await visit(phone, web.origin + "/rankings/rpg");
+    await expect(phone.locator("header[data-phone-bar] button", { hasText: "排行榜" })).toBeVisible();
+  } finally {
+    await browser.close();
+    await web.stop();
+  }
 });

@@ -232,41 +232,94 @@ export interface SteamPriceWatch {
   image?: ImageView | null;
 }
 
-export interface RankingNomineeView {
+export interface PickReviewView {
+  title: string;
+  source: string;
+  url: string;
+  summary: string;
+}
+
+export interface PickNomineeView {
   name: string;
   zh?: string;
   image?: ImageView | null;
 }
 
-export interface RankingYearView {
+export interface PickYearView {
   year: number;
   winner: string;
   winnerZh?: string;
   winnerImage?: ImageView | null;
-  nominees: RankingNomineeView[];
+  review: PickReviewView;
+  nominees: PickNomineeView[];
   sourceUrl?: string;
 }
 
-export interface RankingItemView extends RankingNomineeView {
+export interface PickItemView extends PickNomineeView {
   rank: number;
   platforms?: string[];
-  note?: string;
+  note: string;
+  review: PickReviewView;
 }
 
-export interface RankingView {
+export interface PickCollectionView {
   slug: string;
-  kind: "tga" | "editorial";
+  kind: "editorial" | "tga";
   title: string;
   description: string;
   sourceUrl?: string;
   updatedAt: string;
   image?: ImageView | null;
-  years?: RankingYearView[];
-  items?: RankingItemView[];
+  items?: PickItemView[];
+  years?: PickYearView[];
 }
 
-export interface RankingsResponse { rankings: RankingView[] }
-export interface RankingResponse { ranking: RankingView }
+export interface PicksResponse { picks: PickCollectionView[] }
+export interface PickResponse { pick: PickCollectionView }
+
+export interface GenreRankingGroup {
+  key: string;
+  name: string;
+}
+
+export interface GenreRankingGame {
+  rank: number;
+  appid: number;
+  title: string;
+  url: string;
+  isFree: boolean;
+  finalPrice: number | null;
+  normalPrice: number | null;
+  discountPercent: number;
+  currency: "CNY";
+  reviewLabel: string | null;
+  percentPositive: number | null;
+  reviewCount: number | null;
+  releaseDate: string | null;
+  image: ImageView | null;
+}
+
+export interface GenreRankingView {
+  slug: string;
+  label: string;
+  title: string;
+  group: string;
+  description: string;
+  sourceUrl: string;
+  fetchedAt: string | null;
+  items: GenreRankingGame[];
+}
+
+export interface RankingsResponse {
+  fetchedAt: string | null;
+  groups: GenreRankingGroup[];
+  genres: GenreRankingView[];
+}
+
+export interface RankingResponse {
+  fetchedAt: string | null;
+  genre: GenreRankingView;
+}
 
 export interface OffersResponse {
   /** Legacy Epic-only last success; other sources have independent freshness below. */

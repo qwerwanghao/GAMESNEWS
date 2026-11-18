@@ -1,7 +1,8 @@
 import { Link, useLoaderData } from "react-router";
 import { SITE, subjectAfter, withSubject } from "@aihot/site";
+import { GENRE_RANKINGS } from "@aihot/industry/rankings";
 import type { Route } from "./+types/topics";
-import type { RankingsResponse, TopicSummary, TopicsResponse } from "@aihot/contracts/site";
+import type { PicksResponse, TopicSummary, TopicsResponse } from "@aihot/contracts/site";
 import { apiGet, cachedPage } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { breadcrumbLd, pageMeta, siteUrl } from "../lib/seo";
@@ -19,11 +20,11 @@ export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ request }: { request: Request }) {
-  const [topics, rankings] = await Promise.all([
+  const [topics, picks] = await Promise.all([
     apiGet<TopicsResponse>("/api/site/topics", { signal: request.signal }),
-    apiGet<RankingsResponse>("/api/site/rankings", { signal: request.signal }),
+    apiGet<PicksResponse>("/api/site/picks", { signal: request.signal }),
   ]);
-  return cachedPage(300, { ...topics, rankings: rankings.rankings });
+  return cachedPage(300, { ...topics, picks: picks.picks });
 }
 
 export function meta({ loaderData }: Route.MetaArgs) {
@@ -102,7 +103,7 @@ function TopicCard({ t }: { t: TopicSummary }) {
 }
 
 export default function TopicsPage() {
-  const { groups, topics, rankings } = useLoaderData<typeof loader>();
+  const { groups, topics, picks = [] } = useLoaderData<typeof loader>();
   return (
     <div className="pb-10">
       <PhoneBar back={{ to: "/more", label: "我的" }} title="主题" />
@@ -132,22 +133,42 @@ export default function TopicsPage() {
           </ul>
         </section>
       ))}
+      <section aria-labelledby="topics-picks" className="pt-10">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <h2 id="topics-picks" className="text-[15px] font-bold text-ink">游戏推荐</h2>
+          <p className="text-[12px] text-ink-4">按场景精选的必玩清单与历年 TGA 年度游戏，附权威媒体深度评测简述</p>
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {picks.map((pick) => (
+            <IntentLink key={pick.slug} to={`/picks/${pick.slug}`} className="card group flex flex-col gap-1.5 p-4 hover:border-line-strong">
+              <ContentImage image={pick.image ?? pick.years?.find((year) => year.winnerImage)?.winnerImage ?? pick.items?.find((item) => item.image)?.image} alt={pick.title} linked={false} className="w-full" sizes="(min-width: 1024px) 300px, (min-width: 640px) 45vw, calc(100vw - 64px)" />
+              <span className="text-[11.5px] font-semibold text-accent">{pick.kind === "tga" ? "TGA 年度推荐" : "场景精选"}</span>
+              <span className="text-[15px] font-semibold text-ink group-hover:text-accent">{pick.title}</span>
+              <span className="line-clamp-2 text-[12.5px] leading-relaxed text-ink-3">{pick.description}</span>
+            </IntentLink>
+          ))}
+          <Link to="/picks" className="flex min-h-24 items-center justify-center rounded-card border border-dashed border-line px-4 text-[13px] font-medium text-accent hover:bg-well">
+            全部游戏推荐 →
+          </Link>
+        </div>
+      </section>
       <section aria-labelledby="topics-rankings" className="pt-10">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
           <h2 id="topics-rankings" className="text-[15px] font-bold text-ink">排行榜</h2>
-          <p className="text-[12px] text-ink-4">TGA 历年年度游戏，以及按场景整理的编辑推荐</p>
+          <p className="text-[12px] text-ink-4">覆盖 20 个完整游戏类型的 Steam 当前热销前十</p>
         </div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {rankings.map((ranking) => (
-            <Link key={ranking.slug} to={`/rankings/${ranking.slug}`} className="card group flex flex-col gap-1.5 p-4 hover:border-line-strong">
-              <ContentImage image={ranking.image ?? ranking.years?.find((year) => year.winnerImage)?.winnerImage ?? ranking.items?.find((item) => item.image)?.image} alt={ranking.title} linked={false} className="w-full" sizes="(min-width: 1024px) 300px, (min-width: 640px) 45vw, calc(100vw - 64px)" />
-              <span className="text-[11.5px] font-semibold text-accent">{ranking.kind === "tga" ? "TGA" : "编辑推荐"}</span>
-              <span className="text-[15px] font-semibold text-ink group-hover:text-accent">{ranking.title}</span>
-              <span className="line-clamp-2 text-[12.5px] leading-relaxed text-ink-3">{ranking.description}</span>
-            </Link>
+        <div className="card mt-3 flex flex-wrap items-center gap-2 p-4">
+          {GENRE_RANKINGS.map((genre) => (
+            <IntentLink
+              key={genre.slug}
+              to={`/rankings/${genre.slug}`}
+              className="inline-flex min-h-8 items-center rounded-full border border-line bg-bg px-3 py-1 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-accent"
+            >
+              {genre.label}
+            </IntentLink>
           ))}
-          <Link to="/rankings" className="flex min-h-24 items-center justify-center rounded-card border border-dashed border-line px-4 text-[13px] font-medium text-accent hover:bg-well">
-            全部排行榜 →
+          <Link to="/rankings" className="inline-flex min-h-8 items-center rounded-full border border-dashed border-line px-3 py-1 text-[12.5px] font-medium text-accent hover:bg-well">
+            全部类型排行榜 →
           </Link>
         </div>
       </section>

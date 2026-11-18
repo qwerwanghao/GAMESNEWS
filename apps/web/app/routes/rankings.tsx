@@ -1,63 +1,295 @@
-// 排行榜目录：TGA 年度游戏与编辑推荐榜单。
-import { Link, useLoaderData } from "react-router";
+// 排行榜：覆盖 20 个完整游戏类型的 Steam 平台当前热销热度前十，芯片切换直看 Top 10。
+import type { GenreRankingGame, GenreRankingGroup, GenreRankingView, RankingsResponse } from "@aihot/contracts/site";
+import { SITE } from "@aihot/site";
+import { data as routeData, useLoaderData } from "react-router";
 import type { Route } from "./+types/rankings";
-import type { RankingsResponse } from "@aihot/contracts/site";
 import { apiGet, cachedPage } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
-import { ContentImage } from "../components/ui/ContentImage";
-import { SITE } from "@aihot/site";
+import { fullDateTime } from "../lib/format";
 import { pageMeta } from "../lib/seo";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { navUp } from "../components/shell/nav";
-import { IconChevronRight } from "../components/icons";
+import { IntentLink } from "../components/ui/IntentLink";
+import { ContentImage } from "../components/ui/ContentImage";
+import { EmptyState } from "../components/ui/Page";
+import { IconChevronRight, IconExternal, IconGamepad } from "../components/icons";
 import type { Screen } from "../components/shell/screens";
 
 export const handle: Screen = { home: navUp("/rankings").tab, name: "排行榜" };
 export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
-export async function loader({ request }: Route.LoaderArgs) {
-  return cachedPage(300, await apiGet<RankingsResponse>("/api/site/rankings", { signal: request.signal }));
+export async function loader({ params, request }: Route.LoaderArgs) {
+  const api = await apiGet<RankingsResponse>("/api/site/rankings", { signal: request.signal });
+  const slug = params.slug;
+  const active = slug ? api.genres.find((g) => g.slug === slug) : api.genres[0];
+  if (!active) throw routeData({ message: "not_found" }, { status: 404 });
+  return cachedPage(300, {
+    fetchedAt: api.fetchedAt,
+    groups: api.groups,
+    genres: api.genres,
+    activeSlug: active.slug,
+    isDetail: Boolean(slug),
+  });
 }
 
 export function meta({ loaderData }: Route.MetaArgs) {
-  const count = loaderData?.rankings.length ?? 0;
+  const active = loaderData?.genres.find((g) => g.slug === loaderData.activeSlug) ?? loaderData?.genres[0];
+  const isDetail = loaderData?.isDetail ?? false;
+  if (!active || !isDetail) {
+    return pageMeta({
+      title: "游戏排行榜：20 大游戏类型热度前十",
+      description: `${SITE.name} Steam 全游戏类型热度排行榜：覆盖动作、RPG、射击、ARPG 与类魂、策略战棋、模拟经营等 20 个完整类型的当前热销前十。`,
+      path: "/rankings",
+      image: "/og/pages/topics.png",
+      jsonLd: {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        name: "游戏排行榜",
+        numberOfItems: loaderData?.genres.length ?? 20,
+      },
+    });
+  }
   return pageMeta({
-    title: "排行榜：TGA 年度游戏与编辑推荐",
-    description: `${SITE.name} 的榜单：TGA 2014 年以来的年度游戏获奖者与提名，以及按场景整理的编辑推荐（情侣双人、小朋友的 Switch 游戏、3A 入门）。`,
-    path: "/rankings",
+    title: `${active.title}：Steam 热门前十游戏`,
+    description: `${active.description} 每日自动同步 Steam 国区当前热销排名、好评率与售价。`,
+    path: `/rankings/${active.slug}`,
     image: "/og/pages/topics.png",
     jsonLd: {
       "@context": "https://schema.org",
       "@type": "CollectionPage",
-      name: "排行榜",
-      numberOfItems: count,
+      name: active.title,
+      numberOfItems: active.items.length,
     },
   });
 }
 
-export default function RankingsPage() {
-  const { rankings } = useLoaderData<typeof loader>();
+function formatCny(cents: number): string {
+  try {
+    return new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY", maximumFractionDigits: 2 }).format(cents / 100);
+  } catch {
+    return `¥${(cents / 100).toFixed(2)}`;
+  }
+}
+
+function formatReviewCount(count: number): string {
+  if (count >= 10_000) return `${(count / 10_000).toFixed(1).replace(/\.0$/, "")} 万条评测`;
+  return `${count.toLocaleString("zh-CN")} 条评测`;
+}
+
+function reviewTone(percent: number | null): string {
+  if (percent === null) return "border-line-soft bg-bg-sunk text-ink-3";
+  if (percent >= 80) return "border-accent/25 bg-accent-soft text-accent";
+  if (percent >= 70) return "border-line-strong bg-bg-sunk text-ink-2";
+  return "border-line-soft bg-bg-sunk text-ink-3";
+}
+
+function PriceBlock({ game }: { game: GenreRankingGame }) {
+  if (game.isFree) {
+    return (
+      <span className="inline-flex items-center rounded-full border border-accent/25 bg-accent-soft px-2.5 py-0.5 text-[12px] font-semibold text-accent">
+        免费开玩
+      </span>
+    );
+  }
+  if (game.finalPrice === null) return null;
   return (
-    <div className="pb-8">
-      <PhoneBar title="排行榜" large />
+    <div className="flex flex-wrap items-baseline gap-1.5">
+      {game.discountPercent > 0 && (
+        <span className="num rounded-mark bg-accent px-1.5 py-0.5 text-[11px] font-bold leading-none text-accent-contrast">
+          -{game.discountPercent}%
+        </span>
+      )}
+      <span className="num text-[14px] font-bold text-ink">{formatCny(game.finalPrice)}</span>
+      {game.normalPrice !== null && game.normalPrice > game.finalPrice && (
+        <span className="num text-[12px] text-ink-4 line-through">{formatCny(game.normalPrice)}</span>
+      )}
+    </div>
+  );
+}
+
+function GenreSelector({
+  groups,
+  genres,
+  activeSlug,
+}: {
+  groups: GenreRankingGroup[];
+  genres: GenreRankingView[];
+  activeSlug: string;
+}) {
+  return (
+    <nav aria-label="游戏类型排行榜" className="card space-y-2.5 p-3.5 sm:p-4">
+      {groups.map((group) => {
+        const list = genres.filter((g) => g.group === group.key);
+        if (!list.length) return null;
+        return (
+          <div key={group.key} className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:gap-3">
+            <span className="shrink-0 text-[11.5px] font-semibold text-ink-4 sm:w-36">{group.name}</span>
+            <div className="flex flex-wrap gap-1.5">
+              {list.map((genre) => {
+                const selected = genre.slug === activeSlug;
+                return (
+                  <IntentLink
+                    key={genre.slug}
+                    to={`/rankings/${genre.slug}`}
+                    preventScrollReset
+                    aria-current={selected ? "page" : undefined}
+                    className={`inline-flex min-h-8 items-center rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors ${
+                      selected
+                        ? "border-accent bg-accent font-semibold text-accent-contrast"
+                        : "border-line bg-bg text-ink-2 hover:border-line-strong hover:text-ink"
+                    }`}
+                  >
+                    {genre.label}
+                  </IntentLink>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
+
+export default function RankingsPage() {
+  const { fetchedAt, groups, genres, activeSlug, isDetail } = useLoaderData<typeof loader>();
+  const active = genres.find((g) => g.slug === activeSlug) ?? genres[0]!;
+  const updated = active.fetchedAt ?? fetchedAt;
+
+  return (
+    <div className="pb-10">
+      <PhoneBar
+        back={isDetail ? { to: "/rankings", label: "排行榜" } : undefined}
+        large={!isDetail}
+        title={isDetail ? active.title : "排行榜"}
+        sub={!isDetail ? "全 20 个游戏类型 · Steam 当前热销前十" : undefined}
+      />
+
       <div className="hidden lg:block">
-        <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">排行榜</h1>
-        <p className="mb-5 mt-1 text-[13px] text-ink-3">TGA 历年年度游戏，以及按场景整理的编辑推荐。榜单人工维护，来源与更新时间写在榜内。</p>
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <div>
+            <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">排行榜</h1>
+            <p className="mt-1 text-[13px] text-ink-3">
+              按 20 个完整游戏类型追踪 Steam 平台当前热销热度前十，每日自动更新国区价格与玩家口碑。
+            </p>
+          </div>
+          <IntentLink
+            to="/picks"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-1.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-accent"
+          >
+            <IconGamepad size={15} />
+            场景与 TGA 游戏推荐
+            <IconChevronRight size={13} />
+          </IntentLink>
+        </div>
       </div>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:mt-0 lg:gap-4">
-        {rankings.map((ranking) => (
-          <Link key={ranking.slug} to={`/rankings/${ranking.slug}`} className="card group flex flex-col gap-2 p-5 transition-colors hover:border-line-strong">
-            <ContentImage image={ranking.image ?? ranking.years?.find((year) => year.winnerImage)?.winnerImage ?? ranking.items?.find((item) => item.image)?.image} alt={ranking.title} linked={false} className="w-full" sizes="auto, (min-width: 640px) 50vw, calc(100vw - 64px)" />
-            <span className="text-[12px] font-semibold text-accent">{ranking.kind === "tga" ? "TGA" : "编辑推荐"}</span>
-            <h2 className="text-[17px] font-semibold text-ink group-hover:text-accent">{ranking.title}</h2>
-            <p className="text-[13px] leading-relaxed text-ink-3">{ranking.description}</p>
-            <span className="mt-auto flex items-center gap-1 pt-1 text-[12px] text-ink-4">
-              {ranking.years ? `${ranking.years.length} 届` : `${ranking.items?.length ?? 0} 款`} · 更新于 {ranking.updatedAt}
-              <IconChevronRight size={14} />
-            </span>
-          </Link>
-        ))}
+
+      <div className="mt-2 lg:mt-4">
+        <IntentLink
+          to="/picks"
+          className="mb-3 flex items-center justify-between rounded-card border border-line bg-surface px-3.5 py-2.5 text-[12.5px] font-medium text-ink-2 lg:hidden"
+        >
+          <span className="flex items-center gap-2">
+            <IconGamepad size={16} className="text-accent" />
+            <span>想看情侣、亲子、3A 与历年 TGA 推荐与评测简述？</span>
+          </span>
+          <IconChevronRight size={14} className="shrink-0 text-ink-4" />
+        </IntentLink>
+
+        <GenreSelector groups={groups} genres={genres} activeSlug={active.slug} />
+
+        <section aria-labelledby="active-genre-heading" className="mt-4">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-2 px-0.5">
+            <div className="min-w-0">
+              <h2 id="active-genre-heading" className="text-[18px] font-bold leading-snug text-ink sm:text-[20px]">
+                {active.title}
+              </h2>
+              <p className="mt-0.5 text-[13px] leading-relaxed text-ink-3">{active.description}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-4">
+              <span>Steam 平台热销前十{updated ? ` · 更新于 ${fullDateTime(updated)}` : ""}</span>
+              <a
+                href={active.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="inline-flex items-center gap-1 text-accent hover:underline"
+              >
+                Steam 官方分类页
+                <IconExternal size={12} />
+              </a>
+            </div>
+          </div>
+
+          {active.items.length === 0 ? (
+            <div className="card">
+              <EmptyState title="正在同步 Steam 类型热度数据">
+                该类型的热销前十快照尚未生成，稍后由后台定时任务自动补齐。
+              </EmptyState>
+            </div>
+          ) : (
+            <ol className="card divide-y divide-line-soft">
+              {active.items.map((game) => (
+                <li
+                  key={game.appid}
+                  className="grid grid-cols-[26px_minmax(0,1fr)] items-start gap-x-3 px-4 py-3.5 sm:grid-cols-[32px_minmax(0,1fr)] sm:px-5 sm:py-4"
+                >
+                  <span
+                    className={`num pt-0.5 text-center text-[16px] font-black sm:text-[18px] ${
+                      game.rank <= 3 ? "text-accent" : "text-ink-4"
+                    }`}
+                  >
+                    {game.rank}
+                  </span>
+                  <div className="flex min-w-0 items-start gap-3 sm:gap-4">
+                    <ContentImage
+                      image={game.image}
+                      alt={game.title}
+                      className="w-20 shrink-0 sm:w-36"
+                      sizes="(min-width: 640px) 144px, 80px"
+                    />
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                        <a
+                          href={game.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-w-0 break-words text-[15px] font-semibold leading-snug text-ink hover:text-accent hover:underline sm:text-[16px]"
+                        >
+                          {game.title}
+                        </a>
+                        <PriceBlock game={game} />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-ink-3">
+                        {game.reviewLabel && (
+                          <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11.5px] font-medium ${reviewTone(game.percentPositive)}`}>
+                            {game.reviewLabel}
+                            {game.percentPositive !== null ? ` · ${game.percentPositive}%` : ""}
+                          </span>
+                        )}
+                        {game.reviewCount !== null && game.reviewCount > 0 && (
+                          <span className="num text-ink-4">{formatReviewCount(game.reviewCount)}</span>
+                        )}
+                        {game.releaseDate && (
+                          <span className="num text-ink-4">发行于 {game.releaseDate}</span>
+                        )}
+                        <a
+                          href={game.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-0.5 text-ink-4 hover:text-accent"
+                        >
+                          Steam 商店
+                          <IconExternal size={11} />
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
       </div>
     </div>
   );

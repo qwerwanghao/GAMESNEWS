@@ -22,6 +22,7 @@ import { forwardPendingFeedback } from "@aihot/backend/operations/feedback";
 import { backupConfigured, runBackup } from "@aihot/backend/operations/backup";
 import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
 import { refreshFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@aihot/backend/jobs/offers";
+import { refreshGenreRankings } from "@aihot/backend/jobs/rankings";
 
 const collecting = process.env.COLLECT_ENABLED === "true";
 
@@ -65,6 +66,8 @@ const ENGINE_SCHEDULES: Scheduled[] = [
         { name: "offers.steam-prices", cron: "10 9 * * *", missed: "once" as const, run: () => refreshSteamPrices() },
         // Current Steam China game deals at or below ITAD's Steam-store low, separate from the price watch.
         { name: "offers.steam-lows", cron: "40 9 * * *", missed: "once" as const, run: () => refreshSteamStoreLows() },
+        // Steam top-10 heat rankings across all 20 game genres. Store API, no model calls.
+        { name: "rankings.steam-genres", cron: "25 9 * * *", missed: "once" as const, run: () => refreshGenreRankings() },
       ]
     : []),
   // WeChat official accounts through Dajiala (paid), each once per its interval; only with its key.
