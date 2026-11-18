@@ -7,6 +7,7 @@ import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { loadPool, publicMatchCondition, searchTerms } from "@aihot/backend/publication/pool";
 import { isHardwareReport } from "@aihot/industry/discovery";
+import { inPlatform, platformKeysOf, type PlatformKey } from "@aihot/industry/platforms";
 import { inSection, sectionOf } from "@aihot/industry/sections";
 
 const T = `relevance-${tag()}`;
@@ -19,16 +20,17 @@ before(async () => {
 });
 
 async function add(suffix: string, direct: string, body: string, options: {
-  title?: string; age?: number; channel?: "news" | "x"; category?: "game-releases" | "game-updates" | "platform-offers" | "industry" | "tip" | "opinion"; tags?: string[];
+  title?: string; url?: string; age?: number; channel?: "news" | "x"; category?: "game-releases" | "game-updates" | "platform-offers" | "industry" | "tip" | "opinion"; tags?: string[];
   visibility?: string; eligible?: boolean; future?: boolean; noSearchRow?: boolean;
 } = {}) {
   const at = new Date(+now - (options.age ?? 60) * 1000);
+  const articleUrl = options.url ?? `https://example.org/${id(suffix)}`;
   await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
-    VALUES (${id(suffix)}, ${T}, ${id(suffix)}, ${`https://example.org/${id(suffix)}`}, ${options.title ?? "neutral"}, ${at}, ${at})`;
+    VALUES (${id(suffix)}, ${T}, ${id(suffix)}, ${articleUrl}, ${options.title ?? "neutral"}, ${at}, ${at})`;
   await sql`INSERT INTO publications (article_id, title, source_id, channel, category, tags, url, discovered_at, timeline_at, sort_at,
     selected, eligible, visibility, visible_after, search_text)
     VALUES (${id(suffix)}, ${options.title ?? "neutral"}, ${T}, ${options.channel ?? "news"}, ${options.category ?? "game-releases"}, ${options.tags ?? []},
-      ${`https://example.org/${id(suffix)}`}, ${at}, ${at}, ${at}, ${options.future ?? false}, ${options.eligible ?? true},
+      ${articleUrl}, ${at}, ${at}, ${at}, ${options.future ?? false}, ${options.eligible ?? true},
       ${options.visibility ?? "public"}, ${options.future ? new Date(+now + 60_000) : at}, ${direct})`;
   if (!options.noSearchRow) await sql`INSERT INTO pool_search (article_id, direct, body) VALUES (${id(suffix)}, ${direct}, ${body})`;
 }
@@ -126,13 +128,33 @@ test("platform filters match store tags and titles, and a group is the union of 
   await add("platform-steam", "zzplatform", "zzplatform", { title: "Steam 新品节下周开始", tags: ["Steam"] });
   await add("platform-epic", "zzplatform", "zzplatform", { title: "Epic Games Store 本周免费游戏", tags: [] });
   await add("platform-ps", "zzplatform", "zzplatform", { title: "PlayStation 公布新一期 State of Play", tags: ["PlayStation"] });
-  const ids = async (platform: "steam" | "epic" | "pc" | "playstation" | "console") =>
+  await add("platform-apple", "zzplatform", "zzplatform", { title: "App Store 本周游戏推荐", tags: [], url: "https://apps.apple.com/app/id1" });
+  await add("platform-quest", "zzplatform", "zzplatform", { title: "Meta Quest 3 新游发售", tags: ["Meta Quest"] });
+  await add("platform-psvr2", "zzplatform", "zzplatform", { title: "PS VR2 新增独占大作", tags: [] });
+  await add("platform-steamvr", "zzplatform", "zzplatform", { title: "SteamVR 2.19 更新发布", tags: [] });
+  await add("platform-pico", "zzplatform", "zzplatform", { title: "PICO 4 商店新增游戏", tags: [] });
+  await add("platform-uploadvr", "zzplatform", "zzplatform", { title: "Immersive Series Trailer", tags: [], url: "https://www.uploadvr.com/immersive-series/" });
+  await add("platform-dragon-quest", "zzplatform", "zzplatform", { title: "Dragon Quest XII 最新情报", tags: [] });
+  await add("platform-pico8", "zzplatform", "zzplatform", { title: "PICO-8 与 PICO PARK 联机更新", tags: [] });
+  await add("platform-vrr", "zzplatform", "zzplatform", { title: "显示器 VRR 与显存 VRAM 实测", tags: [] });
+  const ids = async (platform: PlatformKey) =>
     (await loadPool({ ...query("zzplatform"), platform })).items.map((item) => item.id).sort();
   assert.deepEqual(await ids("steam"), [id("platform-steam")]);
   assert.deepEqual(await ids("epic"), [id("platform-epic")]);
   assert.deepEqual(await ids("pc"), [id("platform-epic"), id("platform-steam")].sort());
   assert.deepEqual(await ids("playstation"), [id("platform-ps")]);
   assert.deepEqual(await ids("console"), [id("platform-ps")]);
+  assert.deepEqual(await ids("apple-store"), [id("platform-apple")]);
+  assert.deepEqual(await ids("mobile"), [id("platform-apple")]);
+  assert.deepEqual(await ids("meta-quest"), [id("platform-quest")]);
+  assert.deepEqual(await ids("ps-vr2"), [id("platform-psvr2")]);
+  assert.deepEqual(await ids("steamvr"), [id("platform-steamvr")]);
+  assert.deepEqual(await ids("pico"), [id("platform-pico")]);
+  assert.deepEqual(await ids("vr"), [id("platform-pico"), id("platform-psvr2"), id("platform-quest"), id("platform-steamvr"), id("platform-uploadvr")].sort());
+  assert.equal(inPlatform("vr", { title: "Dragon Quest XII 最新情报", tags: [] }), false);
+  assert.equal(inPlatform("vr", { title: "PICO-8 与 PICO PARK 联机更新", tags: [] }), false);
+  assert.equal(inPlatform("vr", { title: "显示器 VRR 与显存 VRAM 实测", tags: [] }), false);
+  assert.deepEqual(platformKeysOf({ title: "App Store 本周推荐", tags: [], url: "https://apps.apple.com/app/id1" }).sort(), ["apple-store", "mobile"]);
 });
 
 test("search terms split where Han meets a Latin word, not before digits", () => {

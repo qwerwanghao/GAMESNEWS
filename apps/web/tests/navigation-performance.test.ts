@@ -90,13 +90,19 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
     try{
       await visit(page,origin+'/');
       const platforms=page.getByRole('navigation',{name:'按平台找全部动态'});
-      for(const label of ['PC','主机','手游','掌机','Steam','Epic','Ubisoft','PlayStation','Xbox','Switch','Google Play','App Store'])
+      for(const label of ['PC','主机','手游','掌机','VR','Steam','Epic','Ubisoft','PlayStation','Xbox','Switch','Google Play','Apple Store','Meta Quest','PS VR2','SteamVR','PICO'])
         await expect(platforms.getByRole('link',{name:label,exact:true})).toBeVisible();
       await platforms.getByRole('link',{name:'Steam',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('steam');
       await expect(page.getByRole('link',{name:'Steam',exact:true})).toHaveAttribute('aria-current','page');
       await platforms.getByRole('link',{name:'PC',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('pc');
+      await platforms.getByRole('link',{name:'Apple Store',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('apple-store');
+      await expect(platforms.getByRole('link',{name:'Apple Store',exact:true})).toHaveAttribute('aria-current','page');
+      await platforms.getByRole('link',{name:'VR',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('vr');
+      await expect(platforms.getByRole('link',{name:'VR',exact:true})).toHaveAttribute('aria-current','page');
     }finally{await context.close();}
   }
 });
@@ -140,13 +146,15 @@ test('static tag browsing keeps exact tags while combining categories and search
   <body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
     <header data-phone-bar><button type="button" aria-label="筛选">筛选</button><button type="button" aria-label="搜索">搜索</button></header>
     <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/s-hardware/">硬件与外设</a></nav>
-    <nav aria-label="按平台找全部动态"><a href="/search/?platform=steam">Steam</a><a href="/search/?platform=pc">PC</a></nav>
+    <nav aria-label="按平台找全部动态"><a href="/search/?platform=steam">Steam</a><a href="/search/?platform=pc">PC</a><a href="/search/?platform=apple-store">Apple Store</a><a href="/search/?platform=vr">VR</a></nav>
     <form role="search"><input id="site-search"></form><p data-search-status></p><div data-search-results></div>
   </div></div></main><script charset="utf-8" src="/static.js"></script></body></html>`;
   const rows=[
     {id:'hardware',title:'显卡驱动更新',summary:'更新',category:'platform-offers',tags:['游戏硬件'],section:'hardware',platforms:['pc'],day:'2026-10-04',available:true},
     {id:'offer',title:'游戏限免',summary:'限时免费',category:'game-releases',tags:['限时免费'],section:null,platforms:['steam','pc'],day:'2026-10-04',available:true},
     {id:'not-tagged',title:'限时免费试玩',summary:'仅标题提及',category:'game-releases',tags:[],section:'aaa',platforms:['epic','pc'],day:'2026-10-04',available:true},
+    {id:'ios',title:'Apple Store 周末精选',summary:'iOS 游戏特惠',category:'platform-offers',tags:['Apple Store'],section:null,platforms:['apple-store','mobile'],day:'2026-10-04',available:true},
+    {id:'vr-game',title:'Meta Quest 3 新作上线',summary:'VR 更新',category:'game-releases',tags:['VR'],section:null,platforms:['meta-quest','vr'],day:'2026-10-04',available:true},
   ];
   for(const [browser,viewport] of [[chrome,{width:1440,height:900}],[safari,{width:390,height:844}]] as const){
     const context=await browser.newContext({viewport});const page=await context.newPage();
@@ -196,6 +204,14 @@ test('static tag browsing keeps exact tags while combining categories and search
       await page.goto('http://snapshot.invalid/search/?platform=pc');
       await expect(page.locator('[data-search-status]')).toContainText('找到 3 条');
       await expect(page.getByRole('link',{name:'PC',exact:true})).toHaveAttribute('aria-current','page');
+      await page.goto('http://snapshot.invalid/search/?platform=apple-store');
+      await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
+      await expect(results.getByRole('link',{name:'Apple Store 周末精选'})).toBeVisible();
+      await expect(page.getByRole('link',{name:'Apple Store',exact:true})).toHaveAttribute('aria-current','page');
+      await page.goto('http://snapshot.invalid/search/?platform=vr');
+      await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
+      await expect(results.getByRole('link',{name:'Meta Quest 3 新作上线'})).toBeVisible();
+      await expect(page.getByRole('link',{name:'VR',exact:true})).toHaveAttribute('aria-current','page');
       if(viewport.width<500){
         await page.goto('http://snapshot.invalid/filtered/all/s-hardware/');
         await page.getByRole('button',{name:'搜索',exact:true}).click();

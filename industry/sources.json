@@ -766,6 +766,72 @@
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-uploadvr",
+      "name": "UploadVR",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.uploadvr.com/rss/",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T2",
+      "owner_entity_id": "uploadvr",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体",
+        "VR"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-roadtovr",
+      "name": "Road to VR",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://roadtovr.com/feed/",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T2",
+      "owner_entity_id": "roadtovr",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体",
+        "VR"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-steamvr",
+      "name": "SteamVR 更新",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/250820/?l=english",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        }
+      },
+      "tier": "T1",
+      "owner_entity_id": "valve",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": [
+        "官方",
+        "PC",
+        "VR"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
     }
   ]
 }

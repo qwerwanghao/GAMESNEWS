@@ -37,7 +37,7 @@ export interface SectionRule {
 export const SECTIONS = [
   {
     key: "hardware", label: "硬件与外设", title: "PC 主机 DIY 硬件与外设",
-    blurb: "显卡、CPU、主板、显示器、键鼠手柄和掌机硬件；游戏登陆某平台不算。",
+    blurb: "显卡、CPU、主板、显示器、键鼠手柄、掌机与 VR 头显硬件；游戏登陆某平台不算。",
     tags: ["游戏硬件"], titlePattern: HARDWARE_TITLE_PATTERN, titleExclude: HARDWARE_EXCLUDE_PATTERN,
   },
   {

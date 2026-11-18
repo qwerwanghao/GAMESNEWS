@@ -2,7 +2,7 @@
 export const DISCOVERY_GROUPS = [
   { name: "平台", links: [
     { label: "PC游戏", tag: "PC" }, { label: "主机游戏", tag: "主机" }, { label: "手游", tag: "手游" },
-    { label: "掌机", tag: "掌机" }, { label: "PlayStation", tag: "PlayStation" }, { label: "Xbox", tag: "Xbox" },
+    { label: "掌机", tag: "掌机" }, { label: "VR", tag: "VR" }, { label: "PlayStation", tag: "PlayStation" }, { label: "Xbox", tag: "Xbox" },
     { label: "Switch", tag: "Switch" }, { label: "Steam", tag: "Steam" },
   ] },
   { name: "内容", links: [
@@ -14,7 +14,7 @@ export const DISCOVERY_GROUPS = [
 // Older reports predate the hardware tag. Match explicit hardware terms in their title, not every
 // mention of a console or a manufacturer: a game's PS5 release is not itself hardware news.
 // Keep this expression compatible with both JavaScript and PostgreSQL regex syntax.
-export const HARDWARE_TITLE_PATTERN = "显卡|图形处理器|游戏硬件|游戏掌机|游戏主机|游戏显示器|电竞显示器|电竞鼠标|游戏鼠标|机械键盘|游戏键盘|无线手柄|游戏手柄|手柄评测|手柄[：:]|桌面 ?CPU|Steam Deck|ROG Xbox Ally|GeForce|Radeon|GPU|RTX[ -]?[0-9]|RX[ -]?[0-9]";
+export const HARDWARE_TITLE_PATTERN = "显卡|图形处理器|游戏硬件|游戏掌机|游戏主机|游戏显示器|电竞显示器|电竞鼠标|游戏鼠标|机械键盘|游戏键盘|无线手柄|游戏手柄|手柄评测|手柄[：:]|桌面 ?CPU|Steam Deck|ROG Xbox Ally|GeForce|Radeon|GPU|RTX[ -]?[0-9]|RX[ -]?[0-9]|VR ?头显|MR ?头显|混合现实头显|虚拟现实头显|Valve ?Index";
 export const HARDWARE_EXCLUDE_PATTERN = "奖品|奖池|抽奖|中奖|奖项|GeForce[ -]?NOW|销量|登陆|登录";
 
 export function isHardwareReport(title: string, tags: readonly string[]): boolean {

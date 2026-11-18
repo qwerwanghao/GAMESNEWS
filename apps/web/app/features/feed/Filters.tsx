@@ -42,7 +42,7 @@ function filterKey(section: SectionKey | null, channel: ChannelKey): string {
   return channel === "firstParty" ? "firstParty" : (section ?? "all");
 }
 
-/** The platform tree: four groups, each with its stores and devices. */
+/** The platform tree: five groups, each with its stores and devices. */
 export function PlatformLinks() {
   const [params] = useSearchParams();
   const active = params.get("platform");

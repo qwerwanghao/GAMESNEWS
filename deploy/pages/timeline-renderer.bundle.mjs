@@ -275,7 +275,7 @@ const CATEGORIES = [
 		label: "平台与优惠",
 		feedLabel: "平台与优惠",
 		section: "平台与优惠",
-		guide: "游戏主机、掌机和游戏相关 PC 硬件的发布及系统、驱动更新，数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。"
+		guide: "游戏主机、掌机、VR 头显和游戏相关 PC 硬件的发布及系统、驱动更新，数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。"
 	},
 	{
 		key: "industry",
@@ -311,6 +311,8 @@ Object.values({
 			"Steam",
 			"Steam Deck",
 			"SteamOS",
+			"SteamVR",
+			"Valve Index",
 			"V 社"
 		],
 		orgNames: ["Valve Corporation", "Valve"],
@@ -324,7 +326,9 @@ Object.values({
 			"索尼互动娱乐",
 			"Sony Interactive Entertainment",
 			"PlayStation Studios",
-			"PS5"
+			"PS5",
+			"PS VR2",
+			"PlayStation VR2"
 		],
 		orgNames: ["Sony Interactive Entertainment", "索尼互动娱乐"]
 	},
@@ -606,7 +610,7 @@ const PLATFORM_GROUPS = [
 				key: "pc-other",
 				label: "其他 PC",
 				tags: ["PC"],
-				title: "\\bPC\\b|电脑|单机|端游",
+				title: "(?<![A-Za-z])PC(?![A-Za-z])|电脑|单机|端游",
 				hosts: []
 			}
 		]
@@ -642,7 +646,7 @@ const PLATFORM_GROUPS = [
 	{
 		key: "mobile",
 		label: "手游",
-		blurb: "Google Play 与 App Store",
+		blurb: "Google Play 与 Apple Store",
 		platforms: [
 			{
 				key: "google-play",
@@ -652,10 +656,10 @@ const PLATFORM_GROUPS = [
 				hosts: ["play.google.com"]
 			},
 			{
-				key: "app-store",
-				label: "App Store",
-				tags: ["App Store"],
-				title: "App Store|苹果商店|\\biOS\\b|iPhone",
+				key: "apple-store",
+				label: "Apple Store",
+				tags: ["Apple Store", "App Store"],
+				title: "Apple Store|App Store|Apple Arcade|苹果商店|(?<![A-Za-z])iOS(?![A-Za-z])|iPhone",
 				hosts: ["apps.apple.com", "itunes.apple.com"]
 			},
 			{
@@ -708,6 +712,52 @@ const PLATFORM_GROUPS = [
 				hosts: []
 			}
 		]
+	},
+	{
+		key: "vr",
+		label: "VR",
+		blurb: "Meta Quest、PS VR2、SteamVR 与 PICO",
+		platforms: [
+			{
+				key: "meta-quest",
+				label: "Meta Quest",
+				tags: ["Meta Quest"],
+				title: "Meta ?Quest|(?<![A-Za-z])Oculus(?![A-Za-z])|(?<![A-Za-z])Quest ?(?:2|3|3S|Pro|Store)(?![A-Za-z0-9])",
+				hosts: ["oculus.com"]
+			},
+			{
+				key: "ps-vr2",
+				label: "PS VR2",
+				tags: [
+					"PS VR2",
+					"PSVR2",
+					"PlayStation VR"
+				],
+				title: "PS ?VR ?2?|PlayStation ?VR ?2?",
+				hosts: []
+			},
+			{
+				key: "steamvr",
+				label: "SteamVR",
+				tags: ["SteamVR"],
+				title: "Steam ?VR|Valve ?Index",
+				hosts: []
+			},
+			{
+				key: "pico",
+				label: "PICO",
+				tags: ["PICO"],
+				title: "(?<![A-Za-z])PICO ?(?:4|Neo|XR|Store|VR|头显|一体机)|字节.{0,6}(?<![A-Za-z])PICO(?![A-Za-z0-9-])",
+				hosts: ["picoxr.com"]
+			},
+			{
+				key: "vr-other",
+				label: "其他 VR",
+				tags: ["VR"],
+				title: "(?<![A-Za-z])(?:VR|WebXR)(?![A-Za-z])|VRChat|虚拟现实|Vision ?Pro|HTC ?Vive|Bigscreen ?Beyond|混合现实头显|VR ?头显",
+				hosts: ["uploadvr.com", "roadtovr.com"]
+			}
+		]
 	}
 ];
 const PLATFORMS = PLATFORM_GROUPS.flatMap((g) => g.platforms.map((p) => ({
@@ -721,9 +771,9 @@ new Set(PLATFORM_KEYS);
 		key: "hardware",
 		label: "硬件与外设",
 		title: "PC 主机 DIY 硬件与外设",
-		blurb: "显卡、CPU、主板、显示器、键鼠手柄和掌机硬件；游戏登陆某平台不算。",
+		blurb: "显卡、CPU、主板、显示器、键鼠手柄、掌机与 VR 头显硬件；游戏登陆某平台不算。",
 		tags: ["游戏硬件"],
-		titlePattern: "显卡|图形处理器|游戏硬件|游戏掌机|游戏主机|游戏显示器|电竞显示器|电竞鼠标|游戏鼠标|机械键盘|游戏键盘|无线手柄|游戏手柄|手柄评测|手柄[：:]|桌面 ?CPU|Steam Deck|ROG Xbox Ally|GeForce|Radeon|GPU|RTX[ -]?[0-9]|RX[ -]?[0-9]",
+		titlePattern: "显卡|图形处理器|游戏硬件|游戏掌机|游戏主机|游戏显示器|电竞显示器|电竞鼠标|游戏鼠标|机械键盘|游戏键盘|无线手柄|游戏手柄|手柄评测|手柄[：:]|桌面 ?CPU|Steam Deck|ROG Xbox Ally|GeForce|Radeon|GPU|RTX[ -]?[0-9]|RX[ -]?[0-9]|VR ?头显|MR ?头显|混合现实头显|虚拟现实头显|Valve ?Index",
 		titleExclude: "奖品|奖池|抽奖|中奖|奖项|GeForce[ -]?NOW|销量|登陆|登录"
 	},
 	{
@@ -818,6 +868,15 @@ const SITE = {
 	topicsTitle: "游戏主题：平台、工作室与游戏类型的最新动态",
 	/** 反馈表单输入框里的示例。 */
 	feedbackExample: "例如：这条发售消息的地区或时间需要更正……",
+	/**
+	* 免费领取页的“更多赠品”外链（选填）：只提供入口，不采集、不显示本站收录数或核查状态。
+	* 第三方活动的资格、地区和期限以原站为准。
+	*/
+	moreFreeGames: {
+		name: "GamerPower",
+		url: "https://www.gamerpower.com/giveaways",
+		note: "第三方赠品汇总，活动条件以原站为准"
+	},
 	/** 反馈页标题下面的一句话。 */
 	feedbackLead: "发现 bug、想要的功能、看不顺眼的地方，都可以告诉我们。",
 	/** 反馈表单邮箱框里的提示。 */

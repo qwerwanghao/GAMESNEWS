@@ -142,7 +142,7 @@ export interface TimelineFilters {
   tag: string | null;
   /** 全部动态的一级标签（网站自己的浏览视图，不是公开 API 的分类契约）。旧调用可省略。 */
   section?: SectionKey | null;
-  /** 按平台找的筛选（四组两级）。旧调用可省略。 */
+  /** 按平台找的筛选（五组两级）。旧调用可省略。 */
   platform?: PlatformKey | null;
 }
 

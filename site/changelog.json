@@ -1,6 +1,16 @@
 {
-  "latestVersion": "2026-11-18T10:57",
+  "latestVersion": "2026-11-18T12:35",
   "releases": [
+    {
+      "date": "2026-11-18",
+      "time": "12:35",
+      "kind": "更新",
+      "title": "手游入口更名为 Apple Store，按平台找新增 VR 分类",
+      "body": [
+        "“按平台找”中的手游子平台入口名称与链接参数由 App Store 更名为 Apple Store，仍同时归集 Apple Store、App Store、Apple Arcade 与 iOS 相关报道。",
+        "“按平台找”新增第五组 VR，包含 Meta Quest、PS VR2、SteamVR 与 PICO，并同步打通 VR 标签、主题目录（/topics/vr）、头显硬件识别以及 UploadVR、Road to VR、SteamVR 官方更新信源。"
+      ]
+    },
     {
       "date": "2026-11-18",
       "time": "10:57",

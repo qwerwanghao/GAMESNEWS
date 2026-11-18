@@ -7,12 +7,17 @@
 // must reach every read of it.
 import "./setup.ts";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { after, test } from "node:test";
-import { config } from "@aihot/backend/config";
+import { config, REPO_ROOT } from "@aihot/backend/config";
 import { extractFromUrl, pageRules } from "@aihot/backend/content/extract";
 import { sanitizeBody, trimTrailingChrome } from "@aihot/backend/content/sanitize";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
+import { isHardwareReport } from "@aihot/industry/discovery";
+import { inPlatform, platformKeysOf } from "@aihot/industry/platforms";
+import { sectionOf } from "@aihot/industry/sections";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@aihot/backend/sources/web-list";
 import { fetchRss } from "@aihot/backend/sources/rss";
 import { fetchJsonList } from "@aihot/backend/sources/json-list";
@@ -296,4 +301,31 @@ test("a source's language is an Accept-Language value, refused by kinds that rea
     }
   }
   for (const kind of ["x_search", "mp_account", "external"] as const) assert.deepEqual(unsupportedConfig(kind, { acceptLanguage: "en" }), ["acceptLanguage"], kind);
+});
+
+test("industry/sources.json uses only supported configs and platform rules cover Apple Store and VR without false positives", () => {
+  const { sources } = JSON.parse(readFileSync(path.join(REPO_ROOT, "industry/sources.json"), "utf8")) as {
+    sources: Array<{ id: string; kind: "rss" | "web_list" | "json_list" | "x_search" | "mp_account" | "external"; config: Record<string, unknown> }>;
+  };
+  for (const s of sources) assert.deepEqual(unsupportedConfig(s.kind, s.config), [], s.id);
+  for (const requiredId of ["rss-uploadvr", "rss-roadtovr", "rss-steamvr"]) {
+    assert.ok(sources.some((s) => s.id === requiredId), `missing ${requiredId}`);
+  }
+
+  assert.deepEqual(platformKeysOf({ title: "App Store 周末新游上架", tags: [], url: "https://apps.apple.com/app/id1" }).sort(), ["apple-store", "mobile"]);
+  assert.equal(inPlatform("apple-store", { title: "Apple Arcade 新增两款游戏", tags: [] }), true);
+  assert.equal(inPlatform("apple-store", { title: "Steam 新品节开启", tags: ["Steam"] }), false);
+
+  assert.equal(inPlatform("meta-quest", { title: "The First $100 You Should Spend on Meta Quest Games", tags: [], url: "https://roadtovr.com/top-oculus-quest-games-100/" }), true);
+  assert.equal(inPlatform("vr", { title: "New Trailer Reveals First Look At Coltrane, A New Immersive VR Series", tags: [], url: "https://www.uploadvr.com/new-trailer-coltrane-a-new-immersive-vr-series/" }), true);
+  assert.equal(inPlatform("steamvr", { title: "SteamVR Beta Updated - 2.19.3", tags: [] }), true);
+  assert.equal(inPlatform("ps-vr2", { title: "PS VR2 游戏阵容更新", tags: [] }), true);
+  assert.equal(inPlatform("pico", { title: "PICO 4 Ultra 游戏商店更新", tags: [] }), true);
+
+  for (const title of ["Dragon Quest XII 最新情报", "泰坦之旅 Titan Quest II 发售", "PICO-8 与 PICO PARK 联机更新", "显示器 VRR 与显存 VRAM 实测"]) {
+    assert.equal(inPlatform("vr", { title, tags: [] }), false, title);
+  }
+  assert.equal(inPlatform("pc", { title: "PC 游戏性能实测", tags: [] }), true);
+  assert.equal(isHardwareReport("新一代 VR 头显正式发布", []), true);
+  assert.equal(sectionOf({ title: "节奏光剑登陆 PS VR2 平台", tags: ["VR"], category: "game-releases" }), null);
 });

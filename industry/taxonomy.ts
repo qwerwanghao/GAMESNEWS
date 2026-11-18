@@ -2,7 +2,7 @@
 export const CATEGORIES = [
   { key: "game-releases", tagColor: "indigo", label: "新作", feedLabel: "新作与发售", section: "新作与发售", guide: "新游戏的正式公布、发售日期、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段。旧作新增内容归更新。" },
   { key: "game-updates", tagColor: "turquoise", label: "更新", feedLabel: "更新与 DLC", section: "更新与 DLC", guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进，以及游戏服务的重大变更。" },
-  { key: "platform-offers", tagColor: "violet", label: "平台与优惠", feedLabel: "平台与优惠", section: "平台与优惠", guide: "游戏主机、掌机和游戏相关 PC 硬件的发布及系统、驱动更新，数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。" },
+  { key: "platform-offers", tagColor: "violet", label: "平台与优惠", feedLabel: "平台与优惠", section: "平台与优惠", guide: "游戏主机、掌机、VR 头显和游戏相关 PC 硬件的发布及系统、驱动更新，数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。" },
   { key: "industry", tagColor: "orange", label: "行业", feedLabel: "行业动态", section: "行业动态", guide: "已发生的工作室并购、重大人员变动、游戏立项或取消、财报、监管、停业、行业技术发布以及重大赛事消息。" },
   { key: "tip", tagColor: "green", label: "攻略", section: "攻略与评测", guide: "有清楚前提和可复现方法的玩法、性能或无障碍指南，重点是解决具体问题。例行攻略、兑换码和刷榜合集不收。", commentary: true },
   { key: "opinion", tagColor: "purple", label: "评测", section: "攻略与评测", guide: "提供实测信息的独立评测、有事实支持的行业分析和访谈。只写个人反应、预测或复述公告的文章不收。", commentary: true },
@@ -21,7 +21,7 @@ export const CATEGORY_TAGS = [
 ] as const;
 
 export const TOPIC_TAGS = [
-  "PC", "主机", "手游", "掌机", "Switch", "游戏硬件", "独立游戏", "RPG", "动作游戏", "策略游戏", "多人联机", "跨平台", "抢先体验", "游戏订阅", "限时免费", "游戏推荐", "电竞", "无障碍", "开发工具",
+  "PC", "主机", "手游", "掌机", "VR", "Switch", "游戏硬件", "独立游戏", "RPG", "动作游戏", "策略游戏", "多人联机", "跨平台", "抢先体验", "游戏订阅", "限时免费", "游戏推荐", "电竞", "无障碍", "开发工具",
 ] as const;
 
 export const TAG_SYNONYMS: Readonly<Record<string, string>> = {
@@ -30,13 +30,14 @@ export const TAG_SYNONYMS: Readonly<Record<string, string>> = {
   推荐: "游戏推荐", 盘点: "游戏推荐", 必玩: "游戏推荐", 游戏清单: "游戏推荐", 合集: "游戏推荐",
   测试: "测试/试玩", 试玩: "测试/试玩", 指南: "攻略", 行业: "行业动态", 并购: "行业动态", 监管: "政策/监管",
   pc: "PC", 电脑: "PC", 移动端: "手游", 手机游戏: "手游", iphone: "手游", android: "手游", ios: "手游",
+  vr: "VR", 虚拟现实: "VR", psvr: "VR", psvr2: "VR", "ps vr2": "VR", steamvr: "VR", "meta quest": "VR",
   switch: "Switch", "switch 2": "Switch", 任天堂主机: "Switch", ps5: "PlayStation", playstation: "PlayStation", xbox: "Xbox",
   steam: "Steam", rpg: "RPG", 跨平台联机: "跨平台", 订阅: "游戏订阅", 电竞赛事: "电竞",
 };
 
 export const ENTITIES: Record<string, { name: string; displayTag: string | null; aliases: string[]; orgNames?: string[]; otherNames?: string[] }> = {
-  valve: { name: "Valve / Steam", displayTag: "Steam", aliases: ["Valve", "Steam", "Steam Deck", "SteamOS", "V 社"], orgNames: ["Valve Corporation", "Valve"], otherNames: ["Steamworks"] },
-  playstation: { name: "PlayStation / 索尼互动娱乐", displayTag: "PlayStation", aliases: ["PlayStation", "索尼互动娱乐", "Sony Interactive Entertainment", "PlayStation Studios", "PS5"], orgNames: ["Sony Interactive Entertainment", "索尼互动娱乐"] },
+  valve: { name: "Valve / Steam", displayTag: "Steam", aliases: ["Valve", "Steam", "Steam Deck", "SteamOS", "SteamVR", "Valve Index", "V 社"], orgNames: ["Valve Corporation", "Valve"], otherNames: ["Steamworks"] },
+  playstation: { name: "PlayStation / 索尼互动娱乐", displayTag: "PlayStation", aliases: ["PlayStation", "索尼互动娱乐", "Sony Interactive Entertainment", "PlayStation Studios", "PS5", "PS VR2", "PlayStation VR2"], orgNames: ["Sony Interactive Entertainment", "索尼互动娱乐"] },
   xbox: { name: "Xbox / 微软游戏", displayTag: "Xbox", aliases: ["Xbox", "Microsoft Gaming", "微软游戏", "Xbox Game Studios", "Xbox Game Pass"], orgNames: ["Xbox Game Studios", "Microsoft Gaming", "微软游戏"] },
   nintendo: { name: "任天堂 / Nintendo", displayTag: "任天堂", aliases: ["任天堂", "Nintendo", "Nintendo Switch", "Nintendo Switch 2"], orgNames: ["任天堂", "Nintendo"] },
   epic: { name: "Epic Games", displayTag: "Epic Games", aliases: ["Epic Games", "Epic Games Store", "Fortnite", "堡垒之夜", "虚幻引擎"], orgNames: ["Epic Games"] },
@@ -60,8 +61,8 @@ export const ENTITIES: Record<string, { name: string; displayTag: string | null;
 export const ENTITY_TAGS = Object.values(ENTITIES).flatMap(({ displayTag }) => displayTag ? [displayTag] : []);
 
 export const IDENTITY_LEXICON: ReadonlyArray<{ id: string; name: string; patterns: RegExp[] }> = [
-  { id: "valve", name: "Valve / Steam", patterns: [/\bValve\b|\bSteam(?:OS)?\b|V\s?社/u] },
-  { id: "playstation", name: "PlayStation", patterns: [/\b(?:playstation|ps[45]|sony interactive entertainment)\b|索尼互动娱乐/iu] },
+  { id: "valve", name: "Valve / Steam", patterns: [/\bValve\b|\bSteam(?:OS|VR)?\b|V\s?社/u] },
+  { id: "playstation", name: "PlayStation", patterns: [/\b(?:playstation|ps[45]|ps\s?vr2?|sony interactive entertainment)\b|索尼互动娱乐/iu] },
   { id: "xbox", name: "Xbox", patterns: [/\bxbox\b|microsoft gaming|微软游戏/iu] },
   { id: "nintendo", name: "任天堂", patterns: [/\bnintendo\b|任天堂|\bSwitch\s*2\b/iu] },
   { id: "epic", name: "Epic Games", patterns: [/epic games|\bfortnite\b|堡垒之夜|虚幻引擎/iu] },

@@ -8,7 +8,7 @@
     {
       "key": "field",
       "name": "游戏领域",
-      "blurb": "PC、主机、手游、独立游戏与联机玩法"
+      "blurb": "PC、主机、手游、掌机、VR、独立游戏与联机玩法"
     },
     {
       "key": "genre",
@@ -207,6 +207,15 @@
         "掌机"
       ],
       "definition": "Steam Deck 等掌机的系统、兼容性和设备动态。"
+    },
+    {
+      "slug": "vr",
+      "name": "VR 游戏",
+      "group": "field",
+      "tags": [
+        "VR"
+      ],
+      "definition": "Meta Quest、PS VR2、SteamVR 与 PICO 等平台的游戏、系统与头显动态。"
     },
     {
       "slug": "indie",

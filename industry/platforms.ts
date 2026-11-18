@@ -1,5 +1,5 @@
-// 按平台找：四组两级。匹配不依赖数据库新字段，标签、标题和原文域名一起判断，旧文也能直接用。
-// 主机、掌机、手游的组页是子平台的并集；PC 组还包含 Steam 等商店。
+// 按平台找：五组两级。匹配不依赖数据库新字段，标签、标题和原文域名一起判断，旧文也能直接用。
+// 主机、掌机、手游、VR 的组页是子平台的并集；PC 组还包含 Steam 等商店。
 
 export interface PlatformRule {
   key: string;
@@ -29,7 +29,7 @@ export const PLATFORM_GROUPS = [
       { key: "gog", label: "GOG", tags: ["GOG"], title: "GOG", hosts: ["gog.com"] },
       { key: "ea-app", label: "EA App", tags: ["EA"], title: "EA App|Origin|艺电|Electronic Arts", hosts: ["ea.com", "origin.com"] },
       { key: "battlenet", label: "Battle.net", tags: ["暴雪"], title: "战网|Battle\\.net|暴雪", hosts: ["battle.net", "blizzard.com"] },
-      { key: "pc-other", label: "其他 PC", tags: ["PC"], title: "\\bPC\\b|电脑|单机|端游", hosts: [] },
+      { key: "pc-other", label: "其他 PC", tags: ["PC"], title: "(?<![A-Za-z])PC(?![A-Za-z])|电脑|单机|端游", hosts: [] },
     ],
   },
   {
@@ -41,10 +41,10 @@ export const PLATFORM_GROUPS = [
     ],
   },
   {
-    key: "mobile", label: "手游", blurb: "Google Play 与 App Store",
+    key: "mobile", label: "手游", blurb: "Google Play 与 Apple Store",
     platforms: [
       { key: "google-play", label: "Google Play", tags: ["Google Play"], title: "Google Play|谷歌商店|安卓|Android", hosts: ["play.google.com"] },
-      { key: "app-store", label: "App Store", tags: ["App Store"], title: "App Store|苹果商店|\\biOS\\b|iPhone", hosts: ["apps.apple.com", "itunes.apple.com"] },
+      { key: "apple-store", label: "Apple Store", tags: ["Apple Store", "App Store"], title: "Apple Store|App Store|Apple Arcade|苹果商店|(?<![A-Za-z])iOS(?![A-Za-z])|iPhone", hosts: ["apps.apple.com", "itunes.apple.com"] },
       { key: "mobile-other", label: "其他手游", tags: ["手游"], title: "手游|手机游戏|移动端", hosts: [] },
     ],
   },
@@ -56,6 +56,16 @@ export const PLATFORM_GROUPS = [
       { key: "steam-deck", label: "Steam Deck", tags: ["掌机"], title: "Steam Deck|SteamOS", hosts: ["steampowered.com"] },
       { key: "ps-vita", label: "PS Vita", tags: ["PS Vita"], title: "PS\\s?Vita|PSV", hosts: [] },
       { key: "handheld-other", label: "其他掌机", tags: ["掌机"], title: "掌机|ROG Ally|Legion Go|AYANEO|GPD", hosts: [] },
+    ],
+  },
+  {
+    key: "vr", label: "VR", blurb: "Meta Quest、PS VR2、SteamVR 与 PICO",
+    platforms: [
+      { key: "meta-quest", label: "Meta Quest", tags: ["Meta Quest"], title: "Meta ?Quest|(?<![A-Za-z])Oculus(?![A-Za-z])|(?<![A-Za-z])Quest ?(?:2|3|3S|Pro|Store)(?![A-Za-z0-9])", hosts: ["oculus.com"] },
+      { key: "ps-vr2", label: "PS VR2", tags: ["PS VR2", "PSVR2", "PlayStation VR"], title: "PS ?VR ?2?|PlayStation ?VR ?2?", hosts: [] },
+      { key: "steamvr", label: "SteamVR", tags: ["SteamVR"], title: "Steam ?VR|Valve ?Index", hosts: [] },
+      { key: "pico", label: "PICO", tags: ["PICO"], title: "(?<![A-Za-z])PICO ?(?:4|Neo|XR|Store|VR|头显|一体机)|字节.{0,6}(?<![A-Za-z])PICO(?![A-Za-z0-9-])", hosts: ["picoxr.com"] },
+      { key: "vr-other", label: "其他 VR", tags: ["VR"], title: "(?<![A-Za-z])(?:VR|WebXR)(?![A-Za-z])|VRChat|虚拟现实|Vision ?Pro|HTC ?Vive|Bigscreen ?Beyond|混合现实头显|VR ?头显", hosts: ["uploadvr.com", "roadtovr.com"] },
     ],
   },
 ] as const satisfies readonly PlatformGroup[];
