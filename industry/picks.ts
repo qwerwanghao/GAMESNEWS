@@ -34,6 +34,7 @@ export interface PickItem {
 export interface PickCollection {
   slug: string;
   kind: "tga" | "editorial";
+  label: string;
   title: string;
   description: string;
   sourceUrl?: string;
@@ -309,11 +310,11 @@ const REVIEWS = {
   },
 } satisfies Record<string, PickReview>;
 
-export const PICKS: readonly PickCollection[] = [
-  {
-    slug: "couples",
-    kind: "editorial",
-    title: "适合情侣的双人游戏",
+const COUPLES: PickCollection = {
+  slug: "couples",
+  kind: "editorial",
+  label: "情侣双人",
+  title: "适合情侣的双人游戏",
     description: "编辑推荐，不是销量或评分榜。挑选标准是两个人能一起玩完、分工明确、吵架概率低；名次只代表我们建议的上手顺序。",
     updatedAt: "2026-11-18",
     items: [
@@ -414,11 +415,13 @@ export const PICKS: readonly PickCollection[] = [
         review: REVIEWS["Baldur's Gate 3"],
       },
     ],
-  },
-  {
-    slug: "kids-switch",
-    kind: "editorial",
-    title: "适合小朋友的 Switch 游戏",
+};
+
+const KIDS_SWITCH: PickCollection = {
+  slug: "kids-switch",
+  kind: "editorial",
+  label: "儿童 Switch",
+  title: "适合小朋友的 Switch 游戏",
     description: "编辑推荐，不是销量或评分榜。以操作简单、画面友好、可以家长陪玩为标准，按建议入手的先后排序。",
     updatedAt: "2026-11-18",
     items: [
@@ -519,11 +522,13 @@ export const PICKS: readonly PickCollection[] = [
         review: REVIEWS["Ring Fit Adventure"],
       },
     ],
-  },
-  {
-    slug: "aaa-starters",
-    kind: "editorial",
-    title: "值得一玩的 3A 入门作",
+};
+
+const AAA_STARTERS: PickCollection = {
+  slug: "aaa-starters",
+  kind: "editorial",
+  label: "3A 入门",
+  title: "值得一玩的 3A 入门作",
     description: "编辑推荐，不是销量或评分榜。面向第一次认真玩大制作的人，优先选画面好、引导清楚、难度可调的作品，按上手顺序排序。",
     updatedAt: "2026-11-18",
     items: [
@@ -624,11 +629,13 @@ export const PICKS: readonly PickCollection[] = [
         review: REVIEWS["Star Wars Jedi: Fallen Order"],
       },
     ],
-  },
-  {
-    slug: "tga-game-of-the-year",
-    kind: "tga",
-    title: "历年 TGA 年度游戏必玩推荐（2014–2025）",
+};
+
+const TGA_GAME_OF_THE_YEAR: PickCollection = {
+  slug: "tga-game-of-the-year",
+  kind: "tga",
+  label: "TGA 年度",
+  title: "历年 TGA 年度游戏必玩推荐（2014–2025）",
     description: "整理 The Game Awards 自 2014 年创办以来的历届年度游戏获奖作与其余提名，为每届年度桂冠配上权威深度评测简述与原文入口，方便按年份补课必玩经典。",
     sourceUrl: "https://en.wikipedia.org/wiki/The_Game_Award_for_Game_of_the_Year",
     updatedAt: "2026-11-18",
@@ -798,8 +805,9 @@ export const PICKS: readonly PickCollection[] = [
         sourceUrl: "https://en.wikipedia.org/wiki/The_Game_Awards_2025",
       },
     ],
-  },
-];
+};
+
+export const PICKS: readonly PickCollection[] = [TGA_GAME_OF_THE_YEAR, AAA_STARTERS, COUPLES, KIDS_SWITCH];
 
 export function pickBySlug(slug: string): PickCollection | null {
   return PICKS.find((entry) => entry.slug === slug) ?? null;

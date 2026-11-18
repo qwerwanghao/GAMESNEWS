@@ -231,7 +231,7 @@ export default function FreebiesPage() {
           </div>
         ) : (
           <EmptyState title="当前没有已核实的免费领取活动">
-            暂无符合条件的 Epic 官方限免；其他平台不定期，未核实的不展示。也可以到 <Link to="/all?section=picks" className="text-accent hover:underline">游戏推荐</Link> 看看值得玩的。
+            暂无符合条件的 Epic 官方限免；其他平台不定期，未核实的不展示。也可以到 <Link to="/picks" className="text-accent hover:underline">游戏推荐</Link> 看看值得玩的。
           </EmptyState>
         )}
         <MoreFreeGames />

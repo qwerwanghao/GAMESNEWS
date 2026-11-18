@@ -1,112 +1,205 @@
-// 游戏推荐目录：按场景精选的必玩清单与历年 TGA 年度游戏必玩回顾。
-import { useLoaderData } from "react-router";
+// 游戏推荐：直接展示当前推荐专题，顶部通过短标签胶囊切换不同推荐与历年 TGA 年度游戏。
+import { data as routeData, useLoaderData } from "react-router";
 import type { Route } from "./+types/picks";
-import type { PicksResponse } from "@aihot/contracts/site";
+import type { PickCollectionView, PickResponse, PickReviewView, PicksResponse, PickYearView } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
-import { apiGet, cachedPage } from "../lib/api.server";
+import { apiGet, cachedPage, loadOr404 } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { pageMeta } from "../lib/seo";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { navUp } from "../components/shell/nav";
 import { IntentLink } from "../components/ui/IntentLink";
 import { ContentImage } from "../components/ui/ContentImage";
-import { IconChart, IconChevronRight } from "../components/icons";
+import { IconChart, IconChevronRight, IconExternal } from "../components/icons";
 import type { Screen } from "../components/shell/screens";
 
 export const handle: Screen = { home: navUp("/picks").tab, name: "游戏推荐" };
 export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
-export async function loader({ request }: Route.LoaderArgs) {
-  return cachedPage(300, await apiGet<PicksResponse>("/api/site/picks", { signal: request.signal }));
+export async function loader({ params, request }: Route.LoaderArgs) {
+  if (!params.slug) {
+    const listing = await apiGet<PicksResponse>("/api/site/picks", { signal: request.signal });
+    const active = listing.picks[0];
+    if (!active) throw routeData({ message: "not_found" }, { status: 404 });
+    return cachedPage(300, { pick: active, tabs: listing.picks, isDetail: false });
+  }
+  const [detail, listing] = await Promise.all([
+    loadOr404<PickResponse>(`/api/site/picks/${encodeURIComponent(params.slug)}`, { signal: request.signal }),
+    apiGet<PicksResponse>("/api/site/picks", { signal: request.signal }).catch(() => null),
+  ]);
+  const tabs: PickCollectionView[] = Array.isArray(listing?.picks) && listing.picks.length > 0 ? listing.picks : [detail.pick];
+  return cachedPage(300, { pick: detail.pick, tabs, isDetail: true });
 }
 
 export function meta({ loaderData }: Route.MetaArgs) {
-  const count = loaderData?.picks.length ?? 0;
+  if (!loaderData?.pick || !loaderData.isDetail) {
+    return pageMeta({
+      title: "游戏推荐：必玩清单与权威深度评测简述",
+      description: `${SITE.name} 游戏推荐专题：覆盖历年 TGA 年度游戏、3A 入门作、情侣双人合作与小朋友的 Switch 游戏，每款均附权威媒体深度评测核心简述与原文链接。`,
+      path: "/picks",
+      image: "/og/pages/topics.png",
+      jsonLd: {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        name: "游戏推荐",
+        numberOfItems: loaderData?.tabs?.length ?? 4,
+      },
+    });
+  }
+  const { pick } = loaderData;
   return pageMeta({
-    title: "游戏推荐：必玩清单与权威深度评测简述",
-    description: `${SITE.name} 游戏推荐专题：覆盖情侣双人合作、小朋友的 Switch 游戏、3A 入门作以及历年 TGA 年度游戏，每款均附权威媒体深度评测核心简述与原文链接。`,
-    path: "/picks",
+    title: `${pick.title}：游戏推荐与深度评测简述`,
+    description: pick.description,
+    path: `/picks/${pick.slug}`,
     image: "/og/pages/topics.png",
-    jsonLd: {
-      "@context": "https://schema.org",
-      "@type": "CollectionPage",
-      name: "游戏推荐",
-      numberOfItems: count,
-    },
   });
 }
 
+function ReviewBox({ review }: { review?: PickReviewView | null }) {
+  if (!review) return null;
+  return (
+    <div className="mt-3 rounded-tile border border-line-soft bg-bg-sunk/60 p-3.5 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[12px] font-semibold text-accent">
+          深度评测简述 · {review.source}
+        </span>
+      </div>
+      <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2">{review.summary}</p>
+      <a
+        href={review.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-2 inline-flex max-w-full items-center gap-1 break-words text-[12.5px] font-medium text-accent hover:underline"
+      >
+        <span>阅读《{review.title}》原文</span>
+        <IconExternal size={13} className="shrink-0" />
+      </a>
+    </div>
+  );
+}
+
+function YearBlock({ year }: { year: PickYearView }) {
+  const title = year.winnerZh && year.winnerZh !== year.winner ? `${year.winnerZh}（${year.winner}）` : year.winner;
+  return (
+    <section className="card p-5 lg:p-6">
+      <div className="flex items-baseline gap-3 border-b border-line-soft pb-3">
+        <h2 className="num text-[20px] font-bold text-ink">{year.year}</h2>
+        <span className="text-[12px] text-ink-4">年度游戏必玩推荐</span>
+      </div>
+      <div className="mt-3.5 flex items-center gap-3 sm:gap-4">
+        <ContentImage image={year.winnerImage} alt={year.winnerZh || year.winner} className="w-24 shrink-0 sm:w-36" sizes="144px" />
+        <p className="min-w-0 break-words text-[16px] font-semibold text-accent sm:text-[17px]">{title}</p>
+      </div>
+      <ReviewBox review={year.review} />
+      {year.nominees.length > 0 && (
+        <>
+          <p className="mt-4 text-[12px] font-semibold text-ink-4">其余提名</p>
+          <ul className="mt-2 grid grid-cols-2 gap-3 text-[13.5px] text-ink-3 sm:grid-cols-3 lg:grid-cols-4">
+            {year.nominees.map((nominee) => (
+              <li key={nominee.name} className="min-w-0">
+                <ContentImage image={nominee.image} alt={nominee.zh || nominee.name} className="w-full" sizes="(min-width: 1024px) 180px, 45vw" />
+                <p className="mt-1 break-words">{nominee.zh && nominee.zh !== nominee.name ? `${nominee.zh}（${nominee.name}）` : nominee.name}</p>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {year.sourceUrl && (
+        <a href={year.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="mt-4 inline-block text-[12px] text-ink-4 hover:text-accent">
+          奖项来源
+        </a>
+      )}
+    </section>
+  );
+}
+
 export default function PicksPage() {
-  const { picks } = useLoaderData<typeof loader>();
+  const { pick, tabs = [] } = useLoaderData<typeof loader>();
+  const switcherTabs = tabs.length > 0 ? tabs : [pick];
   return (
     <div className="pb-10">
-      <PhoneBar title="游戏推荐" large sub="必玩推荐专题 · 每款附权威媒体深度评测简述" />
-
-      <div className="hidden lg:block">
-        <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <div>
-            <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">游戏推荐</h1>
-            <p className="mt-1 text-[13px] text-ink-3">
-              按使用场景与历届年度桂冠整理的必玩清单，每款游戏均附对应媒体的深度评测核心简述与原文入口。
-            </p>
-          </div>
+      <PhoneBar back={{ to: "/more", label: "我的" }} title="游戏推荐" />
+      <div className="mb-5 mt-2 lg:mt-0">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <nav aria-label="推荐专题切换" className="flex flex-wrap items-center gap-1.5">
+            {switcherTabs.map((tab) => {
+              const active = tab.slug === pick.slug;
+              return (
+                <IntentLink
+                  key={tab.slug}
+                  to={`/picks/${tab.slug}`}
+                  preventScrollReset
+                  aria-current={active ? "page" : undefined}
+                  className={`inline-flex min-h-8 items-center rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors ${
+                    active
+                      ? "border-accent bg-accent font-semibold text-accent-contrast"
+                      : "border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
+                  }`}
+                >
+                  {tab.label ?? tab.title}
+                </IntentLink>
+              );
+            })}
+          </nav>
           <IntentLink
             to="/rankings"
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-1.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-accent"
+            className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[12px] font-medium text-ink-3 transition-colors hover:border-line-strong hover:text-accent sm:inline-flex"
           >
-            <IconChart size={15} />
-            全类型热度排行榜
-            <IconChevronRight size={13} />
+            <IconChart size={14} />
+            <span>全类型热度排行榜</span>
+            <IconChevronRight size={12} />
           </IntentLink>
         </div>
+        <h1 data-page-title="" className="mt-3.5 text-[24px] font-semibold leading-[1.3] text-ink">{pick.title}</h1>
+        <p className="mt-1 max-w-[46em] text-[13px] leading-relaxed text-ink-3">{pick.description}</p>
+        <p className="mt-1 text-[12px] text-ink-4">
+          更新于 {pick.updatedAt}
+          {pick.sourceUrl && (
+            <>
+              {" · "}
+              <a href={pick.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="hover:text-accent">
+                数据来源
+              </a>
+            </>
+          )}
+        </p>
       </div>
 
-      <IntentLink
-        to="/rankings"
-        className="mt-2 flex items-center justify-between rounded-card border border-line bg-surface px-3.5 py-2.5 text-[12.5px] font-medium text-ink-2 lg:hidden"
-      >
-        <span className="flex items-center gap-2">
-          <IconChart size={16} className="text-accent" />
-          <span>想看 20 大游戏类型的 Steam 当前热销前十？查看排行榜</span>
-        </span>
-        <IconChevronRight size={14} className="shrink-0 text-ink-4" />
-      </IntentLink>
-
-      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:mt-5 lg:gap-4">
-        {picks.map((pick) => {
-          const previewTitles = pick.items
-            ? pick.items.slice(0, 3).map((item) => item.zh || item.name)
-            : (pick.years ?? []).slice(-3).reverse().map((year) => year.winnerZh || year.winner);
-          return (
-            <IntentLink
-              key={pick.slug}
-              to={`/picks/${pick.slug}`}
-              className="card group flex flex-col gap-2 p-5 transition-colors hover:border-line-strong"
-            >
-              <ContentImage
-                image={pick.image ?? pick.years?.find((year) => year.winnerImage)?.winnerImage ?? pick.items?.find((item) => item.image)?.image}
-                alt={pick.title}
-                linked={false}
-                className="w-full"
-                sizes="auto, (min-width: 640px) 50vw, calc(100vw - 64px)"
-              />
-              <span className="text-[12px] font-semibold text-accent">
-                {pick.kind === "tga" ? "TGA 年度推荐" : "场景精选"}
+      {pick.years ? (
+        <div className="space-y-3 lg:space-y-4">
+          {[...pick.years].sort((a, b) => b.year - a.year).map((year) => (
+            <YearBlock key={year.year} year={year} />
+          ))}
+        </div>
+      ) : (
+        <ol className="card divide-y divide-line-soft">
+          {(pick.items ?? []).map((item) => (
+            <li key={`${item.rank}-${item.name}`} className="grid grid-cols-[26px_minmax(0,1fr)] gap-x-3 px-4 py-4 sm:grid-cols-[28px_minmax(0,1fr)] sm:px-5 sm:py-5">
+              <span className={`num pt-0.5 text-[15px] font-black ${item.rank <= 3 ? "text-accent" : "text-ink-4"}`}>
+                {item.rank}
               </span>
-              <h2 className="text-[17px] font-semibold text-ink group-hover:text-accent">{pick.title}</h2>
-              <p className="text-[13px] leading-relaxed text-ink-3">{pick.description}</p>
-              {previewTitles.length > 0 && (
-                <p className="text-[12px] text-ink-4">代表作：{previewTitles.join("、")} 等</p>
-              )}
-              <span className="mt-auto flex items-center gap-1 pt-1 text-[12px] text-ink-4">
-                {pick.years ? `${pick.years.length} 届` : `${pick.items?.length ?? 0} 款`} · 含深度评测 · 更新于 {pick.updatedAt}
-                <IconChevronRight size={14} />
-              </span>
-            </IntentLink>
-          );
-        })}
-      </div>
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-start gap-3 sm:gap-4">
+                  <ContentImage image={item.image} alt={item.zh || item.name} className="w-20 shrink-0 sm:w-32" sizes="128px" />
+                  <div className="min-w-0">
+                    <p className="break-words text-[15.5px] font-semibold text-ink sm:text-[16px]">
+                      {item.zh && item.zh !== item.name ? `${item.zh}（${item.name}）` : item.name}
+                    </p>
+                    {item.platforms?.length ? (
+                      <p className="mt-0.5 text-[12px] text-ink-4">{item.platforms.join(" · ")}</p>
+                    ) : null}
+                    {item.note && (
+                      <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-3">{item.note}</p>
+                    )}
+                  </div>
+                </div>
+                <ReviewBox review={item.review} />
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }

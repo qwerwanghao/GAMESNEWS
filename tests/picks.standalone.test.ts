@@ -16,9 +16,11 @@ test("picks are available through the site HTTP API", async () => {
   try {
     const response = await app.inject({ method: "GET", url: "/api/site/picks" });
     assert.equal(response.statusCode, 200);
-    const slugs = (response.json().picks as PickCollectionView[]).map((p) => p.slug);
-    for (const slug of ["couples", "kids-switch", "aaa-starters", "tga-game-of-the-year"]) {
-      assert.ok(slugs.includes(slug), slug);
+    const picks = response.json().picks as PickCollectionView[];
+    const slugs = picks.map((p) => p.slug);
+    assert.deepEqual(slugs, ["tga-game-of-the-year", "aaa-starters", "couples", "kids-switch"]);
+    for (const pick of picks) {
+      assert.ok(pick.label && pick.label.trim().length > 0, `${pick.slug} missing short tab label`);
     }
   } finally {
     await app.close();

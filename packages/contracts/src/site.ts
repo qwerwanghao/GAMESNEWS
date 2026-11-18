@@ -265,6 +265,7 @@ export interface PickItemView extends PickNomineeView {
 export interface PickCollectionView {
   slug: string;
   kind: "editorial" | "tga";
+  label?: string;
   title: string;
   description: string;
   sourceUrl?: string;

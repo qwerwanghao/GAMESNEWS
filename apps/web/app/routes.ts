@@ -35,7 +35,7 @@ export default [
   route("rankings", "routes/rankings.tsx"),
   route("rankings/:slug", "routes/rankings.tsx", { id: "ranking-genre" }),
   route("picks", "routes/picks.tsx"),
-  route("picks/:slug", "routes/pick.tsx", { id: "pick" }),
+  route("picks/:slug", "routes/picks.tsx", { id: "pick" }),
   route("about", "routes/about.tsx"),
   route("terms", "routes/terms.tsx"),
   route("privacy", "routes/privacy.tsx"),

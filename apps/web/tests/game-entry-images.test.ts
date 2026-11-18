@@ -45,7 +45,7 @@ const genreRanking = (slug = "action", label = "动作") => ({
 const portal2HistoricalLow = { source: "itad", country: "CN", currency: "CNY", shop: "Steam", itadId: "018d937f-21e1-728e-86d7-9acb3c59f2bb", price: 300, at: "2019-06-26T03:09:50+02:00", checkedAt: "2026-11-17T08:00:00.000Z", url: "https://isthereanydeal.com/game/portal-2/", coverageSince: null };
 
 test("pick TGA pages show the winner, nominee covers, and in-depth review summary", async () => {
-  const { default: Page } = await import("../app/routes/pick.tsx");
+  const { default: Page } = await import("../app/routes/picks.tsx");
   const html = await renderPage(Page, { pick, tabs: [pick] });
   for (const name of ["winner", "nominee"]) {
     assert.ok(html.includes(`src="https://cdn.example/${name}.jpg"`));
@@ -60,7 +60,7 @@ test("pick TGA pages show the winner, nominee covers, and in-depth review summar
 });
 
 test("editorial picks show each game cover, note, and authoritative review link", async () => {
-  const { default: Page } = await import("../app/routes/pick.tsx");
+  const { default: Page } = await import("../app/routes/picks.tsx");
   const html = await renderPage(Page, {
     pick: { ...pick, kind: "editorial", years: undefined, items: [{ rank: 1, name: "Game", note: "说明", review: review("game"), image: image("game") }] },
     tabs: [pick],
@@ -247,12 +247,29 @@ test("an upcoming free offer shows when it starts, not its deadline as a start",
   assert.ok(html.includes("截至"), "the deadline stays visible too");
 });
 
-test("picks directory uses a representative entry image without nested links", async () => {
-  const { default: Page } = await import("../app/routes/picks.tsx");
-  const html = await renderPage(Page, { picks: [pick] });
-  assert.ok(html.includes('src="https://cdn.example/winner.jpg"'));
+test("picks page renders active collection directly with short switcher pills and freebies links directly to /picks", async () => {
+  const { default: PicksPage } = await import("../app/routes/picks.tsx");
+  const { default: FreebiesPage } = await import("../app/routes/freebies.tsx");
+  const html = await renderPage(PicksPage, {
+    pick: { ...pick, label: "TGA 年度" },
+    tabs: [
+      { ...pick, label: "TGA 年度" },
+      { ...pick, slug: "aaa-starters", kind: "editorial", label: "3A 入门", title: "值得一玩的 3A 入门作" },
+    ],
+  });
+  assert.ok(html.includes("TGA 年度"));
+  assert.ok(html.includes("3A 入门"));
   assert.ok(html.includes('href="/picks/example"'));
-  assert.ok(!html.includes('href="https://source.example/winner"'));
+  assert.ok(html.includes('href="/picks/aaa-starters"'));
+  assert.ok(html.includes("深度评测简述 · 游民星空"));
+  assert.ok(!html.includes("全部游戏推荐"));
+
+  const freebiesHtml = await renderPage(FreebiesPage, {
+    data: { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steamLows: [], free: [], steam: [] },
+    steam: false,
+  });
+  assert.ok(freebiesHtml.includes('href="/picks"'));
+  assert.ok(!freebiesHtml.includes('/all?section=picks'));
 });
 
 test("topics page shows picks cards and genre ranking links", async () => {
@@ -265,7 +282,7 @@ test("topics page shows picks cards and genre ranking links", async () => {
 });
 
 test("pick detail and genre ranking loaders request HTTP endpoints and preserve 404", async () => {
-  const { loader: pickLoader } = await import("../app/routes/pick.tsx");
+  const { loader: pickLoader } = await import("../app/routes/picks.tsx");
   const { loader: rankingsLoader } = await import("../app/routes/rankings.tsx");
   const originalFetch = globalThis.fetch;
   const seen: string[] = [];
@@ -279,9 +296,14 @@ test("pick detail and genre ranking loaders request HTTP endpoints and preserve 
     return Response.json({ error: "not found" }, { status: 404 });
   };
   try {
+    const rootResult = await pickLoader({ params: {}, request: new Request("http://localhost/picks") } as never);
+    assert.equal(rootResult.data.pick.slug, "example");
+    assert.equal(rootResult.data.isDetail, false);
+
     const request = new Request("http://localhost/picks/example");
     const result = await pickLoader({ params: { slug: "example" }, request } as never);
     assert.equal(result.data.pick.years?.[0]?.winnerImage?.url, image("winner").url);
+    assert.equal(result.data.isDetail, true);
     await assert.rejects(() => pickLoader({ params: { slug: "missing" }, request } as never), (error: any) => error.init?.status === 404);
     assert.ok(seen.some((u) => u.endsWith("/api/site/picks/example")));
     assert.ok(seen.some((u) => u.endsWith("/api/site/picks/missing")));
@@ -386,11 +408,21 @@ test("game image pages fit phones and Steam history fits desktop without losing 
   } finally { await browser.close(); await web.stop(); }
 });
 
-test("navigation highlights, chip switching, and mobile back targets work for picks and genre rankings", async () => {
+test("navigation highlights, chip switching, sidebar order, and mobile back targets work for picks and genre rankings", async () => {
   const cover = { ...image("navgame"), url: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" };
+  const tgaPick = {
+    slug: "tga-game-of-the-year",
+    kind: "tga",
+    label: "TGA 年度",
+    title: "历年 TGA 年度游戏必玩推荐（2014–2025）",
+    description: "历年年度回顾",
+    updatedAt: "2026-11-18",
+    years: [{ year: 2025, winner: "Winner", winnerZh: "光与影", winnerImage: cover, review: review("winner"), nominees: [] }],
+  };
   const editorPick = {
     slug: "couples",
     kind: "editorial",
+    label: "情侣双人",
     title: "适合情侣的双人游戏",
     description: "介绍",
     updatedAt: "2026-11-18",
@@ -400,7 +432,8 @@ test("navigation highlights, chip switching, and mobile back targets work for pi
   const rpgGenre = { ...genreRanking("rpg", "角色扮演"), items: [{ ...genreRanking("rpg", "角色扮演").items[1]!, image: cover }] };
   const web = await startWebServer(fakeApi((url) => {
     if (url.pathname === "/api/site/rankings") return { fetchedAt: "2026-11-18T09:25:00.000Z", groups: [{ key: "core", name: "核心动作与角色扮演" }], genres: [actionGenre, rpgGenre] };
-    if (url.pathname === "/api/site/picks") return { picks: [editorPick] };
+    if (url.pathname === "/api/site/picks") return { picks: [tgaPick, editorPick] };
+    if (url.pathname === "/api/site/picks/tga-game-of-the-year") return { pick: tgaPick };
     if (url.pathname === "/api/site/picks/couples") return { pick: editorPick };
     if (url.pathname === "/api/site/topics") return { groups: [], topics: [] };
   }));
@@ -408,9 +441,12 @@ test("navigation highlights, chip switching, and mobile back targets work for pi
   try {
     const desktop = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await visit(desktop, web.origin + "/picks");
+    const contentHrefs = await desktop.locator('aside nav[aria-label="主导航"] > div').first().locator("a").evaluateAll((els) => els.map((el) => el.getAttribute("href")));
+    assert.deepEqual(contentHrefs, ["/", "/all", "/hot", "/daily", "/rankings", "/picks", "/freebies", "/topics", "/starred"]);
     await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
     await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/rankings"]')).toBeVisible();
-    await desktop.locator('a[href="/picks/couples"]').first().click();
+    await expect(desktop.getByRole("heading", { name: tgaPick.title })).toBeVisible();
+    await desktop.locator('nav[aria-label="推荐专题切换"] a[href="/picks/couples"]').click();
     await expect(desktop).toHaveURL(/\/picks\/couples$/);
     await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
     await expect(desktop.getByText("深度评测简述 · 游民星空")).toBeVisible();
@@ -426,8 +462,9 @@ test("navigation highlights, chip switching, and mobile back targets work for pi
     await visit(phone, web.origin + "/more");
     await phone.getByRole("link", { name: /游戏推荐/ }).click();
     await expect(phone).toHaveURL(/\/picks$/);
+    await expect(phone.getByRole("heading", { name: tgaPick.title })).toBeVisible();
     await visit(phone, web.origin + "/picks/couples");
-    await expect(phone.locator("header[data-phone-bar] button", { hasText: "游戏推荐" })).toBeVisible();
+    await expect(phone.locator("header[data-phone-bar] button", { hasText: "我的" })).toBeVisible();
     await visit(phone, web.origin + "/rankings/rpg");
     await expect(phone.locator("header[data-phone-bar] button", { hasText: "排行榜" })).toBeVisible();
   } finally {
