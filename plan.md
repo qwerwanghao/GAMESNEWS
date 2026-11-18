@@ -319,7 +319,7 @@
 - 静态导出测试快照：`freebies/steam/` 及 `page/2` 至 `page/10` 均生成，逐页 100 条当前史低，分页链接指向静态路径；第 1 页含 100 条当前史低 + 9 条热门跟踪，图片已落盘；免费页不含 PS Plus，GamerPower 外链保留。
 - Pages 发布：`gamehot-pages` 主分支为 `f63a6b6`，Pages build/deploy 成功；公开缓存绕过页显示“全站共 3735 款，展示降幅最大的 1000 款”，免费页不含 PlayStation/PS Plus，保留 GamerPower 外链；`freebies/steam/page/2/` 为 200。
 - 发布后定时器 `gamehot-pages.timer` 已恢复为每 30 分钟运行。
-- 首次 GitHub Actions 运行在 “Browser test engines” 的 apt/Playwright 安装阶段撞到工作流 25 分钟上限被取消（不是测试失败）；已重跑，结果以重跑为准。
+- 首次 GitHub Actions 运行在 “Browser test engines” 的 apt/Playwright 安装阶段撞到工作流 25 分钟上限被取消（不是测试失败）；重跑后同一 commit `595c2e6` 的 CI 已成功，Web、后端与 smoke 均通过。
 - 部署：候选镜像从 commit `595c2e6` 构建，变更文件 SHA-256 与 Git archive 一致；回滚镜像 `gamehot-app:rollback-pre-595c2e6...` 与数据库/数据卷备份已保留。Pages 发布与定时器恢复状态见最终回读。
 
 ## 8. 验收标准
