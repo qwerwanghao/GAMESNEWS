@@ -103,6 +103,8 @@ docker compose run --rm setup && docker compose up -d
 
 采集器改用 Steam 国区热销折扣结果（`filter=topsellers`），保持商店排序，并沿用同 App、同商店、同地区及人民币价格核对。动态站和 Pages 只展示前 100 个符合条件的游戏，每页 20 款，最多 5 页，不生成空白页；更多优惠跳转 IsThereAnyDeal。旧折扣排序快照保留到首次成功的热销采集，但不会被标成热销。部署 worker、API 和 Web 后，确认 `refreshSteamStoreLows()` 已成功并且公开接口返回热销列表，再重新发布 Pages。无需数据库迁移或新环境变量。
 
+已部署 `dc438b9`：候选镜像按提交校验了 12 个改动文件；恢复库演练（`publications` 805、`settings` 11，`offers.snapshot` 与导出逐字节一致）与隔离站点上的真实采集（100 款热销史低）先通过，随后切换镜像、执行 setup、读取 `/api/health` 的 release、调用 `refreshSteamStoreLows()` 并由公开接口确认 100 行。Pages 输出 `f5bae9f` 已部署：`freebies/steam/` 与 `page/2`–`page/5` 各 20 款、共 100 个不同 App，`page/6` 为 404，更新日志含本次条目。回滚镜像 `gamehot-app:rollback-pre-dc438b9dd69fa72ee0fb977c16141f6dfb55f068`，备份在 `~/apps/gamehot-backups/2026-11-18-dc438b9-final`。
+
 #### 免费领取收敛为 Epic 与 Steam 当前史低（2026 年 11 月 18 日）
 
 免费领取页移除 PS Plus 会员权益与 GamerPower 自动采集、来源状态；GamerPower 仅保留 `https://www.gamerpower.com/giveaways` 外链，第三方条件以原站为准，不写入快照、不显示本站收录数。FreeToGame 已在上一轮清理，本轮不重复计数。页面只展示已核实的 Epic Games Store 官方限免；会员权益、试玩和 F2P 目录不作为喜加一。
