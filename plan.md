@@ -1,7 +1,7 @@
 # GAMEHOT 免费领取来源收敛与 Steam 史低覆盖修正
 
 - 日期：2026-11-18（北京时间）
-- 状态：**用户已确认执行；实现与验证进行中，完成项以测试/线上读回为准。** 本轮不改新闻、分类、归组、模型和排行榜。
+- 状态：**已实施并部署（2026-11-18）；Pages 发布与最终读回见下方“执行结果”。** 本轮不改新闻、分类、归组、模型和排行榜。
 - 基线：`de51b5b`（本轮工作树修改为 `plan.md`，`IDEA.md` 未跟踪）。上一轮 FreeToGame 删除和高清图修复已部署，不再重复列为待做。
 - 范围：`/freebies`、`/freebies/steam` 及其采集、快照、公开读取和 Pages 导出；不改新闻、分类、归组、模型和排行榜。
 
@@ -287,7 +287,7 @@
 ### P1：删除退休来源
 
 - [x] 代码、端点、定时任务、契约字段、测试和文档已删除/收敛；`remove-freetogame.ts` 已由 `retire-offer-sources.ts` 取代。
-- [ ] 生产快照清理：部署后 dry-run、apply、读回、再 dry-run（尚未执行）。
+- [x] 生产快照清理：部署后 dry-run、apply、读回、再 dry-run（2026-11-18：删除 PS Plus 3 项、GamerPower 0 项及 2 条来源状态；剩余 Epic 2 项、1 条来源状态；Steam 58 条与 61 条历史未变；再 dry-run 为 0）。
 - [x] 部署文档已改为统一清理脚本；历史 FreeToGame 记录保留并标注脚本已被取代。
 
 ### P2：Epic-only 页面
@@ -307,8 +307,20 @@
 ### P4：验证与发布
 
 - [x] 更新 README、`docs/deploy.md`、`site/changelog.json`。
-- [ ] 完整检查、真实快照导出、桌面/手机浏览。
-- [ ] 部署、备份、读回、Pages 发布；保留回滚镜像和数据库备份。
+- [x] 完整检查、真实快照导出、桌面/手机浏览。
+- [x] 部署、备份、读回、Pages 发布；保留回滚镜像和数据库备份。
+
+### 执行结果（2026-11-18，北京时间）
+
+- 类型检查 `npm run typecheck` 通过；完整后端 `npm test` 为 1,233 项、1,232 通过、1 跳过、0 失败；Web `npm run test:web` 100/100；独立测试 `npm run test:standalone` 295/295；smoke 全部通过。
+- 真实采集：生产一次性运行 `refreshSteamStoreLows()` 在 `2026-11-18T02:02:39Z` 完成，`steamLowTotal = 3735`，保存展示 1,000 条；页面首条为 OVERPASS（¥3.85，ITAD Steam 国区史低 ¥3.85，95%）。
+- 生产快照清理：dry-run/apply/再 dry-run 分别删除 3 项 PS Plus、0 项 GamerPower 和 2 条来源状态；剩余 2 项 Epic、1 条来源状态；Steam 58 条当前价和 61 条历史未变。
+- 生产读回：`/api/health` release 为 `595c2e6`，`/api/site/offers` 为 free 2 / steam 9 / steamLows 1000 / steamLowTotal 3735；`/freebies` 不再出现 PlayStation 或 PS Plus，保留 GamerPower 外链；`/freebies/steam?page=2` 为 200。
+- 静态导出测试快照：`freebies/steam/` 及 `page/2` 至 `page/10` 均生成，逐页 100 条当前史低，分页链接指向静态路径；第 1 页含 100 条当前史低 + 9 条热门跟踪，图片已落盘；免费页不含 PS Plus，GamerPower 外链保留。
+- Pages 发布：`gamehot-pages` 主分支为 `f63a6b6`，Pages build/deploy 成功；公开缓存绕过页显示“全站共 3735 款，展示降幅最大的 1000 款”，免费页不含 PlayStation/PS Plus，保留 GamerPower 外链；`freebies/steam/page/2/` 为 200。
+- 发布后定时器 `gamehot-pages.timer` 已恢复为每 30 分钟运行。
+- 首次 GitHub Actions 运行在 “Browser test engines” 的 apt/Playwright 安装阶段撞到工作流 25 分钟上限被取消（不是测试失败）；已重跑，结果以重跑为准。
+- 部署：候选镜像从 commit `595c2e6` 构建，变更文件 SHA-256 与 Git archive 一致；回滚镜像 `gamehot-app:rollback-pre-595c2e6...` 与数据库/数据卷备份已保留。Pages 发布与定时器恢复状态见最终回读。
 
 ## 8. 验收标准
 
