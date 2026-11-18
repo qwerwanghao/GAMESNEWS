@@ -71,6 +71,19 @@ async function exportFixture(options: { home?: string; reportPage?: string; pool
   return { output, requested, source, status, stdout, stderr, cleanup: () => rm(directory, { recursive: true, force: true }) };
 }
 
+test("Pages exports at most five Steam pages and rewrites pagination links", async () => {
+  const fixture = await exportFixture({ home: '<a href="/freebies/steam?page=5">Steam 第五页</a>',
+    json: { "/api/site/offers": { steamLows: Array.from({ length: 101 }, (_, i) => ({ appid: i + 1 })) } } });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const steam = path.join(fixture.output, "freebies", "steam");
+    assert.deepEqual((await readdir(path.join(steam, "page"))).sort(), ["2", "3", "4", "5"]);
+    for (const page of [2, 3, 4, 5]) await readFile(path.join(steam, "page", String(page), "index.html"));
+    const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    assert.equal($("a").filter((_, a) => $(a).text() === "Steam 第五页").attr("href"), `${published}freebies/steam/page/5/`);
+  } finally { await fixture.cleanup(); }
+});
+
 test("Pages saves every referenced image beyond forty instead of hiding later news", async () => {
   const fixture = await exportFixture({ home: Array.from({ length: 45 }, (_, i) => `<img src="${proxy(String(i + 1)).replaceAll("&", "&amp;")}" alt="news ${i + 1}">`).join("") });
   try {

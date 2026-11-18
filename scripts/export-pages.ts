@@ -13,6 +13,7 @@ import { isHardwareReport } from "../industry/discovery.ts";
 import { PLATFORM_KEYS, platformKeysOf } from "../industry/platforms.ts";
 import { SECTION_KEYS, sectionOf } from "../industry/sections.ts";
 import { RANKINGS } from "../industry/rankings.ts";
+import { OFFERS, steamLowPageCount } from "../industry/offers.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
 import { renderReportArchive } from "../deploy/pages/archive-renderer.bundle.mjs";
@@ -132,11 +133,13 @@ function destination(url: URL): string | null {
     if (pathname === "/all" && Number.isInteger(page) && page > 1 && page <= 50) base += `page/${page}/`;
     return base;
   }
+
   if (pathname === "/freebies/steam") {
     const page = Number(url.searchParams.get("page") ?? 1);
-    return Number.isSafeInteger(page) && page > 1 && page <= 10 ? `freebies/steam/page/${page}/` : "freebies/steam/";
+    return Number.isSafeInteger(page) && page > 1 && page <= steamLowPageCount(OFFERS.steamLowLimit)
+      ? `freebies/steam/page/${page}/` : "freebies/steam/";
   }
-  if (["/hot", "/daily", "/daily/archive", "/weekly", "/monthly", "/topics", "/starred", "/about", "/terms", "/privacy", "/changelog", "/more", "/freebies", "/freebies/steam", "/rankings"].includes(pathname)) return `${pathname.slice(1)}/`;
+  if (["/hot", "/daily", "/daily/archive", "/weekly", "/monthly", "/topics", "/starred", "/about", "/terms", "/privacy", "/changelog", "/more", "/freebies", "/rankings"].includes(pathname)) return `${pathname.slice(1)}/`;
   const detail = pathname.match(/^\/(items|story|topics|rankings|daily|weekly|monthly)\/([a-zA-Z0-9_-]+)$/);
   if (!detail || !topicPattern.test(detail[2]!)) return null;
   if (detail[1] === "items" && !idPattern.test(detail[2]!)) return null;
@@ -228,8 +231,8 @@ await batches([...platforms], async (platform) => {
 const pages = new Map<string, string>();
 const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "monthly/", "topics/", "starred/", "about/", "terms/", "privacy/", "changelog/", "more/", "freebies/", "freebies/steam/", "rankings/"];
 for (const ranking of RANKINGS) primary.push(`rankings/${ranking.slug}/`);
-const steamLowPages = Math.min(10, Math.ceil((offers?.steamLows?.length ?? 0) / 100));
-for (let page = 2; page <= steamLowPages; page++) primary.push(`freebies/steam/page/${page}/`);
+const steamPages = steamLowPageCount(offers?.steamLows?.length ?? 0);
+for (let page = 2; page <= steamPages; page++) primary.push(`freebies/steam/page/${page}/`);
 for (const section of ["selected", "all"]) {
   primary.push(`filtered/${section}/first-party/`);
   for (const category of categories) primary.push(`filtered/${section}/${category}/`);
@@ -478,7 +481,7 @@ for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
 for (const item of poolItems.values()) collectMediaTree(item.image);
 for (const entry of offers?.free ?? []) collectMediaTree(entry.image);
 for (const entry of offers?.steam ?? []) collectMediaTree(entry.image);
-for (const entry of offers?.steamLows ?? []) collectMediaTree(entry.image);
+for (const entry of (offers?.steamLows ?? []).slice(0, OFFERS.steamLowLimit)) collectMediaTree(entry.image);
 for (const entry of hot?.entries ?? []) { collectMediaTree(entry.image); collectMediaTree((entry as unknown as { cover?: unknown }).cover); }
 for (const group of groupReports.values()) for (const report of group.reports) collectMediaTree(report.image);
 for (const visual of reportVisuals.values()) collectMediaTree(visual);

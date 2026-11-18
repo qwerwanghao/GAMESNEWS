@@ -4,6 +4,7 @@ import { Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/freebies";
 import type { FreeOffer, OffersResponse, SteamHistoricalLowDeal, SteamPriceWatch } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
+import { OFFERS, steamLowPageCount } from "@aihot/industry/offers";
 import { apiGet, cachedPage } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { pageMeta } from "../lib/seo";
@@ -14,23 +15,23 @@ import { PillTabs } from "../components/ui/Tabs";
 import { EmptyState } from "../components/ui/Page";
 import { ContentImage } from "../components/ui/ContentImage";
 import { IconExternal } from "../components/icons";
+import { Pagination } from "../features/feed/DayList";
 import type { Screen } from "../components/shell/screens";
 
 export const handle: Screen = { tab: "freebies", name: "喜加一" };
 export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
-const LOW_PAGE_SIZE = 100;
-
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const steam = url.pathname.replace(/\/+$/, "").endsWith("/steam");
   const raw = await apiGet<OffersResponse>("/api/site/offers", { signal: request.signal });
-  const lows = raw.steamLows ?? [];
-  const pageCount = Math.max(1, Math.ceil(lows.length / LOW_PAGE_SIZE));
-  const requested = Number.parseInt(url.searchParams.get("page") ?? "1", 10);
+  const lows = (raw.steamLows ?? []).slice(0, OFFERS.steamLowLimit);
+  const pageCount = steam ? steamLowPageCount(lows.length) : 1;
+  const requested = Number(url.searchParams.get("page") ?? "1");
   const page = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, pageCount) : 1;
-  const data = steam ? { ...raw, steamLows: lows.slice((page - 1) * LOW_PAGE_SIZE, page * LOW_PAGE_SIZE) } : raw;
+  const offset = (page - 1) * OFFERS.steamLowPageSize;
+  const data = { ...raw, steamLows: steam ? lows.slice(offset, offset + OFFERS.steamLowPageSize) : [] };
   return cachedPage(120, { data, steam, page, pageCount, displayedCount: lows.length });
 }
 
@@ -39,7 +40,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
   return pageMeta({
     title: steam ? "Steam 史低：国区当前史低与价格跟踪" : "喜加一：Epic 免费领取的游戏",
     description: steam
-      ? `${SITE.name} 列出当前 Steam 国区价格不高于 ITAD 记录史低的游戏；记录只代表提供方收录范围，不保证覆盖自发售以来全部历史。并保留 Steam 最热玩前 100 的本站跟踪最低，不包含此前历史。`
+      ? `${SITE.name} 按 Steam 国区热销顺序展示最多 ${OFFERS.steamLowLimit} 款达到 ITAD 记录史低的游戏。记录仅代表提供方收录范围，不保证覆盖自发售以来全部历史；本站跟踪价不包含此前历史。`
       : `Epic Games Store 当前可在国区免费领取的游戏，含原价、截止时间与商店链接；另附第三方赠品汇总入口。`,
     path: steam ? "/freebies/steam" : "/freebies",
     image: "/og/pages/daily.png",
@@ -184,33 +185,9 @@ function MoreFreeGames() {
   );
 }
 
-function Pager({ page, pageCount }: { page: number; pageCount: number }) {
-  if (pageCount <= 1) return null;
-  const href = (n: number) => n === 1 ? "/freebies/steam" : `/freebies/steam?page=${n}`;
-  const pages = Array.from({ length: pageCount }, (_, index) => index + 1);
-  return (
-    <nav aria-label="Steam 史低分页" className="mt-4 flex flex-wrap items-center justify-center gap-1.5 text-[13px]">
-      {page > 1
-        ? <Link to={href(page - 1)} className="rounded-full border border-line px-3 py-1.5 text-ink-3 hover:border-accent hover:text-accent">上一页</Link>
-        : <span className="rounded-full border border-line-soft px-3 py-1.5 text-ink-4">上一页</span>}
-      {pages.map((n) => n === page
-        ? <span key={n} aria-current="page" className="rounded-full bg-accent px-3 py-1.5 font-semibold text-white">{n}</span>
-        : <Link key={n} to={href(n)} className="rounded-full border border-line px-3 py-1.5 text-ink-3 hover:border-accent hover:text-accent">{n}</Link>)}
-      {page < pageCount
-        ? <Link to={href(page + 1)} className="rounded-full border border-line px-3 py-1.5 text-ink-3 hover:border-accent hover:text-accent">下一页</Link>
-        : <span className="rounded-full border border-line-soft px-3 py-1.5 text-ink-4">下一页</span>}
-    </nav>
-  );
-}
-
 export default function FreebiesPage() {
-  const loaded = useLoaderData<typeof loader>();
-  const { data, steam } = loaded;
+  const { data, steam, page, pageCount, displayedCount } = useLoaderData<typeof loader>();
   const steamLows = data.steamLows ?? [];
-  const page = loaded.page ?? 1;
-  const pageCount = loaded.pageCount ?? 1;
-  const displayedCount = loaded.displayedCount ?? steamLows.length;
-  const steamLowTotal = data.steamLowTotal ?? steamLows.length;
   const tab = steam ? "steam" : "free";
   return (
     <div className="pb-8">
@@ -265,18 +242,20 @@ export default function FreebiesPage() {
 
       {tab === "steam" && <>
         <section className="mb-8" aria-label="正在史低">
-          <div className="mb-3 flex items-end justify-between gap-3">
+          <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <h2 className="text-[17px] font-semibold text-ink">正在史低 · {steamLowTotal}</h2>
+              <h2 className="text-[17px] font-semibold text-ink">正在史低 · {displayedCount ?? steamLows.length} 款</h2>
               <p className="mt-1 text-[12px] leading-relaxed text-ink-4">
-                当前 Steam 国区价格不高于 ITAD 记录的 Steam 商店史低；同一 App、CNY，低价日期可核对。
-                {steamLowTotal > displayedCount ? ` 全站共 ${steamLowTotal} 款，展示降幅最大的 ${displayedCount} 款。` : ""}
-                {pageCount > 1 ? ` 第 ${page}/${pageCount} 页。` : ""}
+                按 Steam 国区热销顺序，最多展示 {OFFERS.steamLowLimit} 款当前价格不高于 ITAD 记录史低的游戏。
+              </p>
+              <p className="mt-1 text-[12px] text-ink-4">
+                {data.lowsFetchedAt ? `名单更新于 ${fullDateTime(data.lowsFetchedAt)}` : "名单正在建立"}
               </p>
             </div>
-            <span className="shrink-0 text-[12px] text-ink-4">
-              {data.lowsFetchedAt ? `名单更新于 ${fullDateTime(data.lowsFetchedAt)}` : "名单正在建立"}
-            </span>
+            <a href="https://isthereanydeal.com/" target="_blank" rel="noopener noreferrer nofollow"
+              className="inline-flex min-h-9 shrink-0 items-center gap-1 self-start rounded-full border border-line-strong px-3.5 text-[13px] font-semibold text-ink hover:border-accent hover:text-accent">
+              去 IsThereAnyDeal 看更多优惠 <IconExternal size={14} />
+            </a>
           </div>
           {steamLows.length ? (
             <div className="card overflow-hidden">
@@ -288,16 +267,16 @@ export default function FreebiesPage() {
               </ul>
             </div>
           ) : (
-            <EmptyState title="当前没有已核实的 Steam 国区史低">
-              ITAD 记录尚未返回可核对的 Steam 国区历史低，或当前折扣都不在该记录的低位；页面不会用估算或跨店价格填充。
+            <EmptyState title={data.lowsFetchedAt ? "热销游戏中暂无已核实的 Steam 国区史低" : "国区热销史低名单正在建立"}>
+              只展示与 Steam 国区历史低价核对过的游戏，不用估算或跨店价格填充。
             </EmptyState>
           )}
-          <Pager page={page} pageCount={pageCount} />
+          {pageCount > 1 && <Pagination page={page} pageCount={pageCount} href={n => n === 1 ? "/freebies/steam" : `/freebies/steam?page=${n}`} />}
         </section>
 
-        <section aria-label="热门游戏跟踪">
-          <div className="mb-3">
-            <h2 className="text-[17px] font-semibold text-ink">热门游戏跟踪 · {data.steam.length}</h2>
+        <details className="card p-4" aria-label="热门游戏跟踪">
+          <summary className="cursor-pointer text-[15px] font-semibold text-ink">热门游戏价格跟踪 · {data.steam.length} 款</summary>
+          <div className="mb-3 mt-2">
             <p className="mt-1 text-[12px] leading-relaxed text-ink-4">Steam 最热玩前 100 中当前有折扣的游戏；本站从 {data.priceSince ?? "开始跟踪"} 起记录国区最低到手价。</p>
           </div>
           {data.steam.length ? (
@@ -314,7 +293,7 @@ export default function FreebiesPage() {
               Steam 价格每天读取一次，第一次完成后这里会列出热门游戏的折扣与跟踪最低价。
             </EmptyState>
           )}
-        </section>
+        </details>
 
         <div className="mt-4 space-y-1 text-[12px] leading-relaxed text-ink-4">
           <p>“正在史低”只统计当前 Steam 国区在售且价格不高于 ITAD 记录的 Steam 商店史低的游戏；历史覆盖起点未知，不保证覆盖自发售以来的全部历史。DLC、捆绑包和跨店价格不参与。</p>

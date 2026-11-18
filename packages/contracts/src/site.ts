@@ -286,11 +286,11 @@ export interface OffersResponse {
   priceSince: string | null;
   /** When the current Steam store-low list was last verified; null until it has succeeded. */
   lowsFetchedAt: string | null;
-  /** All current Steam China games at or below the ITAD Steam-store low, before the display cap. */
+  /** Verified current lows in Steam China's top-seller results, before the display cap. */
   steamLowTotal: number;
   free: FreeOffer[];
   steam: SteamPriceWatch[];
-  /** Current Steam China deals at or below ITAD's Steam-store historical low (display cap). */
+  /** Current Steam China deals at or below ITAD's Steam-store historical low, in Steam top-selling order. */
   steamLows: SteamHistoricalLowDeal[];
 }
 

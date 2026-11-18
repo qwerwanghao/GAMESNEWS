@@ -694,12 +694,13 @@ test("public offers omit expired activities from an old snapshot without contact
   }
 });
 
-test("Steam store lows keep only current CNY games at or below the exact ITAD Steam low", async () => {
+test("Steam store lows keep top-seller order and accept only CNY games at or below the exact Steam low", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.ITAD_API_KEY;
   process.env.ITAD_API_KEY = "test-itad-key";
   const id1 = "018d937f-21e1-728e-86d7-9acb3c59f2bb";
   const id2 = "018d937f-2997-7131-b8b9-7c8af4825fa8";
+  const id3 = "018d937f-2997-7131-b8b9-7c8af4825fa9";
   const row = (appid: number, title: string, pct: number, final: number, original: number, currency = "¥") =>
     `<a class="search_result_row" data-ds-appid="${appid}"><span class="title">${title}</span>`
     + `<span class="discount_pct">-${pct}%</span><div class="discount_original_price">${currency}${(original / 100).toFixed(2)}</div>`
@@ -709,26 +710,28 @@ test("Steam store lows keep only current CNY games at or below the exact ITAD St
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
     if (url.pathname.includes("search/results")) {
-      return Response.json({ total_count: 2, results_html: row(111, "Deal One", 90, 1000, 10000)
+      assert.equal(url.searchParams.get("filter"), "topsellers");
+      return Response.json({ total_count: 4, results_html: row(444, "Top Seller", 20, 8000, 10000) + row(111, "Deal One", 90, 1000, 10000)
         + row(222, "Above Low", 50, 5000, 10000) + row(333, "Dollar Row", 90, 1000, 10000, "$") });
     }
     assert.equal(new Headers(init?.headers).get("ITAD-API-Key"), "test-itad-key");
-    if (url.pathname === "/lookup/id/shop/61/v1") return Response.json({ "app/111": id1, "app/222": id2 });
+    if (url.pathname === "/lookup/id/shop/61/v1") return Response.json({ "app/111": id1, "app/222": id2, "app/444": id3 });
     if (url.pathname === "/games/storelow/v2") {
       assert.equal(url.searchParams.get("country"), "CN");
       assert.equal(url.searchParams.get("shops"), "61");
       return Response.json([
         { id: id1, lows: [{ shop: { id: 61 }, price: { amount: 10, amountInt: 1000, currency: "CNY" }, timestamp: "2026-01-01T00:00:00Z" }] },
         { id: id2, lows: [{ shop: { id: 61 }, price: { amount: 40, amountInt: 4000, currency: "CNY" }, timestamp: "2026-01-01T00:00:00Z" }] },
+        { id: id3, lows: [{ shop: { id: 61 }, price: { amount: 80, amountInt: 8000, currency: "CNY" }, timestamp: "2026-01-01T00:00:00Z" }] },
       ]);
     }
     throw new Error(`unexpected request ${url}`);
   };
   try {
     const snapshot = await refreshSteamStoreLows();
-    assert.equal(snapshot.steamLowTotal, 1);
-    assert.equal(snapshot.steamLows?.length, 1);
-    const deal = snapshot.steamLows![0]!;
+    assert.equal(snapshot.steamLowTotal, 2);
+    assert.equal(snapshot.steamLows?.length, 2);
+    const deal = snapshot.steamLows![1]!;
     assert.equal(deal.appid, 111);
     assert.equal(deal.title, "Deal One");
     assert.equal(deal.currency, "CNY");
@@ -739,7 +742,7 @@ test("Steam store lows keep only current CNY games at or below the exact ITAD St
     assert.equal(deal.itadUrl, `https://isthereanydeal.com/game/${id1}/`);
     assert.ok(deal.image?.url.includes("/111/"));
     assert.ok(snapshot.lowsFetchedAt && Number.isFinite(Date.parse(snapshot.lowsFetchedAt)));
-    assert.deepEqual((await loadOffers()).steamLows?.map((entry) => entry.appid), [111]);
+    assert.deepEqual((await loadOffers()).steamLows.map((entry) => entry.appid), [444, 111]);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.ITAD_API_KEY;
@@ -752,6 +755,7 @@ test("Steam store lows preserve the previous verified list when Steam fails", as
     normalPrice: 10000, finalPrice: 1000, discountPercent: 90, lowPrice: 1000, lowAt: "2026-01-01T00:00:00Z",
     checkedAt: "2026-01-02T00:00:00Z", itadId: "018d937f-21e1-728e-86d7-9acb3c59f2bb", itadUrl: "https://isthereanydeal.com/game/018d937f-21e1-728e-86d7-9acb3c59f2bb/" };
   await saveOffers({ freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steamLows: [previous], lowsFetchedAt: "2026-01-02T00:00:00Z", free: [], steam: [] });
+  assert.deepEqual((await loadOffers()).steamLows, [], "a legacy discount-ranked snapshot must not be presented as hot sellers");
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.ITAD_API_KEY;
   process.env.ITAD_API_KEY = "test-itad-key";

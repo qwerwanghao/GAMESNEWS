@@ -5,10 +5,11 @@ export const OFFERS = {
   steamTopPlayed: "https://api.steampowered.com/ISteamChartsService/GetMostPlayedGames/v1/",
   steamAppDetails: "https://store.steampowered.com/api/appdetails",
   /**
-   * Steam's own China-region discount search, restricted to games (category1=998) and current specials.
-   * The collector reads every page; result counts change while the store refreshes.
+   * Steam's China-region top-seller search, restricted to discounted games. Keep the store's order.
    */
-  steamSpecials: "https://store.steampowered.com/search/results/?query&start={start}&count=100&dynamic_data=&sort_by=_ASC&snr=1_7_7_230_7&infinite=1&cc=cn&l=schinese&category1=998&specials=1",
+  steamSpecials: "https://store.steampowered.com/search/results/?query&start={start}&count=100&dynamic_data=&sort_by=_ASC&snr=1_7_7_230_7&infinite=1&cc=cn&l=schinese&category1=998&specials=1&filter=topsellers",
+  steamLowLimit: 100,
+  steamLowPageSize: 20,
   steamSpecialsPauseMs: 1_500,
   /** How many of Steam's most-played games the price watch follows. */
   steamTopLimit: 100,
@@ -18,3 +19,7 @@ export const OFFERS = {
   itadApi: "https://api.isthereanydeal.com",
   userAgent: "GAMEHOTBot/1.0 (+free-games and price watch)",
 } as const;
+
+export function steamLowPageCount(count: number): number {
+  return Math.max(1, Math.ceil(Math.min(count, OFFERS.steamLowLimit) / OFFERS.steamLowPageSize));
+}

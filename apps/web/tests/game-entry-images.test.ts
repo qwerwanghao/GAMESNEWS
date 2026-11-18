@@ -49,23 +49,35 @@ test("free page keeps the GamerPower entry separate from verified Epic offers", 
   assert.ok(!html.includes("已收录 0 项"));
 });
 
-test("Steam current-low rows show the ITAD low, date, source and pagination", async () => {
-  const { default: Page } = await import("../app/routes/freebies.tsx");
+test("Steam current lows split the first 100 ranked games into five pages and keep source links", async (t) => {
+  const { default: Page, loader } = await import("../app/routes/freebies.tsx");
   const deal = { appid: 620, title: "Portal 2", url: "https://store.steampowered.com/app/620/", currency: "CNY",
     normalPrice: 4500, finalPrice: 900, discountPercent: 80, lowPrice: 900, lowAt: "2019-06-26T03:09:50+02:00",
     checkedAt: "2026-11-18T00:00:00.000Z", itadId: portal2HistoricalLow.itadId, itadUrl: portal2HistoricalLow.url, image: image("portal-low") };
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, lowsFetchedAt: "2026-11-18T00:00:00.000Z",
-    steamLowTotal: 1200, steamLows: [deal], free: [], steam: [] };
-  const html = await renderPage(Page, { data, steam: true, page: 2, pageCount: 10, displayedCount: 1000 });
+    steamLowTotal: 1200, steamLows: [deal, ...Array.from({ length: 100 }, (_, i) => ({ ...deal, appid: i + 1, title: `Ranked deal ${i + 2}` }))], free: [], steam: [] };
+  t.mock.method(globalThis, "fetch", async () => Response.json(data));
+  const loadPage = async (query = "") => (await loader({ request: new Request(`http://localhost/freebies/steam${query}`) } as never)).data;
+  const html = await renderPage(Page, await loadPage());
   assert.ok(html.includes("正在史低"));
-  assert.match(html, /1200/);
+  assert.match(html, /Steam 国区热销/);
+  assert.ok(html.includes('href="https://isthereanydeal.com/"'));
   assert.ok(html.includes("ITAD 记录史低"));
   assert.match(html, /9\.00/);
   assert.match(html, /2019-06-26/);
   assert.ok(html.includes(`href="${deal.itadUrl}"`));
   assert.ok(html.includes(`href="${deal.url}"`));
-  assert.ok(html.includes('href="/freebies/steam?page=3"'), "pagination points to the next page");
+  assert.equal((html.match(/ITAD 原始页面/g) ?? []).length, 20);
+  assert.ok(html.includes('href="/freebies/steam?page=2"'));
+  assert.ok(html.includes('href="/freebies/steam?page=5"'));
+  assert.ok(!html.includes("Ranked deal 21"));
   assert.ok(html.includes('src="https://cdn.example/portal-low.jpg"'));
+  const pages = await Promise.all([1, 2, 3, 4, 5].map(page => loadPage(`?page=${page}`)));
+  assert.deepEqual(pages.flatMap(page => page.data.steamLows.map(row => row.appid)), data.steamLows.slice(0, 100).map(row => row.appid));
+  assert.equal((await loadPage("?page=99")).data.steamLows.at(-1)?.title, "Ranked deal 100");
+  assert.equal((await loadPage("?page=invalid")).data.steamLows[0]?.title, deal.title);
+  data.steamLows.length = 21;
+  assert.equal((await loadPage("?page=5")).data.steamLows.length, 1);
 });
 
 test("Steam rows attribute verified China-region CNY history to ITAD with its date and original page", async () => {
@@ -234,11 +246,13 @@ test("game image pages fit phones and Steam history fits desktop without losing 
   const offer = { store: "epic", storeName: "Epic", title: "免费游戏", url: "https://store.example/free", originalPrice: 100, currency: "CNY", startsAt: null, endsAt: null, image: cover };
   const game = { appid: 620, title: "Portal 2 / 传送门 2", url: "https://store.steampowered.com/app/620/", discountPercent: 80, finalPrice: 900, normalPrice: 4500, trackedLow: 900, trackedLowAt: "2026-11-01", currency: "CNY", image: cover, historicalLow: portal2HistoricalLow };
   const unverified = { ...game, appid: 2, title: "Steam 游戏：较长的游戏名称与版本信息，用于检查价格记录布局", url: "https://store.example/none", historicalLow: null };
+  const deal = { ...game, appid: 3, title: "国区热销史低游戏", url: "https://store.steampowered.com/app/3/", lowPrice: 900,
+    lowAt: "2026-11-01T00:00:00Z", itadUrl: "https://isthereanydeal.com/game/ranked-deal/" };
   const api = fakeApi((url) => {
     if (url.pathname === "/api/site/rankings") return { rankings: [editor] };
     if (url.pathname === "/api/site/rankings/editor") return { ranking: editor };
     if (url.pathname === "/api/site/topics") return { groups: [], topics: [] };
-    if (url.pathname === "/api/site/offers") return { freeFetchedAt: null, pricesFetchedAt: null, priceSince: "2026-11-01", free: [offer], steam: [game, unverified] };
+    if (url.pathname === "/api/site/offers") return { freeFetchedAt: null, pricesFetchedAt: null, priceSince: "2026-11-01", free: [offer], steam: [game, unverified], steamLows: [deal] };
     if (url.pathname === "/api/site/timeline") return { filters: { channel: "all", category: null, section: "picks", tag: null }, cards: [], nextCursor: null, hot: null, dayCounts: {} };
   });
   const web = await startWebServer(api);
@@ -254,6 +268,12 @@ test("game image pages fit phones and Steam history fits desktop without losing 
     for (const width of [320, 390, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await visit(page, web.origin + "/freebies/steam");
+      const more = page.getByRole("link", { name: "去 IsThereAnyDeal 看更多优惠" });
+      await expect(more).toBeVisible();
+      await expect(more).toHaveAttribute("href", "https://isthereanydeal.com/");
+      const watch = page.getByText("热门游戏价格跟踪 · 2 款", { exact: true });
+      await expect(page.getByRole("link", { name: game.title, exact: true })).toBeHidden();
+      await watch.click();
       const verified = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: game.title, exact: true }) });
       await expect(verified.getByText("ITAD 记录史低", { exact: false })).toBeVisible();
       await expect(verified.getByText("Steam 国区 · CNY", { exact: true })).toBeVisible();

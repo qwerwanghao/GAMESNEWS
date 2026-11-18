@@ -12,8 +12,6 @@ import { isCurrentFreeOffer, loadOffersSnapshot, updateOffers, type OffersSnapsh
 
 const timeout = 20_000;
 const DAY = 86_400_000;
-/** Keep the public list and Pages bounded; the full count is still published as steamLowTotal. */
-const MAX_STEAM_LOWS = 1_000;
 
 async function getJson<T>(url: string, init?: RequestInit, timeoutMs = timeout): Promise<T> {
   const response = await fetch(url, { ...init, headers: { "user-agent": OFFERS.userAgent, accept: "application/json", ...(init?.headers ?? {}) }, signal: AbortSignal.timeout(timeoutMs) });
@@ -354,7 +352,7 @@ async function fetchSteamStoreLows(ids: string[], key: string): Promise<Map<stri
 
 /**
  * "正在史低": current Steam China game discounts at or below ITAD's Steam-store low.
- * The list is bounded by the store's own current specials; no full catalogue is claimed.
+ * Use the store's top-selling order, not the size of the discount.
  */
 export async function refreshSteamStoreLows(): Promise<OffersSnapshot> {
   const key = credential("collectors", "ITAD_API_KEY");
@@ -388,11 +386,9 @@ export async function refreshSteamStoreLows(): Promise<OffersSnapshot> {
       image: { url: row.image, width: null, height: null, alt: row.title, sourceUrl: `https://store.steampowered.com/app/${row.appid}/`, type: "game-cover" },
     });
   }
-  verified.sort((a, b) => b.discountPercent - a.discountPercent || a.finalPrice - b.finalPrice || a.appid - b.appid);
-  // The full count is published; the list is capped so the snapshot and Pages stay bounded.
   const steamLowTotal = verified.length;
-  const steamLows = verified.slice(0, MAX_STEAM_LOWS);
-  return updateOffers((current) => ({ ...current, steamLows, steamLowTotal, lowsFetchedAt: checkedAt }));
+  const steamLows = verified.slice(0, OFFERS.steamLowLimit);
+  return updateOffers((current) => ({ ...current, steamLows, steamLowTotal, lowsFetchedAt: checkedAt, steamLowOrder: "topsellers" }));
 }
 
 /** On startup: fill a missing snapshot without waiting for the next schedule. */
@@ -400,7 +396,7 @@ export async function primeOffers(): Promise<void> {
   const current = await loadOffersSnapshot();
   if (!current.freeFetchedAt) await refreshFreeOffers().catch((error) => console.error("[offers] free", error));
   if (!current.pricesFetchedAt) await refreshSteamPrices().catch((error) => console.error("[offers] prices", error));
-  if (!current.lowsFetchedAt) await refreshSteamStoreLows().catch((error) => console.error("[offers] lows", error));
+  if (!current.lowsFetchedAt || current.steamLowOrder !== "topsellers") await refreshSteamStoreLows().catch((error) => console.error("[offers] lows", error));
 }
 
 type FreeSource = NonNullable<OffersResponse["freeSources"]>[number];

@@ -99,6 +99,10 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### Steam 国区热销史低最多展示 100 款（2026 年 11 月 18 日）
+
+采集器改用 Steam 国区热销折扣结果（`filter=topsellers`），保持商店排序，并沿用同 App、同商店、同地区及人民币价格核对。动态站和 Pages 只展示前 100 个符合条件的游戏，每页 20 款，最多 5 页，不生成空白页；更多优惠跳转 IsThereAnyDeal。旧折扣排序快照保留到首次成功的热销采集，但不会被标成热销。部署 worker、API 和 Web 后，确认 `refreshSteamStoreLows()` 已成功并且公开接口返回热销列表，再重新发布 Pages。无需数据库迁移或新环境变量。
+
 #### 免费领取收敛为 Epic 与 Steam 当前史低（2026 年 11 月 18 日）
 
 免费领取页移除 PS Plus 会员权益与 GamerPower 自动采集、来源状态；GamerPower 仅保留 `https://www.gamerpower.com/giveaways` 外链，第三方条件以原站为准，不写入快照、不显示本站收录数。FreeToGame 已在上一轮清理，本轮不重复计数。页面只展示已核实的 Epic Games Store 官方限免；会员权益、试玩和 F2P 目录不作为喜加一。

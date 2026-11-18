@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { FreeOffer, OffersResponse, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch } from "@aihot/contracts/site";
+import { OFFERS } from "@aihot/industry/offers";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
 import { imageView } from "./images.ts";
@@ -16,6 +17,8 @@ export interface OffersSnapshot extends Omit<OffersResponse, "lowsFetchedAt" | "
   lowsFetchedAt?: string | null;
   steamLowTotal?: number;
   steamLows?: SteamHistoricalLowDeal[];
+  /** Older snapshots were sorted by discount and cannot be presented as top sellers. */
+  steamLowOrder?: "topsellers";
 }
 
 /** Sources retired from the free-claim page; their rows must not reappear from old snapshots. */
@@ -148,17 +151,18 @@ export function isCurrentFreeOffer(offer: FreeOffer, now = Date.now()): boolean 
 
 export async function loadOffers(): Promise<OffersResponse> {
   const snapshot = await loadOffersSnapshot();
-  const { steamHistory: _history, ...publicSnapshot } = snapshot;
+  const { steamHistory: _history, steamLowOrder, ...publicSnapshot } = snapshot;
   const free = snapshot.free.filter((game) => isCurrentFreeOffer(game))
     .map((game) => ({ ...game, image: imageView(game.image, game.url) }));
-  const steamLows = (snapshot.steamLows ?? []).filter(verifiedSteamLowDeal)
+  const steamLows = (steamLowOrder === "topsellers" ? snapshot.steamLows ?? [] : []).filter(verifiedSteamLowDeal)
+    .slice(0, OFFERS.steamLowLimit)
     .map((deal) => ({ ...deal, image: imageView(deal.image, deal.url) }));
   // The public page shows deals, not full-price games.
   return {
     ...publicSnapshot,
     free,
-    lowsFetchedAt: snapshot.lowsFetchedAt ?? null,
-    steamLowTotal: snapshot.steamLowTotal ?? steamLows.length,
+    lowsFetchedAt: steamLowOrder === "topsellers" ? snapshot.lowsFetchedAt ?? null : null,
+    steamLowTotal: steamLowOrder === "topsellers" ? snapshot.steamLowTotal ?? steamLows.length : 0,
     ...(snapshot.freeSources ? { freeSources: snapshot.freeSources.map(source => ({ ...source, count: free.filter(offer => offer.sourceId === source.id).length })) } : {}),
     steam: snapshot.steam.filter((game) => game.discountPercent > 0).map((game) => ({ ...game, image: imageView(game.image, game.url) })),
     steamLows,
