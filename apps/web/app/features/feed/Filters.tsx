@@ -2,7 +2,7 @@
 // button on phones), the phone bar of 精选 and 全部, and search.
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
-import { CATEGORY_KEYS, CATEGORY_LABELS, CHANNEL_LABELS, type CategoryKey, type ChannelKey, type PlatformKey, type SectionKey } from "@aihot/contracts/taxonomy";
+import { CATEGORY_KEYS, CATEGORY_LABELS, type CategoryKey, type ChannelKey, type PlatformKey, type SectionKey } from "@aihot/contracts/taxonomy";
 import { PLATFORM_GROUPS } from "@aihot/industry/platforms";
 import { SECTIONS, sectionRule } from "@aihot/industry/sections";
 import { SITE } from "@aihot/site";
@@ -26,15 +26,17 @@ function hrefWith(base: string, params: URLSearchParams, patch: Record<string, s
   return s ? `${base}?${s}` : base;
 }
 
+export const FIRST_PARTY_LABEL = "官方公告";
+
 /**
- * The feed's one-level tabs: 全部, 一手, or one of the site's own sections (hardware, picks, esports…).
+ * The feed's one-level tabs: 全部, the five event sections, or 官方公告 (channel=firstParty).
  * Old category links still filter; the choice then shows as none.
  */
 function filterOptions(base: string, params: URLSearchParams, noneLabel: string) {
   return [
     { key: "all", label: noneLabel, to: hrefWith(base, params, { section: null, category: null, channel: null }) },
-    { key: "firstParty", label: CHANNEL_LABELS.firstParty, to: hrefWith(base, params, { section: null, category: null, channel: "firstParty" }) },
     ...SECTIONS.map((s) => ({ key: s.key, label: s.label, to: hrefWith(base, params, { section: s.key, category: null, channel: null }) })),
+    { key: "firstParty", label: FIRST_PARTY_LABEL, to: hrefWith(base, params, { section: null, category: null, channel: "firstParty" }) },
   ];
 }
 
@@ -171,7 +173,7 @@ export function ActiveFilters({ base, category, channel, section, platform, tag 
 }) {
   const [params] = useSearchParams();
   const sectionLabel = section ? sectionRule(section).title : null;
-  const label = channel === "firstParty" ? CHANNEL_LABELS.firstParty : sectionLabel ?? (category ? CATEGORY_LABELS[category] : null);
+  const label = channel === "firstParty" ? FIRST_PARTY_LABEL : sectionLabel ?? (category ? CATEGORY_LABELS[category] : null);
   const platformLabel = platform ? PLATFORM_GROUPS.flatMap((g) => [g, ...g.platforms]).find((p) => p.key === platform)?.label ?? platform : null;
   if (!label && !platformLabel && !tag) return null;
   const chip = "inline-flex min-h-11 max-w-full items-center gap-1 rounded-full bg-accent-soft pl-3 pr-2 text-[13px] font-medium text-accent transition-opacity active:opacity-60";

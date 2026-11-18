@@ -357,10 +357,10 @@
       const isSearch = document.body.dataset.snapshotView === "search";
       const allPage = isSearch || location.pathname.includes("/all/") || location.pathname.includes("/filtered/all/");
       for (const [label, kind, key] of [
-        ["全部", "", ""], ["一手", "channel", "first-party"],
-        ["硬件与外设", "section", "hardware"], ["游戏推荐", "section", "picks"], ["电竞新闻", "section", "esports"],
-        ["大厂新作", "section", "aaa"], ["重要更新", "section", "updates"], ["行业工作室", "section", "industry"],
-        ["游戏评测", "section", "reviews"], ["游戏攻略", "section", "guides"],
+        ["全部", "", ""],
+        ["新作发售", "section", "releases"], ["版本更新", "section", "updates"], ["平台与硬件", "section", "platform"],
+        ["行业与赛事", "section", "industry"], ["评测与深度", "section", "reviews"],
+        ["官方公告", "channel", "first-party"],
       ]) {
         const link = node("a", "snapshot-filter-link", label);
         if (isSearch) {

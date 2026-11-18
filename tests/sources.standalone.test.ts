@@ -327,5 +327,6 @@ test("industry/sources.json uses only supported configs and platform rules cover
   }
   assert.equal(inPlatform("pc", { title: "PC 游戏性能实测", tags: [] }), true);
   assert.equal(isHardwareReport("新一代 VR 头显正式发布", []), true);
-  assert.equal(sectionOf({ title: "节奏光剑登陆 PS VR2 平台", tags: ["VR"], category: "game-releases" }), null);
+  assert.equal(sectionOf({ title: "节奏光剑登陆 PS VR2 平台", tags: ["VR"], category: "game-releases" }), "releases");
+  assert.equal(sectionOf({ category: "tip" }), "reviews");
 });

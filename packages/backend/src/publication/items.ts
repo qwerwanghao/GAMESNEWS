@@ -3,7 +3,7 @@
 import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PlatformKey, type PublicApiCategoryKey, type SectionKey } from "@aihot/contracts/taxonomy";
 import { HARDWARE_EXCLUDE_PATTERN, HARDWARE_TITLE_PATTERN, isHardwareReport } from "@aihot/industry/discovery";
 import { platformRules } from "@aihot/industry/platforms";
-import { SECTIONS, type SectionRule } from "@aihot/industry/sections";
+import { isSectionKey, sectionRule } from "@aihot/industry/sections";
 import { STORY_INDEX_MIN_REPORTS, type FeedItemSummary, type ItemSummary, type MediaView, type XPostView } from "@aihot/contracts/site";
 import { POLICY } from "@aihot/site";
 import { sql, type Db } from "../db.ts";
@@ -111,34 +111,10 @@ function orSql(parts: Cond[]): Cond {
   return parts.length ? parts.reduce<Cond>((acc, part) => sql`${acc} OR (${part})`, sql`FALSE`) : sql`FALSE`;
 }
 
-function sectionRuleCondition(rule: SectionRule): Cond {
-  const matches: Cond[] = [];
-  const constraints: Cond[] = [];
-  if (rule.tags?.length) matches.push(sql`p.tags && ${[...rule.tags]}::text[]`);
-  if (rule.titlePattern) {
-    const excluded = rule.titleExclude ? sql`AND p.title !~* ${rule.titleExclude}` : sql``;
-    matches.push(sql`(p.title ~* ${rule.titlePattern} ${excluded})`);
-  }
-  if (rule.requireEntity) constraints.push(sql`EXISTS (SELECT 1 FROM unnest(p.tags) AS tag WHERE tag LIKE 'entity:%')`);
-  if (rule.categories) constraints.push(sql`p.category IN ${sql([...rule.categories])}`);
-  if (rule.excludeCategories) constraints.push(sql`p.category NOT IN ${sql([...rule.excludeCategories])}`);
-  // A tag or a matching title is enough (one of them); structural limits all apply.
-  if (matches.length) constraints.push(orSql(matches));
-  return constraints.length ? constraints.reduce<Cond>((acc, part) => sql`${acc} AND (${part})`, sql`TRUE`) : sql`TRUE`;
-}
-
-/**
- * The website's one-level section filter. A section owns its items: every section ahead of it in
- * SECTIONS is excluded here, so the same report never appears under two tabs (hardware before esports,
- * recommendations before reviews and guides).
- */
+/** The website's one-level section filter: mutually exclusive buckets over editorial categories. */
 export function sectionCondition(section: SectionKey | null | undefined) {
-  if (!section) return sql``;
-  const index = SECTIONS.findIndex((s) => s.key === section);
-  if (index < 0) return sql``;
-  const own = sectionRuleCondition(SECTIONS[index]!);
-  const higher = SECTIONS.slice(0, index).map(sectionRuleCondition);
-  return higher.length ? sql`AND (${own}) AND NOT (${orSql(higher)})` : sql`AND (${own})`;
+  if (!section || !isSectionKey(section)) return sql``;
+  return sql`AND p.category IN ${sql([...sectionRule(section).categories])}`;
 }
 
 /** 按平台找：组是子平台的并集；标签、标题和原文域名任一命中即可。 */

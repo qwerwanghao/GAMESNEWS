@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { render, renderPage } from "./render.ts";
+import { renderPage } from "./render.ts";
 import { chromium, expect } from "@playwright/test";
 import { fakeApi, startWebServer, visit } from "./web-server.ts";
 
@@ -216,11 +216,6 @@ test("ranking detail loader requests the HTTP endpoint and preserves 404", async
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("picks rail retains a rankings link when the API has not loaded", async () => {
-  const { PicksRail } = await import("../app/features/feed/PicksRail.tsx");
-  assert.ok(render(PicksRail).includes('href="/rankings"'));
-});
-
 test("wide free-game cards request enough image pixels on high-DPI desktops", async () => {
   const cover = { ...image("wide"), url: "https://cdn.example/336.png",
     srcSet: [336, 720, 1200, 1600].map(width => `https://cdn.example/${width}.png ${width}w`).join(", ") };
@@ -253,13 +248,12 @@ test("game image pages fit phones and Steam history fits desktop without losing 
     if (url.pathname === "/api/site/rankings/editor") return { ranking: editor };
     if (url.pathname === "/api/site/topics") return { groups: [], topics: [] };
     if (url.pathname === "/api/site/offers") return { freeFetchedAt: null, pricesFetchedAt: null, priceSince: "2026-11-01", free: [offer], steam: [game, unverified], steamLows: [deal] };
-    if (url.pathname === "/api/site/timeline") return { filters: { channel: "all", category: null, section: "picks", tag: null }, cards: [], nextCursor: null, hot: null, dayCounts: {} };
   });
   const web = await startWebServer(api);
   const browser = await chromium.launch({ channel: "chromium" });
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 720 }, isMobile: true });
-    for (const path of ["/freebies", "/freebies/steam", "/rankings", "/rankings/editor", "/topics", "/?section=picks"]) {
+    for (const path of ["/freebies", "/freebies/steam", "/rankings", "/rankings/editor", "/topics"]) {
       await visit(page, web.origin + path);
       await expect(page.getByAltText("game画面").first()).toBeVisible();
       const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, viewport: innerWidth }));

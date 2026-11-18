@@ -272,8 +272,8 @@ const CATEGORIES = [
 	{
 		key: "platform-offers",
 		tagColor: "violet",
-		label: "平台与优惠",
-		feedLabel: "平台与优惠",
+		label: "平台与硬件",
+		feedLabel: "平台与硬件",
 		section: "平台与优惠",
 		guide: "游戏主机、掌机、VR 头显和游戏相关 PC 硬件的发布及系统、驱动更新，数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。"
 	},
@@ -296,7 +296,7 @@ const CATEGORIES = [
 	{
 		key: "opinion",
 		tagColor: "purple",
-		label: "评测",
+		label: "评测与分析",
 		section: "攻略与评测",
 		guide: "提供实测信息的独立评测、有事实支持的行业分析和访谈。只写个人反应、预测或复述公告的文章不收。",
 		commentary: true
@@ -768,72 +768,39 @@ const PLATFORM_KEYS = [...PLATFORM_GROUPS.map((g) => g.key), ...PLATFORMS.map((p
 new Set(PLATFORM_KEYS);
 [
 	{
-		key: "hardware",
-		label: "硬件与外设",
-		title: "PC 主机 DIY 硬件与外设",
-		blurb: "显卡、CPU、主板、显示器、键鼠手柄、掌机与 VR 头显硬件；游戏登陆某平台不算。",
-		tags: ["游戏硬件"],
-		titlePattern: "显卡|图形处理器|游戏硬件|游戏掌机|游戏主机|游戏显示器|电竞显示器|电竞鼠标|游戏鼠标|机械键盘|游戏键盘|无线手柄|游戏手柄|手柄评测|手柄[：:]|桌面 ?CPU|Steam Deck|ROG Xbox Ally|GeForce|Radeon|GPU|RTX[ -]?[0-9]|RX[ -]?[0-9]|VR ?头显|MR ?头显|混合现实头显|虚拟现实头显|Valve ?Index",
-		titleExclude: "奖品|奖池|抽奖|中奖|奖项|GeForce[ -]?NOW|销量|登陆|登录"
-	},
-	{
-		key: "picks",
-		label: "游戏推荐",
-		title: "游戏推荐",
-		blurb: "值得一玩的清单与盘点：情侣双人、小朋友的 Switch 游戏和 3A 入门。",
-		tags: ["游戏推荐"],
-		titlePattern: "推荐|盘点|必玩|值得玩|值得一玩|游戏清单|合集|有哪些|TOP\\s?\\d+|Top\\s?\\d+|最佳.{0,8}游戏|入门.{0,6}游戏",
-		titleExclude: "推荐配置|配置推荐|推荐理由|推荐信"
-	},
-	{
-		key: "esports",
-		label: "电竞新闻",
-		title: "电竞新闻",
-		blurb: "赛事、战队、选手和赛事运营；硬件与外设不在这里。",
-		tags: ["电竞"],
-		titlePattern: "赛事|战队|选手|联赛|杯赛|锦标赛|决赛|半决赛|小组赛|季后赛|世界赛|LPL|LCK|KPL|LEC|LCS|MSI|电竞|eSports|Valorant Champions",
-		excludeCategories: [
-			"game-releases",
-			"game-updates",
-			"tip",
-			"opinion"
-		]
-	},
-	{
-		key: "aaa",
-		label: "大厂新作",
-		title: "大厂新作",
-		blurb: "大厂与知名发行商的新作公布、发售和首次登陆。",
-		categories: ["game-releases"],
-		requireEntity: true
+		key: "releases",
+		label: "新作发售",
+		title: "新作与发售",
+		blurb: "新作公布、定档、开启试玩、抢先体验与正式发售。",
+		categories: ["game-releases"]
 	},
 	{
 		key: "updates",
-		label: "重要更新",
-		title: "重要游戏更新",
-		blurb: "赛季、资料片、大型补丁和游戏服务的重大变更。",
+		label: "版本更新",
+		title: "版本更新与 DLC",
+		blurb: "已有游戏的新赛季、资料片、大型补丁与服务重大变更。",
 		categories: ["game-updates"]
 	},
 	{
+		key: "platform",
+		label: "平台与硬件",
+		title: "平台、订阅与硬件",
+		blurb: "主机、掌机、VR 头显与游戏硬件发布、固件更新、订阅入库及重要优惠。",
+		categories: ["platform-offers"]
+	},
+	{
 		key: "industry",
-		label: "行业工作室",
-		title: "行业与工作室新闻",
-		blurb: "并购、人员变动、立项与取消、财报、监管和工作室经营。",
+		label: "行业与赛事",
+		title: "行业动态与赛事",
+		blurb: "工作室动态、并购裁员、销量财报、监管政策与重大电竞赛事。",
 		categories: ["industry"]
 	},
 	{
 		key: "reviews",
-		label: "游戏评测",
-		title: "游戏评测",
-		blurb: "有实测结论的独立评测与分析。",
-		categories: ["opinion"]
-	},
-	{
-		key: "guides",
-		label: "游戏攻略",
-		title: "游戏攻略",
-		blurb: "有清楚前提、能解决具体问题的玩法与性能指南。",
-		categories: ["tip"]
+		label: "评测与深度",
+		title: "评测、分析与指南",
+		blurb: "独立评测、技术性能实测、深度分析、行业访谈与实用攻略。",
+		categories: ["opinion", "tip"]
 	}
 ].map((s) => s.key);
 //#endregion

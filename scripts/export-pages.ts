@@ -621,7 +621,7 @@ const index = [...poolItems.values()].map((item) => {
   return {
     id: item.id, title: item.title, summary: item.summary, reason: item.reason, category: item.category,
     tags,
-    section: sectionOf({ title: item.title, tags, category: item.category }),
+    section: sectionOf({ category: item.category }),
     platforms: platformKeysOf({ title: item.title, tags, url: sourceLink }),
     source: item.source.name, score: item.score, selected: item.selected, firstParty: firstPartyIds.has(item.id),
     time: beijingStamp(item.publishedAt ?? item.timelineAt), day: beijingDate(item.timelineAt), original: original(sourceLink),

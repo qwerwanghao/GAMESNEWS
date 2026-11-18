@@ -104,24 +104,29 @@ test("hardware interest finds tagged and older title-matched reports without tur
   assert.deepEqual(titles.map((title, i) => isHardwareReport(title, i === 2 ? ["游戏硬件"] : [])), [true, true, true, false, false, true, true, true, false, false, false, false, false, false]);
 });
 
-test("one-level sections keep hardware out of esports and updates out of esports", async () => {
-  await add("section-hardware", "zzsection", "zzsection", { title: "ASUS ROG 发布 47 克电竞鼠标 ROG Harpe II Ace Mini", tags: ["电竞"], category: "platform-offers" });
-  await add("section-esports", "zzsection", "zzsection", { title: "《英雄联盟》世界赛决赛落幕，T1 夺冠", tags: ["电竞"], category: "industry" });
+test("one-level sections partition all editorial categories without overlap or entity drops", async () => {
+  await add("section-indie-release", "zzsection", "zzsection", { title: "独立新作正式发售", category: "game-releases" });
+  await add("section-aaa-release", "zzsection", "zzsection", { title: "《GTA 6》正式发售", tags: ["entity:rockstar"], category: "game-releases" });
   await add("section-update", "zzsection", "zzsection", { title: "《英雄联盟》14.23 版本更新", tags: ["电竞"], category: "game-updates" });
-  await add("section-picks", "zzsection", "zzsection", { title: "适合情侣的 10 款双人游戏推荐", category: "opinion" });
-  await add("section-aaa", "zzsection", "zzsection", { title: "《GTA 6》正式发售", tags: ["entity:rockstar"], category: "game-releases" });
-  const ids = async (section: "hardware" | "esports" | "updates" | "picks" | "aaa") =>
+  await add("section-platform", "zzsection", "zzsection", { title: "ASUS ROG 发布 47 克电竞鼠标 ROG Harpe II Ace Mini", tags: ["电竞"], category: "platform-offers" });
+  await add("section-industry", "zzsection", "zzsection", { title: "《英雄联盟》世界赛决赛落幕，T1 夺冠", tags: ["电竞"], category: "industry" });
+  await add("section-opinion", "zzsection", "zzsection", { title: "Switch 2 实测体验与性能分析", category: "opinion" });
+  await add("section-tip", "zzsection", "zzsection", { title: "Steam Deck 续航优化指南", category: "tip" });
+  const ids = async (section: "releases" | "updates" | "platform" | "industry" | "reviews") =>
     (await loadPool({ ...query("zzsection"), section })).items.map((item) => item.id).sort();
-  assert.deepEqual(await ids("hardware"), [id("section-hardware")]);
-  assert.deepEqual(await ids("esports"), [id("section-esports")], "a hardware report tagged 电竞 and a champion update stay out of esports");
+  assert.deepEqual(await ids("releases"), [id("section-aaa-release"), id("section-indie-release")].sort());
   assert.deepEqual(await ids("updates"), [id("section-update")]);
-  assert.deepEqual(await ids("picks"), [id("section-picks")]);
-  assert.deepEqual(await ids("aaa"), [id("section-aaa")]);
+  assert.deepEqual(await ids("platform"), [id("section-platform")]);
+  assert.deepEqual(await ids("industry"), [id("section-industry")]);
+  assert.deepEqual(await ids("reviews"), [id("section-opinion"), id("section-tip")].sort());
   // The JavaScript decision used by cards and the static snapshot agrees with the SQL filters.
-  assert.equal(sectionOf({ title: "ASUS ROG 发布 47 克电竞鼠标 ROG Harpe II Ace Mini", tags: ["电竞"], category: "platform-offers" }), "hardware");
-  assert.equal(sectionOf({ title: "《英雄联盟》14.23 版本更新", tags: ["电竞"], category: "game-updates" }), "updates");
-  assert.equal(sectionOf({ title: "适合情侣的 10 款双人游戏推荐", tags: [], category: "opinion" }), "picks");
-  assert.equal(inSection("esports", { title: "ASUS ROG 发布 47 克电竞鼠标", tags: ["电竞"], category: "platform-offers" }), false);
+  assert.equal(sectionOf({ category: "game-releases" }), "releases");
+  assert.equal(sectionOf({ category: "game-updates" }), "updates");
+  assert.equal(sectionOf({ category: "platform-offers" }), "platform");
+  assert.equal(sectionOf({ category: "industry" }), "industry");
+  assert.equal(sectionOf({ category: "opinion" }), "reviews");
+  assert.equal(sectionOf({ category: "tip" }), "reviews");
+  assert.equal(inSection("industry", { category: "platform-offers" }), false);
 });
 
 test("platform filters match store tags and titles, and a group is the union of its children", async () => {
