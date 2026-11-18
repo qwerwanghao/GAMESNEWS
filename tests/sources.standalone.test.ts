@@ -308,7 +308,11 @@ test("industry/sources.json uses only supported configs and platform rules cover
     sources: Array<{ id: string; kind: "rss" | "web_list" | "json_list" | "x_search" | "mp_account" | "external"; config: Record<string, unknown> }>;
   };
   for (const s of sources) assert.deepEqual(unsupportedConfig(s.kind, s.config), [], s.id);
-  for (const requiredId of ["rss-uploadvr", "rss-roadtovr", "rss-steamvr"]) {
+  for (const requiredId of [
+    "rss-uploadvr", "rss-roadtovr", "rss-steamvr",
+    "rss-ign-cn", "rss-gnn", "rss-yystv", "rss-chuapp", "rss-4gamers",
+    "rss-overwatch2", "rss-diablo4", "rss-mh-wilds", "rss-marvel-rivals", "rss-delta-force",
+  ]) {
     assert.ok(sources.some((s) => s.id === requiredId), `missing ${requiredId}`);
   }
 

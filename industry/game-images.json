@@ -971,5 +971,266 @@
     "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1172380/header.jpg?t=1788256986",
     "width": 460,
     "height": 215
+  },
+  {
+    "name": "Dave the Diver",
+    "aliases": ["潜水员戴夫"],
+    "storeId": 1868140,
+    "sourceUrl": "https://store.steampowered.com/app/1868140/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1868140/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Vampire Survivors",
+    "aliases": ["吸血鬼幸存者"],
+    "storeId": 1794680,
+    "sourceUrl": "https://store.steampowered.com/app/1794680/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1794680/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Dead Cells",
+    "aliases": ["死亡细胞"],
+    "storeId": 588650,
+    "sourceUrl": "https://store.steampowered.com/app/588650/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/588650/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Hollow Knight",
+    "aliases": ["空洞骑士"],
+    "storeId": 367520,
+    "sourceUrl": "https://store.steampowered.com/app/367520/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/367520/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Persona 5 Royal",
+    "aliases": ["女神异闻录5 皇家版"],
+    "storeId": 1687950,
+    "sourceUrl": "https://store.steampowered.com/app/1687950/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1687950/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Disco Elysium - The Final Cut",
+    "aliases": ["极乐迪斯科"],
+    "storeId": 632470,
+    "sourceUrl": "https://store.steampowered.com/app/632470/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/632470/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Detroit: Become Human",
+    "aliases": ["底特律：化身为人", "底特律：变人"],
+    "storeId": 1222140,
+    "sourceUrl": "https://store.steampowered.com/app/1222140/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1222140/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Outer Wilds",
+    "aliases": ["星际拓荒"],
+    "storeId": 753640,
+    "sourceUrl": "https://store.steampowered.com/app/753640/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/753640/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "What Remains of Edith Finch",
+    "aliases": ["艾迪芬奇的记忆"],
+    "storeId": 501300,
+    "sourceUrl": "https://store.steampowered.com/app/501300/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/501300/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Slay the Spire",
+    "aliases": ["杀戮尖塔"],
+    "storeId": 646570,
+    "sourceUrl": "https://store.steampowered.com/app/646570/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/646570/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Sid Meier's Civilization VI",
+    "aliases": ["文明6"],
+    "storeId": 289070,
+    "sourceUrl": "https://store.steampowered.com/app/289070/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/289070/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "RimWorld",
+    "aliases": ["边缘世界"],
+    "storeId": 294100,
+    "sourceUrl": "https://store.steampowered.com/app/294100/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/294100/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Factorio",
+    "aliases": ["异星工厂"],
+    "storeId": 427520,
+    "sourceUrl": "https://store.steampowered.com/app/427520/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/427520/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Terraria",
+    "aliases": ["泰拉瑞亚"],
+    "storeId": 105600,
+    "sourceUrl": "https://store.steampowered.com/app/105600/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/105600/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Undertale",
+    "aliases": ["传说之下"],
+    "storeId": 391540,
+    "sourceUrl": "https://store.steampowered.com/app/391540/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/391540/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Inscryption",
+    "aliases": ["邪恶冥刻"],
+    "storeId": 1092790,
+    "sourceUrl": "https://store.steampowered.com/app/1092790/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1092790/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Brotato",
+    "aliases": ["土豆兄弟"],
+    "storeId": 1942280,
+    "sourceUrl": "https://store.steampowered.com/app/1942280/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1942280/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Return of the Obra Dinn",
+    "aliases": ["奥伯拉丁的回归"],
+    "storeId": 653530,
+    "sourceUrl": "https://store.steampowered.com/app/653530/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/653530/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Katana ZERO",
+    "aliases": ["武士零"],
+    "storeId": 460950,
+    "sourceUrl": "https://store.steampowered.com/app/460950/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/460950/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Party Animals",
+    "aliases": ["猛兽派对"],
+    "storeId": 1260320,
+    "sourceUrl": "https://store.steampowered.com/app/1260320/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1260320/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Ultimate Chicken Horse",
+    "aliases": ["超级鸡马"],
+    "storeId": 386940,
+    "sourceUrl": "https://store.steampowered.com/app/386940/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/386940/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Keep Talking and Nobody Explodes",
+    "aliases": ["保持通话炸弹不炸"],
+    "storeId": 341800,
+    "sourceUrl": "https://store.steampowered.com/app/341800/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/341800/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Dyson Sphere Program",
+    "aliases": ["戴森球计划"],
+    "storeId": 1366540,
+    "sourceUrl": "https://store.steampowered.com/app/1366540/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1366540/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Warm Snow",
+    "aliases": ["暖雪"],
+    "storeId": 1296830,
+    "sourceUrl": "https://store.steampowered.com/app/1296830/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1296830/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Sanfu",
+    "aliases": ["三伏"],
+    "storeId": 1880330,
+    "sourceUrl": "https://store.steampowered.com/app/1880330/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1880330/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Firework",
+    "aliases": ["烟火"],
+    "storeId": 1288310,
+    "sourceUrl": "https://store.steampowered.com/app/1288310/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1288310/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Volcano Princess",
+    "aliases": ["火山的女儿"],
+    "storeId": 1669980,
+    "sourceUrl": "https://store.steampowered.com/app/1669980/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1669980/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Wandering Sword",
+    "aliases": ["逸剑风云决"],
+    "storeId": 1876890,
+    "sourceUrl": "https://store.steampowered.com/app/1876890/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1876890/header.jpg",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "F.I.S.T.: Forged In Shadow Torch",
+    "aliases": ["暗影火炬城"],
+    "storeId": 1330470,
+    "sourceUrl": "https://store.steampowered.com/app/1330470/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1330470/header.jpg",
+    "width": 460,
+    "height": 215
   }
 ]

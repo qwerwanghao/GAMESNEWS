@@ -118,37 +118,97 @@ function GenreSelector({
   activeSlug: string;
 }) {
   return (
-    <nav aria-label="游戏类型排行榜" className="card space-y-2.5 p-3.5 sm:p-4">
-      {groups.map((group) => {
-        const list = genres.filter((g) => g.group === group.key);
-        if (!list.length) return null;
-        return (
-          <div key={group.key} className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:gap-3">
-            <span className="shrink-0 text-[11.5px] font-semibold text-ink-4 sm:w-36">{group.name}</span>
-            <div className="flex flex-wrap gap-1.5">
-              {list.map((genre) => {
-                const selected = genre.slug === activeSlug;
-                return (
-                  <IntentLink
-                    key={genre.slug}
-                    to={`/rankings/${genre.slug}`}
-                    preventScrollReset
-                    aria-current={selected ? "page" : undefined}
-                    className={`inline-flex min-h-8 items-center rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors ${
-                      selected
-                        ? "border-accent bg-accent font-semibold text-accent-contrast"
-                        : "border-line bg-bg text-ink-2 hover:border-line-strong hover:text-ink"
-                    }`}
-                  >
-                    {genre.label}
-                  </IntentLink>
-                );
-              })}
-            </div>
+    <>
+      <div className="card min-w-0 overflow-hidden p-3 sm:hidden">
+        <nav aria-label="游戏类型快捷切换" className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          {genres.map((genre) => {
+            const selected = genre.slug === activeSlug;
+            return (
+              <IntentLink
+                key={genre.slug}
+                to={`/rankings/${genre.slug}`}
+                preventScrollReset
+                aria-current={selected ? "page" : undefined}
+                className={`inline-flex min-h-8 shrink-0 items-center rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors ${
+                  selected
+                    ? "border-accent bg-accent font-semibold text-accent-contrast"
+                    : "border-line bg-bg text-ink-2 hover:border-line-strong hover:text-ink"
+                }`}
+              >
+                {genre.label}
+              </IntentLink>
+            );
+          })}
+        </nav>
+        <details className="mt-2 border-t border-line-soft pt-2">
+          <summary className="cursor-pointer select-none text-[12px] font-medium text-ink-3 hover:text-accent">
+            按 4 大分组展开全部 20 类
+          </summary>
+          <div className="mt-2.5 space-y-2.5">
+            {groups.map((group) => {
+              const list = genres.filter((g) => g.group === group.key);
+              if (!list.length) return null;
+              return (
+                <div key={group.key} className="flex flex-col gap-1.5">
+                  <span className="text-[11.5px] font-semibold text-ink-4">{group.name}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {list.map((genre) => {
+                      const selected = genre.slug === activeSlug;
+                      return (
+                        <IntentLink
+                          key={genre.slug}
+                          to={`/rankings/${genre.slug}`}
+                          preventScrollReset
+                          aria-current={selected ? "page" : undefined}
+                          className={`inline-flex min-h-8 items-center rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors ${
+                            selected
+                              ? "border-accent bg-accent font-semibold text-accent-contrast"
+                              : "border-line bg-bg text-ink-2 hover:border-line-strong hover:text-ink"
+                          }`}
+                        >
+                          {genre.label}
+                        </IntentLink>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        );
-      })}
-    </nav>
+        </details>
+      </div>
+      <nav aria-label="游戏类型排行榜" className="card hidden space-y-2.5 p-4 sm:block">
+        {groups.map((group) => {
+          const list = genres.filter((g) => g.group === group.key);
+          if (!list.length) return null;
+          return (
+            <div key={group.key} className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:gap-3">
+              <span className="shrink-0 text-[11.5px] font-semibold text-ink-4 sm:w-36">{group.name}</span>
+              <div className="flex flex-wrap gap-1.5">
+                {list.map((genre) => {
+                  const selected = genre.slug === activeSlug;
+                  return (
+                    <IntentLink
+                      key={genre.slug}
+                      to={`/rankings/${genre.slug}`}
+                      preventScrollReset
+                      aria-current={selected ? "page" : undefined}
+                      className={`inline-flex min-h-8 items-center rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors ${
+                        selected
+                          ? "border-accent bg-accent font-semibold text-accent-contrast"
+                          : "border-line bg-bg text-ink-2 hover:border-line-strong hover:text-ink"
+                      }`}
+                    >
+                      {genre.label}
+                    </IntentLink>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </nav>
+    </>
   );
 }
 

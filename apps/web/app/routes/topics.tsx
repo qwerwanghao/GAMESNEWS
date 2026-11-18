@@ -9,7 +9,6 @@ import { breadcrumbLd, pageMeta, siteUrl } from "../lib/seo";
 import { relativeTime } from "../lib/format";
 import { IconChevronRight } from "../components/icons";
 import { IntentLink } from "../components/ui/IntentLink";
-import { ContentImage } from "../components/ui/ContentImage";
 import { BrandMark } from "../components/BrandMark";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { navUp } from "../components/shell/nav";
@@ -114,40 +113,59 @@ export default function TopicsPage() {
           <span className="num">{topics.length}</span> 个主题，追踪最新精选与重要进展。
         </p>
       </header>
-      {groups.map((g) => (
-        <section key={g.key} aria-labelledby={`topics-${g.key}`} className="pt-8">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <h2 id={`topics-${g.key}`} className="text-[15px] font-bold text-ink">
-              {g.name}
-            </h2>
-            <p className="text-[12px] text-ink-4">{g.blurb}</p>
-          </div>
-          <ul className="mt-3 divide-y divide-line-soft overflow-hidden rounded-card border border-line bg-surface lg:mt-3.5 lg:grid lg:grid-cols-3 lg:gap-3 lg:divide-y-0 lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent xl:grid-cols-4">
-            {topics
-              .filter((t) => t.group === g.key)
-              .map((t) => (
+      {groups.map((g) => {
+        const allInGroup = topics.filter((t) => t.group === g.key);
+        const activeTopics = [...allInGroup.filter((t) => t.recent > 0)].sort((a, b) => b.recent - a.recent);
+        const quietTopics = allInGroup.filter((t) => t.recent === 0);
+        const visibleTopics = activeTopics.length > 0 ? activeTopics : quietTopics;
+        return (
+          <section key={g.key} aria-labelledby={`topics-${g.key}`} className="pt-8">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <h2 id={`topics-${g.key}`} className="text-[15px] font-bold text-ink">
+                {g.name}
+              </h2>
+              <p className="text-[12px] text-ink-4">{g.blurb}</p>
+            </div>
+            <ul className="mt-3 divide-y divide-line-soft overflow-hidden rounded-card border border-line bg-surface lg:mt-3.5 lg:grid lg:grid-cols-3 lg:gap-3 lg:divide-y-0 lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent xl:grid-cols-4">
+              {visibleTopics.map((t) => (
                 <li key={t.slug}>
                   <TopicCard t={t} />
                 </li>
               ))}
-          </ul>
-        </section>
-      ))}
+            </ul>
+            {activeTopics.length > 0 && quietTopics.length > 0 && (
+              <details className="mt-3 rounded-card border border-line-soft bg-surface px-4 py-3">
+                <summary className="cursor-pointer select-none text-[12.5px] font-medium text-ink-3 hover:text-accent">
+                  暂无近 30 天精选的{g.name}（{quietTopics.length} 个，点击展开）
+                </summary>
+                <ul className="mt-3 divide-y divide-line-soft lg:grid lg:grid-cols-3 lg:gap-3 lg:divide-y-0 xl:grid-cols-4">
+                  {quietTopics.map((t) => (
+                    <li key={t.slug}>
+                      <TopicCard t={t} />
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </section>
+        );
+      })}
       <section aria-labelledby="topics-picks" className="pt-10">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
           <h2 id="topics-picks" className="text-[15px] font-bold text-ink">游戏推荐</h2>
           <p className="text-[12px] text-ink-4">按场景精选的必玩清单与历年 TGA 年度游戏，附权威媒体深度评测简述</p>
         </div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="card mt-3 flex flex-wrap items-center gap-2 p-4">
           {picks.map((pick) => (
-            <IntentLink key={pick.slug} to={`/picks/${pick.slug}`} className="card group flex flex-col gap-1.5 p-4 hover:border-line-strong">
-              <ContentImage image={pick.image ?? pick.years?.find((year) => year.winnerImage)?.winnerImage ?? pick.items?.find((item) => item.image)?.image} alt={pick.title} linked={false} className="w-full" sizes="(min-width: 1024px) 300px, (min-width: 640px) 45vw, calc(100vw - 64px)" />
-              <span className="text-[11.5px] font-semibold text-accent">{pick.kind === "tga" ? "TGA 年度推荐" : "场景精选"}</span>
-              <span className="text-[15px] font-semibold text-ink group-hover:text-accent">{pick.title}</span>
-              <span className="line-clamp-2 text-[12.5px] leading-relaxed text-ink-3">{pick.description}</span>
+            <IntentLink
+              key={pick.slug}
+              to={`/picks/${pick.slug}`}
+              className="inline-flex min-h-8 items-center rounded-full border border-line bg-bg px-3 py-1 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-accent"
+            >
+              {pick.label ?? pick.title}
             </IntentLink>
           ))}
-          <Link to="/picks" className="flex min-h-24 items-center justify-center rounded-card border border-dashed border-line px-4 text-[13px] font-medium text-accent hover:bg-well">
+          <Link to="/picks" className="inline-flex min-h-8 items-center rounded-full border border-dashed border-line px-3 py-1 text-[12.5px] font-medium text-accent hover:bg-well">
             全部游戏推荐 →
           </Link>
         </div>

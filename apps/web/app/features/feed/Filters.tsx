@@ -44,38 +44,48 @@ function filterKey(section: SectionKey | null, channel: ChannelKey): string {
   return channel === "firstParty" ? "firstParty" : (section ?? "all");
 }
 
-/** The platform tree: five groups, each with its stores and devices. */
+/** Two-level platform bar: single row of five groups by default, expanding only the active group's stores and devices. */
 export function PlatformLinks() {
   const [params] = useSearchParams();
   const active = params.get("platform");
   const chip = "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12.5px] font-medium transition-colors";
   return (
-    <nav aria-label="按平台找全部动态" className="mb-5 rounded-card border border-line-soft bg-surface px-3 py-3 lg:px-4">
-      <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="text-[13px] font-semibold text-ink">按平台找</span>
-        <span className="text-[12px] text-ink-4">查看全部动态 · 按标签、标题和原文域名归集，可能有遗漏</span>
-      </div>
-      <div className="space-y-1.5">
+    <nav aria-label="按平台找全部动态" className="mb-4 rounded-card border border-line-soft bg-surface px-3 py-2.5 lg:px-4">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="mr-1 text-[13px] font-semibold text-ink">按平台：</span>
         {PLATFORM_GROUPS.map((group) => {
           const childActive = group.platforms.some((p) => p.key === active);
+          const on = active === group.key || childActive;
           return (
-            <div key={group.key} className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-              <Link to={hrefWith("/all", params, { platform: group.key })} aria-current={active === group.key ? "page" : undefined}
-                className={`${chip} ${active === group.key || childActive ? "bg-accent-soft text-accent" : "bg-well text-ink-2 hover:text-accent"}`}>
-                {group.label}
-              </Link>
-              <div className="flex flex-wrap gap-1.5">
-                {group.platforms.filter((p) => p.key !== `${group.key}-other`).map((p) => (
-                  <Link key={p.key} to={hrefWith("/all", params, { platform: p.key })} aria-current={active === p.key ? "page" : undefined}
-                    className={`${chip} ${active === p.key ? "bg-accent-soft text-accent" : "text-ink-3 hover:bg-well hover:text-ink"}`}>
-                    {p.label}
-                  </Link>
-                ))}
-              </div>
-            </div>
+            <Link key={group.key} to={hrefWith("/all", params, { platform: group.key })} aria-current={active === group.key ? "page" : undefined}
+              data-platform-group={group.key}
+              className={`${chip} ${on ? "bg-accent-soft text-accent" : "bg-well text-ink-2 hover:text-accent"}`}>
+              {group.label}
+            </Link>
           );
         })}
+        {active && (
+          <Link to={hrefWith("/all", params, { platform: null })} className="inline-flex min-h-8 items-center rounded-full px-2.5 text-[12px] text-ink-3 hover:bg-well hover:text-ink">
+            全部平台
+          </Link>
+        )}
       </div>
+      {PLATFORM_GROUPS.map((group) => {
+        const children = group.platforms.filter((p) => p.key !== `${group.key}-other`);
+        const open = active === group.key || children.some((p) => p.key === active);
+        return (
+          <div key={group.key} data-platform-children={group.key} hidden={!open}
+            className={open ? "mt-2 flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-2" : "hidden"}>
+            <span className="mr-0.5 text-[12px] text-ink-4">{group.label} 细分：</span>
+            {children.map((p) => (
+              <Link key={p.key} to={hrefWith("/all", params, { platform: p.key })} aria-current={active === p.key ? "page" : undefined}
+                className={`${chip} ${active === p.key ? "bg-accent-soft text-accent" : "text-ink-3 hover:bg-well hover:text-ink"}`}>
+                {p.label}
+              </Link>
+            ))}
+          </div>
+        );
+      })}
     </nav>
   );
 }

@@ -90,8 +90,10 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
     try{
       await visit(page,origin+'/');
       const platforms=page.getByRole('navigation',{name:'按平台找全部动态'});
-      for(const label of ['PC','主机','手游','掌机','VR','Steam','Epic','Ubisoft','PlayStation','Xbox','Switch','Google Play','Apple Store','Meta Quest','PS VR2','SteamVR','PICO'])
+      for(const label of ['PC','主机','手游','掌机','VR'])
         await expect(platforms.getByRole('link',{name:label,exact:true})).toBeVisible();
+      for(const hiddenChild of ['Steam','PlayStation','Apple Store','Meta Quest'])
+        await expect(platforms.getByRole('link',{name:hiddenChild,exact:true})).toBeHidden();
       if(viewport.width>=1024){
         const sections=page.getByRole('navigation',{name:'筛选'});
         for(const label of ['全部','新作发售','版本更新','平台与硬件','行业与赛事','评测与深度','官方公告'])
@@ -107,17 +109,23 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
           await expect(sheet.getByRole('link',{name:removed,exact:true})).toHaveCount(0);
         await sheet.getByRole('button',{name:'关闭'}).click();
       }
-      await platforms.getByRole('link',{name:'Steam',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('steam');
-      await expect(page.getByRole('link',{name:'Steam',exact:true})).toHaveAttribute('aria-current','page');
       await platforms.getByRole('link',{name:'PC',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('pc');
+      await expect(platforms.getByRole('link',{name:'Steam',exact:true})).toBeVisible();
+      await expect(platforms.getByRole('link',{name:'PlayStation',exact:true})).toBeHidden();
+      await platforms.getByRole('link',{name:'Steam',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('steam');
+      await expect(platforms.getByRole('link',{name:'Steam',exact:true})).toHaveAttribute('aria-current','page');
+      await platforms.getByRole('link',{name:'手游',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('mobile');
       await platforms.getByRole('link',{name:'Apple Store',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('apple-store');
       await expect(platforms.getByRole('link',{name:'Apple Store',exact:true})).toHaveAttribute('aria-current','page');
       await platforms.getByRole('link',{name:'VR',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('vr');
       await expect(platforms.getByRole('link',{name:'VR',exact:true})).toHaveAttribute('aria-current','page');
+      for(const vrChild of ['Meta Quest','PS VR2','SteamVR','PICO'])
+        await expect(platforms.getByRole('link',{name:vrChild,exact:true})).toBeVisible();
     }finally{await context.close();}
   }
 });

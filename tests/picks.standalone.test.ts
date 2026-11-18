@@ -18,9 +18,25 @@ test("picks are available through the site HTTP API", async () => {
     assert.equal(response.statusCode, 200);
     const picks = response.json().picks as PickCollectionView[];
     const slugs = picks.map((p) => p.slug);
-    assert.deepEqual(slugs, ["tga-game-of-the-year", "aaa-starters", "couples", "kids-switch"]);
+    assert.deepEqual(slugs, [
+      "tga-game-of-the-year",
+      "aaa-starters",
+      "story-masterpieces",
+      "chinese-classics",
+      "time-sink",
+      "steam-deck",
+      "low-spec",
+      "couples",
+      "party-games",
+      "kids-switch",
+    ]);
     for (const pick of picks) {
       assert.ok(pick.label && pick.label.trim().length > 0, `${pick.slug} missing short tab label`);
+    }
+    for (const file of ["site/pages/terms.md", "site/pages/privacy.md"]) {
+      const content = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+      assert.ok(!content.includes("请填写") && !content.includes("草稿") && !content.includes("请写明") && !content.includes("请在这里写明"), `${file} still contains placeholder copy`);
+      assert.ok(content.includes("GAMEHOT 项目维护者"), `${file} includes site maintainer`);
     }
   } finally {
     await app.close();

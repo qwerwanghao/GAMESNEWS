@@ -121,8 +121,8 @@ export default function PicksPage() {
     <div className="pb-10">
       <PhoneBar back={{ to: "/more", label: "我的" }} title="游戏推荐" />
       <div className="mb-5 mt-2 lg:mt-0">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <nav aria-label="推荐专题切换" className="flex flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2.5">
+          <nav aria-label="推荐专题切换" className="flex max-w-full min-w-0 items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
             {switcherTabs.map((tab) => {
               const active = tab.slug === pick.slug;
               return (
@@ -131,7 +131,7 @@ export default function PicksPage() {
                   to={`/picks/${tab.slug}`}
                   preventScrollReset
                   aria-current={active ? "page" : undefined}
-                  className={`inline-flex min-h-8 items-center rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors ${
+                  className={`inline-flex min-h-8 shrink-0 items-center rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors ${
                     active
                       ? "border-accent bg-accent font-semibold text-accent-contrast"
                       : "border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink"

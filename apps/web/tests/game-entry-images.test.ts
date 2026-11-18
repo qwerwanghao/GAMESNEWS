@@ -272,13 +272,20 @@ test("picks page renders active collection directly with short switcher pills an
   assert.ok(!freebiesHtml.includes('/all?section=picks'));
 });
 
-test("topics page shows picks cards and genre ranking links", async () => {
+test("topics page shows compact picks pills, folds zero-recent topics, and shows genre ranking links", async () => {
   const { default: Page } = await import("../app/routes/topics.tsx");
-  const html = await renderPage(Page, { groups: [], topics: [], picks: [pick] });
-  assert.ok(html.includes('src="https://cdn.example/winner.jpg"'));
+  const groups = [{ key: "company" as const, name: "平台与厂商", blurb: "厂商公告" }];
+  const topics = [
+    { slug: "quiet", name: "冷门工作室", group: "company" as const, definition: "无近况", brand: null, total: 0, recent: 0, indexable: false, latest: null },
+    { slug: "active", name: "热门厂商", group: "company" as const, definition: "有近况", brand: null, total: 5, recent: 5, indexable: true, latest: { title: "新消息", at: "2026-11-18T00:00:00.000Z" } },
+  ];
+  const html = await renderPage(Page, { groups, topics, picks: [{ ...pick, label: "TGA 年度" }] });
   assert.ok(html.includes('href="/picks/example"'));
+  assert.ok(html.includes("TGA 年度"));
   assert.ok(html.includes('href="/rankings/action"'));
-  assert.ok(!html.includes('href="https://source.example/winner"'));
+  assert.ok(html.includes("暂无近 30 天精选的平台与厂商（1 个，点击展开）"));
+  assert.ok(html.indexOf("热门厂商") < html.indexOf("冷门工作室"));
+  assert.ok(!html.includes('src="https://cdn.example/winner.jpg"'));
 });
 
 test("pick detail and genre ranking loaders request HTTP endpoints and preserve 404", async () => {
@@ -366,7 +373,9 @@ test("game image pages fit phones and Steam history fits desktop without losing 
     const page = await browser.newPage({ viewport: { width: 320, height: 720 }, isMobile: true });
     for (const path of ["/freebies", "/freebies/steam", "/rankings", "/rankings/rpg", "/picks", "/picks/editor", "/topics", "/more"]) {
       await visit(page, web.origin + path);
-      if (path !== "/more") {
+      if (path === "/topics") {
+        await expect(page.locator('a[href="/picks/editor"]')).toBeVisible();
+      } else if (path !== "/more") {
         await expect(page.getByAltText("game画面").first()).toBeVisible();
       } else {
         await expect(page.getByRole("link", { name: /排行榜/ })).toBeVisible();

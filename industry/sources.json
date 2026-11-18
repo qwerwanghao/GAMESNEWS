@@ -832,6 +832,295 @@
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-ign-cn",
+      "name": "IGN 中国",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.ign.com.cn/feed.xml",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T2",
+      "owner_entity_id": "ign-entertainment",
+      "participation_mode": "editorial",
+      "interval_minutes": 60,
+      "tags": ["媒体", "中文", "PC", "主机", "手游"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-gnn",
+      "name": "巴哈姆特 GNN",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://gnn.gamer.com.tw/rss.xml",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T2",
+      "owner_entity_id": "bahamut",
+      "participation_mode": "editorial",
+      "interval_minutes": 60,
+      "tags": ["媒体", "中文", "PC", "主机", "手游"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-yystv",
+      "name": "游研社",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.yystv.cn/rss/feed",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T2",
+      "owner_entity_id": "yystv",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["媒体", "中文", "行业"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-chuapp",
+      "name": "触乐",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.chuapp.com/feed",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T2",
+      "owner_entity_id": "chuapp",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["媒体", "中文", "手游", "独立游戏"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-4gamers",
+      "name": "4Gamers",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.4gamers.com.tw/rss/latest-news",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T2",
+      "owner_entity_id": "4gamers",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["媒体", "中文", "PC", "主机", "电竞"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-automaton",
+      "name": "Automaton West",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://automaton-media.com/en/feed/",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T2",
+      "owner_entity_id": "automaton",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["媒体", "PC", "主机", "行业"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-siliconera",
+      "name": "Siliconera",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.siliconera.com/feed/",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T2",
+      "owner_entity_id": "siliconera",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["媒体", "RPG", "主机", "手游"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-wowhead",
+      "name": "Wowhead",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.wowhead.com/news/rss/all",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T2",
+      "owner_entity_id": "wowhead",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["媒体", "PC", "RPG"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-overwatch2",
+      "name": "守望先锋 官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/2357570/?l=schinese",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T1",
+      "owner_entity_id": "blizzard",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "主机", "电竞"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-diablo4",
+      "name": "暗黑破坏神 IV 官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/2344520/?l=schinese",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T1",
+      "owner_entity_id": "blizzard",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "主机", "RPG"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-mh-wilds",
+      "name": "怪物猎人：荒野 官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/2246340/?l=schinese",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T1",
+      "owner_entity_id": "capcom",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "主机"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-marvel-rivals",
+      "name": "漫威争锋 官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/2767030/?l=schinese",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T1",
+      "owner_entity_id": "netease",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "主机", "多人联机"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-delta-force",
+      "name": "三角洲行动 官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/2507950/?l=schinese",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T1",
+      "owner_entity_id": "tencent",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "手游"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-apex-legends",
+      "name": "Apex Legends 官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/1172470/?l=schinese",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T1",
+      "owner_entity_id": "ea",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "主机", "多人联机"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-r6-siege",
+      "name": "彩虹六号：围攻 官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/359550/?l=schinese",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T1",
+      "owner_entity_id": "ubisoft",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "主机", "电竞"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-tekken8",
+      "name": "铁拳 8 官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/1778820/?l=schinese",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T1",
+      "owner_entity_id": "bandai-namco",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["官方", "PC", "主机"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-ff14",
+      "name": "最终幻想 XIV 官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/39210/?l=english",
+        "_aihot": { "initialBackfillLimit": 3 },
+        "publishedAfter": "2026-11-15T20:00:00Z"
+      },
+      "tier": "T1",
+      "owner_entity_id": "square-enix",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["官方", "PC", "主机", "RPG"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
     }
   ]
 }

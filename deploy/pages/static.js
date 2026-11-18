@@ -202,12 +202,22 @@
       page.querySelectorAll('nav[aria-label="按平台找全部动态"] a').forEach((link) => {
         const target = new URL(link.href);
         const linked = target.searchParams.get("platform") || decodeURIComponent(target.pathname.match(/\/filtered\/all\/p-([^/]+)\//)?.[1] || "");
+        if (!linked) {
+          link.removeAttribute("aria-current");
+          return;
+        }
         const active = !!platform && linked === platform;
         if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
         link.classList.toggle("bg-accent-soft", active);
         link.classList.toggle("text-accent", active);
         link.classList.toggle("bg-well", !active);
         link.classList.toggle("text-ink-2", !active);
+      });
+      page.querySelectorAll("[data-platform-children]").forEach((row) => {
+        const groupKey = row.getAttribute("data-platform-children") || "";
+        const open = !!platform && (groupKey === platform || !!row.querySelector('a[aria-current="page"]'));
+        row.hidden = !open;
+        row.className = open ? "mt-2 flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-2" : "hidden";
       });
       const currentTab = filterLinks.find((link) => link.getAttribute("aria-current") === "page");
       const activePlatform = page.querySelector('nav[aria-label="按平台找全部动态"] a[aria-current="page"]')?.textContent?.trim();
