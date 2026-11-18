@@ -21,7 +21,7 @@ import { recoverStaleWork } from "@aihot/backend/operations/recover";
 import { forwardPendingFeedback } from "@aihot/backend/operations/feedback";
 import { backupConfigured, runBackup } from "@aihot/backend/operations/backup";
 import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
-import { refreshFreeOffers, refreshMoreFreeOffers, refreshSteamPrices } from "@aihot/backend/jobs/offers";
+import { refreshFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@aihot/backend/jobs/offers";
 
 const collecting = process.env.COLLECT_ENABLED === "true";
 
@@ -63,8 +63,8 @@ const ENGINE_SCHEDULES: Scheduled[] = [
         // 喜加一: free giveaways and the Steam price watch. Store APIs, no model calls.
         { name: "offers.free", cron: "0 */3 * * *", run: () => refreshFreeOffers() },
         { name: "offers.steam-prices", cron: "10 9 * * *", missed: "once" as const, run: () => refreshSteamPrices() },
-        // Community aggregator offers, distinct from Epic's official feed.
-        { name: "offers.free-more", cron: "10 */3 * * *", run: () => refreshMoreFreeOffers() },
+        // Current Steam China game deals at or below ITAD's Steam-store low, separate from the price watch.
+        { name: "offers.steam-lows", cron: "40 9 * * *", missed: "once" as const, run: () => refreshSteamStoreLows() },
       ]
     : []),
   // WeChat official accounts through Dajiala (paid), each once per its interval; only with its key.

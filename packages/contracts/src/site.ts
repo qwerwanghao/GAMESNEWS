@@ -174,19 +174,8 @@ export interface FreeOffer {
   currency: string;
   startsAt: string | null;
   endsAt: string | null;
-  /** Date-only source facts, never invented UTC instants. The unknown final day is not advertised as claimable. */
-  startsOn?: string | null;
-  endsOn?: string | null;
-  rawEndDate?: string | null;
-  sourceUrl?: string | null;
-  condition?: string | null;
-  region?: string | null;
   /** Collection identity, separate from the store; old Epic snapshots may omit it. */
-  sourceId?: "epic" | "gamerpower" | "playstation-plus";
-  /** 活动类型：keep=限时保留（喜加一），f2p=长期免费/F2P，trial=限时试玩，perk=订阅/会员权益；旧 Epic 快照缺省按 keep 读。 */
-  kind?: "keep" | "f2p" | "trial" | "perk";
-  /** 非官方接口来源的标注（如“GamerPower（社区聚合）”）；官方来源为空。 */
-  sourceNote?: string | null;
+  sourceId?: "epic";
   image?: ImageView | null;
 }
 
@@ -205,6 +194,25 @@ export interface SteamHistoricalLow {
   url: string;
   /** The low's timestamp does not establish when complete coverage began. */
   coverageSince: null;
+}
+
+/** A current Steam China deal at or below ITAD's Steam-store historical low. */
+export interface SteamHistoricalLowDeal {
+  appid: number;
+  title: string;
+  url: string;
+  currency: "CNY";
+  normalPrice: number;
+  finalPrice: number;
+  discountPercent: number;
+  /** ITAD's Steam-store low in CNY minor units; finalPrice is at or below it. */
+  lowPrice: number;
+  lowAt: string;
+  checkedAt: string;
+  itadId: string;
+  /** ITAD game page for attribution. */
+  itadUrl: string;
+  image?: ImageView | null;
 }
 
 /** 喜加一 · Steam 价格：native CNY prices and separately attributed historical records. */
@@ -276,8 +284,14 @@ export interface OffersResponse {
   pricesFetchedAt: string | null;
   /** The first day of the site's own price history; never claims earlier lows. */
   priceSince: string | null;
+  /** When the current Steam store-low list was last verified; null until it has succeeded. */
+  lowsFetchedAt: string | null;
+  /** All current Steam China games at or below the ITAD Steam-store low, before the display cap. */
+  steamLowTotal: number;
   free: FreeOffer[];
   steam: SteamPriceWatch[];
+  /** Current Steam China deals at or below ITAD's Steam-store historical low (display cap). */
+  steamLows: SteamHistoricalLowDeal[];
 }
 
 export interface OutlineEntry {

@@ -11,7 +11,7 @@ GAMEHOT 基于 [AIHOT](https://github.com/KKKKhazix/AIHOT) 开源框架，覆盖
 - **精选与全部动态**：按大厂新作、重要更新、行业工作室、评测、攻略、硬件与外设、电竞和游戏推荐浏览，也保留发售、更新与 DLC、平台与优惠、行业动态的旧分类链接。
 - **热点与事件**：把同一事件的不同报道组织在一起，查看来源和进展。
 - **报告**：按配置每天 08:00 出日报、每周一 10:00 出周报、每月 1 日 10:30 出月报（北京时间）。实际出刊取决于采集和处理情况。
-- **喜加一**：分开展示 Epic 当前及即将开始的限时领取、PlayStation 美服 PS Plus 月度会员权益，以及满足条件的 GamerPower 聚合活动；会员权益不等于无条件永久赠送，资格、地区与实际期限以活动页为准。每个来源单独标注核查、成功时间和失败状态，不保证覆盖全部平台。Steam 中国区热门游戏另有人民币价格跟踪；后端配置 ITAD 正式 API key 后，展示 [IsThereAnyDeal](https://isthereanydeal.com/) 收录的 Steam 国区 CNY 历史最低记录、发生日期和来源链接，与本站跟踪最低分开；未取得记录的游戏明确标为暂无已核实历史价。外部记录不保证覆盖发售以来全部历史，不以美元跨店价格或换汇结果代替。领取条件、地区和期限以商店页面为准。
+- **喜加一**：只收录已核实的 Epic Games Store 当前及即将开始的限时免费领取；会员权益、限时试玩和长期 F2P 目录不作为喜加一。另提供 [GamerPower](https://www.gamerpower.com/giveaways) 第三方赠品汇总入口，其条件以原站为准，本站不逐项核实、不计入收录数。Steam 页列出当前 Steam 国区价格不高于 [IsThereAnyDeal](https://isthereanydeal.com/) 记录 Steam 商店史低的游戏，按同一 App、CNY 和低价日期核对；另保留 Steam 最热玩前 100 的本站跟踪最低。全站当前史低总数由采集实时计算，页面展示降幅最大的 1000 款并分页；ITAD 记录不保证覆盖发售以来全部历史，本站跟踪不包含此前历史，不以美元跨店价格或换汇结果代替。领取条件、地区和期限以商店页面为准。
 - **搜索、主题、排行榜与收藏**：可按平台（PC、主机、手游、掌机及其商店）查看全部动态，也可搜索已收录内容、按主题浏览、查看 TGA 年度游戏与编辑推荐榜单，并在当前浏览器保存收藏和阅读状态。平台入口依据标签、标题和原文域名归集，可能有遗漏；静态站覆盖快照已收录的内容。
 
 默认展示中文摘要和原文链接；原文及其权利归相应来源所有，模型生成内容也可能有误，请以原始报道为准。
@@ -78,7 +78,7 @@ npm run test:web
 - 当前生产服务器的部署目录并非 Git 检出，**向源码仓库推送不会自动部署**。各服务镜像的来源尚未统一到可验证的提交；更新前先确认正在运行的版本并备份。
 - [`industry/sources.json`](industry/sources.json) 只为数据库添加缺失的信源 ID；修改已有条目不会自动覆盖数据库中的配置。运行中信源应在后台核对和维护。
 - 硬件信源包括厂商公告和游戏技术媒体；Free To Keep 是第三方限免聚合源，链接指向聚合站。采集器不会自动核验商店地区、资格或过期状态，领取前应以平台页面为准。
-- 已停用 FreeToGame 目录。升级后先备份数据库，在已加载生产 `DATABASE_URL` 的后端环境运行 `node scripts/remove-freetogame.ts` 预览；确认后加 `--apply`，只删除 `settings` 中 `offers.snapshot` 的 FreeToGame 条目和来源状态，保留其他来源、Steam 价格及历史。脚本不会清空整份快照，重复运行无副作用；旧目录文件导入与公开读取也会排除该来源。
+- 已停用 FreeToGame、GamerPower 和 PS Plus 的自动采集/收录。升级后先备份数据库，在已加载生产 `DATABASE_URL` 的后端环境运行 `node scripts/retire-offer-sources.ts` 预览；确认后加 `--apply`，只删除 `settings` 中 `offers.snapshot` 的退休来源条目和来源状态，保留 Epic、Steam 当前价格及历史。GamerPower 只保留页面外链，不写入快照。脚本不会清空整份快照，重复运行无副作用；旧目录文件导入与公开读取也会排除退休来源。
 - 数据库和附件位于 Docker 卷中。不要在生产环境执行 `docker compose down -v`。更新前应确认备份已完成且可恢复；不要假设已配置自动备份。
 - [`deploy/gamehot.news.env`](deploy/gamehot.news.env) 和 Caddy 是备用域名部署方案，不代表当前 GitHub Pages 的线上拓扑。
 - [部署与备份](docs/deploy.md) · [信源配置](docs/sources.md) · [精选与校准](docs/selection.md) · [技术架构](docs/architecture.md)

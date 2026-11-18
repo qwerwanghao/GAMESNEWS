@@ -99,7 +99,17 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### 免费领取收敛为 Epic 与 Steam 当前史低（2026 年 11 月 18 日）
+
+免费领取页移除 PS Plus 会员权益与 GamerPower 自动采集、来源状态；GamerPower 仅保留 `https://www.gamerpower.com/giveaways` 外链，第三方条件以原站为准，不写入快照、不显示本站收录数。FreeToGame 已在上一轮清理，本轮不重复计数。页面只展示已核实的 Epic Games Store 官方限免；会员权益、试玩和 F2P 目录不作为喜加一。
+
+Steam 史低新增“正在史低”：采集 Steam 中国区当前游戏折扣（`category1=998&specials=1`），用精确 AppID 映射到 ITAD，再读取 `country=CN&shops=61` 的商店历史低；只保留当前价不高于 ITAD Steam 国区史低、同一 App、CNY、有低价日期的游戏。全站总数写入 `steamLowTotal`，页面按折扣展示前 1000 款并分页，静态导出前 10 页；DLC、捆绑包、美元价和跨店价格不参与。ITAD 记录不保证覆盖自发售以来全部历史，本站跟踪最低也不包含此前历史。
+
+升级：先备份数据库、数据卷和当前镜像；部署新 worker/api 后运行 `docker compose exec -T api node scripts/retire-offer-sources.ts` 预览，确认删除 PS Plus/GamerPower 条目及来源状态、Steam 数据未变后加 `--apply`，再 dry-run 应为 0。随后触发一次 `refreshSteamStoreLows()` 并发布 Pages。新增定时任务 `offers.steam-lows` 每天 09:40（北京时间），不调用模型；未配置 ITAD key 时保留本站跟踪最低，不生成“正在史低”列表。无需数据库迁移或新环境变量。
+
 #### 移除 FreeToGame 与图片清晰度修复（2026 年 11 月 18 日）
+
+> 当时的 `scripts/remove-freetogame.ts` 已由 `scripts/retire-offer-sources.ts` 取代；以下是上一轮上线记录。
 
 移除 FreeToGame 的 Windows F2P 目录采集和来源状态，不影响 Epic、PlayStation Plus、GamerPower、Steam 当前价格及已记录的历史价。已有部署须先备份 `settings` 中的 `offers.snapshot`，再执行本次提供的定向清理脚本（先 dry-run 核对，后显式 `--apply`）；这是删除已收录目录数据的操作，回退代码不会自动恢复目录。不要清空整个优惠快照或数据库。
 

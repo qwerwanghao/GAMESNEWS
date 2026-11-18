@@ -2,7 +2,7 @@
 // imported once; page reads never contact stores or invoke models.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { FreeOffer, OffersResponse, SteamHistoricalLow, SteamPriceWatch } from "@aihot/contracts/site";
+import type { FreeOffer, OffersResponse, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch } from "@aihot/contracts/site";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
 import { imageView } from "./images.ts";
@@ -10,18 +10,30 @@ import { imageView } from "./images.ts";
 const snapshotPath = () => path.join(config.dataDir, "offers.json");
 
 /** Previous observations are kept separately from the current top-list deals. */
-export interface OffersSnapshot extends OffersResponse {
+export interface OffersSnapshot extends Omit<OffersResponse, "lowsFetchedAt" | "steamLowTotal" | "steamLows"> {
   steamHistory?: SteamPriceWatch[];
+  /** Missing on snapshots written before the current Steam-low list existed. */
+  lowsFetchedAt?: string | null;
+  steamLowTotal?: number;
+  steamLows?: SteamHistoricalLowDeal[];
 }
+
+/** Sources retired from the free-claim page; their rows must not reappear from old snapshots. */
+const RETIRED_FREE_SOURCES = new Set(["freetogame", "gamerpower", "playstation-plus"]);
 
 export function emptyOffers(): OffersResponse {
-  return { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [], steam: [] };
+  return {
+    freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, lowsFetchedAt: null,
+    steamLowTotal: 0, free: [], steam: [], steamLows: [],
+  };
 }
 
-function valid(data: unknown): data is OffersResponse {
+function valid(data: unknown): data is OffersSnapshot {
   if (!data || typeof data !== "object") return false;
   const d = data as Partial<OffersSnapshot>;
-  return Array.isArray(d.free) && Array.isArray(d.steam) && (d.steamHistory === undefined || Array.isArray(d.steamHistory));
+  return Array.isArray(d.free) && Array.isArray(d.steam)
+    && (d.steamHistory === undefined || Array.isArray(d.steamHistory))
+    && (d.steamLows === undefined || Array.isArray(d.steamLows));
 }
 
 function verifiedHistoricalLow(low: SteamPriceWatch["historicalLow"]): low is SteamHistoricalLow {
@@ -35,16 +47,52 @@ function verifiedHistoricalLow(low: SteamPriceWatch["historicalLow"]): low is St
     && url.pathname.startsWith("/game/") && !url.searchParams.has("key");
 }
 
-/** Retired source identities must not reappear from a database or one-time file import. */
-export function withoutFreeToGame(snapshot: OffersSnapshot): OffersSnapshot {
-  return { ...snapshot,
-    free: snapshot.free.filter(offer => String(offer.sourceId) !== "freetogame"),
-    ...(snapshot.freeSources ? { freeSources: snapshot.freeSources.filter(source => String(source.id) !== "freetogame") } : {}),
-  };
+/** A public Steam-low row must still describe the same App, Steam shop and native CNY record. */
+export function verifiedSteamLowDeal(deal: SteamHistoricalLowDeal): deal is SteamHistoricalLowDeal {
+  const url = typeof deal?.url === "string" ? URL.parse(deal.url) : null;
+  const itadUrl = typeof deal?.itadUrl === "string" ? URL.parse(deal.itadUrl) : null;
+  return Number.isSafeInteger(deal?.appid) && deal.appid > 0
+    && typeof deal.title === "string" && deal.title.trim() !== ""
+    && !!url && url.protocol === "https:" && url.hostname === "store.steampowered.com"
+    && !url.username && !url.password && url.pathname.startsWith(`/app/${deal.appid}`)
+    && deal.currency === "CNY"
+    && Number.isSafeInteger(deal.normalPrice) && deal.normalPrice > 0
+    && Number.isSafeInteger(deal.finalPrice) && deal.finalPrice > 0 && deal.finalPrice <= deal.normalPrice
+    && Number.isSafeInteger(deal.discountPercent) && deal.discountPercent >= 0 && deal.discountPercent <= 100
+    && Number.isSafeInteger(deal.lowPrice) && deal.lowPrice >= deal.finalPrice
+    && typeof deal.lowAt === "string" && Number.isFinite(Date.parse(deal.lowAt))
+    && typeof deal.checkedAt === "string" && Number.isFinite(Date.parse(deal.checkedAt))
+    && typeof deal.itadId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(deal.itadId)
+    && !!itadUrl && itadUrl.protocol === "https:" && itadUrl.hostname === "isthereanydeal.com"
+    && !itadUrl.username && !itadUrl.password && itadUrl.pathname.startsWith("/game/");
+}
+
+/**
+ * Remove retired free-claim sources and their old fields. Only Epic's current store promotion format
+ * remains; old free-license guesses and aggregator rows never established permanent ownership.
+ */
+export function withoutRetiredFreeSources(snapshot: OffersSnapshot): OffersSnapshot {
+  const free: FreeOffer[] = snapshot.free
+    .filter((offer) => offer.store === "epic" && !RETIRED_FREE_SOURCES.has(String(offer.sourceId)))
+    .map((offer) => ({
+      store: offer.store,
+      storeName: offer.storeName,
+      title: offer.title,
+      url: offer.url,
+      originalPrice: offer.originalPrice ?? null,
+      currency: offer.currency,
+      startsAt: offer.startsAt ?? null,
+      endsAt: offer.endsAt ?? null,
+      sourceId: "epic" as const,
+      ...(offer.image ? { image: offer.image } : {}),
+    }));
+  const freeSources = snapshot.freeSources?.filter((source) => !RETIRED_FREE_SOURCES.has(String(source.id))
+    && String(source.id) === "epic");
+  return { ...snapshot, free, ...(freeSources ? { freeSources } : {}) };
 }
 
 function normalizeSnapshot(snapshot: OffersSnapshot): OffersSnapshot {
-  snapshot = withoutFreeToGame(snapshot);
+  snapshot = withoutRetiredFreeSources(snapshot);
   const clean = (games: SteamPriceWatch[]) => games.filter((game) => game.currency === "CNY").map((entry) => {
     const { usdAllTimeLow: _discarded, ...game } = entry as SteamPriceWatch & { usdAllTimeLow?: unknown };
     return { ...game, historicalLow: verifiedHistoricalLow(game.historicalLow) ? game.historicalLow : undefined };
@@ -53,12 +101,19 @@ function normalizeSnapshot(snapshot: OffersSnapshot): OffersSnapshot {
   const steamHistory = snapshot.steamHistory ? clean(snapshot.steamHistory) : undefined;
   const removedAllPrices = snapshot.steam.length + (snapshot.steamHistory?.length ?? 0) > 0
     && steam.length + (steamHistory?.length ?? 0) === 0;
-  return { ...snapshot, steam, ...(steamHistory ? { steamHistory } : {}),
+  const steamLows = (snapshot.steamLows ?? []).filter(verifiedSteamLowDeal);
+  const storedTotal = snapshot.steamLowTotal ?? 0;
+  const steamLowTotal = Number.isSafeInteger(storedTotal) && storedTotal >= steamLows.length ? storedTotal : steamLows.length;
+  const lowsFetchedAt = typeof snapshot.lowsFetchedAt === "string" && Number.isFinite(Date.parse(snapshot.lowsFetchedAt))
+    ? snapshot.lowsFetchedAt : null;
+  return {
+    ...snapshot,
+    steam,
+    ...(steamHistory ? { steamHistory } : {}),
+    steamLows,
+    steamLowTotal,
+    lowsFetchedAt,
     priceSince: removedAllPrices ? null : snapshot.priceSince,
-    // Retired free-license guesses and aggregator rows never established permanent ownership.
-    free: snapshot.free.filter((offer) => offer.store !== "steam"
-      && (!offer.sourceNote || (offer.kind !== undefined && offer.kind !== "keep")))
-      .map((offer) => ({ ...offer, sourceId: offer.sourceId ?? (offer.sourceNote === "GamerPower（社区聚合）" ? "gamerpower" : offer.store === "epic" ? "epic" : undefined) })),
   };
 }
 
@@ -85,24 +140,28 @@ async function legacySnapshot(): Promise<OffersSnapshot> {
   return normalizeSnapshot(parsed);
 }
 
-/** With no cutoff time/zone, stop before the earliest possible final day (UTC+14). */
 export function isCurrentFreeOffer(offer: FreeOffer, now = Date.now()): boolean {
-  if (offer.endsAt && (!Number.isFinite(Date.parse(offer.endsAt)) || Date.parse(offer.endsAt) <= now)) return false;
-  return !offer.endsOn || (/^\d{4}-\d{2}-\d{2}$/.test(offer.endsOn)
-    && new Date(now + 14 * 3_600_000).toISOString().slice(0, 10) < offer.endsOn);
+  if (!offer.endsAt) return true;
+  const endsAt = Date.parse(offer.endsAt);
+  return Number.isFinite(endsAt) && endsAt > now;
 }
 
 export async function loadOffers(): Promise<OffersResponse> {
   const snapshot = await loadOffersSnapshot();
   const { steamHistory: _history, ...publicSnapshot } = snapshot;
-  const free = snapshot.free.filter((game) => game.store !== "steam" && isCurrentFreeOffer(game))
-    .map((game) => ({ ...game, kind: game.kind ?? ("keep" as const), image: imageView(game.image, game.url) }));
+  const free = snapshot.free.filter((game) => isCurrentFreeOffer(game))
+    .map((game) => ({ ...game, image: imageView(game.image, game.url) }));
+  const steamLows = (snapshot.steamLows ?? []).filter(verifiedSteamLowDeal)
+    .map((deal) => ({ ...deal, image: imageView(deal.image, deal.url) }));
   // The public page shows deals, not full-price games.
   return {
     ...publicSnapshot,
     free,
+    lowsFetchedAt: snapshot.lowsFetchedAt ?? null,
+    steamLowTotal: snapshot.steamLowTotal ?? steamLows.length,
     ...(snapshot.freeSources ? { freeSources: snapshot.freeSources.map(source => ({ ...source, count: free.filter(offer => offer.sourceId === source.id).length })) } : {}),
     steam: snapshot.steam.filter((game) => game.discountPercent > 0).map((game) => ({ ...game, image: imageView(game.image, game.url) })),
+    steamLows,
   };
 }
 

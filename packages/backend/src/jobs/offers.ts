@@ -1,19 +1,22 @@
-// 喜加一：商店免费活动与 Steam 热门游戏的国区价格、历史记录。
+// 喜加一：Epic 免费活动、Steam 热门游戏价格/历史低，以及 Steam 国区当前史低列表。
 // 商店公开接口及可选的 ITAD 正式 API，不调用模型；来源失败由 job_runs 记录。
-import { XMLParser, XMLValidator } from "fast-xml-parser";
 import * as cheerio from "cheerio";
-import type { FreeOffer, OffersResponse, SteamHistoricalLow, SteamPriceWatch } from "@aihot/contracts/site";
+import type {
+  FreeOffer, OffersResponse, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch,
+} from "@aihot/contracts/site";
 import { beijingDate } from "@aihot/contracts/time";
 import { OFFERS } from "@aihot/industry/offers";
 import { credential } from "../config.ts";
 import { isNonArticleImage } from "../lib/image-url.ts";
-import { isCurrentFreeOffer, loadOffersSnapshot, updateOffers } from "../publication/offers.ts";
+import { isCurrentFreeOffer, loadOffersSnapshot, updateOffers, type OffersSnapshot } from "../publication/offers.ts";
 
 const timeout = 20_000;
 const DAY = 86_400_000;
+/** Keep the public list and Pages bounded; the full count is still published as steamLowTotal. */
+const MAX_STEAM_LOWS = 1_000;
 
-async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { ...init, headers: { "user-agent": OFFERS.userAgent, accept: "application/json", ...(init?.headers ?? {}) }, signal: AbortSignal.timeout(timeout) });
+async function getJson<T>(url: string, init?: RequestInit, timeoutMs = timeout): Promise<T> {
+  const response = await fetch(url, { ...init, headers: { "user-agent": OFFERS.userAgent, accept: "application/json", ...(init?.headers ?? {}) }, signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) throw new Error(`${new URL(url).host}: HTTP ${response.status}`);
   return await response.json() as T;
 }
@@ -96,7 +99,7 @@ async function collectEpicFreeOffers(): Promise<FreeOffer[]> {
   return [...unique.values()];
 }
 
-export async function refreshFreeOffers(): Promise<OffersResponse> {
+export async function refreshFreeOffers(): Promise<OffersSnapshot> {
   return refreshFreeSource({ id: "epic", name: "Epic Games Store", url: "https://store.epicgames.com/free-games" }, collectEpicFreeOffers);
 }
 
@@ -123,6 +126,7 @@ interface SteamAppDetails {
   success?: boolean;
   data?: {
     name?: string;
+    type?: string;
     header_image?: string;
     is_free?: boolean;
     package_groups?: Array<{ subs?: Array<{ is_free_license?: boolean }> }>;
@@ -130,7 +134,7 @@ interface SteamAppDetails {
   };
 }
 
-export async function refreshSteamPrices(): Promise<OffersResponse> {
+export async function refreshSteamPrices(): Promise<OffersSnapshot> {
   const top = await getJson<SteamTopResponse>(OFFERS.steamTopPlayed);
   const appids = [...new Set((top.response?.ranks ?? []).map((r) => r.appid).filter((id): id is number => typeof id === "number" && id > 0))].slice(0, OFFERS.steamTopLimit);
   if (!appids.length) throw new Error("Steam top-played list was empty");
@@ -187,18 +191,23 @@ export async function refreshSteamPrices(): Promise<OffersResponse> {
 
 interface ItadStoreLow {
   id?: string;
-  lows?: Array<{ shop?: { id?: number }; price?: { amount?: number; amountInt?: number; currency?: string }; timestamp?: string }>;
+  lows?: Array<{
+    shop?: { id?: number };
+    price?: { amount?: number; amountInt?: number; currency?: string };
+    regular?: { amountInt?: number };
+    timestamp?: string;
+  }>;
 }
 
 /** Use the exact Steam app mapping, never a title search or another shop's Steam activation key. */
-async function refreshSteamHistoricalLows(games: SteamPriceWatch[], key: string): Promise<OffersResponse> {
+async function refreshSteamHistoricalLows(games: SteamPriceWatch[], key: string): Promise<OffersSnapshot> {
   const request = async <T>(path: string, body?: string[]): Promise<T> => {
     try {
       return await getJson<T>(`${OFFERS.itadApi}${path}`, {
         method: body ? "POST" : "GET", headers: { "content-type": "application/json", "ITAD-API-Key": key },
         redirect: "error",
         ...(body ? { body: JSON.stringify(body) } : {}),
-      });
+      }, 30_000);
     } catch (error) {
       // Fetch/header errors can include request details. Never put a key or raw provider body in logs.
       const status = error instanceof Error ? /HTTP (\d{3})$/.exec(error.message)?.[1] : undefined;
@@ -239,179 +248,164 @@ async function refreshSteamHistoricalLows(games: SteamPriceWatch[], key: string)
   });
 }
 
+interface SteamSpecialRow {
+  appid: number;
+  title: string;
+  normalPrice: number;
+  finalPrice: number;
+  discountPercent: number;
+  image: string;
+}
+
+/** Fetch every page of Steam's China-region game discounts. The store can throttle; retry with its Retry-After. */
+async function collectSteamSpecials(): Promise<SteamSpecialRow[]> {
+  const rows = new Map<number, SteamSpecialRow>();
+  let total: number | null = null;
+  for (let start = 0, page = 0; total === null || start < total; start += 100, page++) {
+    let data: { total_count?: number; results_html?: string } | null = null;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 5 && !data; attempt++) {
+      try {
+        const response = await fetch(OFFERS.steamSpecials.replace("{start}", String(start)), {
+          headers: { "user-agent": OFFERS.userAgent, accept: "application/json" }, signal: AbortSignal.timeout(30_000),
+        });
+        if (response.status === 429 || response.status >= 500) {
+          const retry = Number(response.headers.get("retry-after") ?? 0);
+          await sleep((Number.isFinite(retry) && retry > 0 ? Math.min(retry, 60) : 15) * 1000);
+          lastError = new Error(`Steam specials: HTTP ${response.status}`);
+          continue;
+        }
+        if (!response.ok) throw new Error(`Steam specials: HTTP ${response.status}`);
+        data = await response.json() as { total_count?: number; results_html?: string };
+      } catch (error) {
+        lastError = error;
+        if (attempt === 4) break;
+        await sleep(3000 * (attempt + 1));
+      }
+    }
+    if (!data) throw lastError instanceof Error ? lastError : new Error("Steam specials failed");
+    if (total === null) {
+      if (!Number.isSafeInteger(data.total_count) || (data.total_count ?? 0) < 0) throw new Error("Steam specials response is invalid");
+      total = data.total_count!;
+    }
+    const $ = cheerio.load(data.results_html ?? "");
+    let parsed = 0;
+    $("a.search_result_row").each((_, element) => {
+      parsed++;
+      const appid = Number($(element).attr("data-ds-appid"));
+      const title = $(element).find(".title").text().trim();
+      const discount = Math.abs(Number.parseInt(($(element).find(".discount_pct").text() || "").replace(/[^0-9-]/g, ""), 10));
+      const finalPrice = Number($(element).find("[data-price-final]").first().attr("data-price-final"));
+      const finalText = $(element).find(".discount_final_price").text().trim();
+      const originalText = $(element).find(".discount_original_price").text().trim();
+      // cc=cn serves the China store; require its yuan symbol so a stray USD/JPY row is not relabelled CNY.
+      if (!finalText.includes("¥") || !originalText.includes("¥")) return;
+      const normalPrice = /^[¥$]?[\d,.]+$/.test(originalText) ? Math.round(Number(originalText.replace(/[^0-9.]/g, "")) * 100) : null;
+      if (!Number.isSafeInteger(appid) || appid <= 0 || !title) return;
+      if (!Number.isSafeInteger(finalPrice) || finalPrice <= 0) return;
+      if (!Number.isSafeInteger(discount) || discount <= 0 || discount > 100) return;
+      if (normalPrice === null || normalPrice <= finalPrice) return;
+      const image = $(element).find("img").first().attr("src");
+      if (!validImageUrl(image)) return;
+      if (!rows.has(appid)) rows.set(appid, {
+        appid, title, normalPrice, finalPrice, discountPercent: discount, image,
+      });
+    });
+    if (parsed === 0) throw new Error(`Steam specials page ${page} is empty`);
+    // No silent cap: the store's own total controls the loop.
+    await sleep(OFFERS.steamSpecialsPauseMs);
+  }
+  return [...rows.values()];
+}
+
+async function mapSteamApps(appids: number[], key: string): Promise<Record<string, string | null>> {
+  const mapping: Record<string, string | null> = {};
+  for (let i = 0; i < appids.length; i += 200) {
+    const batch = appids.slice(i, i + 200);
+    const result = await getJson<Record<string, string | null>>(`${OFFERS.itadApi}/lookup/id/shop/61/v1`, {
+      method: "POST", headers: { "content-type": "application/json", "ITAD-API-Key": key }, redirect: "error",
+      body: JSON.stringify(batch.map((appid) => `app/${appid}`)),
+    }, 30_000);
+    if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("ITAD: invalid Steam app mapping");
+    Object.assign(mapping, result);
+    await sleep(400);
+  }
+  return mapping;
+}
+
+async function fetchSteamStoreLows(ids: string[], key: string): Promise<Map<string, ItadStoreLow["lows"]>> {
+  const lows = new Map<string, ItadStoreLow["lows"]>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const batch = ids.slice(i, i + 200);
+    const records = await getJson<ItadStoreLow[]>(`${OFFERS.itadApi}/games/storelow/v2?country=CN&shops=61`, {
+      method: "POST", headers: { "content-type": "application/json", "ITAD-API-Key": key }, redirect: "error",
+      body: JSON.stringify(batch),
+    }, 30_000);
+    if (!Array.isArray(records)) throw new Error("ITAD: invalid historical price response");
+    for (const record of records) {
+      if (!record?.id || !batch.includes(record.id) || !Array.isArray(record.lows)) throw new Error("ITAD: invalid historical price response");
+      lows.set(record.id, record.lows);
+    }
+    await sleep(400);
+  }
+  if (lows.size === 0) throw new Error("ITAD: no Steam store lows returned");
+  return lows;
+}
+
+/**
+ * "正在史低": current Steam China game discounts at or below ITAD's Steam-store low.
+ * The list is bounded by the store's own current specials; no full catalogue is claimed.
+ */
+export async function refreshSteamStoreLows(): Promise<OffersSnapshot> {
+  const key = credential("collectors", "ITAD_API_KEY");
+  if (!key) return loadOffersSnapshot();
+  const specials = await collectSteamSpecials();
+  if (!specials.length) throw new Error("Steam specials returned no games");
+  const mapping = await mapSteamApps(specials.map((row) => row.appid), key);
+  const candidates = specials.flatMap((row) => {
+    const id = mapping[`app/${row.appid}`];
+    return typeof id === "string" ? [{ row, id }] : [];
+  });
+  const ids = [...new Set(candidates.map((entry) => entry.id))];
+  const lows = await fetchSteamStoreLows(ids, key);
+  const checkedAt = new Date().toISOString();
+  const verified: SteamHistoricalLowDeal[] = [];
+  for (const { row, id } of candidates) {
+    const low = lows.get(id)?.find((entry) => entry?.shop?.id === 61 && entry.price?.currency === "CNY");
+    const amount = low?.price?.amount;
+    const cents = low?.price?.amountInt;
+    const at = low?.timestamp;
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0 || typeof cents !== "number" || !Number.isSafeInteger(cents)
+      || cents !== Math.round(amount * 100) || typeof at !== "string" || !Number.isFinite(Date.parse(at))) continue;
+    if (row.finalPrice > cents) continue;
+    verified.push({
+      appid: row.appid, title: row.title,
+      url: `https://store.steampowered.com/app/${row.appid}/`,
+      currency: "CNY", normalPrice: row.normalPrice, finalPrice: row.finalPrice,
+      discountPercent: row.discountPercent,
+      lowPrice: cents, lowAt: at, checkedAt, itadId: id,
+      itadUrl: `https://isthereanydeal.com/game/${id}/`,
+      image: { url: row.image, width: null, height: null, alt: row.title, sourceUrl: `https://store.steampowered.com/app/${row.appid}/`, type: "game-cover" },
+    });
+  }
+  verified.sort((a, b) => b.discountPercent - a.discountPercent || a.finalPrice - b.finalPrice || a.appid - b.appid);
+  // The full count is published; the list is capped so the snapshot and Pages stay bounded.
+  const steamLowTotal = verified.length;
+  const steamLows = verified.slice(0, MAX_STEAM_LOWS);
+  return updateOffers((current) => ({ ...current, steamLows, steamLowTotal, lowsFetchedAt: checkedAt }));
+}
+
 /** On startup: fill a missing snapshot without waiting for the next schedule. */
 export async function primeOffers(): Promise<void> {
   const current = await loadOffersSnapshot();
   if (!current.freeFetchedAt) await refreshFreeOffers().catch((error) => console.error("[offers] free", error));
   if (!current.pricesFetchedAt) await refreshSteamPrices().catch((error) => console.error("[offers] prices", error));
-}
-
-/** GamerPower's platforms field is a display string ("PC, Steam", "Xbox Series X|S"), not URL slugs; normalize it for matching. */
-const PLATFORM_KEYS: Array<{ match: RegExp; key: string; store?: { store: FreeOffer["store"]; name: string } }> = [
-  { match: /^pc$/i, key: "pc" },
-  { match: /^steam$/i, key: "steam" },
-  { match: /^epic games store$/i, key: "epic" },
-  { match: /^drm-free$/i, key: "drm-free" },
-  { match: /^vr$/i, key: "vr" },
-  { match: /^(legacy|xbox 360)$/i, key: "legacy" },
-  { match: /^playstation( 4| 5| vr2?)?$/i, key: "playstation", store: { store: "playstation", name: "PlayStation" } },
-  { match: /^xbox( one| series [xs]\|s)?$/i, key: "xbox", store: { store: "xbox", name: "Xbox" } },
-  { match: /^nintendo switch( 2)?$/i, key: "nintendo", store: { store: "nintendo", name: "Nintendo Switch" } },
-  { match: /^android$/i, key: "mobile", store: { store: "mobile", name: "Android / iOS" } },
-  { match: /^ios$/i, key: "mobile", store: { store: "mobile", name: "Android / iOS" } },
-  { match: /^gog(\.com)?$/i, key: "gog", store: { store: "gog", name: "GOG" } },
-  { match: /^itch\.io$/i, key: "itch", store: { store: "itch", name: "itch.io" } },
-  { match: /^amazon prime( gaming)?$/i, key: "amazon-prime", store: { store: "other", name: "Prime Gaming" } },
-];
-
-/** PC-store rows (Steam, Epic, DRM-free key drops, VR keys) duplicate the official feeds here or are third-party key drops, not store promotions. */
-const NON_PLATFORM_FEED_KEYS = new Set(["pc", "steam", "epic", "drm-free", "vr", "legacy"]);
-
-interface GamerPowerItem {
-  title?: string;
-  worth?: string;
-  image?: string;
-  open_giveaway_url?: string;
-  gamerpower_url?: string;
-  platforms?: string;
-  type?: string;
-  end_date?: string;
-  status?: string;
-  open_gift?: boolean;
-}
-
-/** Only explicit offsets establish an instant; the API does not document the timezone of its space-separated dates. */
-function gamerPowerEndsAt(value: string | undefined): string | null {
-  if (!value || !/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return null;
-  const parsed = Date.parse(value.replace(" ", "T"));
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
-}
-
-function gamerPowerEndsOn(value: string | undefined): string | null {
-  if (!value || !/^\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(value)) return null;
-  const day = value.slice(0, 10);
-  const parsed = Date.parse(`${day}T00:00:00Z`);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === day ? day : null;
-}
-
-function gamerPowerWorthCents(worth: string | undefined): number | null {
-  const match = /^\$?([\d,]+(?:\.\d+)?)$/.exec((worth ?? "").trim());
-  return match ? Math.round(Number(match[1].replace(/,/g, "")) * 100) : null;
-}
-
-/** The aggregator covers the platforms without an official feed here (GOG, consoles, mobile, itch.io); its PC-store rows duplicate Epic/Steam or are third-party key drops. */
-async function collectGamerPower(): Promise<FreeOffer[]> {
-  const response = await fetch(OFFERS.gamerPowerGiveaways, { headers: { "user-agent": OFFERS.userAgent, accept: "application/json" }, signal: AbortSignal.timeout(timeout) });
-  // Documented business status: no active giveaways, even when the body is not an array.
-  if (response.status === 201) return [];
-  if (!response.ok) throw new Error(`GamerPower: HTTP ${response.status}`);
-  const items = await response.json() as GamerPowerItem[];
-  if (!Array.isArray(items) || items.some(item => !item || typeof item.title !== "string" || !item.title.trim()
-    || typeof item.type !== "string" || typeof item.status !== "string" || typeof item.platforms !== "string"
-    || (item.end_date !== undefined && typeof item.end_date !== "string"))) throw new Error("GamerPower response is invalid");
-  const collected: FreeOffer[] = [];
-  for (const item of items) {
-    const title = item.title?.trim();
-    if (!title || item.status !== "Active" || item.open_gift === false) continue;
-    if (item.type !== "Game" && item.type !== "Beta") continue; // Loot, keys and DLC are not free games.
-    const tokens = (item.platforms ?? "").split(",").map((token) => token.trim()).filter(Boolean);
-    const matched = tokens
-      .map((token) => PLATFORM_KEYS.find((platform) => platform.match.test(token)))
-      .filter((platform): platform is (typeof PLATFORM_KEYS)[number] => !!platform);
-    if (matched.length === 0) continue; // a platform we cannot name is not a store promotion we can attribute
-    if (matched.some((platform) => NON_PLATFORM_FEED_KEYS.has(platform.key))) continue;
-    const store = matched.find((platform) => platform.store)?.store;
-    if (!store) continue;
-    const perk = matched.some((platform) => platform.key === "amazon-prime");
-    if (item.type !== "Beta" && !perk) continue; // The feed does not establish permanent ownership.
-    if (item.end_date && item.end_date !== "N/A" && !gamerPowerEndsAt(item.end_date) && !gamerPowerEndsOn(item.end_date)) {
-      throw new Error("GamerPower: invalid deadline");
-    }
-    const url = validImageUrl(item.open_giveaway_url) ? item.open_giveaway_url!
-      : validImageUrl(item.gamerpower_url) ? item.gamerpower_url! : null;
-    if (!url || collected.some((offer) => offer.url === url)) continue;
-    collected.push({
-      store: store.store,
-      storeName: store.name,
-      title, url,
-      image: validImageUrl(item.image) ? { url: item.image, width: null, height: null, alt: title, sourceUrl: item.gamerpower_url ?? url, type: "game-cover" } : null,
-      originalPrice: gamerPowerWorthCents(item.worth),
-      currency: "USD",
-      startsAt: null, endsAt: gamerPowerEndsAt(item.end_date), endsOn: gamerPowerEndsOn(item.end_date), rawEndDate: item.end_date ?? null,
-      kind: item.type === "Beta" ? "trial" : "perk",
-      sourceId: "gamerpower", sourceUrl: validImageUrl(item.gamerpower_url) ? item.gamerpower_url : "https://www.gamerpower.com/",
-      condition: "社区聚合活动，资格、地区和实际期限以活动页为准；不代表无条件永久保留。",
-      sourceNote: "GamerPower（社区聚合）",
-    });
-  }
-  return collected;
-}
-
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-/** Strict, observed PS Blog monthly format. Persist public facts only, not the article body. */
-async function collectPlayStationPlus(): Promise<FreeOffer[]> {
-  const response = await fetch(OFFERS.playStationPlusFeed, { headers: { "user-agent": OFFERS.userAgent, accept: "application/rss+xml" }, signal: AbortSignal.timeout(timeout) });
-  if (!response.ok) throw new Error(`PlayStation Plus: HTTP ${response.status}`);
-  const xml = await response.text();
-  if (XMLValidator.validate(xml) !== true) throw new Error("PlayStation Plus: invalid RSS");
-  const doc = new XMLParser({ ignoreAttributes: false, processEntities: true, htmlEntities: true }).parse(xml);
-  const entries = doc?.rss?.channel?.item;
-  const items = Array.isArray(entries) ? entries : entries ? [entries] : [];
-  const monthly = items.filter((item: { title?: string }) => typeof item.title === "string" && /^PlayStation Plus Monthly Games for /i.test(item.title));
-  if (!monthly.length) throw new Error("PlayStation Plus: no recognizable monthly announcement");
-  const offers: FreeOffer[] = [];
-  for (const item of monthly) {
-    const url = typeof item.link === "string" ? URL.parse(item.link) : null;
-    const publication = url?.pathname.match(/^\/(\d{4})\/(\d{2})\/\d{2}\/playstation-plus-monthly-games-/);
-    if (!url || url.protocol !== "https:" || url.hostname !== "blog.playstation.com" || !publication || typeof item["content:encoded"] !== "string") {
-      throw new Error("PlayStation Plus: invalid monthly announcement");
-    }
-    const $ = cheerio.load(item["content:encoded"]);
-    const intro = $("p").first().text().replace(/\s+/g, " ");
-    const range = /\bfrom (?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),? (\w+) (\d{1,2}) (?:to|until) (?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),? (\w+) (\d{1,2})\b/.exec(intro);
-    const titleMonth = /^PlayStation Plus Monthly Games for (\w+)/i.exec(item.title)?.[1];
-    if (!range || range[1] !== titleMonth) throw new Error("PlayStation Plus: unknown monthly date format");
-    const startMonth = MONTHS.indexOf(range[1]!);
-    const endMonth = MONTHS.indexOf(range[3]!);
-    const publishedYear = Number(publication[1]);
-    const publishedMonth = Number(publication[2]) - 1;
-    if (startMonth < 0 || endMonth < 0 || ![0, 1].includes((startMonth - publishedMonth + 12) % 12)
-      || ![0, 1].includes((endMonth - startMonth + 12) % 12)) throw new Error("PlayStation Plus: ambiguous monthly year");
-    const year = publishedYear + (startMonth < publishedMonth ? 1 : 0);
-    const date = (y: number, month: number, day: string) => {
-      const value = `${y}-${String(month + 1).padStart(2, "0")}-${day.padStart(2, "0")}`;
-      const instant = Date.parse(`${value}T00:00:00Z`);
-      if (!Number.isFinite(instant) || new Date(instant).toISOString().slice(0, 10) !== value) throw new Error("PlayStation Plus: invalid monthly date");
-      return value;
-    };
-    const startsOn = date(year, startMonth, range[2]!);
-    const endsOn = date(year + (endMonth < startMonth ? 1 : 0), endMonth, range[4]!);
-    if (endsOn <= startsOn || Date.parse(endsOn) - Date.parse(startsOn) > 40 * DAY) throw new Error("PlayStation Plus: invalid monthly range");
-    if (new Date(Date.now() + 14 * 3_600_000).toISOString().slice(0, 10) >= endsOn) continue;
-    const headings = $("h2.wp-block-heading").filter((_, heading) => /\|\s*PS[45]/.test($(heading).text()));
-    if (!headings.length) throw new Error("PlayStation Plus: unknown game headings");
-    for (const heading of headings.toArray()) {
-      const match = /^(.+?)\s*\|\s*(PS[45](?:,\s*PS[45])?)\s*$/.exec($(heading).text().trim());
-      // In the verified format each game's artwork immediately precedes its heading (not follows it).
-      const image = $(heading).prevAll("h2.wp-block-heading, .ps-image-modal__wrapper, figure.wp-block-image").first().find("img[src]").first();
-      const imageUrl = image.attr("src");
-      if (!match || !validImageUrl(imageUrl) || new URL(imageUrl).hostname !== "blog.playstation.com"
-        || !new URL(imageUrl).pathname.startsWith("/tachyon/")) throw new Error("PlayStation Plus: missing edition artwork");
-      const offer: FreeOffer = { sourceId: "playstation-plus", store: "playstation", storeName: "PlayStation Plus（美服）", kind: "perk",
-        title: match[1]!.trim(), url: url.href, sourceUrl: url.href, sourceNote: "PlayStation Blog（美国）", region: "US",
-        originalPrice: null, currency: "USD", startsAt: null, endsAt: null, startsOn, endsOn,
-        condition: `美服 US · ${match[2]} · 需 PS Plus 会员，在有效订阅期间可玩；非无条件永久赠送。原文日期范围 ${startsOn} 至 ${endsOn}，末日截止时刻未知，本站提前停止标为当前可领取；其他地区以当地官方为准。`,
-        image: { url: imageUrl, width: Number(image.attr("width")) || null, height: Number(image.attr("height")) || null, alt: match[1]!.trim(), sourceUrl: url.href, type: "game-cover" } };
-      if (isCurrentFreeOffer(offer) && Date.parse(`${startsOn}T00:00:00Z`) <= Date.now() + 14 * DAY) offers.push(offer);
-    }
-  }
-  return [...new Map(offers.map(offer => [`${offer.sourceUrl}:${offer.title}`, offer])).values()];
+  if (!current.lowsFetchedAt) await refreshSteamStoreLows().catch((error) => console.error("[offers] lows", error));
 }
 
 type FreeSource = NonNullable<OffersResponse["freeSources"]>[number];
 
-async function refreshFreeSource(source: Pick<FreeSource, "id" | "name" | "url">, collect: () => Promise<FreeOffer[]>): Promise<OffersResponse> {
+async function refreshFreeSource(source: Pick<FreeSource, "id" | "name" | "url">, collect: () => Promise<FreeOffer[]>): Promise<OffersSnapshot> {
   const checkedAt = new Date().toISOString();
   let offers: FreeOffer[] = [];
   let failure: unknown;
@@ -427,15 +421,4 @@ async function refreshFreeSource(source: Pick<FreeSource, "id" | "name" | "url">
   });
   if (failure) throw failure;
   return snapshot;
-}
-
-/** Each source commits independently under the existing snapshot transaction. A failure cannot erase another source. */
-export async function refreshMoreFreeOffers(): Promise<OffersResponse> {
-  const results = await Promise.allSettled([
-    refreshFreeSource({ id: "gamerpower", name: "GamerPower（社区聚合）", url: "https://www.gamerpower.com/" }, collectGamerPower),
-    refreshFreeSource({ id: "playstation-plus", name: "PlayStation Plus（美服月度权益）", url: "https://blog.playstation.com/category/ps-plus/" }, collectPlayStationPlus),
-  ]);
-  const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
-  if (failures.length) throw new AggregateError(failures.map(result => result.reason), failures.map(result => String(result.reason)).join("; "));
-  return loadOffersSnapshot();
 }

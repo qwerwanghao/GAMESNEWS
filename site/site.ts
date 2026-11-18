@@ -32,6 +32,12 @@ export const SITE = {
   topicsTitle: "游戏主题：平台、工作室与游戏类型的最新动态",
   /** 反馈表单输入框里的示例。 */
   feedbackExample: "例如：这条发售消息的地区或时间需要更正……",
+  /**
+   * 免费领取页的“更多赠品”外链（选填）：只提供入口，不采集、不显示本站收录数或核查状态。
+   * 第三方活动的资格、地区和期限以原站为准。
+   */
+  moreFreeGames: { name: "GamerPower", url: "https://www.gamerpower.com/giveaways", note: "第三方赠品汇总，活动条件以原站为准" } as
+    { name: string; url: string; note: string } | null,
   /** 反馈页标题下面的一句话。 */
   feedbackLead: "发现 bug、想要的功能、看不顺眼的地方，都可以告诉我们。",
   /** 反馈表单邮箱框里的提示。 */

@@ -39,6 +39,35 @@ test("free and Steam offers show their own covers and keep store links", async (
   }
 });
 
+test("free page keeps the GamerPower entry separate from verified Epic offers", async () => {
+  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steamLows: [], free: [], steam: [] };
+  const html = await renderPage(Page, { data, steam: false });
+  assert.ok(html.includes("更多赠品"));
+  assert.ok(html.includes('href="https://www.gamerpower.com/giveaways"'));
+  assert.ok(html.includes("本站不逐项核实"));
+  assert.ok(!html.includes("已收录 0 项"));
+});
+
+test("Steam current-low rows show the ITAD low, date, source and pagination", async () => {
+  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const deal = { appid: 620, title: "Portal 2", url: "https://store.steampowered.com/app/620/", currency: "CNY",
+    normalPrice: 4500, finalPrice: 900, discountPercent: 80, lowPrice: 900, lowAt: "2019-06-26T03:09:50+02:00",
+    checkedAt: "2026-11-18T00:00:00.000Z", itadId: portal2HistoricalLow.itadId, itadUrl: portal2HistoricalLow.url, image: image("portal-low") };
+  const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, lowsFetchedAt: "2026-11-18T00:00:00.000Z",
+    steamLowTotal: 1200, steamLows: [deal], free: [], steam: [] };
+  const html = await renderPage(Page, { data, steam: true, page: 2, pageCount: 10, displayedCount: 1000 });
+  assert.ok(html.includes("正在史低"));
+  assert.match(html, /1200/);
+  assert.ok(html.includes("ITAD 记录史低"));
+  assert.match(html, /9\.00/);
+  assert.match(html, /2019-06-26/);
+  assert.ok(html.includes(`href="${deal.itadUrl}"`));
+  assert.ok(html.includes(`href="${deal.url}"`));
+  assert.ok(html.includes('href="/freebies/steam?page=3"'), "pagination points to the next page");
+  assert.ok(html.includes('src="https://cdn.example/portal-low.jpg"'));
+});
+
 test("Steam rows attribute verified China-region CNY history to ITAD with its date and original page", async () => {
   const { default: Page } = await import("../app/routes/freebies.tsx");
   const historicalLow = portal2HistoricalLow;
@@ -46,12 +75,12 @@ test("Steam rows attribute verified China-region CNY history to ITAD with its da
     { appid: 620, title: "Portal 2", url: "https://store.steampowered.com/app/620/", discountPercent: 80, finalPrice: 900, normalPrice: 4500, trackedLow: 900, trackedLowAt: "2026-11-01T08:00:00.000Z", currency: "CNY", image: image("portal-2"), historicalLow },
   ] };
   const html = await renderPage(Page, { data, steam: true });
-  assert.ok(html.includes("ITAD记录史低"), "the external historical record is labelled separately from site tracking");
+  assert.ok(html.includes("ITAD 记录史低"), "the external historical record is labelled separately from site tracking");
   assert.ok(html.includes("Steam 国区 · CNY"), "the shop, region and native currency are explicit");
   assert.match(html, /[¥￥]3\.00/, "CNY minor units are rendered as yuan, not converted USD");
   assert.match(html, /低价发生[\s\S]*2019-06-26/, "the historical price date keeps its year");
   assert.ok(html.includes(`href="${historicalLow.url}"`), "the provider-supplied original game page is clickable");
-  assert.ok(html.includes("ITAD所收录的历史记录"));
+  assert.ok(html.includes("ITAD 记录史低"));
   assert.ok(html.includes("历史覆盖起点未知"));
   assert.ok(html.includes("不保证覆盖自发售以来的全部历史"));
   assert.ok(html.includes("2026-11-01"), "site tracking keeps its own start rather than the historical price date");
@@ -77,7 +106,7 @@ test("Steam rows reject mismatched or malformed historical records instead of ve
     const html = await renderPage(Page, { data, steam: true });
     const row = html.match(/<li\b[^>]*>[\s\S]*?<\/li>/)?.[0] ?? "";
     assert.ok(row.includes("暂无已核实历史价"), `${name}: a bad DTO is not a verified China-region historical low`);
-    assert.ok(!row.includes("ITAD记录史低"), `${name}: no verified-record label`);
+    assert.ok(!row.includes("ITAD 记录史低"), `${name}: no verified-record label`);
     assert.ok(row.includes("本站跟踪最低"), `${name}: tracking data stays available`);
     assert.ok(row.includes('src="https://cdn.example/portal-2.jpg"'), `${name}: covers stay available`);
   }
@@ -111,65 +140,14 @@ test("Steam metadata describes conditional ITAD history without promising full h
   const description = steam.find(tag => "name" in tag && tag.name === "description");
   assert.ok(description && "content" in description);
   const content = String(description.content);
-  assert.ok(content.includes("ITAD记录史低"));
-  assert.ok(content.includes("Steam 国区 CNY"));
-  assert.ok(content.includes("有已核实数据时"), "provider configuration alone is not a successful historical record");
-  assert.ok(content.includes("不保证覆盖发售以来全历史"));
+  assert.ok(content.includes("ITAD 记录史低"));
+  assert.ok(content.includes("Steam 国区"));
+  assert.ok(content.includes("提供方收录范围"), "provider configuration alone is not a successful historical record");
+  assert.ok(content.includes("不保证覆盖自发售以来全部历史"));
   assert.ok(content.includes("不包含此前历史"), "the site's own tracking limit remains explicit");
   const free = JSON.stringify(meta({ loaderData: { steam: false } } as never));
-  assert.ok(free.includes("当前可在各平台免费领取的游戏"), "free-offer metadata is unchanged");
+  assert.ok(free.includes("Epic Games Store 当前可在国区免费领取的游戏"), "free-offer metadata names the verified store");
   assert.ok(!free.includes("ITAD"));
-});
-
-test("free offers show their activity kind and aggregated source label", async () => {
-  const { default: Page } = await import("../app/routes/freebies.tsx");
-  const offer = (over: Record<string, unknown>) => ({ store: "epic", storeName: "Epic Games Store", title: "Game", url: "https://store.example/g", originalPrice: 100, currency: "CNY", startsAt: null, endsAt: "2099-01-01T00:00:00.000Z", image: image("g"), ...over });
-  const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [
-    offer({}),
-    offer({ store: "xbox" as const, storeName: "Xbox", title: "Console keep", sourceNote: "GamerPower（社区聚合）" }),
-    offer({ store: "mobile" as const, storeName: "Android / iOS", title: "Forever free", kind: "f2p" as const, sourceNote: "GamerPower（社区聚合）" }),
-    offer({ store: "nintendo" as const, storeName: "Nintendo Switch", title: "Try it", kind: "trial" as const, sourceNote: "GamerPower（社区聚合）" }),
-  ], steam: [] };
-  const html = await renderPage(Page, { data, steam: false });
-  assert.ok(!html.includes("覆盖 GOG、主机、手机和 itch.io"), "coverage is not claimed without verified sources");
-  assert.ok(html.includes("以商店页面为准"));
-  assert.ok(html.includes("长期免费 / F2P"));
-  assert.ok(html.includes("限时试玩"));
-  assert.ok(html.includes("现在可领"), "the default keep kind keeps its claim label");
-  assert.ok((html.match(/GamerPower（社区聚合）/g) ?? []).length >= 3, "every aggregated row names its source");
-});
-
-test("free page separates F2P after limited activities and exposes conditions, evidence links and independent failed-source freshness", async () => {
-  const { default: Page } = await import("../app/routes/freebies.tsx");
-  const base = { store: "other", storeName: "PC", originalPrice: null, currency: "USD", startsAt: null, endsAt: null, image: image("game") };
-  const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steam: [], free: [
-    { ...base, title: "F2P directory", kind: "f2p", url: "https://www.gamerpower.com/open/f2p-fixture", sourceUrl: "https://www.gamerpower.com/f2p-fixture", sourceNote: "GamerPower（社区聚合）", condition: "长期免费/F2P，可能内购、地区以官方为准；非本站逐项实领核验" },
-    { ...base, title: "Trial game", kind: "trial", url: "https://www.gamerpower.com/open/beta", sourceUrl: "https://www.gamerpower.com/beta", sourceNote: "GamerPower（社区聚合）", rawEndDate: "2026-11-20 16:00:00", endsOn: "2026-11-20" },
-    { ...base, title: "US membership game", kind: "perk", url: "https://blog.playstation.com/example/", sourceUrl: "https://blog.playstation.com/example/", region: "US", startsOn: "2026-11-03", endsOn: "2026-11-30", condition: "美服 PS Plus 有效订阅期间可玩，非无条件永久赠送" },
-    { ...base, title: "Limited Epic", store: "epic", kind: "keep", url: "https://store.epicgames.com/p/game" },
-  ], freeSources: [
-    { id: "gamerpower", name: "GamerPower", url: "https://www.gamerpower.com/", checkedAt: "2026-11-17T12:00:00Z", fetchedAt: "2026-11-15T12:00:00Z", status: "error", count: 1 },
-  ] };
-  const html = await renderPage(Page, { data, steam: false });
-  assert.ok(html.indexOf("Limited Epic") < html.indexOf("F2P directory"));
-  assert.ok(html.indexOf("US membership game") < html.indexOf("F2P directory"));
-  assert.ok(html.indexOf("Trial game") < html.indexOf("F2P directory"));
-  assert.ok(html.includes("长期免费 / F2P"));
-  assert.ok(!html.includes("永久免费"));
-  assert.ok(html.includes("可能内购"));
-  assert.ok(html.includes("非本站逐项实领核验"));
-  assert.ok(html.includes('href="https://www.gamerpower.com/beta"'));
-  assert.ok(html.includes('href="https://www.gamerpower.com/f2p-fixture"'));
-  assert.ok(html.includes("查看权益"));
-  assert.ok(html.includes("查看活动"));
-  assert.ok(html.includes("2026-11-03"));
-  assert.ok(html.includes("2026-11-30"));
-  assert.ok(html.includes("2026-11-20 16:00:00"));
-  assert.ok(html.includes("时区未注明"));
-  assert.ok(html.includes("更新失败"));
-  assert.ok(html.includes("最后成功"));
-  assert.ok(html.includes("2026-11-15"));
-  assert.ok(html.includes("美服"));
 });
 
 test("an empty free-offer snapshot does not assert stores have no promotions", async () => {
@@ -177,7 +155,7 @@ test("an empty free-offer snapshot does not assert stores have no promotions", a
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [], steam: [] };
   const html = await renderPage(Page, { data, steam: false });
   assert.ok(!html.includes("商店暂时没有进行中的免费活动"));
-  assert.ok(html.includes("没有可展示的活动"));
+  assert.ok(html.includes("当前没有已核实的免费领取活动"));
 });
 
 test("an upcoming free offer shows when it starts, not its deadline as a start", async () => {
@@ -277,7 +255,7 @@ test("game image pages fit phones and Steam history fits desktop without losing 
       await page.setViewportSize({ width, height: 900 });
       await visit(page, web.origin + "/freebies/steam");
       const verified = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: game.title, exact: true }) });
-      await expect(verified.getByText("ITAD记录史低", { exact: false })).toBeVisible();
+      await expect(verified.getByText("ITAD 记录史低", { exact: false })).toBeVisible();
       await expect(verified.getByText("Steam 国区 · CNY", { exact: true })).toBeVisible();
       await expect(verified.getByText("2019-06-26", { exact: true })).toBeVisible();
       await expect(verified.getByRole("link", { name: "ITAD 原始页面" })).toHaveAttribute("href", portal2HistoricalLow.url);

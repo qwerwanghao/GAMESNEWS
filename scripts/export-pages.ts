@@ -23,7 +23,7 @@ type Item = V1ItemsResult["items"][number];
 type Timeline = TimelineResponse;
 type PoolItem = Pick<Item, "id" | "title" | "summary" | "reason" | "category" | "source" | "score" | "selected" | "publishedAt"> & { timelineAt: string; tags: string[]; image?: unknown };
 type Pool = { pageCount: number; items: PoolItem[] };
-type OffersJson = { free?: Array<{ image?: unknown }>; steam?: Array<{ image?: unknown }> };
+type OffersJson = { free?: Array<{ image?: unknown }>; steam?: Array<{ image?: unknown }>; steamLows?: Array<{ image?: unknown }> };
 
 const { values } = parseArgs({ options: {
   source: { type: "string", default: "http://127.0.0.1:3000" },
@@ -132,6 +132,10 @@ function destination(url: URL): string | null {
     if (pathname === "/all" && Number.isInteger(page) && page > 1 && page <= 50) base += `page/${page}/`;
     return base;
   }
+  if (pathname === "/freebies/steam") {
+    const page = Number(url.searchParams.get("page") ?? 1);
+    return Number.isSafeInteger(page) && page > 1 && page <= 10 ? `freebies/steam/page/${page}/` : "freebies/steam/";
+  }
   if (["/hot", "/daily", "/daily/archive", "/weekly", "/monthly", "/topics", "/starred", "/about", "/terms", "/privacy", "/changelog", "/more", "/freebies", "/freebies/steam", "/rankings"].includes(pathname)) return `${pathname.slice(1)}/`;
   const detail = pathname.match(/^\/(items|story|topics|rankings|daily|weekly|monthly)\/([a-zA-Z0-9_-]+)$/);
   if (!detail || !topicPattern.test(detail[2]!)) return null;
@@ -151,6 +155,7 @@ function inputFor(outputRoute: string): string {
     return `${section}?${query}`;
   }
   if (bits[0] === "all" && bits[1] === "page") return `/all?page=${bits[2]}`;
+  if (bits[0] === "freebies" && bits[1] === "steam" && bits[2] === "page") return `/freebies/steam?page=${bits[3]}`;
   return outputRoute ? `/${outputRoute.replace(/\/$/, "")}` : "/";
 }
 async function batches<T>(values: T[], task: (value: T) => Promise<void>, size = 6) {
@@ -223,6 +228,8 @@ await batches([...platforms], async (platform) => {
 const pages = new Map<string, string>();
 const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "monthly/", "topics/", "starred/", "about/", "terms/", "privacy/", "changelog/", "more/", "freebies/", "freebies/steam/", "rankings/"];
 for (const ranking of RANKINGS) primary.push(`rankings/${ranking.slug}/`);
+const steamLowPages = Math.min(10, Math.ceil((offers?.steamLows?.length ?? 0) / 100));
+for (let page = 2; page <= steamLowPages; page++) primary.push(`freebies/steam/page/${page}/`);
 for (const section of ["selected", "all"]) {
   primary.push(`filtered/${section}/first-party/`);
   for (const category of categories) primary.push(`filtered/${section}/${category}/`);
@@ -471,6 +478,7 @@ for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
 for (const item of poolItems.values()) collectMediaTree(item.image);
 for (const entry of offers?.free ?? []) collectMediaTree(entry.image);
 for (const entry of offers?.steam ?? []) collectMediaTree(entry.image);
+for (const entry of offers?.steamLows ?? []) collectMediaTree(entry.image);
 for (const entry of hot?.entries ?? []) { collectMediaTree(entry.image); collectMediaTree((entry as unknown as { cover?: unknown }).cover); }
 for (const group of groupReports.values()) for (const report of group.reports) collectMediaTree(report.image);
 for (const visual of reportVisuals.values()) collectMediaTree(visual);

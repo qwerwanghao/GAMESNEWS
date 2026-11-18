@@ -1,475 +1,374 @@
-# GAMEHOT 后续开发：新闻与游戏全量配图
+# GAMEHOT 免费领取来源收敛与 Steam 史低覆盖修正
+
+- 日期：2026-11-18（北京时间）
+- 状态：**用户已确认执行；实现与验证进行中，完成项以测试/线上读回为准。** 本轮不改新闻、分类、归组、模型和排行榜。
+- 基线：`de51b5b`（本轮工作树修改为 `plan.md`，`IDEA.md` 未跟踪）。上一轮 FreeToGame 删除和高清图修复已部署，不再重复列为待做。
+- 范围：`/freebies`、`/freebies/steam` 及其采集、快照、公开读取和 Pages 导出；不改新闻、分类、归组、模型和排行榜。
 
-## 本轮修复：移除 FreeToGame、图片清晰度与一致性（2026-11-18）
+## 0. 需求台账
 
-- 明确需求：删除 FreeToGame 目录、来源状态、采集和已存数据；保留 Epic、PS Plus、GamerPower 及 Steam 价格历史。
-- 明确需求：卡片图片比例统一，高清屏和大图场景提供足够分辨率；不以插值放大低清原图冒充高清。
-- 已核实：通用 `ContentImage` 使用原图比例，横图、竖图导致卡片高度不同；所有 `imageView` 只有 336/720 像素候选，文章头图也受同一上限约束。静态导出保留 srcset，并非简单丢失全部高清候选。
-- 文件范围：优惠采集/契约/快照清理与回归测试；公开图片投影、通用图片组件、文章头图、Pages 客户端和生成 bundle；README、更新说明、更新日志。
-- [x] 删除集成与旧快照目录：隔离生产副本实际清理 354 条及 1 条来源状态，重复执行为 0；父代理读回逐项比对，其他活动、价格及历史完全保留。生产尚未执行。
-- [x] 修复响应式高清候选和统一卡片比例，详情保留原图比例；补修免费活动/榜单流式卡片错误的 360px sizes，高 DPI 回归 RED→GREEN。
-- [x] 隔离生产副本 64 条配图实际升级，父代理独立汇总清单，并与原始备份恢复库比较全量文章（去 card_image）及 publications 哈希一致。14 张仍小于 720px：8 张已提升到可靠原生 460–690px，6 张没有可靠更大图，不能宣称全站原图均为高清。
-- [x] Node 24.22.3 修复后全套检查：后端 1249 通过 / 0 失败 / 1 跳过，standalone 295/295，Web 100/100，typecheck/build 通过。真实快照 8 个桌面/手机视图、102 次图片加载核对通过；引用审计 0 悬空、0 私网回源、0 卡片比例异常，详情保留原比例。导出中上游头像拒绝、Minecraft 超时及超出单文件预算的 GIF 共 25 个候选未保存，未冒充全媒体零缺口。
-- 已核实评审修复前基线：Linux Node 24.22.3 typecheck/build 通过；后端 1240 通过 / 0 失败 / 1 跳过，standalone 295/295，Web 100/100。独立评审另发现辅助页面预算和 query 身份重定向两个 P2，修复后须再跑全套，不能用此基线关闭问题。
-- [ ] 备份恢复验证、部署、Pages 发布并读回验收。用户已通过确认表单明确授权检查通过后提交、推送、部署及发布。
+用户明确要求：
 
-以下为此前工作记录，不作为本轮完成证据。
+1. **PS Plus 美服月度权益不符合这一页的“免费领取”要求**。这一页目前只有 Epic 有价值；其他没有价值的来源可以删掉。
+2. **GamerPower 保留赠品入口**：用户认可其赠品管理，不要求本站完整搬运；可以只放 `https://www.gamerpower.com/giveaways` 外链，不再用本站筛出的 0 项误导为该网站没有赠品。
+3. **确认 Steam 史低是否只有这几个游戏**，并把覆盖范围修正到合理程度。
+4. **先写 `plan.md`，先不要动手**的阶段门禁保留；本次核验不等于已实现或已发布。
 
-状态：计划已补齐；用户已发“执行”，进入实现。完成项必须有测试或线上核对后才能勾选。
-基线：`a9400a8eb1b813bcf6c15d46f5ab243d9ba6842b`；核查日期：2026-11-17（北京时间）。
-模型由用户主动切换；代理不自行切换，也不声称使用了无法验证的模型。
+本轮要交付的判断标准：
+
+- “免费领取”只收**官方商店/平台、当前可领取、能保留到账号的限时免费游戏**。
+- 不收会员权益、限时试玩、长期 F2P 目录、第三方聚合、需要额外购买或没有官方活动依据的条目。
+- “Steam 史低”必须是**同一 Steam App、中国区、人民币、Steam 商店自身历史最低价**；不能用跨店最低、美元价或换汇结果冒充。
+- 没有可靠来源时如实显示“没有已核实活动/史低”，不用聚合站或猜测填满页面。
 
-## 1. 本轮交付与范围
+## 1. 已核实的现状
 
-1. **所有公开新闻有相关题图**：精选、全部动态、栏目/平台筛选、搜索、主题、收藏、热点/事件里的新闻条目、文章详情，以及日报/周报/月报的新闻条目。
-2. **所有结构化游戏条目有自己的封面**：喜加一免费游戏、Steam 折扣、TGA 每年获奖者与每个提名、三份编辑推荐。不能只给获奖者加图，提名仍是纯文字。
-3. **旧数据与新数据都覆盖**：补齐存量，接通后续采集；不是只改新文章的提示词。
-4. **动态站与 GitHub Pages 都能看图**：包括首屏、分页/滚动加载、搜索、收藏和展开报道。Pages 不依赖生产内网、私有 API 或会过期的代理签名。
-5. 保持已上线的八个栏目、四组平台、旧 category URL/RSS/API 契约；不重做导航，不借图片需求重构无关模块。
+### 最新只读复核（2026-11-18 08:23，北京时间）
 
-“所有新闻”指当前允许公开阅读的新闻，不包括撤回、私密、待审原料。盘点正文里普通的游戏名不要求逐字插图；页面上独立呈现的每个游戏条目必须有对应图片。
+- 正式 `/api/site/offers` 为 Epic 2 项、PS Plus 3 项、GamerPower 本站收录 0 项；FreeToGame 已不在正式数据和页面中，上一轮生产确实删除了 354 条及来源状态。
+- GamerPower 实际网页明确显示 **103 个赠品**，公开 API 同次返回 103 条：Game 14、DLC 81、Early Access 7、Other 1。本站采集器先排除 PC/Steam/Epic/DRM-Free 等条目，又只接收 Beta 或 Prime 权益，所以 0 是本站规则筛出的结果，不是其网站空或没有价值。原文抓取工具的 private-address 拦截不证明网站私有，实际浏览器可正常访问；没有关闭网络安全检查。
+- 正式 Steam 快照跟踪 58 款有价热门游戏，公开折扣 9 条，其中只有 **5 条等于已存 Steam 国区历史最低记录**，另 4 条不是记录史低。当前标题容易让读者把热门折扣子集误解成全站史低。
+- Steam 官方中国区折扣搜索首轮返回 11,012 条，随后复核为 11,011 条，说明列表会变化；两者都包含 DLC/捆绑包等，不能当成史低游戏总数。
+- 最新只抽取官方首屏 100 行，去重得到 98 个 App，精确映射 98 个 ITAD ID；69 个候选当前搜索价不高于提供方 Steam 国区记录。**69 不是已全量核验的游戏数**：其中只进一步核对了 8 个，均通过官方 game 类型、AppID、CNY 当前价、ITAD 商店低价与日期核对。
+- 执行阶段又用同一套官方搜索分页扫描完 `category1=998&specials=1` 的全部 69 页：`total_count` 6,815，实际解析 6,672 个唯一游戏；ITAD 精确映射 6,672 个，6,288 个有 Steam 国区低记录；**3,689 个当前价不高于 Steam 商店低**。这是本轮页面上限 1,000 条前的全量候选数，不是已经逐条展示的数量。
+- 已证明站内有遗漏的真实样本包括《天国：拯救2》（App 1771300，CNY 75.24）、《转运军团 - Slotbound》（App 4459590，CNY 37.80）、Melvor Idle 2（App 3218350，CNY 52.20）。它们的官方当前价格与提供方 Steam 国区史低记录相等，却不在目前 9 行中。这里是抽样证据，不宣称全站枚举完成。
+- ITAD `/deals/v2` 无类型过滤的首 200 条里多数为 DLC/包，23 个达到店内低价的记录也不能称 23 个游戏；实现时必须排除这些污染，不能只数 flag 或金额。
 
-## 2. 已核实的基线与根因
+以下 1.1—1.3 是此前计划形成时的历史基线；与最新复核冲突的状态以本节为准。
+
+### 1.1 公开页面（GitHub Pages 快照，2026-11-18 00:10 更新）
+
+`/freebies/` 当前显示：
+
+| 来源 | 页面状态 | 条目数 |
+| --- | --- | --- |
+| Epic Games Store | 已收录 2 项 | 2 |
+| FreeToGame | 已收录 354 项 | 354（长期免费/F2P 目录） |
+| PlayStation Plus（美服月度权益） | 已收录 3 项 | 3 |
+| GamerPower（社区聚合） | 核查成功，暂无符合条件的条目 | 0 |
+
+`/freebies/steam/` 当前只有 **9 行**：
+
+- 全面战争：战锤3
+- The Elder Scrolls V: Skyrim Special Edition
+- Euro Truck Simulator 2
+- 我带过的最差一届
+- 《都市：天际线2》
+- The Binding of Isaac: Rebirth
+- Slay the Spire 2
+- Bodycam
+- 红色沙漠：增强版
+
+这 9 行不是“Steam 国区全部史低”，而是“Steam 最热玩前 100 名中有折扣、且被本站跟踪到的游戏”。
+
+### 1.2 代码事实
+
+- `packages/backend/src/jobs/offers.ts`
+  - Epic 采集：`collectEpicFreeOffers()`，正常。
+  - GamerPower 采集：`collectGamerPower()`，只保留 `Beta`（试玩）和 Prime 权益，当前真实结果为 0；属于社区聚合，不能证明永久领取。
+  - PS Plus 采集：`collectPlayStationPlus()`，把美服月度会员权益当作活动，当前 3 项；它是订阅权益，不是无条件免费领取。
+  - FreeToGame 采集已删除；`scripts/remove-freetogame.ts` 上一轮已在生产执行并验收，354 条已清理。
+- `packages/backend/src/publication/offers.ts`
+  - `normalizeSnapshot()` 仍有 FreeToGame 退休清洗、`kind`/`sourceNote` 兼容和无时区日期的判断。
+  - `loadOffers()` 按 `kind` 分组输出，公开页显示 `keep`、`trial`、`perk`、`f2p` 四类。
+- `packages/contracts/src/site.ts`
+  - `FreeOffer` 含 `kind`、`startsOn`、`endsOn`、`rawEndDate`、`sourceNote`、`condition`、`region` 和 `sourceId: epic | gamerpower | playstation-plus`。
+  - `SteamPriceWatch` 只有当前价、本站跟踪最低和单条 ITAD 历史低；`OffersResponse.steam` 只输出有折扣的热门游戏。
+- `apps/worker/src/schedules.ts`
+  - `offers.free` 每 3 小时。
+  - `offers.free-more` 每 3 小时（GamerPower + PS Plus）。
+  - `offers.steam-prices` 每天 09:10。
+- `industry/offers.ts`
+  - 仍保留 `gamerPowerGiveaways`、`playStationPlusFeed` 两个端点。
+- 静态导出 `scripts/export-pages.ts` 只收集 `offers.free` 和 `offers.steam` 的图片；新增 Steam 史低列表要一起改。
+
+### 1.3 Steam 全站规模（2026-11-18 01:45 实测）
+
+- Steam 中国区 `specials=1` 搜索返回 `total_count = 10,172` 个折扣条目（含 DLC、捆绑包、软件等，未逐项过滤类型）。
+- 前 5,200 个条目中 `-100%` 为 **0**；第 53 页遇到 Steam HTTP 429，已停止。不能据此宣称“全站没有 100% 折扣”，只能说明本轮没有扫完。
+- 结论：**当前页面 9 行是“前 100 热玩 × 有折扣”的交集，不是全站史低，也不是全站折扣。** 用户看到的数量少是数据范围造成的，不是页面漏渲染。
+
+## 2. 目标状态
+
+### 2.1 免费领取页
+
+目标：只保留真正符合“喜加一”的来源。
+
+- **Epic Games Store**：保留。官方商店公开接口，当前 2 项，有开始/结束时间和原价。
+- **PS Plus**：删除。会员订阅权益，不是免费领取。
+- **GamerPower**：撤掉本站自动采集、来源状态和条目搬运，但**保留独立赠品入口**，直达 `https://www.gamerpower.com/giveaways`。标注“第三方赠品汇总，活动条件以原站为准”，不显示本站收录数、核查成功/失败或最后成功时间，也不暗示已逐项核验。
+- **FreeToGame**：保持已删除，不恢复采集或目录；存量已在上一轮清理。
+- **其他平台**：按第 3 节准入表逐个核验。通过才加；不通过就不展示，不为了“看起来覆盖多”加入低价值或未授权来源。
 
-### 2.1 线上只读盘点
+页面不再按 `keep / trial / perk / f2p` 分组，只显示当前可领取、即将开始和已结束前的 Epic 活动；空状态明确写“当前没有已核实的免费领取活动”。
 
-核查时 `/api/site/pool` 共 6 页，声明 233 条，遍历去重也是 233 条，全部是 news；通用新闻卡片图片字段为 0。
+“更多赠品”入口区与本站当前可领取卡片分开，即使当前活动为空仍可访问 GamerPower；电脑和手机、动态站和 Pages 都保留该入口。它是推荐外链，不是一个被判定为空的数据源。
 
-同一批 233 条原料中：54 条有 `articles.cover`，99 条有 `articles.media`，159 条正文中有 img；这些数相互重叠，**不能相加当作图片覆盖数**。20 条没有上述任何候选。这里只确认存在候选，没有确认图片可下载、可解码或相关性。
+### 2.2 Steam 史低页
 
-免费活动快照为 1 个游戏，Steam 折扣为 10 个游戏，都没有图片字段。榜单有 12 年 TGA、12 个获奖者、56 个其余提名，以及三份各 12 项编辑推荐；合计 104 次游戏出现，按英文名初步去重为 92 个名字，尚不是已经核实的 92 个游戏实体。
+目标：把“折扣列表”改成“正在史低 + 热门跟踪”两段。
 
-全部动态不等于全部公开详情：其上限是 50 页。执行时还要盘点可公开历史详情、事件引用和报告引用，不能拿这 233 条冒充全站总量。
+1. **正在史低**
+   - 数据来自 ITAD 正式 API 的 Steam 商店历史最低记录。
+   - 条件：同一 Steam App、`shop = Steam (61)`、`country = CN`、`currency = CNY`，当前价 **小于或等于** 该商店历史最低价。
+   - 必须带低价发生日期和 ITAD 原始页面；没有可信日期的不发布。
+   - 按折扣幅度、现价排序；数量超过一页时分页。
+2. **热门游戏跟踪**
+   - 保留现有“Steam 最热玩前 100”观察和本站跟踪最低，用于展示“当前折扣 vs 历史低”的对照。
+   - 本站跟踪最低仍只代表本站开始跟踪以来的记录，不冒充全历史。
 
-### 2.2 代码证据
+本轮**不做**“全部 10,172 个折扣”的浏览页。全站折扣需要独立的存储、分页、筛选和 Pages 预算，放到下一轮；本轮先把“史低”定义修正，并把所有已核实的当前史低列出来。
 
-- `packages/backend/src/publication/items.ts`：`ITEM_COLUMNS` 和 `toFeedItemSummary()` 没有普通新闻图片，只投影 X 媒体。
-- `packages/contracts/src/site.ts`：`ItemSummary`、`FeedItemSummary`、`FreeOffer`、`SteamPriceWatch` 缺通用配图契约。
-- `packages/backend/src/content/cover.ts` 与 `sources/collect.ts`：现有 cover 只补正文无图时的原网页分享图；不能直接当作完整卡片封面机制。
-- `publication/detail.ts`：cover 当前仅随允许全文的正文输出，摘要模式没有独立题图。
-- `industry/rankings.ts` 与 `routes/ranking.tsx`：游戏只有名字/年份/文字，不存在稳定图片关联。
-- `scripts/export-pages.ts:431–454`：只保存前 40 个图片代理地址；`682–694` 隐藏未保存图片并删除 srcset。只改 React 卡片仍然无法让 Pages 全量显示图片。
-- `deploy/pages/static.js` 与导出 JSON：搜索、收藏、滚动和展开可能重新生成纯文字行，需一起修改。
-- `publication/offers.ts` 过滤掉非折扣游戏，worker 又以此过滤结果作为历史输入；游戏恢复原价后再打折可能丢掉此前最低价。补图时必须修复此条真实数据链路问题，不能进一步覆盖历史。
+## 3. 来源准入与决策表
 
-## 3. 图片来源、正确性与失败边界
+准入条件（全部满足才实现）：
 
-### 3.1 新闻选图顺序
+1. 官方平台/商店页面，不是聚合站或内容农场。
+2. 当前有可领取的免费游戏，能确认是**限时免费入库/永久保留**，不是会员权益、试玩、F2P 目录或 DLC。
+3. 能确认地区、截止时间；不能确认的保留未知，不编造。
+4. 采集方式不绕过登录、验证码、WAF 或付费墙；来源条款允许本站自动访问和展示图片。
+5. 有当前真实样本，能从列表页走到领取页并核对标题、版本、价格和期限。
 
-1. 已有、可用的原文专属封面/原网页 og:image 或 twitter:image。
-2. 原料自带的有效媒体图、正文首张有效内容图、RSS enclosure/Media RSS 图片。
-3. 对确实缺图的文章，worker 单独抓取原网页公开元数据；不为拿图重写正文或重跑模型。
-4. 若原文没有图，只能用已经确认主体的官方游戏封面、硬件产品图或厂商新闻素材，并标为相关配图；不从标题模糊猜一个游戏。
-5. 没有可靠来源的条目进入待补清单，人工核对；不拿站点 Logo、favicon、随机图库、AI 生成图或其他新闻的图冒充。
+| 来源 | 类型 | 本轮结论 | 依据 / 待办 |
+| --- | --- | --- | --- |
+| Epic Games Store | 官方周免，免费入库 | **保留** | 当前 2 项；公开接口稳定 |
+| PlayStation Plus 美服 | 会员月度权益 | **删除** | 需有效订阅，非无条件赠送 |
+| GamerPower | 第三方赠品汇总 | **保留外链，移除本站采集** | 当前网页/API 103 项；本站筛选后的 0 不代表原站没有赠品。用户明确接受只提供入口 |
+| FreeToGame | 长期 F2P 目录 | **保持已删除** | 上一轮生产 354 条和来源状态已清理 |
+| Steam 100% off | 官方不定期 | **核验后再定** | 官方搜索可发现 `-100%`；前 5,200 条为 0，需限速重扫；只保留“原价 > 0、现价 0、非 F2P”的限时入库 |
+| GOG | 官方不定期赠送 | **核验后再定** | 无文档化赠送接口；首页/目录未发现可确认的当前赠送，需事件级核验和条款确认 |
+| Amazon Prime Gaming | 会员权益 | **排除** | 与 PS Plus 同类，需订阅；如要做，另开“会员权益”栏目 |
+| Xbox Free Play Days | 限时试玩 | **排除** | 不是永久入库 |
+| PlayStation 会免 | 会员权益 | **排除** | 同上 |
+| IndieGala Freebies | 第三方商店 | **排除** | 既有核验记录显示其条款限制抓取/再发布，且无法自动确认永久权益 |
+| Fanatical / Ubisoft | 官方不定期 | **核验后再定** | 当前没有可复现的官方活动接口或领取样本 |
+| 移动端 / Switch | 无稳定官方限免 | **排除** | 没有可核验的定期或不定期免费入库来源 |
 
-过滤跟踪像素、广告、作者头像、导航 Logo、视频网页 URL、HTML 错误页及无关图。URL 存在或 HTTP 200 不等于有效图片，要实际解码。原文图与游戏封面标明来源，遵循来源使用条款和撤回；公开可访问不等于自动取得转载授权。
+**结论**：本站活动卡片先收敛到 Epic，另保留 GamerPower 赠品入口；Steam/GOG/Fanatical/Ubisoft 只在 P0 核验通过后作为增量来源实现。核验不通过就保持 Epic 活动卡片 + GamerPower 外链，并写明“其他平台不定期，未核实的活动不展示”，不把缺少稳定接口说成该平台从不赠送游戏。
 
-占位图仅用于加载失败时保持布局，不能计入真实配图覆盖率，不能用删新闻的方式实现 100%。若真实图片仍有缺口，必须报告剩余数量和原因，不能宣布“全部完成”。
+## 4. 数据与后端改动
 
-### 3.2 游戏身份与封面
-
-- 给游戏维护稳定的本地 key、英文名、中文名/别名、官方页面、可验证的商店 ID、封面原地址、图片来源页。
-- 同一个游戏跨榜单/年度复用身份与图片；续作、重制、DLC、合集和不同版本不能靠相似名字合并。
-- Steam 优先采用 appdetails 实际返回的封面字段；Epic 采用实际返回的 keyImages。不要根据猜测拼出 CDN 地址。
-- PlayStation/Nintendo/Xbox/移动端独占游戏使用可核验的官方产品页/宣传素材；Steam 没有的游戏不能留空或随便替换成相似游戏。
-- 榜单的游戏身份/图片资料属于 `industry/`；不要把游戏名单硬编码进框架。新的独立商店集成如需要持续任务，按 `modules/` 约定实现，不为本轮建立无用的通用游戏中心。
-
-## 4. 数据与后端方案
-
-### 4.1 共用图片契约与公开读取
-
-- 在 contracts 增加共用的图片视图：可展示 URL、响应式候选、宽高、alt、来源页/署名，以及原文图或相关游戏/产品配图的区别。
-- 普通新闻、详情、引用、免费游戏、价格游戏和榜单条目都使用这个契约；内部保存原地址，公开由后端产生代理地址。
-- 保留现有 X 多图/视频画廊行为；原有单图不再在同一卡片重复显示两遍。
-- 所有新闻与游戏 DTO 从 `packages/backend/src/publication/` 组装。前端只用 HTTP，不访问数据库、磁盘、商店接口或模型。
-- 卡片查询保持轻量，不能为了第一张缩略图把完整正文/译文塞入每条 API 列表；worker 选图，读取层做投影。
-
-### 4.2 复用现有媒体链路
-
-- 复用 `content/cover.ts`、`lib/http-fetch.ts` 的安全请求、`media/images.ts` 的 sharp 解码/缓存、`media/imgproxy.ts`、`media/prepare.ts`、`media.prepare` 队列与 `Picture.tsx`。
-- 不另写无防护下载器；对重定向、内网地址、大小、解码失败与格式检查沿用现有安全边界。
-- 新闻代表图与“正文无图时插入 cover”的语义分开。优先从已有 cover/media/正文元数据派生；若需持久化独立代表图，使用一个可空 JSONB 字段并新增在线安全迁移，不修改历史迁移、不在迁移里回填。
-- 为所有公开新闻准备图片，不只为新入选精选准备；改图走 presentation/detail 变化通知与缓存失效，不改变原发布时间、评分、语义 revision，不重新推送旧新闻。
-- 页面请求不抓原网页、不搜索游戏、不调用模型。外部补图在 worker/明确执行的补图操作中完成，受采集安全阀与现有请求预算约束。
-
-### 4.3 历史补图与审计
-
-- 先在备份恢复的隔离环境盘点，建立逐条清单：公开 ID、候选来源、选中图片、下载/解码结果、相关性状态、失败原因。
-- 补图命令默认 dry-run；实际执行必须显式指定写入，按批次和稳定游标推进，仅处理缺图或明确修复的图片，不覆盖已经人工确认的结果。
-- 不改标题、正文、原时间、归组、收藏 ID；不触发模型、内容推送或全站重分析。
-- 存量与增量共用同一选图逻辑。每批输出实际处理/成功/待补/失败数量；执行前后保留可复核结果，不把未经解码的 URL 当成功。
-- 游戏恢复原价或暂时跌出热门榜时保留已记录最低价；把完整内部价格状态与公开“只显示折扣”视图分开，测试首次观察/再次持平/真正破低/原价后重打折。
-
-## 5. 页面改造与静态发布
-
-| 位置 | 要求 |
-| --- | --- |
-| 精选、全部动态、分类/平台/主题 | 每条新闻展示对应缩略图，保留标题、来源、筛选与合并报道行为 |
-| 搜索、收藏、事件/热点、展开报道 | 首次渲染和客户端重绘都带图；旧收藏能按 ID 补到当前图片，不删除旧收藏 |
-| 文章详情 | 摘要模式也有合规题图；有正文图时避免同一封面重复；中英文一致 |
-| 日报/周报/月报 | 各新闻条目/引用展示对应图；报告头图不得冒充每条新闻已有图；撤回引用的图片一并撤下 |
-| 免费领取与 Steam 折扣 | 每个游戏有封面，价格、地区、期限和商店链接仍清晰 |
-| TGA 与编辑推荐 | 获奖者、每个提名、每个推荐都带自己的封面；榜单入口可取代表封面但不能代替条目图 |
-
-图片指定宽高/比例，首屏合理优先，其余 lazy + async；沿用设计 token、`Picture` 与现有断点，不把一页所有原图预加载。
-
-Pages 导出必须：
-
-1. 删除“前 40 个”的静默截断，按本次快照实际引用收集并去重图片，包含 HTML、srcset、poster、JSON、延迟块、搜索/收藏和报告可视化数据。
-2. 以稳定图片身份/内容管理资源，不能让每日变化的签名成为重复图片；保留必要的小图/大图，不拷贝无用全尺寸原图。
-3. 导出到公开 `media/` 并重写所有消费位置；不得留下 localhost、内网、过期签名、私有站回源。游戏外链图也优先随快照保存，遵守图片使用许可。
-4. 保留整体 800 MB 发布预算；超过预算要报告原因并保留上一版，不能悄悄隐藏后面的新闻图。图片缺失要有逐条报告，不以导出命令成功代替全量验收。
-5. 保留缓存旧页面需要的旧版资源；撤回内容按现有公开范围规则处理，不能因“保留旧资源”把已撤回的引用重新暴露。
-
-## 6. 上轮遗留项的处理边界
-
-- **全平台免费领取**：本轮继续验证 Epic 之外的官方活动/可靠限免来源，结构化区分“免费领取永久保留”“免费周末试玩”“永久 F2P”“订阅/会员权益”，不能都混作喜加一。平台无活动要显示已核查范围/时间，不能伪造活动；来源/接口未核验的不标“全平台已覆盖”。
-- **Steam 真正历史低价**：先修复本站历史状态丢失问题。完整历史需可验证的外部历史提供方与可能的 API key/许可；未取得前保持“跟踪期最低”，不抓受保护页面绕验证、不猜旧价、不承诺已经覆盖全 Steam。
-- **TGA**：保持每年年度游戏获奖与提名的完整性并逐项配图。此前助手提到“所有奖项”不是已经确认的新需求，不擅自扩张成所有艺术/电竞/人物奖；如以后扩展，另列任务。
-- 外部凭据和内容授权由用户决定，不在聊天索要明文密钥；阻塞项与本轮可独立交付的图片工程分别报告。
-
-## 7. 执行顺序与文件范围
-
-- [x] 阅读现有实现与线上只读基线，补齐计划。
-- [x] P1：普通新闻图片契约/读取/候选选择（tests/news-images.standalone 4/4、article-cover-card 14/14、content-images 8/8；摘要模式与撤回边界有测试）。
-- [x] P2：游戏身份与官方封面（industry/game-images.json 92/92 下载解码核验；/api/site/rankings 经 publication 读取层；game-entry-images 8/8）。
-- [x] P3：增量准备与历史补图（发布时为普通公开新闻排队媒体准备；补图默认只读清单、--apply 受采集开关；Steam 历史与公开折扣视图分离 tests/offers 7/7）。
-- [x] P4：页面与客户端重绘覆盖（Web 92/92）；Pages 去除 40 张截断（快照实收 753 个媒体文件、19.2MB）。
-- [x] P5：隔离真实快照验证完成——生产快照恢复回填 491/506；导出 450 页收集 1518 张图、13 张如实报告未存（9 个来源头像 403、Minecraft 封面超时）；快照审计 0 悬空引用、0 私网/过期签名引用；浏览器桌面＋390×844 手机全页 0 坏图、0 横向溢出，静态搜索/收藏卡带图。
-- [x] P6：更新 README/部署说明/北京时间更新日志；提交推送，CI 通过后备份验证、部署、Pages 发布和线上核对。（README 无需改动；部署说明见 docs/deploy.md 2026-11-17 条目与 deploy/pages/README；提交 `1d32f39`、`7798c80`，CI 均 success）
-
-优先修改的现有文件：
-
-- `packages/contracts/src/site.ts`；`publication/{items,detail,stories,hot,reports,offers}.ts`；`content/{cover,extract}.ts`、`sources/{collect,rss}.ts`；`media/{prepare,imgproxy,images}.ts`、`jobs/{notify,offers}.ts`。
-- `industry/rankings.ts`、`industry/offers.ts`；`apps/api/src/routes/site.ts`。
-- `apps/web/app/features/feed/`、`features/item/`、搜索/收藏/事件/报告相关组件，`routes/{freebies,rankings,ranking,topics}.tsx`，`components/ui/Picture.tsx`（仅必要改动）。
-- `scripts/export-pages.ts`、`deploy/pages/static.js`、相应 renderer/entry 和确有变化的生成 bundle；新游戏身份数据、补图/审计脚本按需新增，新增文件名属于提案而不是声称已经存在。
-- 复现测试并入 `tests/article-cover*.test.ts`、`tests/media-performance.test.ts`、`tests/publication.test.ts`、`tests/report-outlets.test.ts` 与现有 Web 测试；只有独立新增功能才建独立测试。
-
-不修改规则文件、无关依赖/锁文件、`.env`、密钥和 `IDEA.md`。若确需新模块的工作区注册，先说明范围，不能借机升级依赖。
-
-## 8. 验收：有图、图对、可加载、可持续
-
-1. **全量审计**：输出本轮实际公开新闻/结构化游戏的 ID 清单与总数，逐条检查图片归属；占位和无图单独计数。全部配图完成必须真实未解决项为 0，否则如实报告缺口。
-2. **图片可用**：图片请求成功且能解码，正文 HTML/登录页/1×1 像素不能算图；失效或错误 URL 有可见异常与补图记录。
-3. **来源正确**：硬件新闻不配电竞赛事图，游戏续作不借前作图，TGA 同游戏跨年可复用但每项可独立识别。
-4. **不回退**：旧 category/section/platform、筛选清除、分页、合并报道、已读、收藏、无 q 搜索、X 图/视频、图片放大都仍可用。
-5. **状态正确**：补图不改原文时间、评分、语义版本，不花模型费用、不推旧文章；撤回与全文许可仍生效；Steam 历史不因原价/出榜而丢失。
-6. **动态与静态一致**：真实导出快照含超过 40 个不同图片；首屏、后续分页/懒加载、搜索、收藏、每年提名、每份编辑推荐、报告引用都检查；没有私有回源和签名过期依赖。
-7. **浏览器**：桌面与 390×844 手机验证图片加载、比例/裁剪、标题可读性与无横向溢出；检查图片实际 `naturalWidth`，不是只有 img 标签。
-8. **工程检查**：Node 24 上运行 typecheck、Web build + Web tests、standalone、隔离 PostgreSQL 完整后端测试、迁移安全检查、`git diff --check`；保存真实结果，不用管道末端成功掩盖测试失败。
-9. **发布**：源码 CI、运行容器 SHA/健康、输出仓库文件、Pages 实际页面、发布定时器都核对；保留镜像/数据回滚点，生产禁止 `docker compose down -v`。
-
-## 9. 阶段交接
-
-### 执行记录（2026-11-17）
-
-- 真实生产快照（506 篇公开新闻）隔离回填：491 篇取得解码可用的代表图，15 篇如实保留无图（11 篇页面无候选、4 篇候选图无法解码），0 篇失败；补图不改标题、正文、时间、revision，不推送旧文。
-- 喜加一真实刷新：免费 2 款全部带图；Steam 折扣 8 款全部带图（Steam 采集价按当日中国区实时重读）。
-- Linux Node 24 权威后端套件 1188 通过 / 0 失败 / 1 跳过；Web 测试 88/88；typecheck、迁移安全检查通过。
-- 榜单 92 张官方图片在部署服务器逐张下载并解码核验（Windows 本机抽验 3 张超时为本地网络所致，服务器上全部通过）。
-- 生产上线与回填（2026-11-17）：`1d32f39` 健康检查、迁移 `0127`/`0128`、镜像 SHA 与候选一致；备份与恢复验证先行。生产回填 518 篇公开新闻：503 篇取得代表图，15 篇如实保留无图（与隔离结果同一批：Steam 客户端更新/SteamOS 公告/POE 开发者日志等无候选或不可解码），0 失败；不改标题、正文、时间、revision。Steam 价格快照用新代码一次性补刷：58/58 带官方封面，免费 2/2 带图。
-- Pages（2026-11-17）：导出 463 页、1528 张图（13 张如实未存：9 个来源头像 403、Minecraft 封面超时/502）；`gamehot-pages.service` 超时 5→15 分钟（`7798c80`，CI success），恢复定时器后两次发布推送 `ed929db`、`fd194e9`。线上核对（可见标签页浏览器）：动态站与公开 Pages 的热点榜、喜加一（Epic+Steam）、TGA 榜单 0 破图，公开站 Steam 8/8 封面实际加载。
-
-用户已明确授权本轮执行。后续只按以上任务推进；外部授权缺失、无法取得的真实图片或历史价格单独列出，不把计划完成或脚本退出 0 当作交付完成。
-
-## 10. 第二轮：多平台限免与 Steam 国区史低
-
-用户明确要求 Steam 中国区人民币历史低价，TGA 全奖项不做。此前上线的美元跨店低价不符合要求，已在 `04971ba` 纠错移除；未核实可靠授权的国区历史源前，仅展示本站自跟踪起的国区最低价，不能冒充完整历史。
-
-- [x] 移除美元低价采集、定时任务、展示及存量状态；保留已记录的国区价格。（`04971ba` 已上线；原 61 个 CNY 游戏低价及日期逐项保留，退休队列与旧 JSON 已清理）
-- [ ] 核实国区历史价格数据源的地区、商店、产品版本、时间范围与使用许可。
-- [ ] 修正多平台活动的分类、来源失败处理与并发更新，依据真实响应验收，不宣称未核实的覆盖范围。
-- [x] 完成本次纠错的测试、更新日志、备份验证、部署和 Pages 线上验收。（`04971ba` CI success；镜像 `a4ac0bd39b4e`；Pages `4f74169` 部署成功，动态/静态桌面与 390×844 共 8 个视图实际加载、0 坏图/溢出；不等于完整史低和全平台收录完成）
-
-### 正式服务接入（用户已允许免费 API key）
-
-- 用户已明确允许采用需要免费 API key 的正式服务，不再将“免 key”作为选型限制；不在聊天索要明文密钥，不代设账号密码。
-- ITAD 候选接口以官方文档为准：`/games/storelow/v2` 可按商店查询历史最低价；不能使用 `/games/overview/v2` 的跨店 `historyLow` 冒充 Steam 史低。
-- 已实测公开目录 `country=CN` 包含 Steam（商店 ID 61）；`app/620`、`app/1086940`、`app/1091500`、`app/1245620`、`app/1142710` 的精确映射均有结果。这只证明目录和身份映射可用，不证明历史接口实际返回 CNY 或完整覆盖产品版本。
-- 用户已在桌面预览登录；已注册 GAMEHOT 应用 `14525`（`https://isthereanydeal.com/apps/14525/`），重载后核实应用名及用途描述已保存。用户随后提供现有 key 并明确继续使用、不要求轮换；密钥已用于正式接口实测并在本机以 Windows 用户级加密保存，不写入仓库、公开页面或命令参数。生产环境尚未配置该 key。官方 API 条款含公开应用、署名、不改动提供方价格与链接、禁止竞争用途等限制；本站按新闻主站的附属 Steam 价格观察功能说明用途，不宣称已取得额外专项书面许可或平台背书。
-- 上述历史数据与许可验收未通过前，不发布未验证的接入草稿，不改线上“跟踪期最低”的口径。
-
-### 正式 API 实测与实现进展（尚未发布）
-
-- 带 key 实测 5 个精确 Steam App 映射及游戏详情，AppID 与原始来源链接均对应；`country=CN&shops=61` 返回全部 CNY，`country=US&shops=61` 返回 USD，未进行换汇或使用跨店最低。
-- Portal 2 的国区提供方最低记录为 CNY 300 分、发生于 `2019-06-26T03:09:50+02:00`；显式请求完整时间范围的日志可见最早事件 `2016-02-20T23:04:15+01:00`。其他四个样本的可见历史事件也早于本站采集。以上是单产品来源记录，不作为所有产品统一覆盖起点或从发售以来完整的证明。
-- 后端已补来源链接与 AppID 详情复核、原生金额双字段一致性校验、公开边界异常记录过滤、失败保留已核实历史与本站 CNY 观测、鉴权头禁止重定向。相应 RED→GREEN 已实际执行；此前 offers 套件 31/31，追加回归与 Linux Node 24 完整检查正在运行，不预报通过。
-- 前端已分开呈现 ITAD 记录与本站跟踪最低，逐游戏显示来源、低价发生日期或无已核实记录，保留图片与历史边界。主代理使用指定 Node `v24.22.1` 独立复跑 `apps/web/tests/game-entry-images.test.ts`：15/15 通过，含 320/390/1024/1440 宽度的测试素材图片加载与无横向溢出；这不是生产真实快照的浏览器验收，不能代替发布后的检查。
-- 完整检查首轮停在 typecheck：复用依赖时漏挂 backend 工作区的 `node_modules`，实际解析到根目录旧版 undici 7.30.1 / entities 4.5.0，而清单要求的 8.12.3 / 8.1.0 位于原工作区嵌套目录。已核实版本和未改动的业务文件，补挂该依赖目录后同一完整 typecheck 通过；全套测试重新启动，不修改无关 egress/text 代码，也不将首轮失败冒充通过。
-- 修复并发覆盖之前的工作树快照已完成 Linux Node `v24.22.3` 全套检查：typecheck、生产构建通过；后端 1214 通过 / 0 失败 / 1 跳过，standalone 294/294，Web 98/98。主代理已从 `full-checks-02.log` 程序化核对三段计数与退出码 0；这是修复前基线，不足以关闭下述已复现的并发缺陷，修复后仍须复验。
-- 首次独立评审复现 ITAD 旧核验结果后写入、覆盖新历史价的 P2 并发问题。修复限定在现有采集函数和 offers 测试，增加确定性的重叠请求回归，并在事务内按 `checkedAt` 拒绝乱序旧结果；不把修复前完整检查当作修复后验收。
-- 上述 P2 已加入 Date-only 模拟时钟和 Promise 屏障的旧时间/同时间两项回归，RED 2 失败后修复为只接受更晚 `checkedAt` 的结果；仍允许更新的提供方纠正将错误低价上调。主代理核对两文件 SHA-256 与隔离环境一致，并独立复跑 offers 35/35 通过。独立复审通过，原 P2 关闭；修复后 Linux Node `v24.22.3` 的 typecheck、生产构建、后端 1216 通过 / 0 失败 / 1 跳过、standalone 294/294、Web 98/98 全通过，主代理已从 `full-checks-03.log` 程序化核对三段计数及退出码 0。新增行静态扫描仅识别固定测试凭据，未发现需阻断的安全项；仍未发布。
-- 真实全量采集此前受工具授权阻挡，用户继续执行后已获准完成：独立库以生产快照为基线，本轮 58 款付费游戏均取得 Steam 国区 CNY 历史记录，公开 9 条折扣均匹配，原有 61 款跟踪最低价及日期保留，输出不含凭据。密钥通过加密存储解密后仅经 stdin 配置生产后端，读回比对一致、文件权限 0600、其他设置未改，Web 未获得密钥；服务尚未重新创建，不能等同上线。
-- 发布前已执行私有备份和网络隔离恢复验证（`preflight-itad-20261117T145933Z`）：PostgreSQL 自定义格式备份恢复成功，635 条 publication、11 个 settings，恢复后的优惠快照与备份逐字节一致；数据卷归档同时完成。切换前仍需排空 worker 并取得最终备份，尚未提交/切镜像/发布 Pages，不勾选发布验收。
-
-### 多来源免费活动实现与合并验证（2026-11-17 23:24）
-
-- 已接入 FreeToGame Windows 完整 F2P 目录和 PS Blog 美服 PS Plus 月度会员权益，按限时领取、试玩、会员权益、F2P 分组；条目保留日期粒度、地区条件、来源回链和各自封面。不是全平台覆盖，不把 F2P、会员权益或未知 Game 当永久领取。
-- GamerPower HTTP 201 成功空结果、未知时区日期、畸形响应保留旧记录均有 RED→GREEN 回归；各来源独立写入事务和成功/失败状态，不由某一来源失败清空其他来源。
-- 真实响应经实际 collector/publication 在隔离库审计：Epic 2、PS Plus 3、F2P 354，共 359 项；GamerPower 102 候选无符合保守条件的当前记录。359 张实际图片均下载解码成功；浏览器 320/390/1024/1440 宽度无横向溢出。证据在 scratch/gamehot-free-sources，未把离线响应重放当作生产采集或完整 Pages 发布。
-- 主代理核对关键四文件 SHA-256 与验证目录相同，独立完成合并后的 Linux Node 24 全套：后端 1231 通过 / 0 失败 / 1 跳过，standalone 294/294，Web 99/99，typecheck、build 全通过（merged-full-checks.log，exit 0）。等待独立评审后提交、CI、镜像和动态/Pages 验收，发布仍未完成。
-
-### 本轮发布完成（2026-11-17）
-
-- 上述等待项现已完成。独立评审通过；功能提交 `8a719c99d94e19f95cf48a1be4a88eb075a06213` 已推送，GitHub Check `44114341363` 全部成功。精确提交的归档再次通过完整检查，候选镜像关键文件 SHA-256 与 Git 提交一致，镜像 ID `0b69e49593da70d966a9197e36afc7d6d5ced80c9161896041cd2607597b292b`。
-- 生产 api/web/worker 已统一运行该镜像，health 返回同一功能提交；完整 smoke 全部通过，Web 环境没有数据库或 ITAD 密钥。现场重采集得到 58 款付费游戏及其 58 份国区 CNY 历史记录，9 条公开折扣，原有 61 款跟踪最低价及日期保留；四个免费来源均成功，公开 Epic 2、PS Plus 3、F2P 354，共 359 项。
-- 最终停服排空后备份在私有目录 `cutover-8a719c99d94e19f95cf48a1be4a88eb075a06213-20261117T153509Z`。该 PostgreSQL 备份已在无网络临时容器恢复，优惠快照与备份一致，数据卷归档可完整读取；保留旧镜像回滚标签，没有删除生产卷或恢复覆盖生产数据。
-- Pages 输出提交 `784501dcda89c6ce275387315fe3c69f3571d20b`，发布任务 `44116904890` 成功，定时器恢复 active。读回输出仓库：359 个活动卡及 359 张本地媒体，Steam 9 张图及 9 个 ITAD 原始链接，不依赖私有接口或签名代理。浏览器直接访问公共 Pages，359/359 活动图实际解码成功，9/9 Steam 图片加载成功；390 手机和 1440 桌面无横向溢出，动态站也已核对分类、来源状态、条件和图片。
-- 全站导出另报告 15 个既有远端资源未保存（包含来源头像、超限 GIF 和 Minecraft 图片超时），未将其冒称成功；本轮 359 张活动图和 9 张 Steam 图均已保存并验收。新闻图片既有成果保留，不为这次发布改写旧新闻或绕过源站限制。
-- 本轮四项交付已完成；数据边界仍为 ITAD 收录历史而非保证全历史，非全平台活动覆盖，TGA 全部奖项不在本轮范围。
-
-### 正式来源调查回收与复核（实现前记录）
-
-- ITAD 之外暂未核实到满足全部条件的替代源。SteamIDX 的历史是其“记录以来最低”，公开 Portal 2 样本仅证明 USD 自 2026 年 9 月起的部分记录；CNY 历史、销售套餐/版别和本站公开出口许可仍待核实。KrakenKeys 缺 CNY，everydata 明确不提供过去历史，不能用这些服务偷换目标。详见 scratch 的 `formal-price-provider-alternatives.md` 及原文证据。
-- 主代理复核 GamerPower 正式条款：可免费用于个人/商业应用，但必须有效回链，不得冒称数据自有或未经许可销售。其文档明确 HTTP 201 为“无进行中的赠送”，应与异常响应、来源不可用分开处理。
-- 主代理重新读取完整实时响应并程序统计：102 条候选中 `Game=13`、`DLC=81`、`Early Access=7`、`Other=1`；没有 `Beta` 类型。不能把 `Early Access` 一概映射为游戏试玩，或者把现有模拟 `Beta` 测试当作真实来源已覆盖的证据。
-- 截止时间核验待修：聚合 `end_date` 不带时区，当前文档未说明其时区，不能直接补 `Z`；`Active` 也不能覆盖已过的截止日期。Knightica 聚合手游标签不能由 Epic PC 活动自动证明移动地区/版本权益。继续保持未核实永久领取的保守屏蔽。
-- 后续免费活动采用“聚合发现候选 + 官方公告验证权益、地区、期限和版本”的路径。Steam News API、Xbox Wire、PS Blog 可作证据来源，但不是统一全平台永久领取接口；历史 Half-Life 2 永久领取与 Steam/Xbox 试玩、PS Plus 会员权益等样本分别测试。详见 scratch 的 `formal-free-offers-evidence.md`；此处仅记录验证结论，不代表上述采集改动已实现或部署。
-- 正式 key 读取 ITAD `giveaways/v1?expired=false` 实际取得 10 条，除 Epic 重复项外 9 条均逐项核对官方页面，主代理按唯一 ID 重算计数：0 条达到已核实永久领取的发布条件、1 条官方不可用、8 条保留候选未知。Wordle（`https://freebies.indiegala.com/wordle?ref=itad`）虽 HTTP 200、有图和通用领取引导，实际面板明确 `Product not available`；其余有登录加库入口但期限/永久权益仍不完整，Die Young: Prologue 也不能冒充本篇或自动续为本周末。未把这批 2025/2021 年且 `expiry:null` 的旧索引塞进现行活动；IndieGala 条款的采集与图片再利用限制仍需遵守。
-
-本地纠错验证（2026-11-17）：Linux Node 24 + 隔离 PostgreSQL 的后端套件 1210 通过、0 失败、1 跳过；standalone 295/295、Web 95/95、typecheck 和生产构建通过。真实生产优惠快照在隔离库导入后逐游戏核对保留 61 个 CNY 低价及原日期，8 条公开折扣；15 个旧免费条目清理为 2 个经 Epic 源重读的活动，0 条未核实聚合活动冒充永久领取。完整国区史低和多平台收录目标仍未完成，不勾选。
-
----
-
-# 附录：第一轮分类与导航设计（历史归档，不是待执行清单）
-
-以下为 2026-11-16 的原始设计，主体已经在 `a9400a8` 前上线。保留用于追溯；与本轮计划冲突时以上文为准。尤其“当前价等于最低即新低”、待执行状态、仅 Epic 的范围和静态媒体限制都不能照旧实现。
-
-## 一、为什么要改
-
-线上是 206 条公开资讯、34 个信源的小站，现有分类按“编辑体裁”划分，但读者想按“平台、商店、兴趣、优惠”找内容，两者对不上。实测问题：
-
-1. **“按兴趣找”依赖模型标签，标签本身不可靠。** 标签命中数：限时免费 2、电竞 12、Epic 0、游戏硬件 23；而 `ASUS ROG 发布 47 克电竞鼠标 ROG Harpe II Ace Mini 及 Demon1 特别版` 被标成“电竞”，实际是硬件新闻。标签是模型一次性写入的投影，改词表不会回填旧文，单靠标签做导航必然漏、必然错。
-2. **“平台”入口混装。** 现有“平台”分类里同时有主机硬件、商店促销、Epic 限免和系统更新，读者点进去找不到同一类东西。
-3. **“限时免费”没有独立价值。** 只有 2 条标签命中，混在“内容”组里，既不是稳定栏目，也没有领取期限、商店、原价等结构化信息。
-4. **主题页只展示精选。** 主题收录数与可见列表不一致；读者缺少“历年 TGA”这类可反复查阅的榜单内容。
-5. **手机端分类入口藏在筛选图标后。** 平台和内容入口不在首屏，手机上尤其难找。
-
-结论：**导航不再以模型标签为准，而是以规则为准；平台、内容、优惠、榜单分开。** 标签继续用于展示和辅助匹配，但不再单独决定一级入口。
-
-## 二、设计原则
-
-- **公开标识不破坏。** 现有 category key（`game-releases` 等）是网页、RSS、API、MCP 的对外契约，不改名、不删除；新导航用新参数 `section`、`platform`，旧链接继续可用。
-- **规则优先于标签。** 一级标签由 `industry/sections.ts` 的判定规则决定，标签只是规则的一部分；硬件优先于电竞，推荐优先于评测/攻略。
-- **平台与内容分开。** 平台树回答“在哪玩/在哪买”，内容标签回答“这是什么消息”，喜加一回答“现在能白拿/低价买什么”，排行榜回答“历史上什么是好游戏”。
-- **不调用模型回填历史。** 旧文只用标题、URL、已有标签做规则派生；不产生付费请求，不改写数据库正文。
-- **静态站同构。** 动态站与 GitHub Pages 快照的入口、筛选、搜索上下文、取消筛选行为一致；静态站明确标注快照范围。
-- **诚实标注数据边界。** Steam 史低按本站跟踪记录计算，不冒充全历史；TGA 数据人工维护并标注来源与更新时间。
-
-## 三、新信息架构
-
-### 3.1 导航
-
-桌面侧栏与手机底栏（手机为 5 个 tab）：
-
-```
-精选 / 全部动态 / 热点榜 / 日报 / 喜加一 / 主题 / 排行榜 / 收藏
-```
-
-- **喜加一** 插在“日报”和“主题”之间，手机底栏也加一个“喜加一”tab。
-- **排行榜** 插在“主题”之后；同时作为 `/topics` 页底部的一个分区（“主题下面添加排行榜”两种理解都满足）。
-- 路由：`/freebies`（免费领取）、`/freebies/steam`（Steam 史低）、`/rankings`、`/rankings/:slug`。
-- 手机底栏顺序：精选、热点、日报、喜加一、我的。
-
-### 3.2 全部动态的一级标签（8 个）
-
-`/all` 与首页共用同一排标签，替换现有 6 个编辑分类：
-
-| key | 名称 | 判定（按优先级从高到低） |
-|---|---|---|
-| `hardware` | PC主机DIY硬件与外设 | 标题命中硬件词（显卡、GPU、CPU、主板、内存、SSD、显示器、鼠标、键盘、手柄、掌机、主机硬件、外设…）或标签含“游戏硬件”；排除奖品/抽奖/销量/登陆 |
-| `picks` | 游戏推荐 | 标签含“游戏推荐”，或标题命中“推荐/盘点/必玩/值得玩/游戏清单/合集/有哪些/TOP N/最佳…游戏”；排除硬件（硬件优先） |
-| `esports` | 电竞新闻 | 标签含“电竞”，或标题命中“赛事/战队/选手/联赛/杯赛/锦标赛/冠军/LPL/LCK/KPL/S赛/MSI/世界赛/季后赛/小组赛”；排除硬件 |
-| `aaa` | 大厂新作 | `category=game-releases` 且标签含 `entity:*`（现有大厂主体词表） |
-| `updates` | 重要游戏更新 | `category=game-updates`，排除硬件 |
-| `industry` | 行业工作室新闻 | `category=industry`，排除硬件、电竞 |
-| `reviews` | 游戏评测 | `category=opinion`，排除硬件、推荐 |
-| `guides` | 游戏攻略 | `category=tip`，排除硬件、推荐 |
-
-- 每条资讯最多归入一个一级标签（“全部”除外），避免同一篇在三处重复。
-- 判定在 `industry/sections.ts` 一处定义，SQL（后端筛选）与 JS（静态导出、卡片、测试）共用同一套正则与优先级。
-- 卡片标签展示做一致性处理：判为硬件的文章不再显示“电竞”标签。
-- 旧 `?category=game-releases` 链接保持原行为；页面上不再把它们作为一级入口。
-
-### 3.3 平台树（替换“按兴趣找”）
-
-`/all?platform=<key>`，四组两级：
-
-```
-PC        Steam / Epic / Ubisoft / GOG / EA App / Battle.net / 其他 PC
-主机      PlayStation / Xbox
-手游      Google Play / App Store
-掌机      Switch / Switch 2 / Steam Deck / PS Vita / 其他掌机
-```
-
-- 匹配方式：标签 + 标题关键词 + 原文 URL 域名（如 `store.steampowered.com`、`epicgames.com`、`playstation.com`、`nintendo.com`、`play.google.com`、`apps.apple.com`），不新增数据库字段、不做回填写入。
-- 组本身可点（PC/主机/手游/掌机显示并集），子平台精确筛选。
-- `按兴趣找` 改为 `按平台找`；删除“内容”组；硬件/电竞/限免/独立游戏不再出现在这里（分别由一级标签、喜加一承担）。
-- 手机端四组平台都在首屏可见，筛选面板里也有平台入口，不再只藏在筛选按钮后。
-
-### 3.4 喜加一
-
-新页面 `/freebies`，两栏：
-
-**A. 免费领取（所有平台，Epic 优先）**
-
-- 数据源（公开、无需密钥）：
-  - Epic：`store-site-backend-static.ak.epicgames.com/freeGamesPromotions`（商店免费游戏页读的公开列表），读取当前和即将开始的促销窗口、原价、结束时间、商店链接。网页版 GraphQL 会被 Cloudflare 拦，不用它。
-  - Steam / GOG：现有 Free To Keep 信源继续产生文章，但本期不把文章合并进领取列表；页面注明“Steam、GOG 的限免以站内资讯为准”。
-- 字段：商店、游戏名、原价、现价（0）、开始/结束时间（北京时间）、领取链接。
-- 排序：进行中在前（按结束时间），即将开始在后；过期不展示。
-- 每条注明“领取条件、地区、期限以商店为准”。
-
-**B. Steam 史低**
-
-- 跟踪对象：Steam 最热玩榜前 100（`ISteamChartsService/GetMostPlayedGames`），去重后逐个读取价格。
-- 每日一次用 `store.steampowered.com/api/appdetails` 读取 `price_overview`（`cc=cn`），写入价格快照。
-- “史低”定义：**本站开始跟踪以来的最低到手价**；页面明确写“跟踪始于 {日期}，越早收录越完整”，不声称覆盖上线前历史。
-- 展示：当前折扣降幅、现价、跟踪最低价及日期；降幅排序；`当前价 ≤ 跟踪最低价` 标“跟踪期新低”。
-- 可选后续增强（本期不做）：配置 ITAD API key 后补全上线前真实史低。
-
-**数据落地**
-
-- 快照 JSON 写在 `AIHOT_DATA_DIR/offers.json`（worker 与 api 共享数据卷），原子替换（临时文件 + rename）。
-- 定时任务：免费领取每 3 小时、Steam 价格每日 09:10（北京时间）；遵循 `COLLECT_ENABLED`，关闭时跳过。
-- 页面只读快照，不发外部请求、不调用模型；快照缺失时显示“正在建立数据”，不报错。
-- 读取层放在 `packages/backend/src/publication/offers.ts`；接口 `GET /api/site/offers`。
-
-### 3.5 排行榜
-
-- 数据文件 `industry/rankings.ts`，人工维护，含 `sourceUrl`、`updatedAt`。
-- 首发内容：
-  1. **TGA 年度游戏 2014–2025**：每年获奖者 + 提名（以 Wikipedia 的 The Game Awards 各年页面为准，逐条核对，附来源）。
-  2. **适合情侣的双人游戏**（编辑推荐，标注“编辑推荐”，不冒充销量/评分榜）。
-  3. **适合小朋友的 Switch 游戏**（同上）。
-  4. **值得一玩的 3A 入门作**（同上）。
-- 页面：`/rankings`（列表）、`/rankings/:slug`（条目：名次、年份、平台、一句话理由）；`/topics` 底部加“排行榜”卡片区。
-- “游戏推荐”一级标签页顶部展示这三份编辑榜单的入口，下面是推荐类文章。
-
-## 四、数据与接口
-
-### 4.1 契约
+### 4.1 免费领取契约收敛
 
 `packages/contracts/src/site.ts`：
 
-```ts
-interface TimelineFilters {
-  channel: ChannelKey;
-  category: CategoryKey | null;   // 保留，旧链接与 API
-  tag: string | null;             // 保留
-  section: SectionKey | null;     // 新增
-  platform: PlatformKey | null;   // 新增
-}
-```
+- `FreeOffer` 去掉不再使用的字段：
+  - `kind`、`startsOn`、`endsOn`、`rawEndDate`
+  - `sourceNote`、`condition`、`region`
+  - `sourceId` 收敛为当前实际来源（本轮 `"epic"`；新增来源时再加）
+- 保留：`store`、`storeName`、`title`、`url`、`originalPrice`、`currency`、`startsAt`、`endsAt`、`image`。
+- `OffersResponse.freeSources` 保留，但本轮只有 Epic 一项；失败时仍显示“更新失败，保留仍有效的旧记录”。
+- `isCurrentFreeOffer()` 只按 ISO 时间判断，不再处理无时区日期。
 
-- `SectionKey`、`PlatformKey` 从 `industry/sections.ts`、`industry/platforms.ts` 导出（经 contracts 重新导出，前端不直接依赖 industry 包）。
-- `/api/site/pool`、`/api/site/timeline` 接受 `section`、`platform`；与 `category`、`tag`、`channel`、`q` 可组合。
-- 公开 v1 / RSS / MCP 不变（仍按 category），避免破坏对外契约。
+这样删除的不只是 UI 分组，还包括 PS Plus/GamerPower 专用的日期、来源备注、地区、条件字段和测试。
 
-### 4.2 后端
+### 4.2 快照清洗
 
-- `packages/backend/src/publication/items.ts`：新增 `sectionCondition()`、`platformCondition()`；`tagCondition` 的硬件逻辑改为复用 `industry/sections.ts`。
-- `timeline.ts`、`pool.ts`：把两个新条件加进筛选与缓存 key；计数、分页、搜索共用。
-- `rules.ts`：`displayTags` 在硬件新闻里过滤“电竞”。
-- `publication/offers.ts`：读快照、校验结构、返回 `OffersResponse`。
-- `packages/backend/src/jobs/offers.ts`：两个定时任务（免费、价格），进程启动时注册；无付费回执。
-- `apps/api/src/routes/site.ts`：`GET /api/site/offers`；静态文件仍走 `sendFile`。
+- 用统一的 `withoutRetiredFreeSources(snapshot)` 代替 `withoutFreeToGame()`：
+  - 删除 `sourceId ∈ { freetogame, gamerpower, playstation-plus }` 的活动。
+  - 删除对应的 `freeSources` 状态。
+  - 兼容旧快照里没有 `sourceId`、但能由 `sourceNote`/`kind` 识别的退休条目。
+- 保留 `epic`、`steam`、`steamHistory`、`priceSince`、`pricesFetchedAt`，不改任何 Steam 当前价或历史价。
+- `loadOffers()` 不再按 `kind` 分组；所有 `free` 条目按开始/结束时间排序。
 
-### 4.3 前端
+### 4.3 一次性生产清理
 
-- `Filters.tsx`：一级标签替代分类选项；`DiscoveryLinks` → `PlatformLinks`（四组两级）；`ActiveFilters` 支持取消 section/platform；手机搜索保留 section/platform。
-- `all.tsx` / `home.tsx`：读写 `section`、`platform`；标题、空状态、SEO 文案按新维度。
-- `routes/freebies.tsx`：两栏页面；手机顶栏 tab 切换；空状态。
-- `routes/rankings.tsx`、`routes/ranking.tsx`（或单文件 + client loader）。
-- `nav.ts`、`screens.ts`、`TabBar`：新增 `freebies` tab、排行榜入口；`navUp` 增加 `/rankings`。
-- `topics.tsx`：底部排行榜卡片区。
+把 `scripts/remove-freetogame.ts` 替换为 `scripts/retire-offer-sources.ts`：
 
-### 4.4 静态发布
+- 默认 dry-run；只有 `--apply` 才写入。
+- 在 `settings.offers.snapshot` 的同一个事务里读取、过滤、写回。
+- 输出：`found`、`removedOffers`、`removedSources`、`remainingOffers`、`remainingSources`，以及按来源分的删除数。
+- `--apply` 后在同一事务内读回，确认退休来源为 0，Epic 和 Steam 数据仍在。
+- 幂等：第二次 dry-run 应报告目标条目和来源状态均为 0。
 
-- `scripts/export-pages.ts`：
-  - 新路由：`freebies/`、`freebies/steam/`、`rankings/`、`rankings/<slug>/`。
-  - 筛选路径：`filtered/{selected|all}/s-<section>/`、`filtered/{selected|all}/p-<platform>/`，`inputFor` 反向映射；分页路径同现有规则。
-  - `destination()` 识别 `?section=`、`?platform=`，与 `q`/`tag`/`category`/`channel` 一起进搜索页。
-- `deploy/pages/static.js`：
-  - 搜索、筛选、取消筛选保留/切换 section/platform；无关键词清除标签仍回到全部或原筛选。
-  - 平台树链接在快照里指向对应静态路径。
-- 页面文案注明“静态快照收录范围”，不承诺全历史。
+最新预期生产基线：删除 PS Plus 3 项、GamerPower 0 项及二者的来源状态；FreeToGame 已为 0，不重复记删除 354。剩余 Epic 2 项。实际执行前重读当前快照，所有 Steam 当前价格、历史价、跟踪最低及日期逐项保留；不把会变化的历史盘点数硬编码成永久断言。GamerPower 外链由站点配置提供，不写入免费活动快照或伪造来源状态。
 
-## 五、提示词与词表
+执行顺序：
 
-- `industry/prompts/content-understanding.md`：
-  - “电竞”只用于赛事、战队、选手、赛程、赛事运营；硬件、外设、驱动、促销不得标“电竞”。
-  - “游戏硬件”用于硬件产品、DIY 配件、外设、驱动/固件；游戏登陆某平台不算。
-  - 推荐类盘点标“游戏推荐”，与“评测/攻略”区分。
-- `industry/taxonomy.ts`：`TOPIC_TAGS` 增加“游戏推荐”；补充同义词（盘点→游戏推荐、史低→优惠等）；不新增平台标签，平台匹配走 URL/标题规则。
-- 提示词改动只影响新文章，不追溯历史；历史归类由规则层承担。
+1. 备份 PostgreSQL、数据卷、`settings.offers.snapshot`、当前镜像和静态输出。
+2. 部署新代码后，先 dry-run，逐项核对删除数和保留数。
+3. `--apply` 后在事务内读回。
+4. 再次 dry-run，目标来源必须为 0。
+5. 触发一次 Epic 免费刷新和 Steam 价格刷新，确认新快照结构正常。
 
-## 六、文件清单
+## 5. Steam 史低展开方案
 
-新增：
+### 5.1 数据源选择
 
-- `industry/sections.ts`（一级标签规则与优先级）
-- `industry/platforms.ts`（平台树与匹配规则）
-- `industry/offers.ts`（Epic 免费、Steam 关注列表、跟踪配置）
-- `industry/rankings.ts`（TGA 与编辑榜单）
-- `packages/backend/src/publication/offers.ts`
-- `packages/backend/src/jobs/offers.ts`
-- `apps/web/app/routes/freebies.tsx`
-- `apps/web/app/routes/rankings.tsx`
-- `apps/web/app/routes/ranking.tsx`
-- `apps/web/app/features/offers/*`、`apps/web/app/features/rankings/*`（组件）
-- `tests/sections.test.ts`、`tests/offers.test.ts`、`tests/rankings.test.ts`（或并入现有相关测试文件）
-- `apps/web/tests/navigation-performance.test.ts` 增补用例
+优先使用现有 ITAD 正式 API，不新增供应商：
+
+- Steam 官方中国区折扣搜索 `category1=998&specials=1`：当前在售游戏折扣、现价、原价和官方列表胶囊图；一页 100 条，逐页限速读取。
+- `POST /lookup/id/shop/61/v1`：AppID → ITAD Game ID 的精确映射，禁止按标题猜；每批最多 200 个。
+- `POST /games/storelow/v2?country=CN&shops=61`：按 Steam 商店查历史最低价，单次最多 200 个 ITAD Game ID。这是“Steam 国区史低”的唯一历史依据。
+- `GET /games/info/v2?id=...`：仅用于现有热门跟踪任务核对 AppID 和原始 Steam 链接；本轮的“正在史低”用 `/lookup` 的精确映射和 ITAD Game ID 页面，不按标题搜索。
+
+不使用：
+
+- `/deals/v2` 作为本轮主数据源：它的首 200 条多数是 DLC/包，`deal.url` 是 `itad.link` 跳转而不是 Steam App 页面，不能低成本稳定取得 AppID；已实测，不作为实现依据。
+- `/games/overview/v2` 的 `historyLow`：跨全部商店，不能冒充 Steam 史低。
+- 任何美元价、换汇价、跨店最低价。
+- `flag` 单独作为结论：只有 `price.amountInt <= storeLow.amountInt` 才进入“正在史低”。
+
+### 5.2 采集流程
+
+1. 逐页读取 Steam 中国区游戏折扣搜索（`category1=998&specials=1`，每页 100 条），限速 1.5 秒/页，遇到 429 读取 `Retry-After` 后有限重试。
+2. 只保留：
+   - 有 AppID、标题、官方列表图和 `¥` 价格文本的行；
+   - 现价 > 0、原价 > 现价、折扣 1–100%；
+   - 按 AppID 去重。
+3. 对全部 AppID 调用 ITAD `/lookup/id/shop/61/v1` 做精确映射，每批 200 个。
+4. 对映射到的 ITAD ID 调用 `/games/storelow/v2?country=CN&shops=61`，每批 200 个；只接受 `shop.id=61`、`currency=CNY`、`amountInt` 与 `amount` 一致且有可信 `timestamp` 的记录。
+5. 只保留当前价 ≤ 该 Steam 商店历史低（`finalPrice <= amountInt`）的游戏；按折扣降序、现价升序排序。
+6. 保留官方 Steam 列表胶囊图；不按猜测拼 CDN 地址，不为了封面逐条调用全站 appdetails。
+7. 全量候选数写入 `steamLowTotal`；公开列表按排序截取前 1,000 款写入 `steamLows`，避免快照和 Pages 无界增长。
+8. 单批 ITAD 响应畸形、Steam 页面为空或全部无有效低价时抛错；整体失败保留上一份已验证的 `steamLows`，任务报告失败。
+
+### 5.3 速率与合规
+
+- ITAD 文档：已验证邮箱默认 5 分钟 1000 次请求；遇到 429 读取 `Retry-After`，不绕过。
+- 每天一次，按 200/page 顺序执行；不并发打满。
+- Steam 搜索/详情遇到 429 时退避；本轮实测已遇到 429，采集器必须有重试上限，不能无限重扫。
+- **合规门禁**：ITAD 条款含“不得用于竞争性应用”的限制。扩展到全站当前史低前，需复核该功能是否仍属于“新闻站的附属 Steam 价格观察”；若不能确认，降级为“热门游戏/有限观察名单”的史低，不发布全站当前史低，并在页面写明覆盖范围。不能把注册应用或现有小范围使用当成全站再发布许可。
+
+### 5.4 数据量与页面
+
+先在 P0 用真实 key 测出：
+
+- Steam 当前折扣总数 6,815（`category1=998&specials=1`）；
+- 解析并精确映射 6,672 个游戏；
+- `price <= storeLow` 的“正在史低”数 **3,689**；
+- 6,288 个游戏有 Steam 国区商店低记录；
+- 本轮实现直接使用 Steam 搜索的 AppID 和 ITAD `/lookup`，不再依赖 `deals/v2` 的跳转 URL。
+
+页面策略（已实现）：
+
+- 公开列表按折扣、现价排序截取前 1,000 款，`steamLowTotal` 保留 3,689 的全量数。
+- 动态页 `?page=N`，每页 100 款；静态 Pages 导出前 10 页（1,000 条），与动态分页一致。
+- 每条显示：官方列表胶囊图、游戏名、折扣、现价、ITAD 史低、低价发生日期、ITAD 原始链接。
+- 无数据时显示“当前没有已核实的 Steam 国区史低”，不显示空表。
+- “热门游戏跟踪”保留现有 9 行逻辑；数据不足时说明“只跟踪最热玩前 100”。
+
+## 6. 文件清单
 
 修改：
 
-- `industry/discovery.ts`（保留硬件正则，迁出入口；或并入 sections）
-- `industry/taxonomy.ts`、`industry/prompts/content-understanding.md`
-- `packages/contracts/src/site.ts`、`taxonomy.ts`
-- `packages/backend/src/publication/{items,timeline,pool,rules}.ts`
-- `packages/backend/src/jobs/queue.ts`（如使用引擎队列）
-- `apps/api/src/routes/site.ts`
-- `apps/web/app/routes/{all,home,topics}.tsx`、`components/shell/{nav.ts,screens.ts}`、`features/feed/Filters.tsx`、`features/search/SearchOverlay.tsx`
-- `apps/web/app/routes.ts`
-- `scripts/export-pages.ts`、`deploy/pages/static.js`
-- `site/changelog.json`、`README.md`
-- 相关测试
+- `packages/contracts/src/site.ts`：`FreeOffer` 收敛；新增 `SteamHistoricalLowDeal`、`OffersResponse.steamLows` 和 `steamLowTotal`。
+- `packages/backend/src/jobs/offers.ts`：删除 GamerPower、PS Plus；新增 Steam 搜索 + ITAD 映射/商店低采集；保留 Epic 和 Steam 热门跟踪。
+- `packages/backend/src/publication/offers.ts`：统一退休来源清洗；公开 `steamLows`、`steamLowTotal`、`lowsFetchedAt`；简化 `FreeOffer` 投影。
+- `industry/offers.ts`：删除 GamerPower/PS Plus 端点；保留 Epic、Steam、ITAD 和 Steam 搜索配置。
+- `site/site.ts`：新增读者可见的 `moreFreeGames` 外链配置（GamerPower 赠品入口）。
+- `apps/worker/src/schedules.ts`：删除 `offers.free-more`；新增每日 `offers.steam-lows`。
+- `apps/web/app/routes/freebies.tsx`：删除 `kind` 分组、PS Plus 和 GamerPower 收录状态；保留独立 GamerPower 外链卡，新增“正在史低”。
+- `apps/web/tests/game-entry-images.test.ts`：把 PS Plus 图片 fixture 换成 Epic/通用免费活动，保留图片加载断言。
+- `tests/offers.test.ts`：删除 PS Plus/GamerPower/FreeToGame 专用测试；新增退休来源清洗、Steam 史低、分页和空状态测试。
+- `scripts/remove-freetogame.ts` → `scripts/retire-offer-sources.ts`。
+- `scripts/export-pages.ts`：收集 `steamLows` 图片；如分页，增加 `freebies/steam/page/N/` 路由。
+- `deploy/pages/static.js`：如分页，补链接重写和筛选上下文。
+- `README.md`、`docs/deploy.md`、`site/changelog.json`：移除旧来源描述，新增本轮说明。
 
-## 七、实施顺序
+不修改：
 
-1. **规则层与契约**：`sections.ts`、`platforms.ts`、contracts、后端条件、单元测试。先把 ROG 鼠标归到硬件、把“登陆 Steam Deck”排除硬件这两类用例钉死。
-2. **导航与一级标签**：Filters、all/home、nav/tabs、旧链接兼容；动态站验证。
-3. **平台树**：替换兴趣区，URL/标题匹配，手机展开。
-4. **喜加一**：采集任务、快照、读取层、接口、页面；用当前 Epic 免费游戏（Knightica，截止 2026-11-19）做真实数据验证；Steam 价格用真实 appid 小样本验证。
-5. **排行榜**：核对 TGA 2014–2025 数据（附来源），页面、主题页入口、“游戏推荐”榜单入口。
-6. **静态发布**：导出、链接重写、静态搜索筛选、手机/桌面真实快照验收。
-7. **收尾**：更新日志、README、typecheck、后端/前端测试、CI、部署、Pages、线上核对。
+- 新闻采集、分类、归组、模型、排行榜、收藏、搜索。
+- 依赖和锁文件。
+- `.env`、密钥、`IDEA.md`。
+- 已经发布的数据库迁移。
 
-## 八、验收标准
+## 7. 执行顺序与门禁
 
-- `/all` 桌面与手机显示 8 个一级标签 + 全部；点击每个标签有内容或明确空状态；旧 `?category=` 链接仍可打开。
-- `ASUS ROG 发布 47 克电竞鼠标…` 只出现在“PC主机DIY硬件与外设”，不出现在“电竞新闻”，卡片不再显示“电竞”标签。
-- `《艾尔登法环》登陆 Steam Deck`、`Steam Deck 版销量增长` 不出现在硬件。
-- 平台树：PC/主机/手游/掌机及子平台均可点击，手机首屏可见，组与子平台并集关系正确。
-- `/freebies`：Epic 当前免费游戏显示名称、原价、结束时间、链接；无数据时显示空状态；`/freebies/steam` 显示跟踪说明与当前折扣，不出现“全历史最低”字样。
-- `/rankings`：TGA 2014–2025 每年有获奖者与提名，条目可核对来源；编辑榜单标注“编辑推荐”。
-- 静态站：上述页面与筛选在 GitHub Pages 快照可用；搜索保留 section/platform；取消筛选回到正确位置。
-- `npm run typecheck`、后端测试（隔离 PostgreSQL）、`npm run build -w @aihot/web && npm run test:web`、`git diff --check` 全部通过。
-- 生产部署后：健康检查、公开 API、更新日志、Pages 发布与线上页面核对通过。
+### P0：只读测量（不改代码）
 
-## 九、风险与边界
+- [x] 已用生产同等 ITAD key 实测 Steam 搜索分页、`/lookup/id/shop/61/v1`、`/games/storelow/v2`：6,672 个游戏精确映射，6,288 个有 Steam 国区低，3,689 个当前价不高于商店低；抽样 App 的 AppID、标题、CNY、金额和低价日期均核对。
+- [x] 已确认 `/deals/v2` 的 `deal.url` 是 `itad.link` 跳转，且首 200 条多为 DLC/包；不作为本轮主数据源。
+- [x] Steam 搜索 `category1=998&specials=1` 可稳定分页；执行时已遇到 429，采集器按 `Retry-After` 限速重试。
+- [x] GamerPower/PS Plus 的自动采集结论已确认：只保留外链/删除；未把聚合站 0 项当作原站没有赠品。
 
-- **标签历史不准**：规则层能纠正一级入口，但卡片上的其他标签仍是模型旧结果；提示词只影响新文章。计划中明确“按标题与标签归集，可能遗漏”。
-- **Steam 史低深度不足**：上线时只有跟踪期数据，不能宣称全历史；页面文案与更新日志都写清楚。若读者需要真正的全历史，后续接 ITAD（需要免费 API key）。
-- **Epic 接口非正式公开 API**：字段可能变化；采集失败时保留上一份快照并显示更新时间，页面不空白。
-- **TGA 数据人工维护**：每年 12 月更新一次；数据文件带来源与更新时间，避免口口相传。
-- **静态快照体积**：新增页面与筛选分页会增加文件数，仍受 800 MB 预算限制；导出失败时保留上一版站点。
-- **分类收敛**：一级标签互斥后，部分资讯只出现在“全部”；这是有意的取舍，避免重复展示。
+**门禁**：ITAD 仍按 Steam 商店低（shop 61、CNY）执行；未使用跨店 `historyLow`、美元价或换汇。`/deals/v2` 不作为实现依据已记录。
 
-## 十、部署
+### P1：删除退休来源
 
-- `site/changelog.json` 增加一条北京时间条目，写清导航、喜加一、排行榜与数据边界。
-- 提交、推送、CI；按现有流程构建带 revision 的镜像、备份、切换、验证、回滚点保留。
-- 手动触发 Pages 发布并核对公开页面、搜索索引、手机视口。
-- 生产不执行 `docker compose down -v`。
+- [x] 代码、端点、定时任务、契约字段、测试和文档已删除/收敛；`remove-freetogame.ts` 已由 `retire-offer-sources.ts` 取代。
+- [ ] 生产快照清理：部署后 dry-run、apply、读回、再 dry-run（尚未执行）。
+- [x] 部署文档已改为统一清理脚本；历史 FreeToGame 记录保留并标注脚本已被取代。
+
+### P2：Epic-only 页面
+
+- [x] 免费领取页只显示 Epic 当前/即将开始的活动。
+- [x] 独立“更多赠品”入口保留 GamerPower，不展示本地收录数或核查状态；空活动时也能访问。
+- [x] 删除 `keep/trial/perk/f2p` 分组、来源备注、条件、地区、原文日期等 UI。
+- [x] 空状态和页面说明改为只展示已核实的 Epic 官方限免；其他平台未核实的不展示。
+
+### P3：Steam 史低
+
+- [x] 实现 `steamLows` 采集、快照、公开读取和页面；全量 3,689、展示前 1,000 条。
+- [x] 保留热门跟踪表。
+- [x] 动态页每页 100 条；静态导出前 10 页，与动态分页一致。
+- [x] 更新 Pages 导出的图片收集、分页路由和链接。
+
+### P4：验证与发布
+
+- [x] 更新 README、`docs/deploy.md`、`site/changelog.json`。
+- [ ] 完整检查、真实快照导出、桌面/手机浏览。
+- [ ] 部署、备份、读回、Pages 发布；保留回滚镜像和数据库备份。
+
+## 8. 验收标准
+
+### 8.1 免费领取
+
+- `/api/site/offers` 只包含 Epic 的免费领取活动；不再输出退休来源或旧 `kind`。`/freebies/` 不出现 PS Plus、FreeToGame 或 GamerPower 的收录/核查状态，但必须保留指向 `https://www.gamerpower.com/giveaways` 的独立入口，说明第三方活动条件以原站为准。
+- 生产快照以执行前 fresh baseline 为准，定向清理 PS Plus/GamerPower，保留 Epic 和所有 Steam 当前价、历史价、跟踪最低及日期；不把上一轮已删除的 354 条算作本轮清理成果。
+- 第二次 dry-run 删除数为 0。
+- 静态 Pages 不再出现旧的 354 条 F2P 和 3 条 PS Plus 卡片。
+- 来源失败时仍显示最后成功时间和错误状态，不清空 Epic 有效记录。
+
+### 8.2 Steam 史低
+
+- “正在史低”每行都满足：同一 App、Shop 61、CNY、当前价 ≤ Steam 商店历史低、低价日期可核对。
+- 没有美元、换汇、跨店最低、DLC/捆绑包混入。
+- 全量候选中 3,689 个当前价不高于商店低；`steamLowTotal` 与采集结果一致；公开列表展示前 1,000 款并按 100 条/页分页，静态导出 10 页，不静默截断。
+- 热门跟踪表仍能显示本站跟踪最低和“跟踪期新低”，恢复原价或跌出榜单不丢历史。
+- 无数据时显示空状态，不显示空表或伪造记录。
+
+### 8.3 工程与页面
+
+- `npm run typecheck` 通过。
+- `DATABASE_URL=postgres://127.0.0.1:5432/<name>_test npm test` 通过（库名以 `_test` 结尾）。
+- `npm run build -w @aihot/web && npm run test:web` 通过。
+- `node scripts/smoke.ts --base http://localhost:3000` 通过。
+- 真实 Pages 快照在 1440 桌面和 390 手机：无坏图、无横向溢出、分页链接可用、搜索/收藏不回归。
+- `git diff --check` 通过；提交前检查没有密钥、没有 `.env`、没有 `.data/`。
+
+## 9. 风险与回退
+
+| 风险 | 处理 |
+| --- | --- |
+| ITAD 条款对“全站史低”有竞争性用途限制 | P0 先复核；不能确认就降级为有限名单，页面写明覆盖范围 |
+| ITAD 限流 / 429 | 每天一次、顺序请求、读取 `Retry-After`、保留上一份快照 |
+| `deals/v2` 的 `storeLow` 与 `storelow/v2` 金额/日期不一致 | 以 `storelow/v2` 的 `shop=61`、CNY、`amountInt` 为准；不一致的行不发布 |
+| Steam 429 / 页面结构变化 | 采集器限速、重试上限；失败保留旧数据并报告，不无限重扫 |
+| 全站史低数量过大 | 分页 + 静态前 10 页；不把 1 万条塞进 settings 或单个静态页 |
+| 生产清理删错数据 | 先备份数据库和数据卷；dry-run 逐项核对；只删退休来源，保留 Epic/Steam；读回验证 |
+| 旧静态页面缓存 | 发布后直接访问公开 Pages 核对，不用本地导出代替 |
+
+回退：
+
+- 代码回退到 `be65b76` 的镜像标签。
+- 生产快照从备份恢复；不执行 `docker compose down -v`。
+- 静态输出保留上一版，失败时不要推送半成品。
+
+## 10. 已确认的执行取舍
+
+1. **免费领取页**：已按用户反馈收敛为 Epic 活动 + 独立 GamerPower 赠品入口；不把会员权益、试玩、F2P 目录混入。
+2. **Steam 史低**：已定义为“当前价不高于 ITAD Steam 国区商店史低”的全部游戏；全量 3,689，公开前 1,000 款并分页；全部折扣浏览仍留到下一轮。
+3. **数量上限**：公开列表 1,000 款、10 页；全量数 `steamLowTotal` 照实显示，不静默截断。
+4. **会员权益**：PS Plus、Prime Gaming 这类订阅权益继续排除，不混进喜加一。
+
+实现完成情况与剩余验收在 P1–P4 勾选项中维护；部署和线上读回未完成前不把本轮标记为已交付。
+
+---
+
+## 附：上一轮已上线记录（摘要，不作为本轮完成证据）
+
+- `8a719c9`：接入多来源免费活动（Epic、PS Plus、GamerPower、FreeToGame）与 ITAD 国区历史价，Pages 发布 359 个活动。
+- `04971ba`：移除美元跨店低价，保留国区跟踪价。
+- `be65b76`：已上线移除 FreeToGame、统一图片比例与高清候选；生产定向清理 354 条及来源状态、升级 65 张图片，Pages 输出 `8ae7cb4` 已部署并浏览验收。部署证据补记于 `de51b5b` 的 `docs/deploy.md`。
+- 本轮之前的详细验证记录保留在 Git 历史和 `docs/deploy.md`；本文件只描述下一轮要做的事，不把旧记录当成本轮已完成。
