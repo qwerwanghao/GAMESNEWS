@@ -139,9 +139,9 @@ test("platform filters match store tags and titles, and a group is the union of 
   await add("platform-vrr", "zzplatform", "zzplatform", { title: "显示器 VRR 与显存 VRAM 实测", tags: [] });
   const ids = async (platform: PlatformKey) =>
     (await loadPool({ ...query("zzplatform"), platform })).items.map((item) => item.id).sort();
-  assert.deepEqual(await ids("steam"), [id("platform-steam")]);
+  assert.deepEqual(await ids("steam"), [id("platform-steam"), id("platform-steamvr")].sort());
   assert.deepEqual(await ids("epic"), [id("platform-epic")]);
-  assert.deepEqual(await ids("pc"), [id("platform-epic"), id("platform-steam")].sort());
+  assert.deepEqual(await ids("pc"), [id("platform-epic"), id("platform-steam"), id("platform-steamvr")].sort());
   assert.deepEqual(await ids("playstation"), [id("platform-ps")]);
   assert.deepEqual(await ids("console"), [id("platform-ps")]);
   assert.deepEqual(await ids("apple-store"), [id("platform-apple")]);
