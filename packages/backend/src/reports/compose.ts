@@ -14,7 +14,7 @@ import { sql } from "../db.ts";
 import { logError } from "../lib/log-error.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
-import { shutdownSignal } from "../jobs/queue.ts";
+import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
 import { emit } from "../modules.ts";
 import { arrangeDaily, candidates, dailyEdition, dailyPicks, periodEntries, sectionOf, SECTION_ORDER, type Candidate, type EditionEntry } from "./edition.ts";
 
@@ -68,7 +68,10 @@ async function saveReport(kind: ReportKind, key: string, start: Date, end: Date,
       } else written = await insert();
     }
     // A new issue changes the latest page, the archive, its neighbours' navigation and the report feeds.
-    if (written) await emit("reportsChanged", { reason: `${kind} ${key} published` }, tx);
+    if (written) {
+      await emit("reportsChanged", { reason: `${kind} ${key} published` }, tx);
+      await enqueue(QUEUES.prepareMedia, { report: { kind, key } }, { singletonKey: `report-media:${kind}:${key}` }, tx);
+    }
     for (const id of receiptIds) await completeReceipt(tx, id);
     return written;
   });

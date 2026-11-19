@@ -1,7 +1,7 @@
 // Content pushes: newly selected items, and the images they need prepared first.
 import type { PgBoss } from "pg-boss";
 import { pushSelected } from "../notify/selected.ts";
-import { prepareArticleMedia, warmShareImage } from "../media/prepare.ts";
+import { prepareArticleMedia, prepareReportMedia, warmShareImage } from "../media/prepare.ts";
 import { convertAnimated, convertAvif } from "../media/images.ts";
 import { enqueue, QUEUES, work } from "./queue.ts";
 
@@ -18,8 +18,9 @@ export async function registerNotifyJobs(boss: PgBoss) {
     return outcome;
   });
 
-  await work(boss, QUEUES.prepareMedia, { localConcurrency: 1, pollingIntervalSeconds: 5 }, async (data) =>
+  await work(boss, QUEUES.prepareMedia, { localConcurrency: 2, pollingIntervalSeconds: 5 }, async (data) =>
     "articleId" in data ? prepareArticleMedia(data.articleId)
+      : "report" in data ? prepareReportMedia(data.report.kind, data.report.key)
       : data.format === "avif" ? { avifSaved: await convertAvif(data.url, data.mode) }
       : { animatedSaved: await convertAnimated(data.url, data.mode) });
 }

@@ -7,5 +7,10 @@
 	header ?X-Content-Type-Options "nosniff"
 	header ?Referrer-Policy "strict-origin-when-cross-origin"
 	header ?Permissions-Policy "camera=(), microphone=(), geolocation=()"
-	reverse_proxy web:3000
+	handle /api/img-proxy {
+		reverse_proxy api:3001
+	}
+	handle {
+		reverse_proxy web:3000
+	}
 }

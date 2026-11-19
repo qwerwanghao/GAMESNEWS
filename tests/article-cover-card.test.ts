@@ -1,7 +1,10 @@
-import { tag } from "./setup.ts";
+import { tag, editionAt } from "./setup.ts";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { access } from "node:fs/promises";
 import http from "node:http";
 import { execFile } from "node:child_process";
+import path from "node:path";
 import { promisify } from "node:util";
 import { after, test } from "node:test";
 import sharp from "sharp";
@@ -9,8 +12,9 @@ import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { ensureCardImage, verifyCardImage, cardCandidates, originalCardImageUrl } from "@aihot/backend/content/card-image";
-import { prepareArticleMedia } from "@aihot/backend/media/prepare";
+import { prepareArticleMedia, prepareReportMedia } from "@aihot/backend/media/prepare";
 import { publishArticleTx } from "@aihot/backend/publication/publish";
+import { composeDaily } from "@aihot/backend/reports/compose";
 import { installModules } from "@aihot/backend/modules";
 import { stopBoss, QUEUES, getBoss } from "@aihot/backend/jobs/queue";
 
@@ -556,4 +560,92 @@ test("the backfill command is dry-run unless --apply, walks a stable cursor and 
   const again = await backfillCardImages({ apply: true });
   assert.equal(again.manifest.find((m) => m.id === withImage), undefined, "a filled image is not revisited");
   assert.equal((await sql`SELECT count(*)::int AS n FROM audit_log WHERE action = 'article.card-image' AND subject = ${`content:${without}`}`)[0]!.n, 1);
+});
+
+test("publishing a daily report queues media preparation and warms only rendered report images", async () => {
+  const day = "2022-04-05";
+  const publishedAt = new Date(editionAt("daily", day).getTime() - 2 * 3_600_000);
+  const sourceId = `report-media-${T}`;
+  const iconUrl = `${base}/report-source-icon.png`;
+  const heroUrl = `${base}/report-hero.png`;
+  const entryUrl = `${base}/report-entry.png`;
+  const flashUrl = `${base}/report-flash.png`;
+  const relatedUrl = `${base}/report-related.png`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, icon_url)
+    VALUES (${sourceId}, 'Report Source', 'rss', 'T1', 'editorial', ${iconUrl})`;
+
+  const makeItem = async (suffix: string, score: number, selected: boolean, cardUrl: string, bodyMode: "full" | "summary", media: unknown[] = []) => {
+    const { articleId } = await upsertMaterial({
+      sourceId,
+      url: `${base}/news/report-${suffix}`,
+      title: `Report item ${suffix}`,
+      publishedAt,
+      discoveredAt: publishedAt,
+      bodyHtml: `<p>Body ${suffix}</p>`,
+      bodyText: `Body ${suffix}`,
+      bodyStatus: "ok",
+      via: "import",
+    });
+    await sql`UPDATE articles SET media = ${sql.json(media as never)}, card_image = ${sql.json({
+      url: cardUrl, width: 1200, height: 675, alt: `Alt ${suffix}`, sourceUrl: `${base}/news/report-${suffix}`, type: "article",
+    } as never)}, processing_state = 'analyzed', grouping_status = 'complete' WHERE id = ${articleId}`;
+    await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected)
+      VALUES (${articleId}, 1, 'rule', 'pass', 'game-releases', ${`标题 ${suffix}`}, ${`摘要 ${suffix}`}, ${score}, ${selected})`;
+    await sql`INSERT INTO publications (article_id, source_id, channel, title, url, published_at, discovered_at, timeline_at, visible_after, sort_at, visibility, eligible, selected, score, body_mode, summary)
+      VALUES (${articleId}, ${sourceId}, 'news', ${`标题 ${suffix}`}, ${`${base}/news/report-${suffix}`}, ${publishedAt}, ${publishedAt}, ${publishedAt}, ${publishedAt}, ${publishedAt}, 'public', true, ${selected}, ${score}, ${bodyMode}, ${`摘要 ${suffix}`})`;
+    return articleId;
+  };
+
+  await makeItem("lead", 95, true, entryUrl, "full", [{ kind: "image", url: heroUrl, width: 1600, height: 900 }]);
+  const flashId = await makeItem("flash", 70, false, flashUrl, "summary");
+  const relatedId = await makeItem("related", 65, false, relatedUrl, "summary");
+  await composeDaily(day);
+
+  const boss = await getBoss();
+  const jobs = await boss.fetch<{ report?: { kind: string; key: string } }>(QUEUES.prepareMedia, { batchSize: 10 });
+  const queued = jobs.find((j) => j.data.report?.kind === "daily" && j.data.report?.key === day);
+  assert.ok(queued, "composeDaily queues report media preparation");
+  for (const j of jobs) await boss.complete(QUEUES.prepareMedia, j.id);
+
+  // Ensure flashes and related items are present in the stored report content so prepareReportMedia exercises skipping both.
+  const [saved] = await sql<{ content: { sections: Array<{ items: Array<Record<string, unknown>> }>; flashes: Array<Record<string, unknown>> } }[]>`
+    SELECT content FROM reports WHERE kind = 'daily' AND key = ${day}`;
+  const updatedContent = saved!.content;
+  updatedContent.sections[0]!.items[0]!.related = [{ itemId: relatedId, title: "Related item", sourceName: "Report Source", sourceUrl: `${base}/news/report-related`, sourceId }];
+  updatedContent.flashes = [{ itemId: flashId, title: "Flash item", sourceName: "Report Source", sourceUrl: `${base}/news/report-flash`, sourceId }];
+  await sql`UPDATE reports SET content = ${sql.json(updatedContent as never)} WHERE kind = 'daily' AND key = ${day}`;
+
+  const cached = (url: string, mode: string) => {
+    const key = createHash("sha256").update(`${mode}|${url}`).digest("hex");
+    return access(path.join(config.dataDir, "imgcache", key.slice(0, 2), key)).then(() => true, () => false);
+  };
+
+  const beforeOff = new Map(hits);
+  const previous = process.env.COLLECT_ENABLED;
+  process.env.COLLECT_ENABLED = "false";
+  try {
+    const off = await prepareReportMedia("daily", day);
+    assert.deepEqual(off, { renditions: 0, failed: 0, animatedSaved: 0, avifSaved: 0 });
+    assert.deepEqual(hits, beforeOff);
+  } finally {
+    if (previous === undefined) delete process.env.COLLECT_ENABLED;
+    else process.env.COLLECT_ENABLED = previous;
+  }
+
+  const hitsBefore = new Map(hits);
+  const result = await prepareReportMedia("daily", day);
+  assert.equal(result.failed, 0);
+  assert.ok(result.renditions >= 7);
+  assert.equal((hits.get("/report-hero.png") ?? 0) - (hitsBefore.get("/report-hero.png") ?? 0), 1);
+  assert.equal((hits.get("/report-entry.png") ?? 0) - (hitsBefore.get("/report-entry.png") ?? 0), 1);
+  assert.equal((hits.get("/report-source-icon.png") ?? 0) - (hitsBefore.get("/report-source-icon.png") ?? 0), 1);
+  assert.equal(hits.get("/report-flash.png"), hitsBefore.get("/report-flash.png"));
+  assert.equal(hits.get("/report-related.png"), hitsBefore.get("/report-related.png"));
+
+  for (const mode of ["thumb", "image-1200", "full"]) assert.equal(await cached(heroUrl, mode), true, `hero ${mode} cached`);
+  for (const mode of ["card", "thumb"]) assert.equal(await cached(entryUrl, mode), true, `entry ${mode} cached`);
+  for (const mode of ["image-1200", "full"]) assert.equal(await cached(entryUrl, mode), false, `entry ${mode} skipped`);
+  for (const mode of ["avatar-48", "avatar"]) assert.equal(await cached(iconUrl, mode), true, `icon ${mode} cached`);
+  assert.equal(await cached(flashUrl, "card"), false, "flash image skipped");
+  assert.equal(await cached(relatedUrl, "card"), false, "related image skipped");
 });

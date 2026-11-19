@@ -99,6 +99,17 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### 日报图片加载提速与精简配图（2026 年 11 月 19 日）
+
+- 精简日报/周报/月报版面配图：保留头条主图与各版面主条目配图，去掉「今日看点」「相关报道」「快讯」里的重复与密集小图；修复头条无意重复出图的问题（仅在无 `cover` 时以头条条目配图高优兜底），并补全主条目配图与事件页时间线配图的 `sizes="160px"`，避免小缩略图在高分屏请求 `1200w`/`1600w` 大图。
+- 动态站后端：日报、周报、月报出刊后在同事务自动入队预热头图、主条目所需小图、信源头像及 AVIF 变体；`media.prepare` worker 并发度提升为 `2`，同图多尺寸变体并行生成。
+- 反向代理与静态导出：`deploy/Caddyfile` 将 `/api/img-proxy` 直接转发给 `api:3001`（`docker-compose.yml` 的 `caddy` 服务同步依赖 `api`）；GitHub Pages 导出 `report-data/*.json` 仅保留前端实际读取的导航元数据，不再重复写入和抓取未渲染的 `report` 配图。
+- 无需数据库迁移或新增环境变量。部署新镜像并重启 Caddy 后，若需立即预热存量近期日报图片（需在 `COLLECT_ENABLED=true` 的容器内运行，例如预热最近 7 期日报），可执行：
+  ```bash
+  docker compose exec -T worker node --input-type=module -e 'const { listReports } = await import("@aihot/backend/publication/reports"); const { prepareReportMedia } = await import("@aihot/backend/media/prepare"); for (const r of await listReports("daily", 7)) console.log(r.key, await prepareReportMedia("daily", r.key));'
+  ```
+  随后重新触发一次 GitHub Pages 发布，让静态快照同步生效。
+
 #### 独立「游戏推荐」与 20 大类型 Steam 热度「排行榜」（2026 年 11 月 18 日）
 
 原排行榜中的 3 份场景推荐（情侣双人、小朋友 Switch 游戏、3A 入门）与历年 TGA 年度游戏（2014–2025）迁至独立板块「游戏推荐」（`/picks`、`/picks/:slug`、`GET /api/site/picks`、`GET /api/site/picks/:slug`），并在电脑侧栏与手机“我的”页新增入口；每款推荐游戏补充权威媒体深度评测原文链接与提炼中文简述，静态页面只读不调用模型。

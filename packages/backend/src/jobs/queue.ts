@@ -3,6 +3,7 @@
 // and both sides are checked against JobData, so a payload cannot drift between producer and consumer.
 // A module declares its own queues (modules.ts ModuleQueue), typed by the queue in the same way.
 import { PgBoss, type SendOptions, type WorkOptions } from "pg-boss";
+import type { ReportKind } from "@aihot/contracts/site";
 import { config } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
@@ -24,7 +25,10 @@ export interface JobData {
   "sources.mp": { sourceId: string; reason?: "schedule" | "manual" };
   "notify.selected": { articleId: string; attempt?: number };
   "publication.republish-source": { sourceId: string };
-  "media.prepare": { articleId: string } | { url: string; mode: string; format?: "avif" };
+  "media.prepare":
+    | { articleId: string }
+    | { report: { kind: ReportKind; key: string } }
+    | { url: string; mode: string; format?: "avif" };
 }
 export type QueueName = keyof JobData;
 

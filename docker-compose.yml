@@ -99,6 +99,7 @@ services:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data
     depends_on:
+      - api
       - web
 
 volumes:

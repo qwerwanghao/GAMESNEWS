@@ -188,18 +188,16 @@ test("Pages saves and rewrites responsive candidates and video posters", async (
   } finally { await fixture.cleanup(); }
 });
 
-test("Pages report JSON rewrites saved media and removes missing proxy references", async () => {
+test("Pages report JSON stores navigation metadata only without report media references", async () => {
   const report = { key: "2026-11-16", issueNumber: 1, cover: { url: proxy("61"), srcSet: `${proxy("62")} 720w, ${proxy("63")} 2x` }, highlights: [{ image: { url: proxy("64") } }], sections: [] };
   const fixture = await exportFixture({ reportPage: '<div id="report-start"><canvas></canvas></div>', report, fail: ["64", "63"] });
   try {
     assert.equal(fixture.status, 0, fixture.stderr);
     const text = await readFile(path.join(fixture.output, "report-data/daily-2026-11-16.json"), "utf8");
     const data = JSON.parse(text);
-    assert.match(data.report.cover.url, /^https:\/\/example\.invalid\/gamehot\/media\//);
-    assert.match(data.report.cover.srcSet, /^https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 720w$/);
-    assert.ok(!JSON.stringify(data.report.highlights).includes("img-proxy"));
+    assert.deepEqual(data, { kind: "daily", key: "2026-11-16", issueNumber: 1, index: [] });
     assert.ok(!text.includes("img-proxy"));
-    assert.match(fixture.stderr, /64\.png/);
+    assert.ok(!fixture.requested.some((route) => decodeURIComponent(route).includes("61.png") || decodeURIComponent(route).includes("64.png")));
   } finally { await fixture.cleanup(); }
 });
 
@@ -210,10 +208,8 @@ test("Pages exports images referenced only by exported JSON and reports download
     pool: [poolItem("a1b2c3d4e5f6g7h8i9j0", "41"), poolItem("z9y8x7w6v5u4t3s2r1q0", "42")],
     json: {
       "/api/site/offers": { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [{ store: "epic", storeName: "Epic", title: "免费游戏", url: "https://store.example/", originalPrice: 1099, currency: "USD", startsAt: null, endsAt: null, image: image("43") }], steam: [] },
-      "/api/site/hot": { entries: [{ rank: 1, story: { publicId: "story-1", title: "热点事件" }, image: image("44"), heat: 9, trend: "new", trendPct: null, badges: [], participantCount: 2, sourceCount: 2, sourceNames: [], participants: [], spark: [], summary: null, latest: null, cover: null }] },
+      "/api/site/hot": { entries: [{ rank: 1, story: { publicId: "story-1", title: "热点事件" }, image: image("44"), heat: 9, trend: "new", trendPct: null, badges: [], participantCount: 2, sourceCount: 2, sourceNames: [], participants: [], spark: [], summary: null, latest: null, cover: { url: proxy("45") } }] },
     },
-    reportPage: '<div id="report-start"><canvas></canvas></div>',
-    report: { kind: "daily", key: "2026-11-16", issueNumber: 1, title: "日报", generatedAt: new Date().toISOString(), lead: null, leadItemId: null, overview: null, highlights: [], sections: [], flashes: [], cover: { url: proxy("45"), srcSet: undefined, width: 90, height: 60, caption: "头图" }, metrics: {}, readingMinutes: 1, prev: null, next: null, mentions: [] },
     fail: ["45"],
   });
   try {

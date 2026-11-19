@@ -2,15 +2,26 @@
 // page ask the image proxy for is fetched and resized once (a first reader otherwise waits seconds
 // for the source site), animations are re-encoded, AVIF variants are made while the original is at
 // hand, and the share image is rendered before the content push makes chat apps fetch it.
+import type { ReportKind } from "@aihot/contracts/site";
+import { AVIF_MODE_SUFFIX } from "@aihot/contracts/site";
 import { convertAnimated, convertAvif, produceImage } from "./images.ts";
 import { AVIF_MODES } from "./renditions.ts";
-import { AVIF_MODE_SUFFIX } from "@aihot/contracts/site";
 import { loadItemDetail } from "../publication/detail.ts";
 import { toFeedItemSummary } from "../publication/items.ts";
 import { loadItemOgCard } from "../publication/og.ts";
+import { loadReport } from "../publication/reports.ts";
 import { renderOg } from "./og.ts";
 import { logError } from "../lib/log-error.ts";
 import { ensureCardImage } from "../content/card-image.ts";
+
+export interface PrepareMediaResult {
+  renditions: number;
+  failed: number;
+  animatedSaved: number;
+  avifSaved: number;
+}
+
+const EMPTY_RESULT: PrepareMediaResult = { renditions: 0, failed: 0, animatedSaved: 0, avifSaved: 0 };
 
 /** The (source, mode) pairs the proxy URLs in these public answers point at. AVIF variants are made from their rendition. */
 export function proxiedRenditions(answers: unknown[]): Array<{ url: string; mode: string }> {
@@ -24,28 +35,68 @@ export function proxiedRenditions(answers: unknown[]): Array<{ url: string; mode
   return [...seen.values()];
 }
 
-export async function prepareArticleMedia(articleId: string): Promise<{ renditions: number; failed: number; animatedSaved: number; avifSaved: number }> {
-  if (process.env.COLLECT_ENABLED !== "true") return { renditions: 0, failed: 0, animatedSaved: 0, avifSaved: 0 };
+async function prepareRenditions(renditions: Array<{ url: string; mode: string }>, concurrency = 2): Promise<PrepareMediaResult> {
+  const unique = new Map<string, { url: string; mode: string }>();
+  for (const r of renditions) unique.set(`${r.mode}|${r.url}`, r);
+  const byUrl = new Map<string, string[]>();
+  for (const { url, mode } of unique.values()) {
+    const modes = byUrl.get(url);
+    if (modes) modes.push(mode);
+    else byUrl.set(url, [mode]);
+  }
+  const groups = [...byUrl.entries()];
+  let failed = 0;
+  let animatedSaved = 0;
+  let avifSaved = 0;
+  let next = 0;
+  const run = async () => {
+    while (next < groups.length) {
+      const [url, modes] = groups[next++]!;
+      const produced = await Promise.all(modes.map(async (mode) => {
+        try {
+          return { mode, image: await produceImage(url, mode) };
+        } catch {
+          // The request path tries again (and answers 502) if the source is still unavailable.
+          failed += 1;
+          return null;
+        }
+      }));
+      for (const item of produced) {
+        if (!item) continue;
+        try {
+          if (item.image.type === "image/gif") animatedSaved += await convertAnimated(url, item.mode);
+          if ((AVIF_MODES as readonly string[]).includes(item.mode)) avifSaved += await convertAvif(url, item.mode);
+        } catch {
+          failed += 1;
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, groups.length) }, run));
+  return { renditions: unique.size, failed, animatedSaved, avifSaved };
+}
+
+export async function prepareArticleMedia(articleId: string): Promise<PrepareMediaResult> {
+  if (process.env.COLLECT_ENABLED !== "true") return { ...EMPTY_RESULT };
   // The representative card image first: what the detail below reads includes it, so its renditions
   // are prepared in the same run (content/card-image.ts).
   await ensureCardImage(articleId);
   const [zh, original] = await Promise.all([loadItemDetail(articleId), loadItemDetail(articleId, "original")]);
-  if (zh.kind !== "found" || original.kind !== "found") return { renditions: 0, failed: 0, animatedSaved: 0, avifSaved: 0 };
-  let failed = 0;
-  let animatedSaved = 0;
-  let avifSaved = 0;
-  const renditions = proxiedRenditions([toFeedItemSummary(zh.row), zh.item, original.item]);
-  for (const { url, mode } of renditions) {
-    try {
-      const image = await produceImage(url, mode);
-      if (image.type === "image/gif") animatedSaved += await convertAnimated(url, mode);
-      if ((AVIF_MODES as readonly string[]).includes(mode)) avifSaved += await convertAvif(url, mode);
-    } catch {
-      // The request path tries again (and answers 502) if the source is still unavailable.
-      failed += 1;
-    }
-  }
-  return { renditions: renditions.length, failed, animatedSaved, avifSaved };
+  if (zh.kind !== "found" || original.kind !== "found") return { ...EMPTY_RESULT };
+  return prepareRenditions(proxiedRenditions([toFeedItemSummary(zh.row), zh.item, original.item]));
+}
+
+export async function prepareReportMedia(kind: ReportKind, key: string): Promise<PrepareMediaResult> {
+  if (process.env.COLLECT_ENABLED !== "true") return { ...EMPTY_RESULT };
+  const report = await loadReport(kind, key);
+  if (!report) return { ...EMPTY_RESULT };
+  const entries = report.sections.flatMap((s) => s.items).filter((item) => item.available);
+  const renditions = [
+    ...(report.cover ? proxiedRenditions([report.cover]) : []),
+    ...proxiedRenditions(entries.map((item) => [item.sourceIconUrl, item.sourceIconSrcSet])),
+    ...proxiedRenditions(entries.map((item) => item.image)).filter((r) => r.mode === "card" || r.mode === "thumb"),
+  ];
+  return prepareRenditions(renditions);
 }
 
 /**

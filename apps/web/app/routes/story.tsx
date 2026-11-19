@@ -116,7 +116,7 @@ function TimelineRow({ r }: { r: StoryReportView }) {
         <IntentLink viewTransition to={`/items/${r.id}`} className="mt-1 block text-[16px] font-[650] leading-[1.6] text-ink transition-colors hover:text-accent lg:text-[15.5px]">
           {r.title}
         </IntentLink>
-        {r.image && <ContentImage image={r.image} alt={r.title} className="mt-2 w-40 max-w-full" />}
+        {r.image && <ContentImage image={r.image} alt={r.title} sizes="160px" className="mt-2 w-40 max-w-full" />}
         {r.summary && (
           <>
             <p ref={ref} className={`mt-1 text-[14px] leading-[1.75] text-ink-3 ${open ? "" : "line-clamp-2"}`}>

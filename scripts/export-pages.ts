@@ -388,7 +388,7 @@ await batches([...pages.keys()].filter((route) => /^story\/[a-zA-Z0-9_-]+\/$/.te
 
 // The original report's drawings need its issue number and archive, not a live API.
 // Gather only publicly exported editions; a calendar dot must never lead to a missing page.
-type ReportVisual = { kind: ReportKind; key: string; issueNumber: number; index: ReportLatestPage["index"]; report: ReportDetail | null };
+type ReportVisual = { kind: ReportKind; key: string; issueNumber: number; index: ReportLatestPage["index"] };
 const reportVisuals = new Map<string, ReportVisual>();
 const reportRoutes = [...pages].filter(([route, markup]) => /^(daily|weekly|monthly)\/(?:[0-9W-]+\/)?$/.test(route) && markup.includes('id="report-start"') && markup.includes("<canvas"));
 await batches(reportRoutes, async ([route]) => {
@@ -409,7 +409,6 @@ await batches(reportRoutes, async ([route]) => {
     if (report && /^[0-9W-]+$/.test(report.key)) reportVisuals.set(route, {
       kind, key: report.key, issueNumber: report.issueNumber,
       index: index.filter((item) => item.key === report!.key || pages.has(`${kind}/${item.key}/`)),
-      report,
     });
   } catch { /* Textual report remains usable if its optional drawings cannot load. */ }
 });
@@ -478,7 +477,7 @@ for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
   $("img[src], video[poster]").each((_i, el) => { collectMedia($(el).attr("src")); collectMedia($(el).attr("poster")); });
   $("img[srcset], source[srcset]").each((_i, el) => { for (const candidate of srcsetCandidates($(el).attr("srcset") ?? "")) collectMedia(candidate.url); });
 }
-// The pool, offer, hot and report JSON surfaces ship in the snapshot or feed its client-side
+// The pool, offer and hot JSON surfaces ship in the snapshot or feed its client-side
 // redraws; their images are part of the export even when no server page rendered them.
 for (const item of poolItems.values()) collectMediaTree(item.image);
 for (const entry of offers?.free ?? []) collectMediaTree(entry.image);
@@ -486,7 +485,6 @@ for (const entry of offers?.steam ?? []) collectMediaTree(entry.image);
 for (const entry of (offers?.steamLows ?? []).slice(0, OFFERS.steamLowLimit)) collectMediaTree(entry.image);
 for (const entry of hot?.entries ?? []) { collectMediaTree(entry.image); collectMediaTree((entry as unknown as { cover?: unknown }).cover); }
 for (const group of groupReports.values()) for (const report of group.reports) collectMediaTree(report.image);
-for (const visual of reportVisuals.values()) collectMediaTree(visual);
 if (stats) for (const entry of stats.latest) collectMediaTree((entry as unknown as { image?: unknown }).image);
 const media = new Map<string, string>();
 const mediaFailures: string[] = [];
@@ -592,7 +590,7 @@ const storySource = (await readFile(new URL("../deploy/pages/story.bundle.js", i
 const storyPath = `assets/story-${createHash("sha256").update(storySource).digest("hex").slice(0, 12)}.js`;
 await emit(storyPath, storySource);
 for (const visual of reportVisuals.values()) {
-  await emit(`report-data/${visual.kind}-${visual.key}.json`, JSON.stringify(rewriteMediaTree(visual)));
+  await emit(`report-data/${visual.kind}-${visual.key}.json`, JSON.stringify(visual));
 }
 await emit("about-data.json", JSON.stringify({
   sources: stats?.sampleSources ?? [],
