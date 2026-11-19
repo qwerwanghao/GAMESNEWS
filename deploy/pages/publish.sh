@@ -56,4 +56,4 @@ if git -C "$checkout" diff --cached --quiet; then
 fi
 git -C "$checkout" -c user.name='GAMEHOT Publisher' -c "user.email=$GAMEHOT_PAGES_AUTHOR_EMAIL" \
   commit --quiet -m 'Update GAMEHOT news'
-git -C "$checkout" push origin HEAD:refs/heads/main
+git -C "$checkout" push --no-thin origin HEAD:refs/heads/main

@@ -374,7 +374,13 @@ test("Pages blobless clone retains recently retired assets and removes expired o
     execFileSync("cp", ["-a", `${snapshot}/.`, `${clone}/`]);
     execFileSync("git", ["-C", clone, "add", "--all"]);
     execFileSync("git", ["-C", clone, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Update snapshot"]);
-    execFileSync("git", ["-C", clone, "push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    const pushRun = spawnSync("git", ["-C", clone, "push", "--no-thin", "--quiet", "origin", "HEAD:refs/heads/main"], {
+      encoding: "utf8",
+      env: { ...process.env, GIT_TRACE: "1" },
+    });
+    assert.equal(pushRun.status, 0, pushRun.stderr);
+    const pushFetchCount = pushRun.stderr.split("\n").filter((line) => line.includes("built-in: git fetch")).length;
+    assert.equal(pushFetchCount, 0, `Expected git push --no-thin to fetch 0 promisor blobs, got ${pushFetchCount}`);
 
     const verify = path.join(fixture, "verify");
     execFileSync("git", ["clone", "--quiet", `file://${remote}`, verify]);
