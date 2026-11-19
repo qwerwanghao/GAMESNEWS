@@ -103,7 +103,7 @@ docker compose run --rm setup && docker compose up -d
 
 - 精简日报/周报/月报版面配图：保留头条主图与各版面主条目配图，去掉「今日看点」「相关报道」「快讯」里的重复与密集小图；修复头条无意重复出图的问题（仅在无 `cover` 时以头条条目配图高优兜底），并补全主条目配图与事件页时间线配图的 `sizes="160px"`，避免小缩略图在高分屏请求 `1200w`/`1600w` 大图。
 - 动态站后端：日报、周报、月报出刊后在同事务自动入队预热头图、主条目所需小图、信源头像及 AVIF 变体；`media.prepare` worker 并发度提升为 `2`，同图多尺寸变体并行生成。
-- 反向代理与静态导出：`deploy/Caddyfile` 将 `/api/img-proxy` 直接转发给 `api:3001`（`docker-compose.yml` 的 `caddy` 服务同步依赖 `api`）；GitHub Pages 导出 `report-data/*.json` 仅保留前端实际读取的导航元数据，不再重复写入和抓取未渲染的 `report` 配图。
+- 反向代理与静态导出：`deploy/Caddyfile` 将 `/api/img-proxy` 直接转发给 `api:3001`（`docker-compose.yml` 的 `caddy` 服务同步依赖 `api`）；GitHub Pages 导出 `report-data/*.json` 仅保留前端实际读取的导航元数据，不再重复写入和抓取未渲染的 `report` 配图。`deploy/pages/publish.sh` 与 `deploy/pages/retain-assets.py` 改为 `--filter=blob:none --no-checkout` 局部克隆并按需签出近期退役资源，避免仓库图片增长后每次发布重复下载全量历史媒体导致超时。
 - 无需数据库迁移或新增环境变量。部署新镜像并重启 Caddy 后，若需立即预热存量近期日报图片（需在 `COLLECT_ENABLED=true` 的容器内运行，例如预热最近 7 期日报），可执行：
   ```bash
   docker compose exec -T worker node --input-type=module -e 'const { listReports } = await import("@aihot/backend/publication/reports"); const { prepareReportMedia } = await import("@aihot/backend/media/prepare"); for (const r of await listReports("daily", 7)) console.log(r.key, await prepareReportMedia("daily", r.key));'

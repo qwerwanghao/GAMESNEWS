@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -322,4 +322,65 @@ done
 `;
   const result = spawnSync(process.env.PAGES_TEST_BASH ?? "bash", ["-c", script], { encoding: "utf8" });
   assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stdout}\n${result.stderr}`);
+});
+
+test("Pages blobless clone retains recently retired assets and removes expired ones on real git push", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-blobless-publish-"));
+  try {
+    const remote = path.join(fixture, "remote.git");
+    const seed = path.join(fixture, "seed");
+    const clone = path.join(fixture, "checkout");
+    const snapshot = path.join(fixture, "snapshot");
+    const now = Math.floor(Date.now() / 1000);
+    execFileSync("git", ["init", "--bare", "--initial-branch=main", remote]);
+    execFileSync("git", ["-C", remote, "config", "uploadpack.allowFilter", "true"]);
+    execFileSync("git", ["-C", remote, "config", "uploadpack.allowAnySHA1InWant", "true"]);
+    execFileSync("git", ["clone", "--quiet", `file://${remote}`, seed]);
+    execFileSync("git", ["-C", seed, "config", "user.name", "Test"]);
+    execFileSync("git", ["-C", seed, "config", "user.email", "test@example.invalid"]);
+    await mkdir(path.join(seed, "media"), { recursive: true });
+    await mkdir(path.join(seed, "assets"), { recursive: true });
+    await writeFile(path.join(seed, "obsolete.html"), "old page\n");
+    await writeFile(path.join(seed, "media/kept.webp"), "kept-bytes");
+    await writeFile(path.join(seed, "media/recent.webp"), "recent-bytes");
+    await writeFile(path.join(seed, "assets/expired.js"), "expired-bytes");
+    await writeFile(path.join(seed, ".pages-asset-history.json"), JSON.stringify({
+      current: ["assets/expired.js", "media/kept.webp", "media/recent.webp"],
+      retired: { "media/recent.webp": now - 300, "assets/expired.js": now - 8000 },
+    }));
+    execFileSync("git", ["-C", seed, "add", "--all"]);
+    execFileSync("git", ["-C", seed, "commit", "--quiet", "-m", "Initial snapshot"]);
+    execFileSync("git", ["-C", seed, "push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+
+    await mkdir(path.join(snapshot, "media"), { recursive: true });
+    await writeFile(path.join(snapshot, "index.html"), "new page\n");
+    await writeFile(path.join(snapshot, "media/kept.webp"), "kept-bytes");
+    await writeFile(path.join(snapshot, "media/fresh.webp"), "fresh-bytes");
+
+    execFileSync("git", ["clone", "--quiet", "--depth=2", "--filter=blob:none", "--no-checkout", "--single-branch", "--branch", "main", `file://${remote}`, clone]);
+    assert.equal(execFileSync("git", ["-C", clone, "ls-files"], { encoding: "utf8" }).trim(), "");
+    execFileSync("python3", ["deploy/pages/retain-assets.py", snapshot, clone]);
+    execFileSync("git", ["-C", clone, "rm", "-qr", "--cached", "--ignore-unmatch", "--", "."]);
+    for (const entry of await readdir(clone)) {
+      if (entry !== ".git") await rm(path.join(clone, entry), { recursive: true, force: true });
+    }
+    execFileSync("cp", ["-a", `${snapshot}/.`, `${clone}/`]);
+    execFileSync("git", ["-C", clone, "add", "--all"]);
+    execFileSync("git", ["-C", clone, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Update snapshot"]);
+    execFileSync("git", ["-C", clone, "push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+
+    const verify = path.join(fixture, "verify");
+    execFileSync("git", ["clone", "--quiet", `file://${remote}`, verify]);
+    assert.equal(await readFile(path.join(verify, "index.html"), "utf8"), "new page\n");
+    assert.equal(await readFile(path.join(verify, "media/kept.webp"), "utf8"), "kept-bytes");
+    assert.equal(await readFile(path.join(verify, "media/fresh.webp"), "utf8"), "fresh-bytes");
+    assert.equal(await readFile(path.join(verify, "media/recent.webp"), "utf8"), "recent-bytes");
+    assert.equal(await readFile(path.join(verify, "obsolete.html"), "utf8").catch(() => null), null);
+    assert.equal(await readFile(path.join(verify, "assets/expired.js"), "utf8").catch(() => null), null);
+    const history = JSON.parse(await readFile(path.join(verify, ".pages-asset-history.json"), "utf8")) as { current: string[]; retired: Record<string, number> };
+    assert.deepEqual(history.current, ["media/fresh.webp", "media/kept.webp"]);
+    assert.deepEqual(Object.keys(history.retired), ["media/recent.webp"]);
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
 });

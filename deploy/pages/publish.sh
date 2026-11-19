@@ -31,6 +31,7 @@ cp "$project/deploy/pages/output-README.md" "$scratch/site/README.md"
 
 ssh_options=(
   ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=12
+  -o ServerAliveInterval=30 -o ServerAliveCountMax=4
   -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$GAMEHOT_PAGES_KNOWN_HOSTS"
   -i "$GAMEHOT_PAGES_KEY"
 )
@@ -38,14 +39,15 @@ printf -v GIT_SSH_COMMAND '%q ' "${ssh_options[@]}"
 export GIT_SSH_COMMAND GIT_TERMINAL_PROMPT=0
 remote="ssh://git@github.com/$GAMEHOT_PAGES_REPO.git"
 checkout="$scratch/checkout"
-git clone --quiet --depth=2 --single-branch --branch main "$remote" "$checkout"
+git clone --quiet --depth=2 --filter=blob:none --no-checkout --single-branch --branch main "$remote" "$checkout"
 python3 "$project/deploy/pages/retain-assets.py" "$scratch/site" "$checkout"
 site_kib=$(du -sk "$scratch/site" | awk '{print $1}')
 if (( site_kib > 900 * 1024 )); then
   printf '%s\n' 'Snapshot and retained assets exceed the safe Pages publishing size; the previous site remains published.' >&2
   exit 1
 fi
-git -C "$checkout" rm -qr --ignore-unmatch -- .
+git -C "$checkout" rm -qr --cached --ignore-unmatch -- .
+find "$checkout" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf -- {} +
 cp -a "$scratch/site/." "$checkout/"
 git -C "$checkout" add --all
 if git -C "$checkout" diff --cached --quiet; then
