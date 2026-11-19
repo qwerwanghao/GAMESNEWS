@@ -343,10 +343,11 @@ test("Pages blobless clone retains recently retired assets and removes expired o
     await writeFile(path.join(seed, "obsolete.html"), "old page\n");
     await writeFile(path.join(seed, "media/kept.webp"), "kept-bytes");
     await writeFile(path.join(seed, "media/recent.webp"), "recent-bytes");
+    await writeFile(path.join(seed, "media/recent-2.webp"), "recent-2-bytes");
     await writeFile(path.join(seed, "assets/expired.js"), "expired-bytes");
     await writeFile(path.join(seed, ".pages-asset-history.json"), JSON.stringify({
-      current: ["assets/expired.js", "media/kept.webp", "media/recent.webp"],
-      retired: { "media/recent.webp": now - 300, "assets/expired.js": now - 8000 },
+      current: ["assets/expired.js", "media/kept.webp", "media/recent-2.webp", "media/recent.webp"],
+      retired: { "media/recent.webp": now - 300, "media/recent-2.webp": now - 300, "assets/expired.js": now - 8000 },
     }));
     execFileSync("git", ["-C", seed, "add", "--all"]);
     execFileSync("git", ["-C", seed, "commit", "--quiet", "-m", "Initial snapshot"]);
@@ -359,7 +360,13 @@ test("Pages blobless clone retains recently retired assets and removes expired o
 
     execFileSync("git", ["clone", "--quiet", "--depth=2", "--filter=blob:none", "--no-checkout", "--single-branch", "--branch", "main", `file://${remote}`, clone]);
     assert.equal(execFileSync("git", ["-C", clone, "ls-files"], { encoding: "utf8" }).trim(), "");
-    execFileSync("python3", ["deploy/pages/retain-assets.py", snapshot, clone]);
+    const retainRun = spawnSync("python3", ["deploy/pages/retain-assets.py", snapshot, clone], {
+      encoding: "utf8",
+      env: { ...process.env, GIT_TRACE: "1" },
+    });
+    assert.equal(retainRun.status, 0, retainRun.stderr);
+    const fetchCount = retainRun.stderr.split("\n").filter((line) => line.includes("built-in: git fetch")).length;
+    assert.equal(fetchCount, 2, `Expected batched promisor fetches (1 history + 1 batch for retired blobs), got ${fetchCount}`);
     execFileSync("git", ["-C", clone, "rm", "-qr", "--cached", "--ignore-unmatch", "--", "."]);
     for (const entry of await readdir(clone)) {
       if (entry !== ".git") await rm(path.join(clone, entry), { recursive: true, force: true });
@@ -375,11 +382,12 @@ test("Pages blobless clone retains recently retired assets and removes expired o
     assert.equal(await readFile(path.join(verify, "media/kept.webp"), "utf8"), "kept-bytes");
     assert.equal(await readFile(path.join(verify, "media/fresh.webp"), "utf8"), "fresh-bytes");
     assert.equal(await readFile(path.join(verify, "media/recent.webp"), "utf8"), "recent-bytes");
+    assert.equal(await readFile(path.join(verify, "media/recent-2.webp"), "utf8"), "recent-2-bytes");
     assert.equal(await readFile(path.join(verify, "obsolete.html"), "utf8").catch(() => null), null);
     assert.equal(await readFile(path.join(verify, "assets/expired.js"), "utf8").catch(() => null), null);
     const history = JSON.parse(await readFile(path.join(verify, ".pages-asset-history.json"), "utf8")) as { current: string[]; retired: Record<string, number> };
     assert.deepEqual(history.current, ["media/fresh.webp", "media/kept.webp"]);
-    assert.deepEqual(Object.keys(history.retired), ["media/recent.webp"]);
+    assert.deepEqual(Object.keys(history.retired).sort(), ["media/recent-2.webp", "media/recent.webp"]);
   } finally {
     await rm(fixture, { recursive: true, force: true });
   }

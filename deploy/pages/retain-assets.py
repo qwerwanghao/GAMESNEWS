@@ -31,19 +31,49 @@ def is_git_checkout(checkout: Path) -> bool:
     return (checkout / ".git").exists()
 
 
-def head_files(checkout: Path, *paths: str) -> list[str]:
+def head_blobs(checkout: Path, ref: str, *paths: str) -> dict[str, str]:
     result = subprocess.run(
-        ["git", "-C", str(checkout), "ls-tree", "-r", "--name-only", "HEAD", "--", *paths],
-        capture_output=True, text=True, check=False,
+        ["git", "-C", str(checkout), "ls-tree", "-r", "-z", ref, "--", *paths],
+        capture_output=True, check=False,
     )
     if result.returncode != 0:
-        return []
-    return [line for line in result.stdout.splitlines() if line]
+        return {}
+    blobs: dict[str, str] = {}
+    for entry in result.stdout.split(b"\0"):
+        if not entry:
+            continue
+        meta, _, raw_path = entry.partition(b"\t")
+        parts = meta.split()
+        if len(parts) >= 3 and parts[1] == b"blob":
+            blobs[raw_path.decode("utf-8")] = parts[2].decode("ascii")
+    return blobs
 
 
-def checkout_paths(checkout: Path, paths: list[str]) -> None:
+def prefetch_blobs(checkout: Path, oids: list[str]) -> None:
+    unique = sorted({oid for oid in oids if oid})
+    if not unique:
+        return
+    remote = subprocess.run(
+        ["git", "-C", str(checkout), "config", "--get", "remote.origin.promisor"],
+        capture_output=True, text=True, check=False,
+    )
+    if remote.returncode != 0 or remote.stdout.strip().lower() != "true":
+        return
+    subprocess.run(
+        [
+            "git", "-C", str(checkout), "-c", "fetch.negotiationAlgorithm=noop",
+            "fetch", "origin", "--quiet", "--no-tags", "--no-write-fetch-head",
+            "--recurse-submodules=no", "--filter=blob:none", "--stdin",
+        ],
+        input=("\n".join(unique) + "\n").encode("ascii"),
+        check=True,
+    )
+
+
+def checkout_paths(checkout: Path, paths: list[str], blobs: dict[str, str]) -> None:
     if not paths:
         return
+    prefetch_blobs(checkout, [blobs.get(path, "") for path in paths])
     payload = ("\0".join(paths) + "\0").encode("utf-8")
     subprocess.run(
         ["git", "-C", str(checkout), "checkout", "--quiet", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"],
@@ -55,8 +85,9 @@ def retain(snapshot: Path, checkout: Path, now: int | None = None) -> None:
     now = int(time.time()) if now is None else now
     history_path = checkout / HISTORY
     git_checkout = is_git_checkout(checkout)
-    if not history_path.is_file() and git_checkout and HISTORY in head_files(checkout, HISTORY):
-        checkout_paths(checkout, [HISTORY])
+    head_tree = head_blobs(checkout, "HEAD", HISTORY, "assets", "media") if git_checkout else {}
+    if not history_path.is_file() and git_checkout and HISTORY in head_tree:
+        checkout_paths(checkout, [HISTORY], head_tree)
     had_history = history_path.is_file()
     try:
         old = json.loads(history_path.read_text()) if had_history else {"current": [], "retired": {}}
@@ -67,7 +98,7 @@ def retain(snapshot: Path, checkout: Path, now: int | None = None) -> None:
 
     current = set(files(snapshot))
     retired: dict[str, int] = {}
-    previous_files = head_files(checkout, "assets", "media") if git_checkout else list(files(checkout))
+    previous_files = [name for name in head_tree if name != HISTORY] if git_checkout else list(files(checkout))
     to_keep: list[tuple[str, int]] = []
     for name in previous_files:
         if name in current or not safe_asset(name):
@@ -81,7 +112,7 @@ def retain(snapshot: Path, checkout: Path, now: int | None = None) -> None:
 
     if git_checkout:
         missing = [name for name, _ in to_keep if not (checkout / name).is_file()]
-        checkout_paths(checkout, missing)
+        checkout_paths(checkout, missing, head_tree)
 
     for name, last_seen in to_keep:
         source = checkout / name
@@ -95,14 +126,14 @@ def retain(snapshot: Path, checkout: Path, now: int | None = None) -> None:
     if not had_history:
         # The first rollout may already have cached pages from the parent commit.
         # Bootstrap its assets once; subsequent runs age them using the manifest.
-        listing = subprocess.run(
-            ["git", "-C", str(checkout), "ls-tree", "-r", "--name-only", "HEAD^", "--", "assets", "media"],
-            capture_output=True, text=True, check=False,
-        )
-        if listing.returncode == 0:
-            for name in listing.stdout.splitlines():
-                if not safe_asset(name) or name in current or name in retired:
-                    continue
+        parent_tree = head_blobs(checkout, "HEAD^", "assets", "media") if git_checkout else {}
+        parent_candidates = [
+            name for name in parent_tree
+            if safe_asset(name) and name not in current and name not in retired
+        ]
+        if parent_candidates:
+            prefetch_blobs(checkout, [parent_tree[name] for name in parent_candidates])
+            for name in parent_candidates:
                 content = subprocess.run(
                     ["git", "-C", str(checkout), "show", f"HEAD^:{name}"], capture_output=True, check=True,
                 ).stdout

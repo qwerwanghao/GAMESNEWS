@@ -30,8 +30,8 @@ test -s "$scratch/site/index.html"
 cp "$project/deploy/pages/output-README.md" "$scratch/site/README.md"
 
 ssh_options=(
-  ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=12
-  -o ServerAliveInterval=30 -o ServerAliveCountMax=4
+  ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=30
+  -o ConnectionAttempts=3 -o ServerAliveInterval=30 -o ServerAliveCountMax=4
   -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$GAMEHOT_PAGES_KNOWN_HOSTS"
   -i "$GAMEHOT_PAGES_KEY"
 )
