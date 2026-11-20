@@ -93,7 +93,7 @@ function ReviewBox({ review }: { review?: PickReviewView | null }) {
 function YearBlock({ year, first = false }: { year: PickYearView; first?: boolean }) {
   const title = year.winnerZh && year.winnerZh !== year.winner ? `${year.winnerZh}（${year.winner}）` : year.winner;
   return (
-    <section className="card p-5 lg:p-6">
+    <section className={`card p-5 lg:p-6${first ? "" : " cv-year"}`}>
       <div className="flex items-baseline gap-3 border-b border-line-soft pb-3">
         <h2 className="num text-[20px] font-bold text-ink">{year.year}</h2>
         <span className="text-[12px] text-ink-4">年度游戏必玩推荐</span>
@@ -186,7 +186,7 @@ export default function PicksPage() {
       ) : (
         <ol className="card divide-y divide-line-soft">
           {(pick.items ?? []).map((item, index) => (
-            <li key={`${item.rank}-${item.name}`} className="grid grid-cols-[26px_minmax(0,1fr)] gap-x-3 px-4 py-4 sm:grid-cols-[28px_minmax(0,1fr)] sm:px-5 sm:py-5">
+            <li key={`${item.rank}-${item.name}`} className={`grid grid-cols-[26px_minmax(0,1fr)] gap-x-3 px-4 py-4 sm:grid-cols-[28px_minmax(0,1fr)] sm:px-5 sm:py-5${index > 0 ? " cv-pick-row" : ""}`}>
               <span className={`num pt-0.5 text-[15px] font-black ${item.rank <= 3 ? "text-accent" : "text-ink-4"}`}>
                 {item.rank}
               </span>

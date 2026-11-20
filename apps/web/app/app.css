@@ -309,6 +309,21 @@
   .disclosure > summary::-webkit-details-marker {
     display: none;
   }
+  /* Skip layout and paint for off-screen list items while keeping them searchable and preserving
+     their last rendered height once visited. Applied only to self-contained rows without sticky
+     descendants or negative-margin overflow outside their own box. */
+  .cv-row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 120px;
+  }
+  .cv-pick-row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 240px;
+  }
+  .cv-year {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 560px;
+  }
 }
 
 /* Where the browser can animate to an auto height, disclosures open and close smoothly. */

@@ -94,7 +94,7 @@ function FreeCard({ offer, index }: { offer: FreeOffer; index: number }) {
 
 function LowRow({ deal, index }: { deal: SteamHistoricalLowDeal; index: number }) {
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_56px_110px_minmax(0,200px)] lg:px-5">
+    <li className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_56px_110px_minmax(0,200px)] lg:px-5${index >= 4 ? " cv-row" : ""}`}>
       <div className="flex min-w-0 items-center gap-3">
         <ContentImage image={deal.image} alt={deal.title} priority={index === 0} eager={index > 0 && index < 5} maxWidth={336} className="w-20 sm:w-24" sizes="96px" />
         <a href={deal.url} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent">
@@ -134,7 +134,7 @@ function SteamRow({ game }: { game: SteamPriceWatch }) {
   const newLow = game.isNewLow === true;
   const historicalLow = verifiedHistory(game);
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_48px_100px_minmax(0,180px)] lg:px-5">
+    <li className="cv-row grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_48px_100px_minmax(0,180px)] lg:px-5">
       <div className="flex min-w-0 items-center gap-3">
         <ContentImage image={game.image} alt={game.title} maxWidth={336} className="w-20 sm:w-24" sizes="96px" />
         <a href={game.url} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent">

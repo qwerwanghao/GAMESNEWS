@@ -654,12 +654,31 @@ const index = [...poolItems.values()].map((item) => {
 await emit("search-index.json", JSON.stringify(index));
 
 const themeInit = `(function(){try{var m=localStorage.getItem('gamehot-theme')||'system';var d=m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');document.documentElement.setAttribute('data-font',localStorage.getItem('gamehot-font')==='browser'?'browser':'system')}catch(e){}})();`;
+const speculationRules = JSON.stringify({
+  prefetch: [{
+    where: {
+      and: [
+        { href_matches: `${site.pathname}*` },
+        { not: { href_matches: `${site.pathname}feed*` } },
+        { not: { href_matches: `${site.pathname}search/*` } },
+        { not: { href_matches: `${site.pathname}media/*` } },
+        { not: { href_matches: `${site.pathname}assets/*` } },
+        { not: { href_matches: `${site.pathname}report-data/*` } },
+        { not: { href_matches: `${site.pathname}groups/*` } },
+        { not: { href_matches: `${site.pathname}*.json` } },
+        { not: { href_matches: `${site.pathname}*.xml` } },
+        { not: { selector_matches: "[download], [target=_blank]" } },
+      ],
+    },
+    eagerness: "moderate",
+  }],
+});
 for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
   const $ = load(markup);
   $("script, link[rel=modulepreload], link[rel=manifest], meta[name=aihot-release]").remove();
   $("html").attr("lang", "zh-CN");
   $("head").prepend(`<script>${themeInit}</script>`);
-  $("head").append(`<meta name="gamehot-site-root" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script>`);
+  $("head").append(`<meta name="gamehot-site-root" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script><script type="speculationrules">${speculationRules}</script>`);
   if (route === "about/") {
     const canvas = $('section[aria-labelledby="how"] canvas').first();
     const river = canvas.parent();

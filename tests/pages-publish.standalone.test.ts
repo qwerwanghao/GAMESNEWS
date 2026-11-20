@@ -241,6 +241,22 @@ test("Pages emits sw.js, injects LCP preload links, and strips redundant AVIF so
     const sw = await readFile(path.join(fixture.output, "sw.js"), "utf8");
     assert.match(sw, /gamehot-immutable-v1/);
     const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    const rulesEl = $('head script[type="speculationrules"]');
+    assert.equal(rulesEl.length, 1);
+    const rules = JSON.parse(rulesEl.text()) as { prefetch: Array<{ eagerness: string; where: { and: unknown[] } }> };
+    assert.equal(rules.prefetch[0]?.eagerness, "moderate");
+    assert.deepEqual(rules.prefetch[0]?.where.and, [
+      { href_matches: "/gamehot/*" },
+      { not: { href_matches: "/gamehot/feed*" } },
+      { not: { href_matches: "/gamehot/search/*" } },
+      { not: { href_matches: "/gamehot/media/*" } },
+      { not: { href_matches: "/gamehot/assets/*" } },
+      { not: { href_matches: "/gamehot/report-data/*" } },
+      { not: { href_matches: "/gamehot/groups/*" } },
+      { not: { href_matches: "/gamehot/*.json" } },
+      { not: { href_matches: "/gamehot/*.xml" } },
+      { not: { selector_matches: "[download], [target=_blank]" } },
+    ]);
     const preload = $('head link[rel="preload"][as="image"]');
     assert.equal(preload.length, 1);
     assert.equal(preload.attr("type"), "image/avif");
