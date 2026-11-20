@@ -4,7 +4,11 @@ import { renderPage } from "./render.ts";
 import { chromium, expect } from "@playwright/test";
 import { fakeApi, startWebServer, visit } from "./web-server.ts";
 
-const image = (name: string) => ({ url: `https://cdn.example/${name}.jpg`, width: 640, height: 360, alt: `${name}画面`, sourceUrl: `https://source.example/${name}` });
+const image = (name: string) => ({
+  url: `https://cdn.example/${name}.jpg`,
+  srcSet: [336, 480, 720, 1200, 1600].map((width) => `https://cdn.example/${name}-${width}.jpg ${width}w`).join(", "),
+  width: 640, height: 360, alt: `${name}画面`, sourceUrl: `https://source.example/${name}`,
+});
 const review = (name: string) => ({
   title: `${name}深度评测`,
   source: "游民星空",
@@ -57,6 +61,12 @@ test("pick TGA pages show the winner, nominee covers, and in-depth review summar
   assert.ok(html.includes("深度评测简述 · 游民星空"));
   assert.ok(html.includes('href="https://review.example/winner"'));
   assert.equal((html.match(/<img\b/g) ?? []).length, 2);
+  assert.match(html, /loading="eager"/);
+  assert.match(html, /fetchPriority="high"|fetchpriority="high"/i);
+  assert.ok(html.includes("winner-480.jpg 480w"));
+  assert.ok(!html.includes("winner-720.jpg 720w"));
+  assert.ok(html.includes("nominee-720.jpg 720w"));
+  assert.ok(!html.includes("nominee-1200.jpg 1200w"));
 });
 
 test("editorial picks show each game cover, note, and authoritative review link", async () => {
@@ -69,6 +79,10 @@ test("editorial picks show each game cover, note, and authoritative review link"
   assert.ok(html.includes("说明"));
   assert.ok(html.includes("阅读《game深度评测》原文"));
   assert.ok(html.includes('href="https://review.example/game"'));
+  assert.match(html, /loading="eager"/);
+  assert.match(html, /fetchPriority="high"|fetchpriority="high"/i);
+  assert.ok(html.includes("game-480.jpg 480w"));
+  assert.ok(!html.includes("game-720.jpg 720w"));
 });
 
 test("genre rankings show Steam Top 10 covers, review stats, prices, and genre chips", async () => {
@@ -91,17 +105,34 @@ test("genre rankings show Steam Top 10 covers, review stats, prices, and genre c
   assert.ok(html.includes("特别好评 · 88%"));
   assert.ok(html.includes('src="https://cdn.example/game.jpg"'));
   assert.ok(html.includes('href="https://store.steampowered.com/app/730/"'));
+  assert.match(html, /loading="eager"/);
+  assert.match(html, /fetchPriority="high"|fetchpriority="high"/i);
+  assert.ok(html.includes("game-480.jpg 480w"));
+  assert.ok(!html.includes("game-720.jpg 720w"));
 });
 
 test("free and Steam offers show their own covers and keep store links", async () => {
   const { default: Page } = await import("../app/routes/freebies.tsx");
-  const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [{ store: "epic", storeName: "Epic", title: "Free", url: "https://store.example/free", originalPrice: 100, currency: "CNY", startsAt: null, endsAt: null, image: image("free") }], steam: [{ appid: 1, title: "Steam", url: "https://store.example/steam", discountPercent: 50, finalPrice: 100, normalPrice: 200, trackedLow: 100, trackedLowAt: "2026-01-01", currency: "CNY", image: image("steam") }] };
-  for (const [steam, name] of [[false, "free"], [true, "steam"]] as const) {
-    const html = await renderPage(Page, { data, steam });
-    assert.ok(html.includes(`src="https://cdn.example/${name}.jpg"`));
-    assert.ok(html.includes(`href="https://source.example/${name}"`));
-    assert.ok(html.includes(`href="https://store.example/${name}"`));
-  }
+  const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [{ store: "epic", storeName: "Epic", title: "Free", url: "https://store.example/free", originalPrice: 100, currency: "CNY", startsAt: null, endsAt: null, image: image("free") }], steam: [{ appid: 1, title: "Steam", url: "https://store.example/steam", discountPercent: 50, finalPrice: 100, normalPrice: 200, trackedLow: 100, trackedLowAt: "2026-01-01", currency: "CNY", image: image("steam") }], steamLows: [{ appid: 2, title: "Low", url: "https://store.steampowered.com/app/2/", currency: "CNY", normalPrice: 200, finalPrice: 50, discountPercent: 75, lowPrice: 50, lowAt: "2026-11-01T00:00:00Z", checkedAt: "2026-11-18T00:00:00Z", itadId: portal2HistoricalLow.itadId, itadUrl: portal2HistoricalLow.url, image: image("low") }] };
+  const freeHtml = await renderPage(Page, { data, steam: false });
+  assert.ok(freeHtml.includes('src="https://cdn.example/free.jpg"'));
+  assert.ok(freeHtml.includes('href="https://source.example/free"'));
+  assert.ok(freeHtml.includes('href="https://store.example/free"'));
+  assert.doesNotMatch(freeHtml, /sizes="auto\b/);
+  assert.match(freeHtml, /loading="eager"/);
+  assert.match(freeHtml, /fetchPriority="high"|fetchpriority="high"/i);
+  assert.ok(freeHtml.includes("free-1200.jpg 1200w"));
+  assert.ok(!freeHtml.includes("free-1600.jpg 1600w"));
+
+  const steamHtml = await renderPage(Page, { data, steam: true });
+  assert.ok(steamHtml.includes('src="https://cdn.example/steam.jpg"'));
+  assert.ok(steamHtml.includes('src="https://cdn.example/low.jpg"'));
+  assert.match(steamHtml, /loading="eager"/);
+  assert.match(steamHtml, /fetchPriority="high"|fetchpriority="high"/i);
+  assert.ok(steamHtml.includes("low-336.jpg 336w"));
+  assert.ok(!steamHtml.includes("low-480.jpg 480w"));
+  assert.ok(steamHtml.includes("steam-336.jpg 336w"));
+  assert.ok(!steamHtml.includes("steam-480.jpg 480w"));
 });
 
 test("free page keeps the GamerPower entry separate from verified Epic offers", async () => {
@@ -288,35 +319,41 @@ test("topics page shows compact picks pills, folds zero-recent topics, and shows
   assert.ok(!html.includes('src="https://cdn.example/winner.jpg"'));
 });
 
-test("pick detail and genre ranking loaders request HTTP endpoints and preserve 404", async () => {
+test("pick detail and genre ranking loaders request HTTP endpoints, strip inactive collections and preserve 404", async () => {
   const { loader: pickLoader } = await import("../app/routes/picks.tsx");
   const { loader: rankingsLoader } = await import("../app/routes/rankings.tsx");
   const originalFetch = globalThis.fetch;
   const seen: string[] = [];
+  const otherPick = { ...pick, slug: "other-pick", label: "其它", years: [{ ...pick.years![0]!, year: 2020 }] };
   globalThis.fetch = async (input) => {
     const url = String(input);
     seen.push(url);
     if (url.includes("/api/site/picks/example")) return Response.json({ pick });
     if (url.includes("/api/site/picks/missing")) return Response.json({ error: "not found" }, { status: 404 });
-    if (url.endsWith("/api/site/picks")) return Response.json({ picks: [pick] });
-    if (url.endsWith("/api/site/rankings")) return Response.json({ fetchedAt: null, groups: [{ key: "core", name: "核心" }], genres: [genreRanking("action", "动作")] });
+    if (url.endsWith("/api/site/picks")) return Response.json({ picks: [pick, otherPick] });
+    if (url.endsWith("/api/site/rankings")) return Response.json({ fetchedAt: null, groups: [{ key: "core", name: "核心" }], genres: [genreRanking("action", "动作"), genreRanking("rpg", "角色扮演")] });
     return Response.json({ error: "not found" }, { status: 404 });
   };
   try {
     const rootResult = await pickLoader({ params: {}, request: new Request("http://localhost/picks") } as never);
     assert.equal(rootResult.data.pick.slug, "example");
     assert.equal(rootResult.data.isDetail, false);
+    assert.equal(rootResult.data.tabs.length, 2);
+    assert.equal(rootResult.data.tabs[1]?.years, undefined, "inactive pick tabs omit heavy years/items payloads");
 
     const request = new Request("http://localhost/picks/example");
     const result = await pickLoader({ params: { slug: "example" }, request } as never);
     assert.equal(result.data.pick.years?.[0]?.winnerImage?.url, image("winner").url);
     assert.equal(result.data.isDetail, true);
+    assert.equal(result.data.tabs[0]?.years, undefined);
     await assert.rejects(() => pickLoader({ params: { slug: "missing" }, request } as never), (error: any) => error.init?.status === 404);
     assert.ok(seen.some((u) => u.endsWith("/api/site/picks/example")));
     assert.ok(seen.some((u) => u.endsWith("/api/site/picks/missing")));
 
     const rankRes = await rankingsLoader({ params: { slug: "action" }, request: new Request("http://localhost/rankings/action") } as never);
     assert.equal(rankRes.data.activeSlug, "action");
+    assert.ok(rankRes.data.genres.find((g) => g.slug === "action")!.items.length > 0);
+    assert.equal(rankRes.data.genres.find((g) => g.slug === "rpg")!.items.length, 0, "inactive genre items are stripped from loader data");
     await assert.rejects(
       () => rankingsLoader({ params: { slug: "missing-genre" }, request: new Request("http://localhost/rankings/missing-genre") } as never),
       (error: any) => error.init?.status === 404,
@@ -344,7 +381,7 @@ test("wide free-game cards request enough image pixels on high-DPI desktops", as
 });
 
 test("game image pages fit phones and Steam history fits desktop without losing covers", async () => {
-  const cover = { ...image("game"), url: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" };
+  const cover = { ...image("game"), url: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", srcSet: undefined };
   const editorPick = {
     slug: "editor",
     kind: "editorial",
@@ -418,7 +455,7 @@ test("game image pages fit phones and Steam history fits desktop without losing 
 });
 
 test("navigation highlights, chip switching, sidebar order, and mobile back targets work for picks and genre rankings", async () => {
-  const cover = { ...image("navgame"), url: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" };
+  const cover = { ...image("navgame"), url: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", srcSet: undefined };
   const tgaPick = {
     slug: "tga-game-of-the-year",
     kind: "tga",

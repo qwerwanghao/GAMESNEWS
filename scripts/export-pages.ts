@@ -293,12 +293,16 @@ for (const [route, currentTimeline] of timelines) {
       group.push(card);
       groups.set(day, group);
     }
+    let pictured = 0;
     let groupIndex = 0;
     for (const [day, cards] of groups) {
       const wrapped = load(renderTimelineSection(day, beijingDate(Date.now()), currentTimeline.dayCounts[day] ?? cards.length, groupIndex === 0));
       const section = wrapped("section").first();
       for (const card of cards) {
-        const rendered = load(renderTimelineSlot(card, currentTimeline.filters));
+        const isPictured = !(card.item.channel === "x" && !!card.item.x) && !!card.item.image;
+        const imagePriority = isPictured ? (pictured === 0 ? "high" : pictured < 3 ? "eager" : undefined) : undefined;
+        if (isPictured) pictured++;
+        const rendered = load(renderTimelineSlot(card, currentTimeline.filters, imagePriority));
         const slot = rendered("li[data-card-key]").first();
         if (card.group?.memberIds?.length) slot.attr("data-snapshot-member-ids", JSON.stringify(card.group.memberIds.filter((id) => idPattern.test(id))));
         if (card.group && idPattern.test(card.group.factId) && (card.group.additionalSourceCount > 0 || card.group.reportCount > 1)) {
@@ -462,15 +466,26 @@ const srcsetCandidates = (value: string) => value.split(",").flatMap((part) => {
   const match = part.trim().match(/^(\S+)(?:\s+(\d+w|(?:\d+(?:\.\d+)?|\.\d+)x))?$/);
   return match ? [{ url: match[1]!, descriptor: match[2] ?? "" }] : [];
 });
-const collectMediaTree = (value: unknown, depth = 0, key = "") => {
+const withinWidth = (descriptor: string, maxWidth?: number) => {
+  if (!maxWidth) return true;
+  const match = descriptor.match(/^(\d+)w$/);
+  return !match || Number(match[1]) <= maxWidth;
+};
+const collectSrcset = (value: string, maxWidth?: number) => {
+  const all = srcsetCandidates(value);
+  const kept = all.filter((c) => withinWidth(c.descriptor, maxWidth));
+  const selected = kept.length ? kept : all.filter((c) => /^\d+w$/.test(c.descriptor)).sort((a, b) => Number.parseInt(a.descriptor, 10) - Number.parseInt(b.descriptor, 10)).slice(0, 1);
+  for (const candidate of selected) collectMedia(candidate.url);
+};
+const collectMediaTree = (value: unknown, maxWidth?: number, depth = 0, key = "") => {
   if (!value || depth > 8) return;
   if (typeof value === "string") {
-    if (key.toLowerCase() === "srcset") for (const candidate of srcsetCandidates(value)) collectMedia(candidate.url);
+    if (key.toLowerCase() === "srcset") collectSrcset(value, maxWidth);
     else collectMedia(value);
     return;
   }
   if (typeof value !== "object") return;
-  for (const [name, child] of Object.entries(value)) collectMediaTree(child, depth + 1, name);
+  for (const [name, child] of Object.entries(value)) collectMediaTree(child, maxWidth, depth + 1, name);
 };
 for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
   const $ = load(markup);
@@ -479,13 +494,13 @@ for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
 }
 // The pool, offer and hot JSON surfaces ship in the snapshot or feed its client-side
 // redraws; their images are part of the export even when no server page rendered them.
-for (const item of poolItems.values()) collectMediaTree(item.image);
-for (const entry of offers?.free ?? []) collectMediaTree(entry.image);
-for (const entry of offers?.steam ?? []) collectMediaTree(entry.image);
-for (const entry of (offers?.steamLows ?? []).slice(0, OFFERS.steamLowLimit)) collectMediaTree(entry.image);
-for (const entry of hot?.entries ?? []) { collectMediaTree(entry.image); collectMediaTree((entry as unknown as { cover?: unknown }).cover); }
-for (const group of groupReports.values()) for (const report of group.reports) collectMediaTree(report.image);
-if (stats) for (const entry of stats.latest) collectMediaTree((entry as unknown as { image?: unknown }).image);
+for (const item of poolItems.values()) collectMediaTree(item.image, 720);
+for (const entry of offers?.free ?? []) collectMediaTree(entry.image, 1200);
+for (const entry of offers?.steam ?? []) collectMediaTree(entry.image, 336);
+for (const entry of (offers?.steamLows ?? []).slice(0, OFFERS.steamLowLimit)) collectMediaTree(entry.image, 336);
+for (const entry of hot?.entries ?? []) { collectMediaTree(entry.image, 1200); collectMediaTree((entry as unknown as { cover?: unknown }).cover, 1200); }
+for (const group of groupReports.values()) for (const report of group.reports) collectMediaTree(report.image, 336);
+if (stats) for (const entry of stats.latest) collectMediaTree((entry as unknown as { image?: unknown }).image, 720);
 const media = new Map<string, string>();
 const mediaFailures: string[] = [];
 const mediaSkip = (route: string, reason: string) => { mediaFailures.push(`${route} (${reason})`); };
@@ -534,14 +549,19 @@ const externalMedia = (raw: string): string | null => {
   if (url.pathname === "/api/img-proxy" || [...url.searchParams.keys()].some((key) => /^(?:sig|signature|exp|expires|x-amz-.+|x-goog-.+)$/i.test(key))) return null;
   return safe;
 };
-const rewriteSrcset = (value: string) => srcsetCandidates(value).flatMap(({ url, descriptor }) => {
-  const file = mediaFile(url);
-  const rewritten = file ? publicUrl(file) : !asLocal(url) ? externalMedia(url) : null;
-  return rewritten ? [`${rewritten}${descriptor ? ` ${descriptor}` : ""}`] : [];
-}).join(", ");
-function rewriteMediaTree(value: unknown, key = ""): unknown {
+const rewriteSrcset = (value: string, maxWidth?: number) => {
+  const all = srcsetCandidates(value);
+  const kept = all.filter((c) => withinWidth(c.descriptor, maxWidth));
+  const selected = kept.length ? kept : all.filter((c) => /^\d+w$/.test(c.descriptor)).sort((a, b) => Number.parseInt(a.descriptor, 10) - Number.parseInt(b.descriptor, 10)).slice(0, 1);
+  return selected.flatMap(({ url, descriptor }) => {
+    const file = mediaFile(url);
+    const rewritten = file ? publicUrl(file) : !asLocal(url) ? externalMedia(url) : null;
+    return rewritten ? [`${rewritten}${descriptor ? ` ${descriptor}` : ""}`] : [];
+  }).join(", ");
+};
+function rewriteMediaTree(value: unknown, maxWidth?: number, key = ""): unknown {
   if (typeof value === "string") {
-    if (key.toLowerCase() === "srcset") return rewriteSrcset(value) || null;
+    if (key.toLowerCase() === "srcset") return rewriteSrcset(value, maxWidth) || null;
     const local = asLocal(value);
     if (local && /^\/(?:api\/img-proxy|media\/)/.test(local.pathname)) {
       const file = mediaFile(value);
@@ -550,8 +570,8 @@ function rewriteMediaTree(value: unknown, key = ""): unknown {
     if (/^(?:url|src|poster|fullUrl|sourceUrl)$/i.test(key) && !local) return externalMedia(value);
     return value;
   }
-  if (Array.isArray(value)) return value.map((entry) => rewriteMediaTree(entry));
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, rewriteMediaTree(entry, name)]));
+  if (Array.isArray(value)) return value.map((entry) => rewriteMediaTree(entry, maxWidth));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, rewriteMediaTree(entry, maxWidth, name)]));
   return value;
 }
 /** The search/starred card's image view, resolved to public snapshot assets when they exist. */
@@ -562,7 +582,7 @@ function mediaImage(source: unknown): { url: string; width?: number; height?: nu
   if (!url) return null;
   const file = mediaFile(url);
   if (!file) return null;
-  const candidates = typeof view.srcSet === "string" ? rewriteSrcset(view.srcSet) : "";
+  const candidates = typeof view.srcSet === "string" ? rewriteSrcset(view.srcSet, 720) : "";
   return {
     url: publicUrl(file),
     ...(candidates ? { srcSet: candidates } : {}),
@@ -575,6 +595,8 @@ const clientSource = await readFile(new URL("../deploy/pages/static.js", import.
 const clientHash = createHash("sha256").update(clientSource).digest("hex").slice(0, 12);
 const clientPath = `assets/snapshot-${clientHash}.js`;
 await emit(clientPath, clientSource);
+const swSource = await readFile(new URL("../deploy/pages/sw.js", import.meta.url), "utf8");
+await emit("sw.js", swSource);
 // The shared brand config contains the development default URL, even though the
 // illustration does not use it. Keep the published bundle entirely public-facing.
 const riverSource = (await readFile(new URL("../deploy/pages/river.bundle.js", import.meta.url), "utf8"))
@@ -594,7 +616,7 @@ for (const visual of reportVisuals.values()) {
 }
 await emit("about-data.json", JSON.stringify({
   sources: stats?.sampleSources ?? [],
-  latest: (stats?.latest ?? []).filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`)).map((item) => rewriteMediaTree(item)),
+  latest: (stats?.latest ?? []).filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`)).map((item) => rewriteMediaTree(item, 720)),
 }));
 for (const [key, group] of groupReports) {
   await emit(`groups/${key}.json`, JSON.stringify({ reports: group.reports.flatMap((report) => {
@@ -818,6 +840,32 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     const rewritten = rewriteSrcset(node.attr("srcset") ?? "");
     if (rewritten) node.attr("srcset", rewritten); else node.removeAttr("srcset");
   });
+  $("picture").each((_i, el) => {
+    const picture = $(el);
+    const avif = picture.children('source[type="image/avif"]');
+    if (!avif.length) return;
+    const imgSet = picture.children("img").first().attr("srcset") ?? "";
+    const avifSet = avif.attr("srcset") ?? "";
+    if (!avifSet || (imgSet && avifSet === imgSet)) avif.remove();
+  });
+  const lcp = $('img[fetchpriority="high"]:not([hidden])').first();
+  if (lcp.length) {
+    const avif = lcp.closest("picture").children('source[type="image/avif"][srcset]').first();
+    const preload = $('<link rel="preload" as="image" fetchpriority="high">');
+    if (avif.length) {
+      preload.attr({ type: "image/avif", imagesrcset: avif.attr("srcset")! });
+      const sizes = avif.attr("sizes") || lcp.attr("sizes");
+      if (sizes) preload.attr("imagesizes", sizes);
+      $("head").append(preload);
+    } else if (lcp.attr("srcset")) {
+      preload.attr("imagesrcset", lcp.attr("srcset")!);
+      if (lcp.attr("sizes")) preload.attr("imagesizes", lcp.attr("sizes")!);
+      $("head").append(preload);
+    } else if (lcp.attr("src")) {
+      preload.attr("href", lcp.attr("src")!);
+      $("head").append(preload);
+    }
+  }
   $("use[href]").each((_i, el) => {
     const use = $(el);
     const local = asLocal(use.attr("href") ?? "");
@@ -856,7 +904,8 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
 // Keep the first screen small while letting the static selected feed load all
 // published timeline cards as the reader scrolls. Chunks contain the same
 // sanitized original components as the first page and are content-addressed.
-const feedChunkSize = 40;
+const firstChunkSize = 15;
+const nextChunkSize = 40;
 for (const route of ["", ...selectedFilters]) {
   const file = `${route}index.html`;
   const $ = load(await readFile(path.join(output, file), "utf8"));
@@ -869,12 +918,12 @@ for (const route of ["", ...selectedFilters]) {
     const slots = section.find("li[data-card-key]").toArray();
     let pos = 0;
     while (pos < slots.length) {
-      if (seen < feedChunkSize) {
-        const count = Math.min(feedChunkSize - seen, slots.length - pos);
+      if (seen < firstChunkSize) {
+        const count = Math.min(firstChunkSize - seen, slots.length - pos);
         seen += count; pos += count; continue;
       }
-      const number = Math.floor((seen - feedChunkSize) / feedChunkSize);
-      const count = Math.min(feedChunkSize - ((seen - feedChunkSize) % feedChunkSize), slots.length - pos);
+      const number = Math.floor((seen - firstChunkSize) / nextChunkSize);
+      const count = Math.min(nextChunkSize - ((seen - firstChunkSize) % nextChunkSize), slots.length - pos);
       const fragment = section.clone();
       fragment.find("li[data-card-key]").remove();
       const list = fragment.find("ol").first();
@@ -882,7 +931,7 @@ for (const route of ["", ...selectedFilters]) {
       (chunks[number] ??= []).push($.html(fragment));
       seen += count; pos += count;
     }
-    const keep = Math.max(0, feedChunkSize - (seen - slots.length));
+    const keep = Math.max(0, firstChunkSize - (seen - slots.length));
     slots.slice(keep).forEach((slot) => $(slot).remove());
     if (!section.find("li[data-card-key]").length) section.remove();
   });

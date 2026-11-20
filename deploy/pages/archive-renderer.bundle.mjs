@@ -552,8 +552,12 @@ Object.values({
 			"HoYoverse",
 			"miHoYo",
 			"原神",
+			"Genshin Impact",
 			"崩坏：星穹铁道",
-			"绝区零"
+			"Honkai: Star Rail",
+			"星穹铁道",
+			"绝区零",
+			"Zenless Zone Zero"
 		],
 		orgNames: ["米哈游", "HoYoverse"]
 	},
@@ -565,7 +569,10 @@ Object.values({
 			"Tencent Games",
 			"腾讯",
 			"Tencent",
-			"Level Infinite"
+			"Level Infinite",
+			"王者荣耀",
+			"三角洲行动",
+			"Delta Force"
 		],
 		orgNames: ["腾讯游戏", "Tencent Games"]
 	},
@@ -576,7 +583,11 @@ Object.values({
 			"网易游戏",
 			"NetEase Games",
 			"网易",
-			"NetEase"
+			"NetEase",
+			"漫威争锋",
+			"Marvel Rivals",
+			"永劫无间",
+			"燕云十六声"
 		],
 		orgNames: ["网易游戏", "NetEase Games"]
 	},
@@ -588,8 +599,13 @@ Object.values({
 			"Blizzard Entertainment",
 			"Blizzard",
 			"魔兽世界",
+			"World of Warcraft",
 			"暗黑破坏神",
-			"守望先锋"
+			"Diablo",
+			"守望先锋",
+			"Overwatch",
+			"炉石传说",
+			"Hearthstone"
 		],
 		orgNames: ["暴雪娱乐", "Blizzard Entertainment"]
 	},
@@ -601,7 +617,10 @@ Object.values({
 			"Capcom",
 			"Monster Hunter",
 			"怪物猎人",
-			"生化危机"
+			"生化危机",
+			"Resident Evil",
+			"街头霸王",
+			"Street Fighter"
 		],
 		orgNames: ["卡普空", "Capcom"]
 	},
@@ -625,7 +644,13 @@ Object.values({
 			"Sega",
 			"Atlus",
 			"索尼克",
-			"如龙"
+			"Sonic",
+			"如龙",
+			"Like a Dragon",
+			"女神异闻录",
+			"Persona",
+			"暗喻幻想",
+			"Metaphor: ReFantazio"
 		],
 		orgNames: ["世嘉", "SEGA"]
 	},
@@ -660,7 +685,9 @@ Object.values({
 			"育碧",
 			"Ubisoft",
 			"刺客信条",
-			"Assassin's Creed"
+			"Assassin's Creed",
+			"彩虹六号",
+			"Rainbow Six"
 		],
 		orgNames: ["育碧", "Ubisoft"]
 	},
@@ -671,7 +698,11 @@ Object.values({
 			"Electronic Arts",
 			"艺电",
 			"EA",
-			"EA Sports"
+			"EA Sports",
+			"EA SPORTS FC",
+			"Apex Legends",
+			"Battlefield",
+			"战地风云"
 		],
 		orgNames: ["艺电", "Electronic Arts"]
 	},

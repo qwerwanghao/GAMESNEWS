@@ -167,7 +167,7 @@ function Story({ c, slot, dated, className = "" }: { c: ReportCitation; slot: st
               c.title
             )}
           </h3>
-          {c.image && <ContentImage image={c.image} alt={c.title} sizes="160px" className="mt-3 w-40 max-w-full" />}
+          {c.image && <ContentImage image={c.image} alt={c.title} maxWidth={480} sizes="160px" className="mt-3 w-40 max-w-full" />}
           {c.summary && <p className="mt-2 line-clamp-4 text-[15px] leading-[1.85] text-ink-2 @[560px]:text-justify"><Prose slot={slot} text={c.summary} /></p>}
           {!!c.related?.length && <Related items={c.related} className="mt-3" />}
           <div className="mt-auto pt-3">
@@ -319,7 +319,7 @@ function FrontPage({ report, pages, leadStory, count }: { report: ReportDetail; 
             title
           )}
         </h2>
-        {!cover && leadStory?.image && <ContentImage image={leadStory.image} alt={leadStory.title} priority sizes="160px" className="order-2 mt-5 w-40 max-w-full" />}
+        {!cover && leadStory?.image && <ContentImage image={leadStory.image} alt={leadStory.title} priority maxWidth={480} sizes="160px" className="order-2 mt-5 w-40 max-w-full" />}
         {dek && (
           <div className={cover && !wide ? "order-3 mt-6 grid gap-6 @[640px]:grid-cols-[minmax(0,1fr)_minmax(0,38%)] @[880px]:mt-7" : "order-3"}>
             <p className={`text-[16.5px] leading-[1.9] text-ink-2 @[880px]:text-[17.5px] ${cover && !wide ? "" : "mt-6 @[560px]:text-justify @[880px]:mt-7"}`}><Prose slot="dek" text={dek} /></p>

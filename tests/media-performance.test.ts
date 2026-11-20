@@ -197,10 +197,11 @@ test("successive responsive candidates reuse the completed original download", a
   const before = imageHits;
   const url = `${base}/successive`;
   const small = await produceImage(url, "card");
+  const medium = await produceImage(url, "card-480");
   const large = await produceImage(url, "image-1200");
   const avatar = await produceImage(url, "avatar-48");
   assert.equal(imageHits - before, 1);
-  assert.deepEqual(await Promise.all([small, large, avatar].map(async (image) => (await sharp(image.body).metadata()).width)), [336, 800, 48]);
+  assert.deepEqual(await Promise.all([small, medium, large, avatar].map(async (image) => (await sharp(image.body).metadata()).width)), [336, 480, 800, 48]);
 });
 
 test("responsive URLs and web body candidates retain exact signatures and stable expiry", async () => {
@@ -214,7 +215,7 @@ test("responsive URLs and web body candidates retain exact signatures and stable
     assert.deepEqual([...u.searchParams.keys()].sort(), ["exp", "mode", "sig", "u"]);
     const query = Object.fromEntries(u.searchParams);
     assert.equal(verifyProxyRequest(query, now).ok, true);
-    assert.equal(width, ({ card: "336w", thumb: "720w", "image-1200": "1200w", full: "1600w" } as Record<string, string>)[query.mode!]);
+    assert.equal(width, ({ card: "336w", "card-480": "480w", thumb: "720w", "image-1200": "1200w", full: "1600w" } as Record<string, string>)[query.mode!]);
     assert.equal(verifyProxyRequest({ ...query, mode: "avatar" }, now).ok, false);
   }
   const html = '<p><img src="https://example.org/image.png?a=1&amp;b=2" width="800" height="400"></p>';

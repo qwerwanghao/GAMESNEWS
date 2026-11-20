@@ -27,7 +27,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   return cachedPage(300, {
     fetchedAt: api.fetchedAt,
     groups: api.groups,
-    genres: api.genres,
+    genres: api.genres.map((g) => (g.slug === active.slug ? g : { ...g, items: [] })),
     activeSlug: active.slug,
     isDetail: Boolean(slug),
   });
@@ -289,7 +289,7 @@ export default function RankingsPage() {
             </div>
           ) : (
             <ol className="card divide-y divide-line-soft">
-              {active.items.map((game) => (
+              {active.items.map((game, index) => (
                 <li
                   key={game.appid}
                   className="grid grid-cols-[26px_minmax(0,1fr)] items-start gap-x-3 px-4 py-3.5 sm:grid-cols-[32px_minmax(0,1fr)] sm:px-5 sm:py-4"
@@ -305,6 +305,9 @@ export default function RankingsPage() {
                     <ContentImage
                       image={game.image}
                       alt={game.title}
+                      priority={index === 0}
+                      eager={index > 0 && index < 4}
+                      maxWidth={480}
                       className="w-20 shrink-0 sm:w-36"
                       sizes="(min-width: 640px) 144px, 80px"
                     />

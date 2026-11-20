@@ -296,6 +296,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
     setState((s) => ({ ...s, collapsed: s.collapsed.includes(day) ? s.collapsed.filter((d) => d !== day) : [...s.collapsed, day] }));
 
   let order = 0;
+  let pictured = 0;
   const unreadToggle = (
     <ToggleChip on={unreadOnly} onToggle={() => setUnreadOnly(!unreadOnly)}>
       只看未读
@@ -332,9 +333,12 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
                   {cards.map((c) => {
                     const fresh = freshKeys.has(c.key);
                     const delay = fresh ? Math.min(order++, 10) * 40 : 0;
+                    const isPictured = !(c.item.channel === "x" && !!c.item.x) && !!c.item.image;
+                    const imagePriority = isPictured ? (pictured === 0 ? "high" : pictured < 3 ? "eager" : undefined) : undefined;
+                    if (isPictured) pictured++;
                     return (
                       <TimelineSlot key={c.key} dataKey={c.key} at={c.anchorAt} fresh={fresh} delay={delay}>
-                        <FeedItem item={c.item} group={c.group} filters={filters} read={readSet.has(c.item.id) && !(unreadOnly && unreadVisible(c))} onOpen={markRead} at={c.anchorAt} />
+                        <FeedItem item={c.item} group={c.group} filters={filters} read={readSet.has(c.item.id) && !(unreadOnly && unreadVisible(c))} onOpen={markRead} at={c.anchorAt} imagePriority={imagePriority} />
                       </TimelineSlot>
                     );
                   })}

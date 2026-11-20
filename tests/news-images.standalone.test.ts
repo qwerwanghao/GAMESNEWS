@@ -31,7 +31,7 @@ test("a summary-only article keeps its attributed picture on cards and details w
       const [url, width] = candidate.split(" ");
       return [new URL(url!, "https://gamehot.example").searchParams.get("mode"), width];
     });
-    assert.deepEqual(candidates, [["card", "336w"], ["thumb", "720w"], ["image-1200", "1200w"], ["full", "1600w"]],
+    assert.deepEqual(candidates, [["card", "336w"], ["card-480", "480w"], ["thumb", "720w"], ["image-1200", "1200w"], ["full", "1600w"]],
       "shared card/detail images must offer enough pixels for wide and high-DPI displays");
     assert.equal(image.alt, "Update artwork");
     assert.equal(image.sourceUrl, row.url);

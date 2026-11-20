@@ -223,7 +223,35 @@ test("Pages exports images referenced only by exported JSON and reports download
   } finally { await fixture.cleanup(); }
 });
 
-// Run the real publisher against an isolated snapshot and simulated external commands.
+test("Pages emits sw.js, injects LCP preload links, and strips redundant AVIF sources", async () => {
+  const sameUrl = proxy("71");
+  const dupImg = proxy("72");
+  const avifImg = proxy("73");
+  const lcpAvif = proxy("75", "2000000000", "card-avif");
+  const lcpFallback = proxy("74");
+  const fixture = await exportFixture({
+    home: [
+      `<picture class="contents"><source type="image/avif" srcset="${lcpAvif} 336w" sizes="160px"><img src="${lcpFallback}" srcset="${lcpFallback} 336w" sizes="160px" fetchpriority="high" loading="eager"></picture>`,
+      `<picture class="contents"><source type="image/avif" srcset="${avifImg} 336w"><img src="${dupImg}" srcset="${dupImg} 336w"></picture>`,
+      `<picture class="contents"><source type="image/avif" srcset="${sameUrl} 336w"><img src="${sameUrl}" srcset="${sameUrl} 336w"></picture>`,
+    ].join(""),
+  });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const sw = await readFile(path.join(fixture.output, "sw.js"), "utf8");
+    assert.match(sw, /gamehot-immutable-v1/);
+    const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    const preload = $('head link[rel="preload"][as="image"]');
+    assert.equal(preload.length, 1);
+    assert.equal(preload.attr("type"), "image/avif");
+    assert.equal(preload.attr("imagesizes"), "160px");
+    assert.match(preload.attr("imagesrcset") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\/.+ 336w$/);
+    const pictures = $("picture");
+    assert.equal(pictures.eq(0).children('source[type="image/avif"]').length, 1);
+    assert.equal(pictures.eq(1).children('source[type="image/avif"]').length, 1);
+    assert.equal(pictures.eq(2).children('source[type="image/avif"]').length, 0, "duplicate AVIF source matching img srcset is stripped");
+  } finally { await fixture.cleanup(); }
+});
 // No Docker service, Git repository, network, or production credentials are used.
 test("Pages search and saved cards show current snapshot images, never stale private URLs", async () => {
   const browser = await chromium.launch({ headless: true });

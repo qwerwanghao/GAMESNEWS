@@ -408,8 +408,12 @@ Object.values({
 			"HoYoverse",
 			"miHoYo",
 			"原神",
+			"Genshin Impact",
 			"崩坏：星穹铁道",
-			"绝区零"
+			"Honkai: Star Rail",
+			"星穹铁道",
+			"绝区零",
+			"Zenless Zone Zero"
 		],
 		orgNames: ["米哈游", "HoYoverse"]
 	},
@@ -421,7 +425,10 @@ Object.values({
 			"Tencent Games",
 			"腾讯",
 			"Tencent",
-			"Level Infinite"
+			"Level Infinite",
+			"王者荣耀",
+			"三角洲行动",
+			"Delta Force"
 		],
 		orgNames: ["腾讯游戏", "Tencent Games"]
 	},
@@ -432,7 +439,11 @@ Object.values({
 			"网易游戏",
 			"NetEase Games",
 			"网易",
-			"NetEase"
+			"NetEase",
+			"漫威争锋",
+			"Marvel Rivals",
+			"永劫无间",
+			"燕云十六声"
 		],
 		orgNames: ["网易游戏", "NetEase Games"]
 	},
@@ -444,8 +455,13 @@ Object.values({
 			"Blizzard Entertainment",
 			"Blizzard",
 			"魔兽世界",
+			"World of Warcraft",
 			"暗黑破坏神",
-			"守望先锋"
+			"Diablo",
+			"守望先锋",
+			"Overwatch",
+			"炉石传说",
+			"Hearthstone"
 		],
 		orgNames: ["暴雪娱乐", "Blizzard Entertainment"]
 	},
@@ -457,7 +473,10 @@ Object.values({
 			"Capcom",
 			"Monster Hunter",
 			"怪物猎人",
-			"生化危机"
+			"生化危机",
+			"Resident Evil",
+			"街头霸王",
+			"Street Fighter"
 		],
 		orgNames: ["卡普空", "Capcom"]
 	},
@@ -481,7 +500,13 @@ Object.values({
 			"Sega",
 			"Atlus",
 			"索尼克",
-			"如龙"
+			"Sonic",
+			"如龙",
+			"Like a Dragon",
+			"女神异闻录",
+			"Persona",
+			"暗喻幻想",
+			"Metaphor: ReFantazio"
 		],
 		orgNames: ["世嘉", "SEGA"]
 	},
@@ -516,7 +541,9 @@ Object.values({
 			"育碧",
 			"Ubisoft",
 			"刺客信条",
-			"Assassin's Creed"
+			"Assassin's Creed",
+			"彩虹六号",
+			"Rainbow Six"
 		],
 		orgNames: ["育碧", "Ubisoft"]
 	},
@@ -527,7 +554,11 @@ Object.values({
 			"Electronic Arts",
 			"艺电",
 			"EA",
-			"EA Sports"
+			"EA Sports",
+			"EA SPORTS FC",
+			"Apex Legends",
+			"Battlefield",
+			"战地风云"
 		],
 		orgNames: ["艺电", "Electronic Arts"]
 	},
@@ -1916,8 +1947,27 @@ function Sheet({ open, onClose, title, children, label, centered = false }) {
 }
 //#endregion
 //#region apps/web/app/components/ui/ContentImage.tsx
+/**
+* Cap responsive width candidates to what this slot can actually render, keeping non-`w` descriptors
+* and falling back to the narrowest `w` candidate if every candidate exceeds `maxWidth`.
+*/
+function capSrcSet(srcSet, maxWidth) {
+	if (!srcSet || !maxWidth) return srcSet;
+	const parts = srcSet.split(",").map((part) => part.trim()).filter(Boolean);
+	if (!parts.length) return srcSet;
+	const parsed = parts.map((part) => {
+		const match = part.match(/\s(\d+)w$/);
+		return {
+			part,
+			width: match ? Number(match[1]) : null
+		};
+	});
+	const kept = parsed.filter((entry) => entry.width === null || entry.width <= maxWidth).map((entry) => entry.part);
+	if (kept.length) return kept.join(", ");
+	return parsed.reduce((best, entry) => (best.width ?? Infinity) <= (entry.width ?? Infinity) ? best : entry).part;
+}
 /** Content artwork, never an avatar or a decorative substitute for a missing picture. */
-function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100vw - 32px)", priority = false, linked = true, nativeRatio = false, className = "" }) {
+function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100vw - 32px)", priority = false, eager = false, maxWidth, linked = true, nativeRatio = false, className = "" }) {
 	const [failed, setFailed] = useState(null);
 	const [loaded, setLoaded] = useState(null);
 	if (!image) return null;
@@ -1925,18 +1975,19 @@ function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100v
 	const height = image.height && image.height > 0 ? image.height : 360;
 	const description = image.alt?.trim() || alt;
 	const broken = failed === image.url;
+	const srcSet = capSrcSet(image.srcSet, maxWidth);
 	const picture = broken ? /* @__PURE__ */ jsx("span", {
 		role: "status",
 		className: "flex size-full items-center justify-center px-2 text-center text-[12px] text-ink-4",
 		children: "图片暂不可用"
 	}) : /* @__PURE__ */ jsx(Picture, {
 		src: image.url,
-		srcSet: image.srcSet,
+		srcSet,
 		sizes,
 		width,
 		height,
 		alt: description,
-		loading: priority ? "eager" : "lazy",
+		loading: priority || eager ? "eager" : "lazy",
 		fetchPriority: priority ? "high" : "auto",
 		decoding: "async",
 		onLoad: () => setLoaded(image.url),
@@ -2209,6 +2260,7 @@ function GroupSources({ group, filters, parentId }) {
 					/* @__PURE__ */ jsx(ContentImage, {
 						image: r.image,
 						alt: `${r.title}配图`,
+						maxWidth: 336,
 						sizes: "48px",
 						className: "w-12 max-h-12"
 					}),
@@ -2284,6 +2336,7 @@ function GroupSheet({ open, onClose, group, filters, parentId }) {
 						/* @__PURE__ */ jsx(ContentImage, {
 							image: r.image,
 							alt: `${r.title}配图`,
+							maxWidth: 336,
 							sizes: "64px",
 							className: "mt-1 w-16 max-h-16"
 						}),
@@ -2369,7 +2422,7 @@ function rememberPreview(item) {
 }
 //#endregion
 //#region apps/web/app/features/feed/FeedItem.tsx
-const FeedItem = memo(function FeedItem({ item, group, filters, read = false, onOpen, showTags = false, at }) {
+const FeedItem = memo(function FeedItem({ item, group, filters, read = false, onOpen, showTags = false, at, imagePriority }) {
 	const isX = item.channel === "x" && !!item.x;
 	const open = () => {
 		rememberPreview(item);
@@ -2450,6 +2503,9 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 			!isX && /* @__PURE__ */ jsx(ContentImage, {
 				image: item.image,
 				alt: `${item.title}配图`,
+				priority: imagePriority === "high",
+				eager: imagePriority === "eager",
+				maxWidth: 720,
 				sizes: "(min-width: 700px) 240px, 160px",
 				className: "mt-2.5 w-40 lg:w-60"
 			}),
@@ -2629,7 +2685,7 @@ function TimelineSlot({ at, children, fresh = false, delay = 0, dataKey }) {
 }
 //#endregion
 //#region deploy/pages/timeline-renderer.tsx
-function renderTimelineSlot(card, filters) {
+function renderTimelineSlot(card, filters, imagePriority) {
 	return renderToStaticMarkup(/* @__PURE__ */ jsx(MemoryRouter, { children: /* @__PURE__ */ jsx(TimelineSlot, {
 		dataKey: card.key,
 		at: card.anchorAt,
@@ -2637,7 +2693,8 @@ function renderTimelineSlot(card, filters) {
 			item: card.item,
 			group: card.group,
 			filters,
-			at: card.anchorAt
+			at: card.anchorAt,
+			imagePriority
 		})
 	}) }));
 }

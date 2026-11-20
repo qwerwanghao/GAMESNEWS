@@ -6,9 +6,9 @@ import { DayHeader, TimelineSlot } from "../../apps/web/app/features/feed/Timeli
 import { FeedItem } from "../../apps/web/app/features/feed/FeedItem";
 import { ToggleChip } from "../../apps/web/app/components/ui/Controls";
 
-export function renderTimelineSlot(card: TimelineCard, filters: TimelineFilters): string {
+export function renderTimelineSlot(card: TimelineCard, filters: TimelineFilters, imagePriority?: "high" | "eager"): string {
   return renderToStaticMarkup(<MemoryRouter><TimelineSlot dataKey={card.key} at={card.anchorAt}>
-    <FeedItem item={card.item} group={card.group} filters={filters} at={card.anchorAt} />
+    <FeedItem item={card.item} group={card.group} filters={filters} at={card.anchorAt} imagePriority={imagePriority} />
   </TimelineSlot></MemoryRouter>);
 }
 

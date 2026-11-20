@@ -54,7 +54,7 @@ export function HotTopics({ entries }: { entries: HotStripEntry[] }) {
             >
               <span className={`num text-center leading-none ${RANK_COLOR[i] ?? "text-[14px] font-bold text-rank-rest"}`}>{e.rank}</span>
               <span className="flex min-w-0 items-center gap-2">
-                <ContentImage image={e.image} alt={`${e.title}配图`} linked={false} sizes="40px" className="w-10 max-h-10" />
+                <ContentImage image={e.image} alt={`${e.title}配图`} linked={false} eager={i < 3} maxWidth={336} sizes="40px" className="w-10 max-h-10" />
                 <span className="line-clamp-1 min-w-0 text-[14.5px] font-semibold leading-[1.5] text-ink transition-colors group-hover:text-accent lg:text-[14px]">{e.title}</span>
               </span>
               <span className="hidden justify-end sm:flex">

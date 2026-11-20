@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { render, renderPage } from "./render.ts";
 const image = {
-  url: "https://cdn.example.org/news.jpg", srcSet: "https://cdn.example.org/news-small.jpg 480w, https://cdn.example.org/news.jpg 960w",
+  url: "https://cdn.example.org/news.jpg",
+  srcSet: "https://cdn.example.org/news-336.jpg 336w, https://cdn.example.org/news-480.jpg 480w, https://cdn.example.org/news-720.jpg 720w, https://cdn.example.org/news.jpg 1600w",
   width: 960, height: 540, alt: "游戏更新实机画面", sourceUrl: "https://publisher.example.org/news",
 };
 
@@ -27,7 +28,9 @@ test("a report citation shows its own picture beside the headline", async () => 
   assert.match(html, /fetchpriority="high"/i);
   assert.match(html, /sizes="160px"/);
   assert.ok(html.includes(`alt="${image.alt}"`));
-  assert.ok(html.includes(`srcSet="${image.srcSet}"`));
+  assert.ok(html.includes("news-336.jpg 336w, https://cdn.example.org/news-480.jpg 480w"));
+  assert.ok(!html.includes("news-720.jpg 720w"));
+  assert.ok(!html.includes("news.jpg 1600w"));
   assert.ok(html.includes(`href="${image.sourceUrl}"`));
 });
 
@@ -75,6 +78,9 @@ test("a story timeline row shows the report's picture; rows without one stay tex
   } });
   assert.ok(html.includes(`src="${image.url}"`), "a timeline report with a picture shows it");
   assert.match(html, /sizes="160px"/);
+  assert.match(html, /loading="eager"/);
+  assert.ok(html.includes("news-480.jpg 480w"));
+  assert.ok(!html.includes("news-720.jpg 720w"));
   assert.ok(html.includes("报道二"));
   assert.equal((html.match(/<img\b/g) ?? []).length, 1, "the text-only row has no placeholder image");
   assert.ok(html.includes('href="/items/r2"'));

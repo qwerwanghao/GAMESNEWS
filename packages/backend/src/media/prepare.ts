@@ -10,9 +10,15 @@ import { loadItemDetail } from "../publication/detail.ts";
 import { toFeedItemSummary } from "../publication/items.ts";
 import { loadItemOgCard } from "../publication/og.ts";
 import { loadReport } from "../publication/reports.ts";
+import { loadOffers } from "../publication/offers.ts";
+import { loadRankings } from "../publication/rankings.ts";
+import { loadPicks } from "../publication/picks.ts";
+import { latestHotRanking, rankingExtras, rankingImages } from "../publication/hot.ts";
 import { renderOg } from "./og.ts";
 import { logError } from "../lib/log-error.ts";
 import { ensureCardImage } from "../content/card-image.ts";
+
+export type MediaSurface = "offers" | "rankings" | "picks" | "hot";
 
 export interface PrepareMediaResult {
   renditions: number;
@@ -94,9 +100,72 @@ export async function prepareReportMedia(kind: ReportKind, key: string): Promise
   const renditions = [
     ...(report.cover ? proxiedRenditions([report.cover]) : []),
     ...proxiedRenditions(entries.map((item) => [item.sourceIconUrl, item.sourceIconSrcSet])),
-    ...proxiedRenditions(entries.map((item) => item.image)).filter((r) => r.mode === "card" || r.mode === "thumb"),
+    ...proxiedRenditions(entries.map((item) => item.image)).filter((r) => r.mode === "card" || r.mode === "card-480" || r.mode === "thumb"),
   ];
   return prepareRenditions(renditions);
+}
+
+const CARD_480 = new Set(["card", "card-480"]);
+const CARD_THUMB = new Set(["card", "card-480", "thumb"]);
+const CARD_1200 = new Set(["card", "card-480", "thumb", "image-1200"]);
+
+export async function prepareOffersMedia(): Promise<PrepareMediaResult> {
+  if (process.env.COLLECT_ENABLED !== "true") return { ...EMPTY_RESULT };
+  const offers = await loadOffers();
+  const renditions = [
+    ...proxiedRenditions(offers.free.map((item) => item.image)).filter((r) => CARD_1200.has(r.mode)),
+    ...proxiedRenditions([
+      ...offers.steamLows.map((deal) => deal.image),
+      ...offers.steam.map((game) => game.image),
+    ]).filter((r) => r.mode === "card"),
+  ];
+  return prepareRenditions(renditions);
+}
+
+export async function prepareRankingsMedia(): Promise<PrepareMediaResult> {
+  if (process.env.COLLECT_ENABLED !== "true") return { ...EMPTY_RESULT };
+  const rankings = await loadRankings();
+  const renditions = proxiedRenditions(rankings.genres.flatMap((g) => g.items.map((item) => item.image)))
+    .filter((r) => CARD_480.has(r.mode));
+  return prepareRenditions(renditions);
+}
+
+export async function preparePicksMedia(): Promise<PrepareMediaResult> {
+  if (process.env.COLLECT_ENABLED !== "true") return { ...EMPTY_RESULT };
+  const { picks } = loadPicks();
+  const card480Targets = picks.flatMap((p) => [
+    ...(p.years ?? []).map((y) => y.winnerImage),
+    ...(p.items ?? []).map((i) => i.image),
+  ]);
+  const nomineeTargets = picks.flatMap((p) => (p.years ?? []).flatMap((y) => y.nominees.map((n) => n.image)));
+  const renditions = [
+    ...proxiedRenditions(card480Targets).filter((r) => CARD_480.has(r.mode)),
+    ...proxiedRenditions(nomineeTargets).filter((r) => CARD_THUMB.has(r.mode)),
+  ];
+  return prepareRenditions(renditions);
+}
+
+export async function prepareHotMedia(): Promise<PrepareMediaResult> {
+  if (process.env.COLLECT_ENABLED !== "true") return { ...EMPTY_RESULT };
+  const ranking = await latestHotRanking();
+  if (!ranking || !ranking.entries.length) return { ...EMPTY_RESULT };
+  const [extras, images] = await Promise.all([rankingExtras(ranking), rankingImages(ranking)]);
+  const renditions: Array<{ url: string; mode: string }> = [];
+  for (const entry of ranking.entries) {
+    const img = images.get(entry.storyId);
+    const participants = extras.participants(entry);
+    renditions.push(...proxiedRenditions(participants.map((p) => [p.iconUrl, p.iconSrcSet])));
+    const allowed = entry.rank === 1 ? CARD_1200 : entry.rank <= 3 ? CARD_THUMB : CARD_480;
+    if (img) renditions.push(...proxiedRenditions([img]).filter((r) => allowed.has(r.mode)));
+  }
+  return prepareRenditions(renditions);
+}
+
+export async function prepareSurfaceMedia(surface: MediaSurface): Promise<PrepareMediaResult> {
+  if (surface === "offers") return prepareOffersMedia();
+  if (surface === "rankings") return prepareRankingsMedia();
+  if (surface === "picks") return preparePicksMedia();
+  return prepareHotMedia();
 }
 
 /**

@@ -62,13 +62,13 @@ function deadline(offer: FreeOffer): string | null {
   return monthDayTime(offer.endsAt);
 }
 
-function FreeCard({ offer }: { offer: FreeOffer }) {
+function FreeCard({ offer, index }: { offer: FreeOffer; index: number }) {
   const upcoming = !!offer.startsAt && Date.parse(offer.startsAt) > Date.now();
   const from = upcoming ? monthDayTime(offer.startsAt!) : null;
   const until = deadline(offer);
   return (
     <article className="card flex flex-col gap-3 p-4 lg:p-5">
-      <ContentImage image={offer.image} alt={offer.title} className="w-full" sizes="auto, (min-width: 640px) 50vw, calc(100vw - 64px)" />
+      <ContentImage image={offer.image} alt={offer.title} priority={index === 0} eager={index === 1} maxWidth={1200} className="w-full" sizes="(min-width: 1280px) 560px, (min-width: 640px) calc(50vw - 44px), calc(100vw - 64px)" />
       <div className="flex items-center gap-2 text-[12px]">
         <span className="rounded-full bg-accent-soft px-2 py-0.5 font-semibold text-accent">{offer.storeName}</span>
         {upcoming ? <span className="text-ink-4">即将开始</span> : <span className="text-ok">现在可领</span>}
@@ -92,11 +92,11 @@ function FreeCard({ offer }: { offer: FreeOffer }) {
   );
 }
 
-function LowRow({ deal }: { deal: SteamHistoricalLowDeal }) {
+function LowRow({ deal, index }: { deal: SteamHistoricalLowDeal; index: number }) {
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_56px_110px_minmax(0,200px)] lg:px-5">
       <div className="flex min-w-0 items-center gap-3">
-        <ContentImage image={deal.image} alt={deal.title} className="w-20 sm:w-24" sizes="96px" />
+        <ContentImage image={deal.image} alt={deal.title} priority={index === 0} eager={index > 0 && index < 5} maxWidth={336} className="w-20 sm:w-24" sizes="96px" />
         <a href={deal.url} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent">
           <span className="line-clamp-2">{deal.title}</span>
         </a>
@@ -136,7 +136,7 @@ function SteamRow({ game }: { game: SteamPriceWatch }) {
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_48px_100px_minmax(0,180px)] lg:px-5">
       <div className="flex min-w-0 items-center gap-3">
-        <ContentImage image={game.image} alt={game.title} className="w-20 sm:w-24" sizes="96px" />
+        <ContentImage image={game.image} alt={game.title} maxWidth={336} className="w-20 sm:w-24" sizes="96px" />
         <a href={game.url} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent">
           <span className="line-clamp-2">{game.title}</span>
         </a>
@@ -227,7 +227,7 @@ export default function FreebiesPage() {
         </div>
         {data.free.length ? (
           <div className="grid gap-3 sm:grid-cols-2 lg:gap-4">
-            {data.free.map(offer => <FreeCard key={`${offer.sourceId ?? offer.store}-${offer.url}-${offer.startsAt ?? ""}`} offer={offer} />)}
+            {data.free.map((offer, index) => <FreeCard key={`${offer.sourceId ?? offer.store}-${offer.url}-${offer.startsAt ?? ""}`} offer={offer} index={index} />)}
           </div>
         ) : (
           <EmptyState title="当前没有已核实的免费领取活动">
@@ -263,7 +263,7 @@ export default function FreebiesPage() {
                 <span>游戏 · Steam 国区</span><span className="text-center">折扣</span><span className="text-right">现价 · CNY</span><span className="text-right">ITAD 记录史低</span>
               </div>
               <ul className="divide-y divide-line-soft">
-                {steamLows.map((deal) => <LowRow key={deal.appid} deal={deal} />)}
+                {steamLows.map((deal, index) => <LowRow key={deal.appid} deal={deal} index={index} />)}
               </ul>
             </div>
           ) : (

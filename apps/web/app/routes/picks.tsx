@@ -17,18 +17,29 @@ export const handle: Screen = { home: navUp("/picks").tab, name: "游戏推荐" 
 export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
+function toTabSummary(pick: PickCollectionView): PickCollectionView {
+  return {
+    slug: pick.slug,
+    kind: pick.kind,
+    label: pick.label,
+    title: pick.title,
+    description: pick.description,
+    updatedAt: pick.updatedAt,
+  };
+}
+
 export async function loader({ params, request }: Route.LoaderArgs) {
   if (!params.slug) {
     const listing = await apiGet<PicksResponse>("/api/site/picks", { signal: request.signal });
     const active = listing.picks[0];
     if (!active) throw routeData({ message: "not_found" }, { status: 404 });
-    return cachedPage(300, { pick: active, tabs: listing.picks, isDetail: false });
+    return cachedPage(300, { pick: active, tabs: listing.picks.map(toTabSummary), isDetail: false });
   }
   const [detail, listing] = await Promise.all([
     loadOr404<PickResponse>(`/api/site/picks/${encodeURIComponent(params.slug)}`, { signal: request.signal }),
     apiGet<PicksResponse>("/api/site/picks", { signal: request.signal }).catch(() => null),
   ]);
-  const tabs: PickCollectionView[] = Array.isArray(listing?.picks) && listing.picks.length > 0 ? listing.picks : [detail.pick];
+  const tabs: PickCollectionView[] = Array.isArray(listing?.picks) && listing.picks.length > 0 ? listing.picks.map(toTabSummary) : [toTabSummary(detail.pick)];
   return cachedPage(300, { pick: detail.pick, tabs, isDetail: true });
 }
 
@@ -79,7 +90,7 @@ function ReviewBox({ review }: { review?: PickReviewView | null }) {
   );
 }
 
-function YearBlock({ year }: { year: PickYearView }) {
+function YearBlock({ year, first = false }: { year: PickYearView; first?: boolean }) {
   const title = year.winnerZh && year.winnerZh !== year.winner ? `${year.winnerZh}（${year.winner}）` : year.winner;
   return (
     <section className="card p-5 lg:p-6">
@@ -88,7 +99,7 @@ function YearBlock({ year }: { year: PickYearView }) {
         <span className="text-[12px] text-ink-4">年度游戏必玩推荐</span>
       </div>
       <div className="mt-3.5 flex items-center gap-3 sm:gap-4">
-        <ContentImage image={year.winnerImage} alt={year.winnerZh || year.winner} className="w-24 shrink-0 sm:w-36" sizes="144px" />
+        <ContentImage image={year.winnerImage} alt={year.winnerZh || year.winner} priority={first} maxWidth={480} className="w-24 shrink-0 sm:w-36" sizes="144px" />
         <p className="min-w-0 break-words text-[16px] font-semibold text-accent sm:text-[17px]">{title}</p>
       </div>
       <ReviewBox review={year.review} />
@@ -96,9 +107,9 @@ function YearBlock({ year }: { year: PickYearView }) {
         <>
           <p className="mt-4 text-[12px] font-semibold text-ink-4">其余提名</p>
           <ul className="mt-2 grid grid-cols-2 gap-3 text-[13.5px] text-ink-3 sm:grid-cols-3 lg:grid-cols-4">
-            {year.nominees.map((nominee) => (
+            {year.nominees.map((nominee, nomineeIndex) => (
               <li key={nominee.name} className="min-w-0">
-                <ContentImage image={nominee.image} alt={nominee.zh || nominee.name} className="w-full" sizes="(min-width: 1024px) 180px, 45vw" />
+                <ContentImage image={nominee.image} alt={nominee.zh || nominee.name} eager={Boolean(first && nomineeIndex < 4)} maxWidth={720} className="w-full" sizes="(min-width: 1280px) 240px, (min-width: 640px) 30vw, 45vw" />
                 <p className="mt-1 break-words">{nominee.zh && nominee.zh !== nominee.name ? `${nominee.zh}（${nominee.name}）` : nominee.name}</p>
               </li>
             ))}
@@ -168,20 +179,20 @@ export default function PicksPage() {
 
       {pick.years ? (
         <div className="space-y-3 lg:space-y-4">
-          {[...pick.years].sort((a, b) => b.year - a.year).map((year) => (
-            <YearBlock key={year.year} year={year} />
+          {[...pick.years].sort((a, b) => b.year - a.year).map((year, index) => (
+            <YearBlock key={year.year} year={year} first={index === 0} />
           ))}
         </div>
       ) : (
         <ol className="card divide-y divide-line-soft">
-          {(pick.items ?? []).map((item) => (
+          {(pick.items ?? []).map((item, index) => (
             <li key={`${item.rank}-${item.name}`} className="grid grid-cols-[26px_minmax(0,1fr)] gap-x-3 px-4 py-4 sm:grid-cols-[28px_minmax(0,1fr)] sm:px-5 sm:py-5">
               <span className={`num pt-0.5 text-[15px] font-black ${item.rank <= 3 ? "text-accent" : "text-ink-4"}`}>
                 {item.rank}
               </span>
               <div className="min-w-0">
                 <div className="flex min-w-0 items-start gap-3 sm:gap-4">
-                  <ContentImage image={item.image} alt={item.zh || item.name} className="w-20 shrink-0 sm:w-32" sizes="128px" />
+                  <ContentImage image={item.image} alt={item.zh || item.name} priority={index === 0} eager={index > 0 && index < 4} maxWidth={480} className="w-20 shrink-0 sm:w-32" sizes="(min-width: 640px) 128px, 80px" />
                   <div className="min-w-0">
                     <p className="break-words text-[15.5px] font-semibold text-ink sm:text-[16px]">
                       {item.zh && item.zh !== item.name ? `${item.zh}（${item.name}）` : item.name}

@@ -219,8 +219,27 @@ function Picture({ srcSet, sizes, ...img }) {
 }
 //#endregion
 //#region apps/web/app/components/ui/ContentImage.tsx
+/**
+* Cap responsive width candidates to what this slot can actually render, keeping non-`w` descriptors
+* and falling back to the narrowest `w` candidate if every candidate exceeds `maxWidth`.
+*/
+function capSrcSet(srcSet, maxWidth) {
+	if (!srcSet || !maxWidth) return srcSet;
+	const parts = srcSet.split(",").map((part) => part.trim()).filter(Boolean);
+	if (!parts.length) return srcSet;
+	const parsed = parts.map((part) => {
+		const match = part.match(/\s(\d+)w$/);
+		return {
+			part,
+			width: match ? Number(match[1]) : null
+		};
+	});
+	const kept = parsed.filter((entry) => entry.width === null || entry.width <= maxWidth).map((entry) => entry.part);
+	if (kept.length) return kept.join(", ");
+	return parsed.reduce((best, entry) => (best.width ?? Infinity) <= (entry.width ?? Infinity) ? best : entry).part;
+}
 /** Content artwork, never an avatar or a decorative substitute for a missing picture. */
-function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100vw - 32px)", priority = false, linked = true, nativeRatio = false, className = "" }) {
+function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100vw - 32px)", priority = false, eager = false, maxWidth, linked = true, nativeRatio = false, className = "" }) {
 	const [failed, setFailed] = useState(null);
 	const [loaded, setLoaded] = useState(null);
 	if (!image) return null;
@@ -228,18 +247,19 @@ function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100v
 	const height = image.height && image.height > 0 ? image.height : 360;
 	const description = image.alt?.trim() || alt;
 	const broken = failed === image.url;
+	const srcSet = capSrcSet(image.srcSet, maxWidth);
 	const picture = broken ? /* @__PURE__ */ jsx("span", {
 		role: "status",
 		className: "flex size-full items-center justify-center px-2 text-center text-[12px] text-ink-4",
 		children: "图片暂不可用"
 	}) : /* @__PURE__ */ jsx(Picture, {
 		src: image.url,
-		srcSet: image.srcSet,
+		srcSet,
 		sizes,
 		width,
 		height,
 		alt: description,
-		loading: priority ? "eager" : "lazy",
+		loading: priority || eager ? "eager" : "lazy",
 		fetchPriority: priority ? "high" : "auto",
 		decoding: "async",
 		onLoad: () => setLoaded(image.url),
@@ -343,6 +363,8 @@ function HotTopics({ entries }) {
 							image: e.image,
 							alt: `${e.title}配图`,
 							linked: false,
+							eager: i < 3,
+							maxWidth: 336,
 							sizes: "40px",
 							className: "w-10 max-h-10"
 						}), /* @__PURE__ */ jsx("span", {

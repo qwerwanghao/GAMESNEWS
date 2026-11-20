@@ -14,17 +14,23 @@ export function DayList({ items, todayCount = null, headerAside }: { items: Feed
   const readSet = useReadSet();
   const today = beijingDate(Date.now());
   const days = useMemo(() => byBeijingDay(items, (it) => it.timelineAt), [items]);
+  let pictured = 0;
   return (
     <div>
       {days.map(({ day, entries: list }, i) => (
         <section key={day} aria-label={day}>
           <DayHeader day={day} today={today} count={day === today ? todayCount : null} aside={i === 0 ? headerAside : undefined} />
           <ol className="lg:pt-1">
-            {list.map((it) => (
-              <TimelineSlot key={it.id} at={it.timelineAt}>
-                <FeedItem item={it} read={readSet.has(it.id)} onOpen={markRead} showTags at={it.timelineAt} />
-              </TimelineSlot>
-            ))}
+            {list.map((it) => {
+              const isPictured = !(it.channel === "x" && !!it.x) && !!it.image;
+              const imagePriority = isPictured ? (pictured === 0 ? "high" : pictured < 3 ? "eager" : undefined) : undefined;
+              if (isPictured) pictured++;
+              return (
+                <TimelineSlot key={it.id} at={it.timelineAt}>
+                  <FeedItem item={it} read={readSet.has(it.id)} onOpen={markRead} showTags at={it.timelineAt} imagePriority={imagePriority} />
+                </TimelineSlot>
+              );
+            })}
           </ol>
         </section>
       ))}

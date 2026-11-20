@@ -99,6 +99,17 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### 全站（非日报界面）图片加载提速与静态站不可变缓存（2026 年 11 月 20 日）
+
+- 后端档位与预热：`packages/backend/src/media/renditions.ts` 新增 `card-480`（480w）档位及对应 AVIF 变体；`packages/backend/src/media/prepare.ts` 新增 `prepareOffersMedia`、`prepareRankingsMedia`、`preparePicksMedia`、`prepareHotMedia`（由 `apps/worker/src/schedules.ts` 和 `apps/worker/src/main.ts` 在刷新与启动时入队预热）。修复 `industry/game-images.json` 中《Minecraft》失效封面源。
+- 前端与动态站：`ContentImage` 支持 `eager` 与 `maxWidth` 候选裁剪；全站页面补齐首屏 `priority`/`eager`、修正 `/hot` 与 `/freebies` 偏宽的 `sizes`，`/rankings` 与 `/picks` loader 仅保留当前视图与切换栏元数据。
+- 静态快照与 Service Worker：更新 `deploy/pages/timeline-renderer.bundle.*`、`scripts/export-pages.ts`（首页首屏 15 张分块、按表面裁剪 JSON 宽度候选、剥离冗余 `<source type="image/avif">`、注入 `<link rel="preload" as="image">`）、新增 `deploy/pages/sw.js` 并在 `deploy/pages/static.js` 注册（只缓带哈希 `media/*` 与 `assets/*`，绝不缓存 HTML/JSON）。
+- 无需数据库迁移或新增环境变量。部署新镜像并重启后，可执行一次全板块新档位（`card-480` + AVIF）预热：
+  ```bash
+  docker compose exec -T worker node --input-type=module -e 'const { prepareSurfaceMedia, prepareReportMedia, prepareArticleMedia } = await import("@aihot/backend/media/prepare"); const { listReports } = await import("@aihot/backend/publication/reports"); const { loadTimeline } = await import("@aihot/backend/publication/timeline"); const { loadPool } = await import("@aihot/backend/publication/pool"); const { sql } = await import("@aihot/backend/db"); try { for (const s of ["offers", "rankings", "picks", "hot"]) console.log(s, await prepareSurfaceMedia(s)); for (const r of await listReports("daily", 7)) console.log("daily", r.key, await prepareReportMedia("daily", r.key)); const f = { channel: "all", category: null, tag: null, section: null, platform: null }; const tl = await loadTimeline({ ...f, limit: 20 }); const pool = await loadPool({ ...f, page: 1 }); const ids = [...new Set([...tl.cards.slice(0, 20).map(c => c.item.id), ...pool.items.slice(0, 20).map(i => i.id)])]; for (const id of ids) console.log("item", id, await prepareArticleMedia(id)); } finally { await sql.end(); }'
+  ```
+  随后触发一次 GitHub Pages 发布。
+
 #### 日报图片加载提速与精简配图（2026 年 11 月 19 日）
 
 - 精简日报/周报/月报版面配图：保留头条主图与各版面主条目配图，去掉「今日看点」「相关报道」「快讯」里的重复与密集小图；修复头条无意重复出图的问题（仅在无 `cover` 时以头条条目配图高优兜底），并补全主条目配图与事件页时间线配图的 `sizes="160px"`，避免小缩略图在高分屏请求 `1200w`/`1600w` 大图。

@@ -95,7 +95,7 @@ function RailCard({ title, right, children, className = "" }: { title: ReactNode
 }
 
 /** One report on the story timeline: time, source and marks, title, a summary that opens on demand. */
-function TimelineRow({ r }: { r: StoryReportView }) {
+function TimelineRow({ r, eager = false }: { r: StoryReportView; eager?: boolean }) {
   const [open, setOpen] = useState(false);
   const [clamped, setClamped] = useState(false);
   const ref = useRef<HTMLParagraphElement>(null);
@@ -116,7 +116,7 @@ function TimelineRow({ r }: { r: StoryReportView }) {
         <IntentLink viewTransition to={`/items/${r.id}`} className="mt-1 block text-[16px] font-[650] leading-[1.6] text-ink transition-colors hover:text-accent lg:text-[15.5px]">
           {r.title}
         </IntentLink>
-        {r.image && <ContentImage image={r.image} alt={r.title} sizes="160px" className="mt-2 w-40 max-w-full" />}
+        {r.image && <ContentImage image={r.image} alt={r.title} eager={eager} maxWidth={480} sizes="160px" className="mt-2 w-40 max-w-full" />}
         {r.summary && (
           <>
             <p ref={ref} className={`mt-1 text-[14px] leading-[1.75] text-ink-3 ${open ? "" : "line-clamp-2"}`}>
@@ -335,16 +335,21 @@ export default function StoryPage() {
             {days.length === 0 ? (
               <p className="py-10 text-center text-[13px] text-ink-4">这个筛选下没有报道。</p>
             ) : (
-              days.map(({ day, entries: rows }) => (
-                <div key={day}>
-                  <div className="pb-0.5 pt-5 text-[14px] font-semibold text-ink">{monthDay(day)}</div>
-                  <ol>
-                    {rows.map((r) => (
-                      <TimelineRow key={r.id} r={r} />
-                    ))}
-                  </ol>
-                </div>
-              ))
+              (() => {
+                let eagerShown = 0;
+                return days.map(({ day, entries: rows }) => (
+                  <div key={day}>
+                    <div className="pb-0.5 pt-5 text-[14px] font-semibold text-ink">{monthDay(day)}</div>
+                    <ol>
+                      {rows.map((r) => {
+                        const eager = Boolean(r.image && eagerShown < 2);
+                        if (eager) eagerShown++;
+                        return <TimelineRow key={r.id} r={r} eager={eager} />;
+                      })}
+                    </ol>
+                  </div>
+                ));
+              })()
             )}
             {story.reportCount > story.timeline.length && (
               <p className="pt-3 text-center text-[12px] text-ink-4">

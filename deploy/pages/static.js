@@ -658,4 +658,10 @@
   setupStory();
   if (document.body.dataset.snapshotView === "search") searchCollection();
   else if (document.body.dataset.snapshotView) collection(document.body.dataset.snapshotView);
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      const scope = new URL(root).pathname;
+      navigator.serviceWorker.register(url("sw.js"), { scope }).catch(() => {});
+    }, { once: true });
+  }
 })();

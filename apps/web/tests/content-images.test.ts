@@ -6,7 +6,8 @@ import { chromium, expect } from "@playwright/test";
 import { fakeApi, startWebServer, visit } from "./web-server.ts";
 
 export const image = {
-  url: "https://cdn.example.org/news.jpg", srcSet: "https://cdn.example.org/news-small.jpg 480w, https://cdn.example.org/news.jpg 960w",
+  url: "https://cdn.example.org/news.jpg",
+  srcSet: "https://cdn.example.org/news-336.jpg 336w, https://cdn.example.org/news-480.jpg 480w, https://cdn.example.org/news-720.jpg 720w, https://cdn.example.org/news-1200.jpg 1200w, https://cdn.example.org/news.jpg 1600w",
   width: 960, height: 540, alt: "游戏更新实机画面", sourceUrl: "https://publisher.example.org/news",
 };
 
@@ -18,9 +19,12 @@ test("the home hot strip shows each available story image without nesting links"
   assert.ok(html.includes(`src="${image.url}"`));
   assert.ok(html.includes(`href="/story/story"`));
   assert.ok(!html.includes(`href="${image.sourceUrl}"`), "the story link must not contain another anchor");
+  assert.match(html, /loading="eager"/);
+  assert.ok(html.includes("news-336.jpg 336w"));
+  assert.ok(!html.includes("news-480.jpg 480w"));
 });
 
-test("ordinary feed news displays its responsive image with dimensions, description and reachable source", async () => {
+test("ordinary feed news displays its responsive image with dimensions, description, capped candidates and reachable source", async () => {
   const { FeedItem } = await import("../app/features/feed/FeedItem.tsx");
   const html = render(FeedItem, { item: feedItem({ id: "pictured", title: "游戏更新", image }) });
   assert.ok(html.includes(`src="${image.url}"`), "ordinary news needs its own picture, not a source avatar");
@@ -28,9 +32,18 @@ test("ordinary feed news displays its responsive image with dimensions, descript
   assert.match(html, /width="960" height="540"/);
   assert.match(html, /loading="lazy"/);
   assert.match(html, /decoding="async"/);
-  assert.ok(html.includes(`srcSet="${image.srcSet}"`));
+  assert.ok(html.includes("news-336.jpg 336w, https://cdn.example.org/news-480.jpg 480w, https://cdn.example.org/news-720.jpg 720w"));
+  assert.ok(!html.includes("news-1200.jpg 1200w"));
+  assert.ok(!html.includes("news.jpg 1600w"));
   assert.match(html, /sizes="[^"]+"/);
   assert.ok(html.includes(`href="${image.sourceUrl}"`), "the picture's provenance must remain accessible");
+
+  const high = render(FeedItem, { item: feedItem({ id: "pictured-high", title: "头条", image }), imagePriority: "high" });
+  assert.match(high, /loading="eager"/);
+  assert.match(high, /fetchPriority="high"|fetchpriority="high"/i);
+  const eager = render(FeedItem, { item: feedItem({ id: "pictured-eager", title: "次条", image }), imagePriority: "eager" });
+  assert.match(eager, /loading="eager"/);
+  assert.match(eager, /fetchPriority="auto"|fetchpriority="auto"/i);
 });
 
 test("an X post keeps its own media gallery and is not given a second copy of its pictures", async () => {
@@ -43,7 +56,7 @@ test("an X post keeps its own media gallery and is not given a second copy of it
   assert.equal(html.match(new RegExp(xMedia[0]!.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))?.length, 1, "the card shows the post's picture once, not twice");
 });
 
-test("hot entries show their own attributed images at every rank and keep old covers", async () => {
+test("hot entries show their own attributed images with layered sizes, eager runners and capped candidates", async () => {
   const { default: HotPage } = await import("../app/routes/hot.tsx");
   const entry = (rank: number, pictured: boolean) => ({
     rank, story: { publicId: `story-${rank}`, title: `热点 ${rank}` }, heat: 10, trend: "unknown", trendPct: null,
@@ -55,6 +68,11 @@ test("hot entries show their own attributed images at every rank and keep old co
   for (const rank of [1, 2, 4]) assert.ok(html.includes(`src="https://cdn.example.org/hot-${rank}.jpg"`), `rank ${rank} shows its own image`);
   assert.ok(html.includes(`href="${image.sourceUrl}"`), "image attribution remains accessible");
   assert.ok(html.includes("热点 3"), "entries without images stay readable");
+  assert.ok(html.includes("(min-width: 1280px) 320px"));
+  assert.ok(!html.includes("(min-width: 1280px) 28vw"));
+  assert.equal((html.match(/loading="eager"/g) ?? []).length, 2, "lead and runner load eagerly while row 4 stays lazy");
+  assert.equal((html.match(/fetchPriority="high"|fetchpriority="high"/gi) ?? []).length, 1);
+  assert.equal((html.match(/news-1200\.jpg 1200w/g) ?? []).length, 2, "lead image keeps 1200w for picture+source while runners/rows cap below 1200w");
   const legacy = await renderPage(HotPage, { hot: { computedAt: null, windowHours: 48, entries: [entry(1, false)] } });
   assert.ok(legacy.includes("https://cdn.example.org/old-cover.jpg"), "the existing cover remains supported");
 });

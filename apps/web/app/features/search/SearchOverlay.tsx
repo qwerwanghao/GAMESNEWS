@@ -220,7 +220,7 @@ export function SearchOverlay() {
                     <Link viewTransition to={h.to} className="grid h-12 grid-cols-[18px_minmax(0,1fr)] items-center gap-x-3 active:opacity-60">
                       <span className={`num text-center text-[15px] font-black ${RANK_COLOR[i] ?? "text-rank-rest"}`}>{h.rank}</span>
                       <span className="flex min-w-0 items-center gap-2">
-                        <ContentImage image={h.image} alt={`${h.title}配图`} linked={false} sizes="40px" className="w-10 max-h-10" />
+                        <ContentImage image={h.image} alt={`${h.title}配图`} linked={false} maxWidth={336} sizes="40px" className="w-10 max-h-10" />
                         <span className="truncate text-[15px] text-ink">{h.title}</span>
                       </span>
                     </Link>

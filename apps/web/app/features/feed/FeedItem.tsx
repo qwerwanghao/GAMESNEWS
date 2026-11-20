@@ -28,9 +28,11 @@ export interface FeedItemProps {
   showTags?: boolean;
   /** The time the item sits at in its list; phones show it in the source line (desktop: on the rail). */
   at?: string;
+  /** Eager/high-priority loading hint for the top pictured cards in a feed. */
+  imagePriority?: "high" | "eager";
 }
 
-export const FeedItem = memo(function FeedItem({ item, group, filters, read = false, onOpen, showTags = false, at }: FeedItemProps) {
+export const FeedItem = memo(function FeedItem({ item, group, filters, read = false, onOpen, showTags = false, at, imagePriority }: FeedItemProps) {
   const isX = item.channel === "x" && !!item.x;
   const open = () => {
     rememberPreview(item);
@@ -84,7 +86,7 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
         </>
       )}
 
-      {!isX && <ContentImage image={item.image} alt={`${item.title}配图`} sizes="(min-width: 700px) 240px, 160px" className="mt-2.5 w-40 lg:w-60" />}
+      {!isX && <ContentImage image={item.image} alt={`${item.title}配图`} priority={imagePriority === "high"} eager={imagePriority === "eager"} maxWidth={720} sizes="(min-width: 700px) 240px, 160px" className="mt-2.5 w-40 lg:w-60" />}
       {isX && item.x!.media.length > 0 && <MediaThumbs media={item.x!.media} className="mt-2.5" />}
       {isX && item.x!.quoted?.text && <QuotedLine quoted={item.x!.quoted} />}
 

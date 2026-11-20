@@ -135,10 +135,10 @@ function Lead({ e }: { e: HotEntryView }) {
           {e.summary && <p className="mt-3 line-clamp-3 text-[14px] leading-[1.75] text-ink-3">{shortAddresses(e.summary)}</p>}
         </div>
         {e.image ? (
-          <ContentImage image={e.image} alt={`${e.story.title}配图`} priority sizes="(min-width: 1280px) 28vw, (min-width: 640px) 568px, calc(100vw - 74px)" className="order-first w-full xl:order-none" />
+          <ContentImage image={e.image} alt={`${e.story.title}配图`} priority maxWidth={1200} sizes="(min-width: 1280px) 320px, (min-width: 640px) 568px, calc(100vw - 74px)" className="order-first w-full xl:order-none" />
         ) : e.cover ? (
           <div className="order-first overflow-hidden well rounded-panel xl:order-none">
-            <Picture src={e.cover.url} srcSet={e.cover.srcSet} sizes="(min-width: 1280px) calc(28vw - 96px), (min-width: 1024px) calc(58vw - 180px), (min-width: 640px) 568px, calc(100vw - 74px)" width={e.cover.width ?? undefined} height={e.cover.height ?? undefined} alt="" loading="eager" fetchPriority="high" decoding="async" className="aspect-[16/9] size-full object-cover transition-transform duration-500 group-hover:scale-[1.02] xl:aspect-[16/10]" />
+            <Picture src={e.cover.url} srcSet={e.cover.srcSet} sizes="(min-width: 1280px) 320px, (min-width: 1024px) calc(58vw - 180px), (min-width: 640px) 568px, calc(100vw - 74px)" width={e.cover.width ?? undefined} height={e.cover.height ?? undefined} alt="" loading="eager" fetchPriority="high" decoding="async" className="aspect-[16/9] size-full object-cover transition-transform duration-500 group-hover:scale-[1.02] xl:aspect-[16/10]" />
           </div>
         ) : (
           panel && <HeatPanel e={e} />
@@ -185,7 +185,7 @@ function Runner({ e }: { e: HotEntryView }) {
         <StoryLink e={e} className="group-hover:text-accent" />
       </h2>
       {e.summary && <p className="mt-1.5 line-clamp-2 text-[13px] leading-[1.7] text-ink-3 lg:line-clamp-1">{shortAddresses(e.summary)}</p>}
-      <ContentImage image={e.image} alt={`${e.story.title}配图`} sizes="(min-width: 1024px) 240px, 160px" className="mt-2 w-40 lg:w-60" />
+      <ContentImage image={e.image} alt={`${e.story.title}配图`} eager maxWidth={720} sizes="(min-width: 1024px) 240px, 160px" className="mt-2 w-40 lg:w-60" />
       <div className="mt-auto flex flex-wrap items-end justify-between gap-x-4 gap-y-2 pt-3">
         <div className="flex min-w-0 flex-col gap-1.5">
           <Faces participants={e.participants} total={e.participantCount} size={20} />
@@ -220,7 +220,7 @@ function Row({ e }: { e: HotEntryView }) {
           )}
         </h3>
         {e.summary && <p className="mt-0.5 line-clamp-2 text-[13px] leading-[1.65] text-ink-4 wide:line-clamp-1">{shortAddresses(e.summary)}</p>}
-        <ContentImage image={e.image} alt={`${e.story.title}配图`} sizes="160px" className="mt-2 w-40" />
+        <ContentImage image={e.image} alt={`${e.story.title}配图`} maxWidth={480} sizes="160px" className="mt-2 w-40" />
         <div className="mt-2 flex items-center gap-2.5 wide:hidden">
           <Faces participants={e.participants} total={e.participantCount} size={20} />
           <span className="text-[12px] text-ink-4">

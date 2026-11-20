@@ -2,7 +2,9 @@
 // modules (site/modules/server.ts).
 import { assertProductionSecrets } from "@aihot/backend/config";
 import { closeDb } from "@aihot/backend/db";
-import { getBoss, stopBoss, workModuleQueues } from "@aihot/backend/jobs/queue";
+import { primeOffers } from "@aihot/backend/jobs/offers";
+import { primeRankings } from "@aihot/backend/jobs/rankings";
+import { enqueue, getBoss, QUEUES, stopBoss, workModuleQueues } from "@aihot/backend/jobs/queue";
 import { installModules } from "@aihot/backend/modules";
 import { SERVER_MODULES } from "@aihot/site/modules/server";
 import { registerContentJobs } from "@aihot/backend/jobs/content";
@@ -11,8 +13,6 @@ import { registerEventJobs } from "@aihot/backend/jobs/events";
 import { registerNotifyJobs } from "@aihot/backend/jobs/notify";
 import { registerPublicationJobs } from "@aihot/backend/jobs/publication";
 import { registerSchedules } from "./schedules.ts";
-import { primeOffers } from "@aihot/backend/jobs/offers";
-import { primeRankings } from "@aihot/backend/jobs/rankings";
 import { ensureContentTargets } from "@aihot/backend/notify/deliver";
 import { startHeartbeat } from "@aihot/backend/operations/heartbeat";
 import { closeInterruptedRuns } from "@aihot/backend/jobs/runs";
@@ -32,8 +32,14 @@ await workModuleQueues(boss);
 await registerSchedules(boss);
 // The first 喜加一 & 排行榜 snapshots should not wait for the next cron slot; they run beside normal work.
 if (process.env.COLLECT_ENABLED === "true") {
-  void primeOffers().catch((error) => console.error("[offers] prime", error));
-  void primeRankings().catch((error) => console.error("[rankings] prime", error));
+  void primeOffers()
+    .then(() => enqueue(QUEUES.prepareMedia, { surface: "offers" }, { singletonKey: "surface-media:offers" }))
+    .catch((error) => console.error("[offers] prime", error));
+  void primeRankings()
+    .then(() => enqueue(QUEUES.prepareMedia, { surface: "rankings" }, { singletonKey: "surface-media:rankings" }))
+    .catch((error) => console.error("[rankings] prime", error));
+  void enqueue(QUEUES.prepareMedia, { surface: "picks" }, { singletonKey: "surface-media:picks" })
+    .catch((error) => console.error("[picks] prime", error));
 }
 const heartbeat = startHeartbeat("worker");
 console.log(JSON.stringify({ level: "info", msg: "worker started", pid: process.pid }));

@@ -1,6 +1,6 @@
 import { tag, editionAt } from "./setup.ts";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import http from "node:http";
 import { execFile } from "node:child_process";
@@ -12,7 +12,10 @@ import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { ensureCardImage, verifyCardImage, cardCandidates, originalCardImageUrl } from "@aihot/backend/content/card-image";
-import { prepareArticleMedia, prepareReportMedia } from "@aihot/backend/media/prepare";
+import { prepareArticleMedia, prepareHotMedia, prepareOffersMedia, preparePicksMedia, prepareRankingsMedia, prepareReportMedia } from "@aihot/backend/media/prepare";
+import { saveOffers } from "@aihot/backend/publication/offers";
+import { updateRankings } from "@aihot/backend/publication/rankings";
+import { computeHotRanking } from "@aihot/backend/events/hot";
 import { publishArticleTx } from "@aihot/backend/publication/publish";
 import { composeDaily } from "@aihot/backend/reports/compose";
 import { installModules } from "@aihot/backend/modules";
@@ -643,9 +646,116 @@ test("publishing a daily report queues media preparation and warms only rendered
   assert.equal(hits.get("/report-related.png"), hitsBefore.get("/report-related.png"));
 
   for (const mode of ["thumb", "image-1200", "full"]) assert.equal(await cached(heroUrl, mode), true, `hero ${mode} cached`);
-  for (const mode of ["card", "thumb"]) assert.equal(await cached(entryUrl, mode), true, `entry ${mode} cached`);
+  for (const mode of ["card", "card-480", "thumb"]) assert.equal(await cached(entryUrl, mode), true, `entry ${mode} cached`);
   for (const mode of ["image-1200", "full"]) assert.equal(await cached(entryUrl, mode), false, `entry ${mode} skipped`);
   for (const mode of ["avatar-48", "avatar"]) assert.equal(await cached(iconUrl, mode), true, `icon ${mode} cached`);
   assert.equal(await cached(flashUrl, "card"), false, "flash image skipped");
   assert.equal(await cached(relatedUrl, "card"), false, "related image skipped");
+});
+
+test("surface media warmers respect COLLECT_ENABLED and warm only each surface's rendered renditions", async () => {
+  const cached = (url: string, mode: string) => {
+    const key = createHash("sha256").update(`${mode}|${url}`).digest("hex");
+    return access(path.join(config.dataDir, "imgcache", key.slice(0, 2), key)).then(() => true, () => false);
+  };
+  const epicUrl = `${base}/surface-epic.png`;
+  const steamUrl = `${base}/surface-steam.png`;
+  const rankUrl = `${base}/surface-rank.png`;
+  const hotUrl = `${base}/surface-hot.png`;
+  const hotIconUrl = `${base}/surface-hot-icon.png`;
+
+  await saveOffers({
+    freeFetchedAt: new Date().toISOString(),
+    pricesFetchedAt: new Date().toISOString(),
+    priceSince: "2026-11-01",
+    lowsFetchedAt: new Date().toISOString(),
+    steamLowTotal: 1,
+    steamLowOrder: "topsellers",
+    free: [{
+      store: "epic", storeName: "Epic", title: "Free Game", url: "https://store.example/free",
+      originalPrice: 1000, currency: "CNY", startsAt: null, endsAt: null, sourceId: "epic",
+      image: { url: epicUrl, width: 1200, height: 675, alt: "Free", sourceUrl: "https://store.example/free" },
+    }],
+    steam: [],
+    steamLows: [{
+      appid: 730, title: "Steam Deal", url: "https://store.steampowered.com/app/730/", currency: "CNY",
+      normalPrice: 1000, finalPrice: 500, discountPercent: 50, lowPrice: 500,
+      lowAt: "2026-11-01T00:00:00.000Z", checkedAt: "2026-11-18T00:00:00.000Z",
+      itadId: "018d937f-21e1-728e-86d7-9acb3c59f2bb", itadUrl: "https://isthereanydeal.com/game/cs2/",
+      image: { url: steamUrl, width: 460, height: 215, alt: "Steam Deal", sourceUrl: "https://store.steampowered.com/app/730/" },
+    }],
+  });
+  await updateRankings(() => ({
+    fetchedAt: new Date().toISOString(),
+    genres: {
+      action: {
+        fetchedAt: new Date().toISOString(),
+        items: [{
+          rank: 1, appid: 10, title: "Action Hit", url: "https://store.steampowered.com/app/10/",
+          isFree: false, finalPrice: 1000, normalPrice: null, discountPercent: 0, currency: "CNY",
+          reviewLabel: "特别好评", percentPositive: 90, reviewCount: 1000, releaseDate: "2025-01-01",
+          image: { url: rankUrl, width: 460, height: 215, alt: "Action Hit", sourceUrl: "https://store.steampowered.com/app/10/" },
+        }],
+      },
+    },
+  }));
+
+  const s1 = `hot-media-a-${T}`;
+  const s2 = `hot-media-b-${T}`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, icon_url)
+    VALUES (${s1}, 'Hot Source A', 'rss', 'T1', 'editorial', ${hotIconUrl}),
+           (${s2}, 'Hot Source B', 'rss', 'T2', 'editorial', NULL)
+    ON CONFLICT (id) DO NOTHING`;
+  const [story] = await sql<{ id: number }[]>`INSERT INTO stories (public_id, title) VALUES (${randomUUID()}, 'Hot Surface Story') RETURNING id`;
+  const [fact] = await sql<{ id: number }[]>`INSERT INTO facts (public_id, story_id, title) VALUES (${randomUUID()}, ${story!.id}, 'Hot Fact') RETURNING id`;
+  const recentAt = new Date(Date.now() - 30 * 60_000);
+  const insertHotItem = async (sid: string, suffix: string, withImage: boolean) => {
+    const { articleId } = await upsertMaterial({
+      sourceId: sid, url: `${base}/news/hot-${suffix}`, title: `Hot ${suffix}`,
+      publishedAt: recentAt, discoveredAt: recentAt, bodyHtml: `<p>Hot ${suffix}</p>`, bodyText: `Hot ${suffix}`, bodyStatus: "ok", via: "import",
+    });
+    await sql`UPDATE articles SET card_image = ${withImage ? sql.json({ url: hotUrl, width: 1200, height: 675, alt: "Hot", sourceUrl: `${base}/news/hot-${suffix}` } as never) : null},
+      processing_state = 'analyzed', grouping_status = 'complete' WHERE id = ${articleId}`;
+    await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected)
+      VALUES (${articleId}, 1, 'rule', 'pass', 'game-releases', ${`热点 ${suffix}`}, ${`摘要 ${suffix}`}, 90, true)`;
+    await sql`INSERT INTO publications (article_id, source_id, channel, title, url, published_at, discovered_at, timeline_at, visible_after, sort_at, visibility, eligible, selected, score, body_mode, summary, fact_id, story_id)
+      VALUES (${articleId}, ${sid}, 'news', ${`热点 ${suffix}`}, ${`${base}/news/hot-${suffix}`}, ${recentAt}, ${recentAt}, ${recentAt}, ${recentAt}, ${recentAt}, 'public', true, true, 90, 'summary', ${`摘要 ${suffix}`}, ${fact!.id}, ${story!.id})`;
+    await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${fact!.id}, ${articleId}, ${withImage ? "primary" : "report"})`;
+    await sql`INSERT INTO story_signals (story_id, article_id, source_id, participant_key, kind, observed_at)
+      VALUES (${story!.id}, ${articleId}, ${sid}, ${`src:${sid}`}, 'editorial', ${recentAt})`;
+  };
+  await insertHotItem(s1, "one", true);
+  await insertHotItem(s2, "two", false);
+  await computeHotRanking();
+
+  const beforeOff = new Map(hits);
+  const previous = process.env.COLLECT_ENABLED;
+  process.env.COLLECT_ENABLED = "false";
+  try {
+    for (const r of await Promise.all([prepareOffersMedia(), prepareRankingsMedia(), preparePicksMedia(), prepareHotMedia()])) {
+      assert.deepEqual(r, { renditions: 0, failed: 0, animatedSaved: 0, avifSaved: 0 });
+    }
+    assert.deepEqual(hits, beforeOff);
+  } finally {
+    if (previous === undefined) delete process.env.COLLECT_ENABLED;
+    else process.env.COLLECT_ENABLED = previous;
+  }
+
+  const offersRes = await prepareOffersMedia();
+  assert.equal(offersRes.failed, 0);
+  for (const mode of ["card", "card-480", "thumb", "image-1200"]) assert.equal(await cached(epicUrl, mode), true, `epic ${mode}`);
+  assert.equal(await cached(epicUrl, "full"), false);
+  assert.equal(await cached(steamUrl, "card"), true);
+  assert.equal(await cached(steamUrl, "card-480"), false);
+
+  const rankingsRes = await prepareRankingsMedia();
+  assert.equal(rankingsRes.failed, 0);
+  for (const mode of ["card", "card-480"]) assert.equal(await cached(rankUrl, mode), true, `rank ${mode}`);
+  assert.equal(await cached(rankUrl, "thumb"), false);
+
+  const hotRes = await prepareHotMedia();
+  assert.equal(hotRes.failed, 0);
+  for (const mode of ["card", "card-480", "thumb", "image-1200"]) assert.equal(await cached(hotUrl, mode), true, `hot ${mode}`);
+  assert.equal(await cached(hotUrl, "full"), false);
+  for (const mode of ["avatar-48", "avatar"]) assert.equal(await cached(hotIconUrl, mode), true, `hot icon ${mode}`);
 });

@@ -131,7 +131,7 @@ export function GroupSources({ group, filters, parentId }: { group: GroupInfo; f
         <ul className="divide-y divide-line-soft">
           {others.map((r) => (
             <li key={r.id} className="flex items-center gap-2 py-1.5 text-[13px]">
-              <ContentImage image={r.image} alt={`${r.title}配图`} sizes="48px" className="w-12 max-h-12" />
+              <ContentImage image={r.image} alt={`${r.title}配图`} maxWidth={336} sizes="48px" className="w-12 max-h-12" />
               <span className="w-[108px] shrink-0 truncate text-ink-4">{r.source.name}</span>
               <Link to={`/items/${r.id}`} className={`min-w-0 flex-1 truncate hover:text-accent ${readTone(read.has(r.id), "text-ink-2")}`}>
                 {r.title}
@@ -193,7 +193,7 @@ function GroupSheet({ open, onClose, group, filters, parentId }: {
         <ul className="divide-y divide-line-soft">
           {others.map((r) => (
             <li key={r.id} className="flex items-start gap-2 py-3">
-              <ContentImage image={r.image} alt={`${r.title}配图`} sizes="64px" className="mt-1 w-16 max-h-16" />
+              <ContentImage image={r.image} alt={`${r.title}配图`} maxWidth={336} sizes="64px" className="mt-1 w-16 max-h-16" />
               <Link to={`/items/${r.id}`} className="min-w-0 flex-1 active:opacity-60">
                 <span className="block text-[12.5px] text-ink-4">
                   {r.source.name} · <span className="num">{monthDayTime(r.timelineAt)}</span>
