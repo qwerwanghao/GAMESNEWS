@@ -127,7 +127,12 @@ fi
 WT_DIR=$(mktemp -d)
 BUILDER_TAG="gamehot-builder:$SHA"
 CANDIDATE_TAG="gamehot-candidate:$SHA"
+PAGES_TIMER_PAUSED=0
+SERVICES_UP=1
 cleanup() {
+  if (( PAGES_TIMER_PAUSED == 1 && SERVICES_UP == 1 )); then
+    systemctl --user enable --now gamehot-pages.timer >/dev/null 2>&1 || true
+  fi
   git -C "$LIVE_DIR" worktree remove --force "$WT_DIR" >/dev/null 2>&1 || true
   git -C "$LIVE_DIR" worktree prune >/dev/null 2>&1 || true
   rm -rf -- "$WT_DIR"
@@ -150,6 +155,7 @@ fi
 printf '==> [4/8] Pausing Pages timer and draining active publish job\n'
 if (( PAGES_TIMER_INSTALLED == 1 )); then
   systemctl --user stop gamehot-pages.timer || true
+  PAGES_TIMER_PAUSED=1
   for i in $(seq 1 90); do
     state=$(systemctl --user show gamehot-pages.service -p ActiveState --value 2>/dev/null || echo inactive)
     if [[ "$state" == "inactive" || "$state" == "failed" ]]; then
@@ -189,6 +195,7 @@ for i in $(seq 1 30); do
   sleep 2
 done
 
+SERVICES_UP=0
 docker compose stop worker
 docker compose stop api web
 
@@ -246,6 +253,7 @@ PY
 docker tag "$CANDIDATE_TAG" gamehot-app:latest
 docker compose run --rm setup
 docker compose up -d --remove-orphans
+SERVICES_UP=1
 
 if [[ -d "$HOME/.config/systemd/user" || "$PAGES_TIMER_INSTALLED" -eq 1 ]]; then
   install -d "$HOME/.config/systemd/user"
@@ -295,6 +303,7 @@ fi
 
 if (( PAGES_TIMER_INSTALLED == 1 )); then
   systemctl --user enable --now gamehot-pages.timer
+  PAGES_TIMER_PAUSED=0
 fi
 
 printf 'Release %s completed successfully. Backup: %s\n' "$SHA" "$BACKUP_DIR"
