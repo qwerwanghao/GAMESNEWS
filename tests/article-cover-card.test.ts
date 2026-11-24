@@ -417,11 +417,12 @@ test("budget exhaustion leaves the article retryable rather than auditing it as 
     import { recordUpstream } from "@aihot/backend/media/upstream";
     config.allowPrivateNetworkFetch = true;
     const id = ${JSON.stringify(id)};
+    const now = Date.now();
+    Date.now = () => now;
     recordUpstream(1);
     await assert.rejects(ensureCardImage(id), ImageBudgetExceeded);
     assert.equal((await sql\`SELECT card_image FROM articles WHERE id = \${id}\`)[0].card_image, null);
     assert.equal((await sql\`SELECT 1 FROM audit_log WHERE action = 'article.card-image' AND subject = \${'content:' + id}\`).length, 0);
-    const now = Date.now();
     Date.now = () => now + 60_000;
     assert.equal((await ensureCardImage(id)).status, 'set');
     await closeDb();
