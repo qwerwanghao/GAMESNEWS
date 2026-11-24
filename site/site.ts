@@ -271,6 +271,9 @@ export const CARDS: Record<string, { kicker: string; title: string; subtitle: st
   changelog: { kicker: "更新日志", title: `${SITE.name} 更新日志`, subtitle: "功能更新、优化、公告与下线记录。" },
   feedback: { kicker: "反馈", title: "告诉我们哪里可以更好", subtitle: "内容、功能、接入，或来源方的更正与下架请求。" },
   agent: { kicker: "Agent 接入", title: `把 ${SITE.name} 接进你的 Agent`, subtitle: "MCP、RSS、API 三种方式，匿名只读，无需 API Key。" },
+  freebies: { kicker: "喜加一 · Steam 史低", title: "能白拿的先拿，想买的等史低", subtitle: "已核实的官方限时免费领取、Steam 国区热销史低与热门游戏价格跟踪。", accent: "amber" },
+  rankings: { kicker: withSubject("排行榜"), title: "20 大游戏类型，Steam 当前热销前十", subtitle: "按动作、角色扮演、射击、类魂、策略等完整类型每日同步国区热销与口碑。" },
+  picks: { kicker: withSubject("推荐"), title: "10 套场景必玩清单与历年 TGA 年度游戏", subtitle: "覆盖 3A 入门、单人剧情、国产精品、双人合作、掌机必玩等专题，附权威评测简述。" },
 };
 
 /** 公开接口的访问约定里随部署而变的几处：给 Agent 的使用说明、llms.txt 会写。 */

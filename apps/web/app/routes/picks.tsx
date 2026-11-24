@@ -1,16 +1,17 @@
 // 游戏推荐：直接展示当前推荐专题，顶部通过短标签胶囊切换不同推荐与历年 TGA 年度游戏。
-import { data as routeData, useLoaderData } from "react-router";
+import { data as routeData, Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/picks";
 import type { PickCollectionView, PickResponse, PickReviewView, PicksResponse, PickYearView } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
 import { apiGet, cachedPage, loadOr404 } from "../lib/api.server";
+import { gameNewsHref } from "../lib/game-links";
 import { pageReuse } from "../lib/page-reuse";
 import { pageMeta } from "../lib/seo";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { navUp } from "../components/shell/nav";
 import { IntentLink } from "../components/ui/IntentLink";
 import { ContentImage } from "../components/ui/ContentImage";
-import { IconChart, IconChevronRight, IconExternal } from "../components/icons";
+import { IconChart, IconChevronRight, IconExternal, IconSearch } from "../components/icons";
 import type { Screen } from "../components/shell/screens";
 
 export const handle: Screen = { home: navUp("/picks").tab, name: "游戏推荐" };
@@ -47,14 +48,14 @@ export function meta({ loaderData }: Route.MetaArgs) {
   if (!loaderData?.pick || !loaderData.isDetail) {
     return pageMeta({
       title: "游戏推荐：必玩清单与权威深度评测简述",
-      description: `${SITE.name} 游戏推荐专题：覆盖历年 TGA 年度游戏、3A 入门作、情侣双人合作与小朋友的 Switch 游戏，每款均附权威媒体深度评测核心简述与原文链接。`,
+      description: `${SITE.name} 游戏推荐专题：覆盖历年 TGA 年度游戏、3A 入门、单人剧情、国产精品、耐刷杀时间、掌机与 Steam Deck、低配爽玩、情侣双人、多人派对与儿童 Switch 等 10 套必玩清单，每款均附权威媒体深度评测核心简述与原文链接。`,
       path: "/picks",
-      image: "/og/pages/topics.png",
+      image: "/og/pages/picks.png",
       jsonLd: {
         "@context": "https://schema.org",
         "@type": "CollectionPage",
         name: "游戏推荐",
-        numberOfItems: loaderData?.tabs?.length ?? 4,
+        numberOfItems: loaderData?.tabs?.length ?? 10,
       },
     });
   }
@@ -63,12 +64,25 @@ export function meta({ loaderData }: Route.MetaArgs) {
     title: `${pick.title}：游戏推荐与深度评测简述`,
     description: pick.description,
     path: `/picks/${pick.slug}`,
-    image: "/og/pages/topics.png",
+    image: "/og/pages/picks.png",
   });
 }
 
-function ReviewBox({ review }: { review?: PickReviewView | null }) {
-  if (!review) return null;
+function ReviewBox({ review, newsQuery }: { review?: PickReviewView | null; newsQuery?: string }) {
+  if (!review) {
+    if (!newsQuery) return null;
+    return (
+      <div className="mt-2">
+        <Link
+          to={gameNewsHref(newsQuery)}
+          className="inline-flex items-center gap-1 text-[12.5px] font-medium text-ink-3 hover:text-accent hover:underline"
+        >
+          <IconSearch size={12} className="shrink-0" />
+          <span>站内动态</span>
+        </Link>
+      </div>
+    );
+  }
   return (
     <div className="mt-3 rounded-tile border border-line-soft bg-bg-sunk/60 p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -77,15 +91,26 @@ function ReviewBox({ review }: { review?: PickReviewView | null }) {
         </span>
       </div>
       <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2">{review.summary}</p>
-      <a
-        href={review.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="mt-2 inline-flex max-w-full items-center gap-1 break-words text-[12.5px] font-medium text-accent hover:underline"
-      >
-        <span>阅读《{review.title}》原文</span>
-        <IconExternal size={13} className="shrink-0" />
-      </a>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        <a
+          href={review.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex max-w-full items-center gap-1 break-words text-[12.5px] font-medium text-accent hover:underline"
+        >
+          <span>阅读《{review.title}》原文</span>
+          <IconExternal size={13} className="shrink-0" />
+        </a>
+        {newsQuery && (
+          <Link
+            to={gameNewsHref(newsQuery)}
+            className="inline-flex items-center gap-1 text-[12.5px] font-medium text-ink-3 hover:text-accent hover:underline"
+          >
+            <IconSearch size={12} className="shrink-0" />
+            <span>站内动态</span>
+          </Link>
+        )}
+      </div>
     </div>
   );
 }
@@ -102,7 +127,7 @@ function YearBlock({ year, first = false }: { year: PickYearView; first?: boolea
         <ContentImage image={year.winnerImage} alt={year.winnerZh || year.winner} priority={first} maxWidth={480} className="w-24 shrink-0 sm:w-36" sizes="144px" />
         <p className="min-w-0 break-words text-[16px] font-semibold text-accent sm:text-[17px]">{title}</p>
       </div>
-      <ReviewBox review={year.review} />
+      <ReviewBox review={year.review} newsQuery={year.winnerZh || year.winner} />
       {year.nominees.length > 0 && (
         <>
           <p className="mt-4 text-[12px] font-semibold text-ink-4">其余提名</p>
@@ -205,7 +230,7 @@ export default function PicksPage() {
                     )}
                   </div>
                 </div>
-                <ReviewBox review={item.review} />
+                <ReviewBox review={item.review} newsQuery={item.zh || item.name} />
               </div>
             </li>
           ))}

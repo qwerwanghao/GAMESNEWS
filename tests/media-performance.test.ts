@@ -193,6 +193,27 @@ test("without added fonts, share images and posters keep their cache keys", { sk
   assert.equal(posterEtag(poster), createHash("sha256").update(POSTER_TEMPLATE_VERSION).update(JSON.stringify(poster)).digest("hex").slice(0, 24));
 });
 
+test("fallback fonts render distinct Traditional Chinese, Japanese, Korean, and accented Latin glyphs in OG cards and posters", async () => {
+  assert.deepEqual(FALLBACK_FONTS, [
+    "noto-sans-400.ttf",
+    "noto-sans-700.ttf",
+    "noto-sans-cjk-400.ttf",
+    "noto-sans-cjk-700.ttf",
+  ]);
+  for (const [a, b] of [["電", "瘋"], ["ゼ", "ル"], ["포", "켓"], ["é", "ö"], ["ź", "ō"]] as const) {
+    const [ogA, ogB] = await Promise.all([
+      renderOg({ kicker: "測試", title: a, subtitle: a }),
+      renderOg({ kicker: "測試", title: b, subtitle: b }),
+    ]);
+    assert.equal(ogA.png.equals(ogB.png), false, `OG share image glyphs for ${a} vs ${b} must differ`);
+    const [posterA, posterB] = await Promise.all([
+      renderPoster({ url: "https://example.com/a", kicker: "測試", title: a, summary: a, source: "巴哈姆特", date: "2026-11-25", score: null }),
+      renderPoster({ url: "https://example.com/b", kicker: "測試", title: b, summary: b, source: "巴哈姆特", date: "2026-11-25", score: null }),
+    ]);
+    assert.equal(posterA.png.equals(posterB.png), false, `Poster glyphs for ${a} vs ${b} must differ`);
+  }
+});
+
 test("successive responsive candidates reuse the completed original download", async () => {
   const before = imageHits;
   const url = `${base}/successive`;

@@ -1,11 +1,16 @@
-这两个 ttf 是 Noto Sans CJK SC（Noto Sans SC）的子集化产物，仅用于 AIHOT 的 OG
-分享图渲染（GB2312 + 拉丁 + 标点子集，见 scripts/og/build-og-font.mjs）。
+`noto-sans-sc-400.ttf` 与 `noto-sans-sc-700.ttf` 是 Noto Sans CJK SC（Noto Sans SC）的子集化产物，仅用于 OG
+分享图与海报渲染（GB2312 + 拉丁 + 标点子集，见 scripts/og/build-og-font.mjs）。
 
-原字体：Noto Sans CJK / Noto Sans SC
+其余回退字体补齐繁体中文、日文汉字/假名、韩文谚文与扩展拉丁变音符：
+- `noto-sans-400.ttf`、`noto-sans-700.ttf`：Noto Sans（Google Noto Fonts，来自系统字体 NotoSans-Regular/Bold.ttf）
+- `noto-sans-cjk-400.ttf`、`noto-sans-cjk-700.ttf`：Noto Sans CJK TC（从 NotoSansCJK-Regular/Bold.ttc 解包的单字体文件）
+
+原字体：Noto Sans CJK / Noto Sans SC & Noto Sans
 版权：Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name
-      'Source'. （Google Noto 项目分发）
+      'Source'.
+      Copyright 2010-2020 Google LLC. （Google Noto 项目分发）
 许可：SIL Open Font License, Version 1.1 (OFL-1.1)
       https://scripts.sil.org/OFL  ·  https://github.com/notofonts/noto-cjk
 
-OFL 允许嵌入、子集化与再分发，要求保留版权与许可声明（本文件即为此）。子集化字体
+OFL 允许嵌入、子集化与再分发，要求保留版权与许可声明（本文件即为此）。字体文件
 不得单独售卖，可随软件/产品自由分发。完整 OFL 全文见上方链接。

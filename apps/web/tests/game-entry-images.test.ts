@@ -61,6 +61,7 @@ test("pick TGA pages show the winner, nominee covers, and in-depth review summar
   assert.ok(html.includes("深度评测简述 · 游民星空"));
   assert.ok(html.includes('href="https://review.example/winner"'));
   assert.equal((html.match(/<img\b/g) ?? []).length, 2);
+  assert.ok(html.includes('href="/all?q=Winner"'));
   assert.match(html, /loading="eager"/);
   assert.match(html, /fetchPriority="high"|fetchpriority="high"/i);
   assert.ok(html.includes("winner-480.jpg 480w"));
@@ -79,6 +80,7 @@ test("editorial picks show each game cover, note, and authoritative review link"
   assert.ok(html.includes("说明"));
   assert.ok(html.includes("阅读《game深度评测》原文"));
   assert.ok(html.includes('href="https://review.example/game"'));
+  assert.ok(html.includes('href="/all?q=Game"'));
   assert.match(html, /loading="eager"/);
   assert.match(html, /fetchPriority="high"|fetchpriority="high"/i);
   assert.ok(html.includes("game-480.jpg 480w"));
@@ -105,6 +107,8 @@ test("genre rankings show Steam Top 10 covers, review stats, prices, and genre c
   assert.ok(html.includes("特别好评 · 88%"));
   assert.ok(html.includes('src="https://cdn.example/game.jpg"'));
   assert.ok(html.includes('href="https://store.steampowered.com/app/730/"'));
+  assert.ok(html.includes('href="/all?q=Counter-Strike%202"'));
+  assert.ok(html.includes(`href="/all?q=${encodeURIComponent("天国 拯救 2")}"`));
   assert.match(html, /loading="eager"/);
   assert.match(html, /fetchPriority="high"|fetchpriority="high"/i);
   assert.ok(html.includes("game-480.jpg 480w"));
@@ -118,6 +122,7 @@ test("free and Steam offers show their own covers and keep store links", async (
   assert.ok(freeHtml.includes('src="https://cdn.example/free.jpg"'));
   assert.ok(freeHtml.includes('href="https://source.example/free"'));
   assert.ok(freeHtml.includes('href="https://store.example/free"'));
+  assert.ok(freeHtml.includes('href="/all?q=Free"'));
   assert.doesNotMatch(freeHtml, /sizes="auto\b/);
   assert.match(freeHtml, /loading="eager"/);
   assert.match(freeHtml, /fetchPriority="high"|fetchpriority="high"/i);
@@ -127,6 +132,8 @@ test("free and Steam offers show their own covers and keep store links", async (
   const steamHtml = await renderPage(Page, { data, steam: true });
   assert.ok(steamHtml.includes('src="https://cdn.example/steam.jpg"'));
   assert.ok(steamHtml.includes('src="https://cdn.example/low.jpg"'));
+  assert.ok(steamHtml.includes('href="/all?q=Low"'));
+  assert.ok(steamHtml.includes('href="/all?q=Steam"'));
   assert.match(steamHtml, /loading="eager"/);
   assert.match(steamHtml, /fetchPriority="high"|fetchpriority="high"/i);
   assert.ok(steamHtml.includes("low-336.jpg 336w"));
@@ -255,7 +262,42 @@ test("Steam metadata describes conditional ITAD history without promising full h
   assert.ok(content.includes("不包含此前历史"), "the site's own tracking limit remains explicit");
   const free = JSON.stringify(meta({ loaderData: { steam: false } } as never));
   assert.ok(free.includes("Epic Games Store 当前可在国区免费领取的游戏"), "free-offer metadata names the verified store");
+  assert.ok(free.includes("Steam 官方限时 -100% 永久入库"));
   assert.ok(!free.includes("ITAD"));
+});
+
+test("freebies, rankings, and picks expose dedicated OG share cards, updated 10-set picks metadata, and normalized search queries", async () => {
+  const { meta: freebiesMeta } = await import("../app/routes/freebies.tsx");
+  const { meta: rankingsMeta } = await import("../app/routes/rankings.tsx");
+  const { meta: picksMeta } = await import("../app/routes/picks.tsx");
+  const { gameNewsHref, gameSearchQuery } = await import("../app/lib/game-links.ts");
+
+  const ogImage = (tags: Array<Record<string, unknown>>) =>
+    String(tags.find((t) => t.property === "og:image")?.content ?? "");
+
+  assert.match(ogImage(freebiesMeta({ loaderData: { steam: false } } as never) as never), /\/og\/pages\/freebies\.png$/);
+  assert.match(ogImage(freebiesMeta({ loaderData: { steam: true } } as never) as never), /\/og\/pages\/freebies\.png$/);
+
+  const action = genreRanking("action", "动作");
+  assert.match(ogImage(rankingsMeta({ loaderData: { genres: [action], activeSlug: "action", isDetail: false } } as never) as never), /\/og\/pages\/rankings\.png$/);
+  assert.match(ogImage(rankingsMeta({ loaderData: { genres: [action], activeSlug: "action", isDetail: true } } as never) as never), /\/og\/pages\/rankings\.png$/);
+
+  const picksDefault = picksMeta({ loaderData: undefined } as never) as Array<Record<string, unknown>>;
+  assert.match(ogImage(picksDefault), /\/og\/pages\/picks\.png$/);
+  const picksDesc = String(picksDefault.find((t) => t.name === "description")?.content ?? "");
+  assert.ok(picksDesc.includes("10 套必玩清单"));
+  assert.ok(picksDesc.includes("国产精品"));
+  assert.equal((picksDefault.find((t) => "script:ld+json" in t)?.["script:ld+json"] as { numberOfItems?: number })?.numberOfItems, 10);
+  const picksDetail = picksMeta({ loaderData: { pick, tabs: [pick], isDetail: true } } as never) as Array<Record<string, unknown>>;
+  assert.match(ogImage(picksDetail), /\/og\/pages\/picks\.png$/);
+
+  assert.equal(gameSearchQuery("《黑神话：悟空》"), "黑神话 悟空");
+  assert.equal(gameSearchQuery("天国：拯救2"), "天国 拯救 2");
+  assert.equal(gameSearchQuery("Grand Theft Auto V 增强版"), "Grand Theft Auto V");
+  assert.equal(gameSearchQuery("The Elder Scrolls V: Skyrim Special Edition"), "The Elder Scrolls V Skyrim");
+  assert.equal(gameSearchQuery("Portal 2 / 传送门 2"), "传送门 2");
+  assert.equal(gameSearchQuery("Counter-Strike 2"), "Counter-Strike 2");
+  assert.equal(gameNewsHref("光与影：33号远征队"), `/all?q=${encodeURIComponent("光与影 33 号远征队")}`);
 });
 
 test("an empty free-offer snapshot does not assert stores have no promotions", async () => {

@@ -1,7 +1,7 @@
 // One-off removal of retired free-claim sources from the durable snapshot only.
 // Defaults to dry-run. Run after deploying the collector removal; back up first.
 import { closeDb, sql } from "@aihot/backend/db";
-import { withoutRetiredFreeSources, type OffersSnapshot } from "@aihot/backend/publication/offers";
+import { verifiedSteamFreeOffer, withoutRetiredFreeSources, type OffersSnapshot } from "@aihot/backend/publication/offers";
 
 const RETIRED = ["freetogame", "gamerpower", "playstation-plus"] as const;
 
@@ -20,7 +20,7 @@ try {
     for (const offer of current.free) {
       const source = String(offer.sourceId ?? "");
       if ((RETIRED as readonly string[]).includes(source)) bySource[source]!.offers++;
-      else if (offer.store !== "epic") {
+      else if (offer.store !== "epic" && !verifiedSteamFreeOffer(offer)) {
         bySource.legacy ??= { offers: 0, sources: 0 };
         bySource.legacy.offers++;
       }
@@ -28,7 +28,7 @@ try {
     for (const source of current.freeSources ?? []) {
       const id = String(source.id);
       if ((RETIRED as readonly string[]).includes(id)) bySource[id]!.sources++;
-      else if (id !== "epic") {
+      else if (id !== "epic" && id !== "steam") {
         bySource.legacy ??= { offers: 0, sources: 0 };
         bySource.legacy.sources++;
       }
@@ -49,7 +49,7 @@ try {
       const [stored] = await tx<{ value: OffersSnapshot }[]>`SELECT value FROM settings WHERE key = 'offers.snapshot'`;
       if (stored.value.free.some((offer) => (RETIRED as readonly string[]).includes(String(offer.sourceId)))
         || stored.value.freeSources?.some((source) => (RETIRED as readonly string[]).includes(String(source.id)))
-        || stored.value.free.some((offer) => offer.store !== "epic")) throw new Error("Retired-source cleanup verification failed");
+        || stored.value.free.some((offer) => offer.store !== "epic" && !verifiedSteamFreeOffer(offer))) throw new Error("Retired-source cleanup verification failed");
     }
     return {
       mode: apply ? "apply" : "dry-run", found: true, removedOffers, removedSources, bySource,

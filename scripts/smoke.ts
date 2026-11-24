@@ -20,6 +20,9 @@ const MACHINE: Array<[path: string, type: RegExp]> = [
   ["/manifest.webmanifest", /manifest/],
   ["/openapi-v1.json", /json/],
   ["/og/site.png", /image\/png/],
+  ["/og/pages/freebies.png", /image\/png/],
+  ["/og/pages/rankings.png", /image\/png/],
+  ["/og/pages/picks.png", /image\/png/],
   ["/icon.png", /image\/png/],
   ["/favicon.ico", /icon/],
 ];

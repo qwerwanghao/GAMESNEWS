@@ -22,7 +22,7 @@ import { recoverStaleWork } from "@aihot/backend/operations/recover";
 import { forwardPendingFeedback } from "@aihot/backend/operations/feedback";
 import { backupConfigured, runBackup } from "@aihot/backend/operations/backup";
 import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
-import { refreshFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@aihot/backend/jobs/offers";
+import { refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@aihot/backend/jobs/offers";
 import { refreshGenreRankings } from "@aihot/backend/jobs/rankings";
 
 const collecting = process.env.COLLECT_ENABLED === "true";
@@ -70,6 +70,7 @@ const ENGINE_SCHEDULES: Scheduled[] = [
         { name: "sources.icons", cron: "40 4 * * *", missed: "once" as const, run: () => refreshSourceIcons() },
         // 喜加一: free giveaways and the Steam price watch. Store APIs, no model calls.
         { name: "offers.free", cron: "0 */3 * * *", run: () => withSurfaceWarm("offers", () => refreshFreeOffers()) },
+        { name: "offers.steam-free", cron: "5 */3 * * *", run: () => withSurfaceWarm("offers", () => refreshSteamFreeOffers()) },
         { name: "offers.steam-prices", cron: "10 9 * * *", missed: "once" as const, run: () => withSurfaceWarm("offers", () => refreshSteamPrices()) },
         // Current Steam China game deals at or below ITAD's Steam-store low, separate from the price watch.
         { name: "offers.steam-lows", cron: "40 9 * * *", missed: "once" as const, run: () => withSurfaceWarm("offers", () => refreshSteamStoreLows()) },

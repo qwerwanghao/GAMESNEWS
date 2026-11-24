@@ -449,6 +449,26 @@ for (const asset of ["/favicon.ico", "/icon.png", "/apple-icon.png"]) {
 }
 const shareImage = await (await get("/og/site.png")).arrayBuffer();
 await emit("og/site.png", new Uint8Array(shareImage));
+const ogPageCardName = (raw: string | undefined): string | null => {
+  const parsed = raw ? URL.parse(raw, origin) : null;
+  const match = parsed?.pathname.match(/^\/og\/pages\/([a-z0-9-]+)\.png$/);
+  return match ? match[1]! : null;
+};
+const ogPageNames = new Set<string>();
+for (const markup of pages.values()) {
+  const $ = load(markup);
+  const name = ogPageCardName($('meta[property="og:image"]').attr("content"));
+  if (name) ogPageNames.add(name);
+}
+const exportedOgPages = new Set<string>();
+await batches([...ogPageNames].sort(), async (name) => {
+  try {
+    const response = await get(`/og/pages/${name}.png`);
+    if (!response.headers.get("content-type")?.toLowerCase().startsWith("image/png")) return;
+    await emit(`og/pages/${name}.png`, new Uint8Array(await response.arrayBuffer()));
+    exportedOgPages.add(name);
+  } catch { /* Missing or unavailable optional page share cards fall back to og/site.png. */ }
+});
 // Cache the original site's public image proxies so the static reader never points visitors back to
 // the private server. Collection covers every snapshot surface, not only initial HTML: emitted JSON
 // (search index, groups, report data) and the search/starred fallback card markup use the same map.
@@ -722,7 +742,9 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   });
   $('link[rel="canonical"]').attr("href", publicUrl(route));
   $('meta[property="og:url"]').attr("content", publicUrl(route));
-  $('meta[property="og:image"], meta[name="twitter:image"]').attr("content", publicUrl("og/site.png"));
+  const ogPageName = ogPageCardName($('meta[property="og:image"]').attr("content"));
+  const pageOgImage = ogPageName && exportedOgPages.has(ogPageName) ? publicUrl(`og/pages/${ogPageName}.png`) : publicUrl("og/site.png");
+  $('meta[property="og:image"], meta[name="twitter:image"]').attr("content", pageOgImage);
   const itemId = route.match(/^items\/([a-zA-Z0-9_-]+)\/$/)?.[1];
   if (itemId) $("body").attr("data-snapshot-item", itemId);
   // PhoneBar's original back control is a button, so record its destination

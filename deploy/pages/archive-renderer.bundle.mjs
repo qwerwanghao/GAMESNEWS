@@ -424,7 +424,7 @@ const REPORTS = {
 		paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。`
 	}
 };
-subjectAfter("每日", "精选"), SITE.tagline, SITE.description, subjectAfter("全部", "动态"), withSubject("日报"), subjectAfter(`每天 ${spokenTime(EDITION_TIMES.daily)}，一份读得完的`, "日报"), `${subjectAfter("前一天值得关注的", "动态")}`, withSubject("周报"), `${REPORTS.entry.noun}`, withSubject("月报"), `${SITE.name}`, SITE.description, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`;
+subjectAfter("每日", "精选"), SITE.tagline, SITE.description, subjectAfter("全部", "动态"), withSubject("日报"), subjectAfter(`每天 ${spokenTime(EDITION_TIMES.daily)}，一份读得完的`, "日报"), `${subjectAfter("前一天值得关注的", "动态")}`, withSubject("周报"), `${REPORTS.entry.noun}`, withSubject("月报"), `${SITE.name}`, SITE.description, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`, withSubject("排行榜"), withSubject("推荐");
 /** “AI 日报”这类说法：行业词和名词之间，英文词加空格，中文词不加。 */
 function withSubject(noun) {
 	return /[A-Za-z0-9]$/.test(SITE.subject) ? `${SITE.subject} ${noun}` : `${SITE.subject}${noun}`;
@@ -511,7 +511,10 @@ Object.values({
 			"Epic Games Store",
 			"Fortnite",
 			"堡垒之夜",
-			"虚幻引擎"
+			"虚幻引擎",
+			"Unreal Engine",
+			"Rocket League",
+			"火箭联盟"
 		],
 		orgNames: ["Epic Games"]
 	},
@@ -646,13 +649,22 @@ Object.values({
 			"索尼克",
 			"Sonic",
 			"如龙",
+			"人中之龙",
 			"Like a Dragon",
 			"女神异闻录",
 			"Persona",
+			"真·女神转生",
+			"Shin Megami Tensei",
 			"暗喻幻想",
-			"Metaphor: ReFantazio"
+			"Metaphor: ReFantazio",
+			"全面战争",
+			"Total War"
 		],
-		orgNames: ["世嘉", "SEGA"]
+		orgNames: [
+			"世嘉",
+			"SEGA",
+			"Atlus"
+		]
 	},
 	"bandai-namco": {
 		name: "万代南梦宫 / Bandai Namco",
@@ -674,7 +686,10 @@ Object.values({
 			"R 星",
 			"Grand Theft Auto",
 			"GTA",
-			"荒野大镖客"
+			"GTA 6",
+			"GTA VI",
+			"荒野大镖客",
+			"Red Dead Redemption"
 		],
 		orgNames: ["Rockstar Games"]
 	},
@@ -725,6 +740,109 @@ Object.values({
 			"流放之路"
 		],
 		orgNames: ["Grinding Gear Games"]
+	},
+	nvidia: {
+		name: "NVIDIA / 英伟达",
+		displayTag: "NVIDIA",
+		aliases: [
+			"NVIDIA",
+			"英伟达",
+			"GeForce",
+			"GeForce RTX",
+			"DLSS",
+			"GeForce NOW"
+		],
+		orgNames: ["NVIDIA", "英伟达"]
+	},
+	amd: {
+		name: "AMD",
+		displayTag: "AMD",
+		aliases: [
+			"AMD",
+			"Radeon",
+			"Ryzen",
+			"锐龙",
+			"FSR"
+		],
+		orgNames: [
+			"AMD",
+			"Advanced Micro Devices",
+			"超威半导体"
+		]
+	},
+	fromsoftware: {
+		name: "FromSoftware",
+		displayTag: "FromSoftware",
+		aliases: [
+			"FromSoftware",
+			"From Software",
+			"FS 社",
+			"艾尔登法环",
+			"Elden Ring",
+			"黑暗之魂",
+			"Dark Souls",
+			"只狼",
+			"Sekiro",
+			"装甲核心",
+			"Armored Core"
+		],
+		orgNames: ["FromSoftware"]
+	},
+	cdpr: {
+		name: "CD Projekt RED",
+		displayTag: "CD Projekt RED",
+		aliases: [
+			"CD Projekt RED",
+			"CD Projekt",
+			"CDPR",
+			"赛博朋克 2077",
+			"Cyberpunk 2077",
+			"巫师",
+			"The Witcher"
+		],
+		orgNames: ["CD Projekt RED", "CD Projekt"]
+	},
+	larian: {
+		name: "拉瑞安工作室 / Larian Studios",
+		displayTag: "拉瑞安",
+		aliases: [
+			"Larian Studios",
+			"Larian",
+			"拉瑞安工作室",
+			"拉瑞安",
+			"博德之门 3",
+			"Baldur's Gate 3",
+			"神界：原罪",
+			"Divinity"
+		],
+		orgNames: ["Larian Studios", "拉瑞安工作室"]
+	},
+	"game-science": {
+		name: "游戏科学 / Game Science",
+		displayTag: "游戏科学",
+		aliases: [
+			"游戏科学",
+			"Game Science",
+			"黑神话：悟空",
+			"Black Myth: Wukong",
+			"黑神话：钟馗",
+			"Black Myth: Zhong Kui",
+			"黑神话"
+		],
+		orgNames: ["游戏科学", "Game Science"]
+	},
+	krafton: {
+		name: "KRAFTON / 魁匠团",
+		displayTag: "KRAFTON",
+		aliases: [
+			"KRAFTON",
+			"魁匠团",
+			"PUBG",
+			"绝地求生",
+			"PUBG Studios",
+			"inZOI"
+		],
+		orgNames: ["KRAFTON", "魁匠团"]
 	}
 }).flatMap(({ displayTag }) => displayTag ? [displayTag] : []);
 //#endregion

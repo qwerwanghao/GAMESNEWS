@@ -175,7 +175,7 @@ export interface FreeOffer {
   startsAt: string | null;
   endsAt: string | null;
   /** Collection identity, separate from the store; old Epic snapshots may omit it. */
-  sourceId?: "epic";
+  sourceId?: "epic" | "steam";
   image?: ImageView | null;
 }
 

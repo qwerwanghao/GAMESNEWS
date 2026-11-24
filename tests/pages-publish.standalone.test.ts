@@ -14,7 +14,7 @@ const published = "https://example.invalid/gamehot/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
 const documentHtml = (body = "") => `<html><head><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div class="pb-6">${body}<div class="transition-opacity"></div></div></div></main></body></html>`;
 
-async function exportFixture(options: { home?: string; reportPage?: string; pool?: unknown[]; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; padding?: number } = {}) {
+async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; padding?: number } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "gamehot-pages-media-"));
   const output = path.join(directory, "snapshot");
   const requested: string[] = [];
@@ -31,6 +31,10 @@ async function exportFixture(options: { home?: string; reportPage?: string; pool
         response.writeHead(200, { "content-type": "image/png" }).end(Buffer.concat([images.get(id)!, Buffer.alloc(options.padding ?? 0)])); return;
       }
       if (url.pathname === "/assets/site.css") { response.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
+      const ogPage = url.pathname.match(/^\/og\/pages\/([a-z0-9-]+)\.png$/)?.[1];
+      if (ogPage && options.ogPages?.includes(ogPage)) {
+        response.writeHead(200, { "content-type": "image/png" }).end(await sharp({ create: { width: 12, height: 8, channels: 3, background: "blue" } }).png().toBuffer()); return;
+      }
       if (/^\/(?:og\/site\.png|favicon.ico|icon.png|apple-icon.png)$/.test(url.pathname)) {
         response.writeHead(200, { "content-type": "image/png" }).end(await sharp({ create: { width: 8, height: 8, channels: 3, background: "red" } }).png().toBuffer()); return;
       }
@@ -51,7 +55,8 @@ async function exportFixture(options: { home?: string; reportPage?: string; pool
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data)); return;
       }
       if (url.pathname.startsWith("/feed")) { response.writeHead(404).end(); return; }
-      response.writeHead(200, { "content-type": "text/html" }).end(documentHtml(url.pathname === "/" && !url.search ? options.home ?? "" : url.pathname === "/daily" ? options.reportPage ?? "" : ""));
+      const routeBody = options.htmlByPath?.[url.pathname] ?? (url.pathname === "/" && !url.search ? options.home ?? "" : url.pathname === "/daily" ? options.reportPage ?? "" : "");
+      response.writeHead(200, { "content-type": "text/html" }).end(documentHtml(routeBody));
     } catch (error) { response.writeHead(500).end(String(error)); }
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -81,6 +86,38 @@ test("Pages exports at most five Steam pages and rewrites pagination links", asy
     for (const page of [2, 3, 4, 5]) await readFile(path.join(steam, "page", String(page), "index.html"));
     const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
     assert.equal($("a").filter((_, a) => $(a).text() === "Steam 第五页").attr("href"), `${published}freebies/steam/page/5/`);
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages exports dedicated og/pages share cards and rewrites /all?q game links to static search", async () => {
+  const pageWithOg = (name: string, query?: string) =>
+    `<meta property="og:image" content="http://127.0.0.1:3000/og/pages/${name}.png">`
+    + `<meta name="twitter:image" content="http://127.0.0.1:3000/og/pages/${name}.png">`
+    + (query ? `<a href="/all?q=${encodeURIComponent(query)}">站内动态</a>` : "");
+  const fixture = await exportFixture({
+    ogPages: ["freebies", "rankings", "picks"],
+    home: '<meta property="og:image" content="http://127.0.0.1:3000/og/site.png"><meta name="twitter:image" content="http://127.0.0.1:3000/og/site.png">',
+    htmlByPath: {
+      "/freebies": pageWithOg("freebies", "免费游戏"),
+      "/rankings": pageWithOg("rankings", "天国 拯救 2"),
+      "/picks": pageWithOg("picks", "双人成行"),
+      "/about": pageWithOg("missing"),
+    },
+  });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    for (const name of ["freebies", "rankings", "picks"]) {
+      const bytes = await readFile(path.join(fixture.output, "og", "pages", `${name}.png`));
+      assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+      const $ = load(await readFile(path.join(fixture.output, name, "index.html"), "utf8"));
+      assert.equal($('meta[property="og:image"]').attr("content"), `${published}og/pages/${name}.png`);
+      assert.equal($('meta[name="twitter:image"]').attr("content"), `${published}og/pages/${name}.png`);
+    }
+    const $rankings = load(await readFile(path.join(fixture.output, "rankings", "index.html"), "utf8"));
+    assert.equal($rankings("a").filter((_, a) => $rankings(a).text() === "站内动态").attr("href"), `${published}search/?${new URLSearchParams({ q: "天国 拯救 2" })}`);
+    const $about = load(await readFile(path.join(fixture.output, "about", "index.html"), "utf8"));
+    assert.equal($about('meta[property="og:image"]').attr("content"), `${published}og/site.png`);
+    assert.equal(await readFile(path.join(fixture.output, "og", "pages", "missing.png")).catch(() => null), null);
   } finally { await fixture.cleanup(); }
 });
 

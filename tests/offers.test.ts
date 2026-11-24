@@ -9,7 +9,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { after, beforeEach, test } from "node:test";
 import { config } from "@aihot/backend/config";
-import { refreshFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@aihot/backend/jobs/offers";
+import { refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@aihot/backend/jobs/offers";
 import { loadOffers, loadOffersSnapshot, saveOffers } from "@aihot/backend/publication/offers";
 
 after(closeDb);
@@ -773,10 +773,13 @@ test("Steam store lows preserve the previous verified list when Steam fails", as
 test("retire-offer-sources removes only retired free sources and preserves Steam state", async () => {
   const retired = { store: "other" as const, storeName: "Other", title: "Retired", url: "https://example.com/retired", originalPrice: null, currency: "USD", startsAt: null, endsAt: null };
   const epic = { store: "epic" as const, storeName: "Epic Games Store", title: "Epic survivor", url: "https://store.epicgames.com/p/survivor", originalPrice: 100, currency: "CNY", startsAt: null, endsAt: "2099-01-01T00:00:00.000Z", sourceId: "epic" as const };
+  const steamFree = { store: "steam" as const, storeName: "Steam", title: "Steam survivor", url: "https://store.steampowered.com/app/555/", originalPrice: 6800, currency: "CNY", startsAt: null, endsAt: "2099-01-02T00:00:00.000Z", sourceId: "steam" as const };
+  const unverifiedSteam = { store: "steam" as const, storeName: "Steam", title: "Legacy unverified steam", url: "https://store.steampowered.com/app/556/", originalPrice: null, currency: "CNY", startsAt: null, endsAt: null };
   const game = { appid: 1, title: "Steam game", url: "https://store.steampowered.com/app/1/", currency: "CNY", normalPrice: 100, finalPrice: 50, discountPercent: 50, trackedLow: 50, trackedLowAt: "2020-01-01" };
   const snapshot = { freeFetchedAt: "2026-01-01T00:00:00.000Z", pricesFetchedAt: "2026-01-01T00:00:00.000Z", priceSince: "2020-01-01",
-    free: [epic, { ...retired, sourceId: "playstation-plus" }, { ...retired, sourceId: "gamerpower" }, { ...retired, sourceId: "freetogame" }, retired],
+    free: [epic, steamFree, unverifiedSteam, { ...retired, sourceId: "playstation-plus" }, { ...retired, sourceId: "gamerpower" }, { ...retired, sourceId: "freetogame" }, retired],
     freeSources: [{ id: "epic", name: "Epic", url: "https://store.epicgames.com/", checkedAt: "2026-01-01T00:00:00.000Z", fetchedAt: "2026-01-01T00:00:00.000Z", status: "ok", count: 1 },
+      { id: "steam", name: "Steam", url: "https://store.steampowered.com/", checkedAt: "2026-01-01T00:00:00.000Z", fetchedAt: "2026-01-01T00:00:00.000Z", status: "ok", count: 1 },
       { id: "playstation-plus", name: "PS", url: "https://example.com", checkedAt: "2026-01-01T00:00:00.000Z", fetchedAt: null, status: "ok", count: 1 },
       { id: "gamerpower", name: "GP", url: "https://example.com", checkedAt: "2026-01-01T00:00:00.000Z", fetchedAt: null, status: "ok", count: 1 }],
     steam: [game], steamHistory: [game] };
@@ -794,18 +797,182 @@ test("retire-offer-sources removes only retired free sources and preserves Steam
   try {
     const dry = await run();
     assert.equal(dry.mode, "dry-run");
-    assert.equal(dry.removedOffers, 4);
+    assert.equal(dry.removedOffers, 5);
     assert.equal(dry.removedSources, 2);
-    assert.equal(dry.remainingOffers, 1);
+    assert.equal(dry.remainingOffers, 2);
     assert.equal(dry.steamUnchanged, true);
     assert.deepEqual(await read(), snapshot);
     const applied = await run("--apply");
     assert.equal(applied.mode, "apply");
-    assert.equal(applied.removedOffers, 4);
+    assert.equal(applied.removedOffers, 5);
     const stored = await read();
-    assert.deepEqual(stored.free.map((offer: { title: string }) => offer.title), ["Epic survivor"]);
-    assert.deepEqual(stored.freeSources.map((source: { id: string }) => source.id), ["epic"]);
+    assert.deepEqual(stored.free.map((offer: { title: string }) => offer.title), ["Epic survivor", "Steam survivor"]);
+    assert.deepEqual(stored.freeSources.map((source: { id: string }) => source.id), ["epic", "steam"]);
     assert.deepEqual(stored.steam, [game]);
     assert.equal((await run("--apply")).removedOffers, 0, "cleanup is idempotent");
   } finally { await sql`DELETE FROM settings WHERE key = 'offers.snapshot'`; }
+});
+
+test("Steam -100% giveaway collector verifies base games, CNY prices, non-trial status, and deadlines", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSecret = process.env.IMG_PROXY_SIGN_SECRET;
+  process.env.IMG_PROXY_SIGN_SECRET = "test-img-secret-0123456789";
+  const futureA = Math.floor(Date.now() / 1000) + 3 * 86400;
+  const futureB = Math.floor(Date.now() / 1000) + 5 * 86400;
+  const epicEnd = new Date((futureA + 86400) * 1000).toISOString();
+  const past = Math.floor(Date.now() / 1000) - 3600;
+  const requests: string[] = [];
+
+  const searchRow = (appid: number | string, pct: number, final: number, origText: string) =>
+    `<a class="search_result_row" data-ds-appid="${appid}"><span class="title">App ${appid}</span>`
+    + `<span class="discount_pct">-${pct}%</span><div class="discount_original_price">${origText}</div>`
+    + `<div data-price-final="${final}"></div>`
+    + `<img src="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/capsule.jpg"></a>`;
+
+  let mode: "empty" | "mixed" | "error" = "empty";
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    requests.push(url);
+    if (url.includes("freeGamesPromotions")) {
+      return Response.json({
+        data: { Catalog: { searchStore: { elements: [{
+          title: "Epic Game", productSlug: "epic-game",
+          price: { totalPrice: { originalPrice: 9900, discountPrice: 0, currencyCode: "CNY" } },
+          promotions: { promotionalOffers: [{ promotionalOffers: [{ startDate: "2020-01-01T00:00:00Z", endDate: epicEnd }] }] },
+        }] } } },
+      });
+    }
+    if (mode === "error") return new Response("unavailable", { status: 503 });
+    if (mode === "empty") return Response.json({ total_count: 0, results_html: "<!-- empty -->" });
+    if (url.includes("search/results")) {
+      return Response.json({
+        total_count: 10,
+        results_html: [
+          searchRow(101, 100, 0, "¥68.00"),
+          searchRow(102, 100, 0, "¥42.00"),
+          searchRow(103, 100, 0, "¥50.00"),
+          searchRow(104, 100, 0, "¥50.00"),
+          searchRow(105, 100, 0, "¥50.00"),
+          searchRow(106, 100, 0, "¥50.00"),
+          searchRow(107, 100, 0, "¥50.00"),
+          searchRow(108, 100, 0, "$9.99"),
+          searchRow(109, 100, 0, ""),
+          searchRow(110, 100, 0, "¥50.00"),
+          searchRow(111, 100, 0, "¥50.00"),
+          searchRow("1,2", 100, 0, "¥99.00"),
+          searchRow(112, 90, 500, "¥50.00"),
+        ].join(""),
+      });
+    }
+    assert.ok(url.includes("IStoreBrowseService/GetItems/v1/"));
+    return Response.json({
+      response: {
+        store_items: [
+          // 101: valid is_free_to_keep using free_to_keep_base_package for CNY original price
+          {
+            appid: 101, type: 0, name: "Verified FreeToKeep",
+            assets: { asset_url_format: "steam/apps/101/${FILENAME}", header_2x: "header_2x.jpg" },
+            best_purchase_option: {
+              packageid: 5001, final_price_in_cents: "0", formatted_final_price: "¥0.00",
+              is_free_to_keep: true, free_to_keep_ends: futureB, free_to_keep_base_package: 5002,
+            },
+            purchase_options: [{
+              packageid: 5002, final_price_in_cents: "6800", formatted_final_price: "¥68.00",
+            }],
+          },
+          // 102: valid 100% discount with active_discounts[].discount_end_date
+          {
+            appid: 102, type: 0, name: "Verified 100% Discount",
+            best_purchase_option: {
+              packageid: 5003, final_price_in_cents: "0", original_price_in_cents: "4200",
+              formatted_final_price: "¥0.00", formatted_original_price: "¥42.00", discount_pct: 100,
+              active_discounts: [{ discount_end_date: futureA }],
+            },
+          },
+          // 103: rejected - permanent F2P
+          {
+            appid: 103, type: 0, name: "Permanent F2P", is_free: true,
+            best_purchase_option: { packageid: 5004, final_price_in_cents: "0", discount_pct: 100, active_discounts: [{ discount_end_date: futureA }] },
+          },
+          // 104: rejected - active free weekend trial
+          {
+            appid: 104, type: 0, name: "Free Weekend Trial", free_weekend: { start_time: past, end_time: futureA },
+            best_purchase_option: { packageid: 5005, final_price_in_cents: "0", original_price_in_cents: "5000", formatted_original_price: "¥50.00", discount_pct: 100, active_discounts: [{ discount_end_date: futureA }] },
+          },
+          // 105: rejected - is_free_license (Friend's Pass)
+          {
+            appid: 105, type: 0, name: "Friend Pass",
+            best_purchase_option: { packageid: 5006, final_price_in_cents: "0", is_free_to_keep: true, is_free_license: true, free_to_keep_ends: futureA },
+          },
+          // 106: rejected - DLC (type !== 0)
+          {
+            appid: 106, type: 4, name: "Free DLC",
+            best_purchase_option: { packageid: 5007, final_price_in_cents: "0", is_free_to_keep: true, free_to_keep_ends: futureA },
+          },
+          // 107: rejected - subscription / bundle
+          {
+            appid: 107, type: 0, name: "Subscription Offer",
+            best_purchase_option: { packageid: 5008, final_price_in_cents: "0", is_free_to_keep: true, free_to_keep_ends: futureA, package_group: "subscriptions" },
+          },
+          // 108: rejected - foreign currency original price
+          {
+            appid: 108, type: 0, name: "USD Offer",
+            best_purchase_option: { packageid: 5009, final_price_in_cents: "0", original_price_in_cents: "999", formatted_final_price: "$0.00", formatted_original_price: "$9.99", is_free_to_keep: true, free_to_keep_ends: futureA },
+          },
+          // 109: rejected - missing original price
+          {
+            appid: 109, type: 0, name: "Missing Price",
+            best_purchase_option: { packageid: 5010, final_price_in_cents: "0", formatted_final_price: "¥0.00", is_free_to_keep: true, free_to_keep_ends: futureA },
+          },
+          // 110: rejected - missing deadline
+          {
+            appid: 110, type: 0, name: "Missing Deadline",
+            best_purchase_option: { packageid: 5011, final_price_in_cents: "0", original_price_in_cents: "5000", formatted_original_price: "¥50.00", is_free_to_keep: true },
+          },
+          // 111: rejected - expired deadline
+          {
+            appid: 111, type: 0, name: "Expired Deadline",
+            best_purchase_option: { packageid: 5012, final_price_in_cents: "0", original_price_in_cents: "5000", formatted_original_price: "¥50.00", is_free_to_keep: true, free_to_keep_ends: past },
+          },
+        ],
+      },
+    });
+  };
+
+  try {
+    await refreshFreeOffers();
+    const emptySnap = await refreshSteamFreeOffers();
+    assert.equal(requests.filter((u) => u.includes("IStoreBrowseService")).length, 0, "empty search skips browse lookup");
+    assert.equal(emptySnap.free.length, 1);
+    assert.equal(emptySnap.freeSources?.find((s) => s.id === "steam")?.status, "ok");
+    assert.equal(emptySnap.freeSources?.find((s) => s.id === "steam")?.count, 0);
+
+    mode = "mixed";
+    const mixedSnap = await refreshSteamFreeOffers();
+    assert.deepEqual(mixedSnap.free.map((o) => [o.sourceId, o.title]), [
+      ["steam", "Verified 100% Discount"],
+      ["epic", "Epic Game"],
+      ["steam", "Verified FreeToKeep"],
+    ]);
+    const steamOffer1 = mixedSnap.free.find((o) => o.title === "Verified FreeToKeep")!;
+    assert.equal(steamOffer1.originalPrice, 6800);
+    assert.equal(steamOffer1.currency, "CNY");
+    assert.equal(steamOffer1.url, "https://store.steampowered.com/app/101/");
+    assert.ok(steamOffer1.image?.url.includes("/steam/apps/101/header_2x.jpg"));
+    assert.equal(mixedSnap.freeSources?.find((s) => s.id === "steam")?.count, 2);
+
+    const published = await loadOffers();
+    assert.equal(published.free.length, 3);
+
+    mode = "error";
+    await assert.rejects(refreshSteamFreeOffers(), /HTTP 503/);
+    const afterError = await loadOffersSnapshot();
+    assert.equal(afterError.free.length, 3, "error preserves still-valid Steam and Epic giveaways");
+    assert.equal(afterError.freeSources?.find((s) => s.id === "steam")?.status, "error");
+    assert.equal(afterError.freeSources?.find((s) => s.id === "epic")?.status, "ok");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalSecret === undefined) delete process.env.IMG_PROXY_SIGN_SECRET;
+    else process.env.IMG_PROXY_SIGN_SECRET = originalSecret;
+  }
 });

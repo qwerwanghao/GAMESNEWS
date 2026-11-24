@@ -101,6 +101,271 @@ export async function refreshFreeOffers(): Promise<OffersSnapshot> {
   return refreshFreeSource({ id: "epic", name: "Epic Games Store", url: "https://store.epicgames.com/free-games" }, collectEpicFreeOffers);
 }
 
+interface SteamBrowseStoreItem {
+  appid?: number;
+  type?: number;
+  name?: string;
+  is_free?: boolean;
+  is_coming_soon?: boolean;
+  unvailable_for_country_restriction?: boolean;
+  release?: { is_coming_soon?: boolean };
+  free_weekend?: { start_time?: number; end_time?: number };
+  assets?: {
+    asset_url_format?: string;
+    header_2x?: string;
+    header?: string;
+    main_capsule?: string;
+    small_capsule?: string;
+  };
+  best_purchase_option?: SteamBrowsePurchaseOption;
+  purchase_options?: SteamBrowsePurchaseOption[];
+}
+
+interface SteamBrowsePurchaseOption {
+  packageid?: number;
+  bundleid?: number;
+  final_price_in_cents?: string | number;
+  original_price_in_cents?: string | number;
+  price_to_base_discount_on?: string | number;
+  formatted_final_price?: string;
+  formatted_original_price?: string;
+  discount_pct?: number;
+  is_free_to_keep?: boolean;
+  free_to_keep_ends?: number;
+  free_to_keep_base_package?: number;
+  is_free_license?: boolean;
+  is_commercial_license?: boolean;
+  free_with_master_sub_appid?: number;
+  package_group?: string;
+  recurrence_info?: unknown;
+  active_discounts?: Array<{ discount_end_date?: number }>;
+}
+
+const FOREIGN_PRICE = /[$€£₽₩฿₫₴₦₱₲₵₡₸₼₾]|\b(?:USD|EUR|GBP|JPY)\b/i;
+
+function parseNonNegativeCents(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
+  if (typeof raw === "string" && /^\d+$/.test(raw)) {
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+  }
+  return null;
+}
+
+function parsePositiveCents(raw: unknown): number | null {
+  const value = parseNonNegativeCents(raw);
+  return value !== null && value > 0 ? value : null;
+}
+
+function parseYuanTextCents(text: string): number | null {
+  if (!text.includes("¥")) return null;
+  const cleaned = text.trim();
+  if (!/^¥\s*[\d,.]+$/.test(cleaned)) return null;
+  const cents = Math.round(Number(cleaned.replace(/[^0-9.]/g, "")) * 100);
+  return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
+}
+
+function hasForeignPrice(text: unknown): boolean {
+  return typeof text === "string" && FOREIGN_PRICE.test(text);
+}
+
+function isActiveFreeWeekend(fw: SteamBrowseStoreItem["free_weekend"], now: number): boolean {
+  if (!fw) return false;
+  return typeof fw.end_time !== "number" || !Number.isFinite(fw.end_time) || fw.end_time * 1000 > now;
+}
+
+async function fetchSteamJsonWithRetry<T>(url: string, label: string): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { "user-agent": OFFERS.userAgent, accept: "application/json" },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (response.status === 429 || response.status >= 500) {
+        const retry = Number(response.headers.get("retry-after") ?? 0);
+        if (attempt < 2) await sleep((Number.isFinite(retry) && retry > 0 ? Math.min(retry, 30) : 5 * (attempt + 1)) * 1000);
+        lastError = new Error(`${label}: HTTP ${response.status}`);
+        continue;
+      }
+      if (!response.ok) throw new Error(`${label}: HTTP ${response.status}`);
+      return await response.json() as T;
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) await sleep(2000 * (attempt + 1));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(`${label} failed`);
+}
+
+function resolveSteamFreeOriginalPrice(
+  opt: SteamBrowsePurchaseOption,
+  allOptions: SteamBrowsePurchaseOption[],
+  rowOriginalPrice: number | null,
+): number | null {
+  if (hasForeignPrice(opt.formatted_original_price) || hasForeignPrice(opt.formatted_final_price)) return null;
+  const directFormattedOk = typeof opt.formatted_original_price === "string"
+    ? opt.formatted_original_price.includes("¥")
+    : typeof opt.formatted_final_price === "string" && opt.formatted_final_price.includes("¥");
+  if (directFormattedOk) {
+    const direct = parsePositiveCents(opt.original_price_in_cents);
+    if (direct !== null) return direct;
+  }
+
+  const itemHasCny = allOptions.some((entry) =>
+    (typeof entry.formatted_final_price === "string" && entry.formatted_final_price.includes("¥"))
+    || (typeof entry.formatted_original_price === "string" && entry.formatted_original_price.includes("¥")));
+  if (itemHasCny) {
+    const baseDiscountOn = parsePositiveCents(opt.price_to_base_discount_on);
+    if (baseDiscountOn !== null) return baseDiscountOn;
+  }
+
+  if (typeof opt.free_to_keep_base_package === "number" && Number.isSafeInteger(opt.free_to_keep_base_package) && opt.free_to_keep_base_package > 0) {
+    const basePkg = allOptions.find((entry) => entry.packageid === opt.free_to_keep_base_package);
+    if (basePkg && !hasForeignPrice(basePkg.formatted_original_price) && !hasForeignPrice(basePkg.formatted_final_price)) {
+      const origCny = typeof basePkg.formatted_original_price === "string" && basePkg.formatted_original_price.includes("¥")
+        ? parsePositiveCents(basePkg.original_price_in_cents)
+        : null;
+      if (origCny !== null) return origCny;
+      const finalCny = typeof basePkg.formatted_final_price === "string" && basePkg.formatted_final_price.includes("¥")
+        ? parsePositiveCents(basePkg.final_price_in_cents)
+        : null;
+      if (finalCny !== null) return finalCny;
+    }
+  }
+
+  return rowOriginalPrice;
+}
+
+function resolveSteamFreeDeadline(opt: SteamBrowsePurchaseOption, now: number): string | null {
+  let endSec: number | null = null;
+  if (typeof opt.free_to_keep_ends === "number" && Number.isSafeInteger(opt.free_to_keep_ends) && opt.free_to_keep_ends > 0) {
+    endSec = opt.free_to_keep_ends;
+  } else {
+    const ends = (opt.active_discounts ?? [])
+      .map((entry) => entry?.discount_end_date)
+      .filter((sec): sec is number => typeof sec === "number" && Number.isSafeInteger(sec) && sec > 0);
+    if (ends.length > 0) endSec = Math.min(...ends);
+  }
+  if (endSec === null || endSec * 1000 <= now) return null;
+  return new Date(endSec * 1000).toISOString();
+}
+
+function resolveSteamFreeCover(assets: SteamBrowseStoreItem["assets"], rowImage: string | null, title: string, storeUrl: string): FreeOffer["image"] {
+  const format = assets?.asset_url_format;
+  const filenames = [assets?.header_2x, assets?.header, assets?.main_capsule, assets?.small_capsule].filter((name): name is string => typeof name === "string" && name.trim() !== "");
+  const candidates = [
+    ...(format ? filenames.map((name) => `${OFFERS.steamCdnBase}${format.replace("${FILENAME}", name)}`) : []),
+    ...(rowImage ? [rowImage] : []),
+  ];
+  const url = candidates.find((candidate) => validImageUrl(candidate) && !isNonArticleImage(candidate));
+  return url ? { url, width: null, height: null, alt: title, sourceUrl: storeUrl, type: "game-cover" } : null;
+}
+
+/**
+ * Steam China -100% limited-time free-to-keep promotions: discover with a single search request,
+ * then verify base-game status, CNY original price, non-trial/non-F2P, and explicit deadline via IStoreBrowseService.
+ */
+async function collectSteamFreeOffers(): Promise<FreeOffer[]> {
+  const search = await fetchSteamJsonWithRetry<{ total_count?: number; results_html?: string }>(
+    OFFERS.steamFreeSpecials,
+    "Steam free specials",
+  );
+  if (!Number.isSafeInteger(search.total_count) || (search.total_count ?? 0) < 0) {
+    throw new Error("Steam free specials response is invalid");
+  }
+  if (search.total_count === 0) return [];
+
+  const $ = cheerio.load(search.results_html ?? "");
+  const candidates = new Map<number, { appid: number; rowOriginalPrice: number | null; rowImage: string | null }>();
+  $("a.search_result_row").each((_, element) => {
+    const rawAppid = ($(element).attr("data-ds-appid") ?? "").trim();
+    if (!/^\d+$/.test(rawAppid)) return;
+    const appid = Number(rawAppid);
+    if (!Number.isSafeInteger(appid) || appid <= 0 || candidates.has(appid)) return;
+    const discount = Math.abs(Number.parseInt(($(element).find(".discount_pct").text() || "").replace(/[^0-9-]/g, ""), 10));
+    const finalAttr = $(element).find("[data-price-final]").first().attr("data-price-final");
+    const finalPrice = finalAttr !== undefined && /^\d+$/.test(finalAttr.trim()) ? Number(finalAttr.trim()) : NaN;
+    if (discount !== 100 || finalPrice !== 0) return;
+    const rowOriginalPrice = parseYuanTextCents($(element).find(".discount_original_price").text());
+    const rawImg = $(element).find("img").first().attr("src");
+    const rowImage = validImageUrl(rawImg) && !isNonArticleImage(rawImg) ? rawImg : null;
+    candidates.set(appid, { appid, rowOriginalPrice, rowImage });
+  });
+  if (candidates.size === 0) return [];
+
+  const browseInput = JSON.stringify({
+    ids: [...candidates.keys()].map((appid) => ({ appid })),
+    context: { language: "schinese", country_code: "CN", steam_realm: 1 },
+    data_request: {
+      include_assets: true,
+      include_release: true,
+      include_basic_info: true,
+      include_all_purchase_options: true,
+    },
+  });
+  const browse = await fetchSteamJsonWithRetry<{ response?: { store_items?: SteamBrowseStoreItem[] } }>(
+    `${OFFERS.steamBrowseItems}?input_json=${encodeURIComponent(browseInput)}`,
+    "Steam browse items",
+  );
+  const storeItems = browse.response?.store_items;
+  if (!Array.isArray(storeItems)) throw new Error("Steam browse response is invalid");
+
+  const now = Date.now();
+  const offers: FreeOffer[] = [];
+  for (const item of storeItems) {
+    const appid = item.appid;
+    if (!Number.isSafeInteger(appid) || !appid || !candidates.has(appid)) continue;
+    const candidate = candidates.get(appid)!;
+    const title = item.name?.trim();
+    if (!title || item.type !== 0 || item.is_coming_soon || item.release?.is_coming_soon || item.unvailable_for_country_restriction) continue;
+
+    const freeWeekend = isActiveFreeWeekend(item.free_weekend, now);
+    const seenPkg = new Set<number>();
+    const allOptions: SteamBrowsePurchaseOption[] = [];
+    for (const option of [item.best_purchase_option, ...(item.purchase_options ?? [])]) {
+      if (!option || typeof option.packageid !== "number" || !Number.isSafeInteger(option.packageid) || option.packageid <= 0) continue;
+      if (seenPkg.has(option.packageid)) continue;
+      seenPkg.add(option.packageid);
+      allOptions.push(option);
+    }
+
+    let verifiedOption: { originalPrice: number; endsAt: string } | null = null;
+    for (const opt of allOptions) {
+      if (opt.bundleid || opt.is_free_license || opt.is_commercial_license || opt.recurrence_info || opt.package_group === "subscriptions" || opt.free_with_master_sub_appid) continue;
+      if (parseNonNegativeCents(opt.final_price_in_cents) !== 0) continue;
+      const eligible = opt.is_free_to_keep === true || (opt.discount_pct === 100 && item.is_free !== true && !freeWeekend);
+      if (!eligible) continue;
+      const originalPrice = resolveSteamFreeOriginalPrice(opt, allOptions, candidate.rowOriginalPrice);
+      if (originalPrice === null || originalPrice <= 0) continue;
+      const endsAt = resolveSteamFreeDeadline(opt, now);
+      if (!endsAt) continue;
+      verifiedOption = { originalPrice, endsAt };
+      break;
+    }
+    if (!verifiedOption) continue;
+
+    const storeUrl = `https://store.steampowered.com/app/${appid}/`;
+    offers.push({
+      store: "steam",
+      storeName: "Steam",
+      title,
+      sourceId: "steam",
+      url: storeUrl,
+      image: resolveSteamFreeCover(item.assets, candidate.rowImage, title, storeUrl),
+      originalPrice: verifiedOption.originalPrice,
+      currency: "CNY",
+      startsAt: null,
+      endsAt: verifiedOption.endsAt,
+    });
+  }
+  return offers;
+}
+
+export async function refreshSteamFreeOffers(): Promise<OffersSnapshot> {
+  return refreshFreeSource({ id: "steam", name: "Steam", url: OFFERS.steamFreeGamesPage }, collectSteamFreeOffers);
+}
+
 function startsLater(startsAt: string | null, now: number): boolean {
   return !!startsAt && Date.parse(startsAt) > now + 14 * DAY;
 }
@@ -395,6 +660,7 @@ export async function refreshSteamStoreLows(): Promise<OffersSnapshot> {
 export async function primeOffers(): Promise<void> {
   const current = await loadOffersSnapshot();
   if (!current.freeFetchedAt) await refreshFreeOffers().catch((error) => console.error("[offers] free", error));
+  if (!current.freeSources?.some((s) => s.id === "steam")) await refreshSteamFreeOffers().catch((error) => console.error("[offers] steam-free", error));
   if (!current.pricesFetchedAt) await refreshSteamPrices().catch((error) => console.error("[offers] prices", error));
   if (!current.lowsFetchedAt || current.steamLowOrder !== "topsellers") await refreshSteamStoreLows().catch((error) => console.error("[offers] lows", error));
 }
@@ -412,7 +678,7 @@ async function refreshFreeSource(source: Pick<FreeSource, "id" | "name" | "url">
     const status: FreeSource = { ...source, checkedAt, status: failure ? "error" : "ok",
       fetchedAt: failure ? before?.fetchedAt ?? (source.id === "epic" ? previous.freeFetchedAt : null) : new Date().toISOString(),
       count: free.filter(offer => offer.sourceId === source.id && isCurrentFreeOffer(offer)).length };
-    return { ...previous, free, ...(source.id === "epic" && !failure ? { freeFetchedAt: status.fetchedAt } : {}),
+    return { ...previous, free, ...(!failure ? { freeFetchedAt: status.fetchedAt } : {}),
       freeSources: [...(previous.freeSources ?? []).filter(entry => entry.id !== source.id), status] };
   });
   if (failure) throw failure;

@@ -6,6 +6,7 @@ import type { FreeOffer, OffersResponse, SteamHistoricalLowDeal, SteamPriceWatch
 import { SITE } from "@aihot/site";
 import { OFFERS, steamLowPageCount } from "@aihot/industry/offers";
 import { apiGet, cachedPage } from "../lib/api.server";
+import { gameNewsHref } from "../lib/game-links";
 import { pageReuse } from "../lib/page-reuse";
 import { pageMeta } from "../lib/seo";
 import { fullDateTime, monthDayTime } from "../lib/format";
@@ -14,7 +15,7 @@ import { PhoneBar } from "../components/shell/PhoneBar";
 import { PillTabs } from "../components/ui/Tabs";
 import { EmptyState } from "../components/ui/Page";
 import { ContentImage } from "../components/ui/ContentImage";
-import { IconExternal } from "../components/icons";
+import { IconExternal, IconSearch } from "../components/icons";
 import { Pagination } from "../features/feed/DayList";
 import type { Screen } from "../components/shell/screens";
 
@@ -38,12 +39,12 @@ export async function loader({ request }: Route.LoaderArgs) {
 export function meta({ loaderData }: Route.MetaArgs) {
   const steam = loaderData?.steam ?? false;
   return pageMeta({
-    title: steam ? "Steam 史低：国区当前史低与价格跟踪" : "喜加一：Epic 免费领取的游戏",
+    title: steam ? "Steam 史低：国区当前史低与价格跟踪" : "喜加一：Epic 与 Steam 限时免费领取的游戏",
     description: steam
       ? `${SITE.name} 按 Steam 国区热销顺序展示最多 ${OFFERS.steamLowLimit} 款达到 ITAD 记录史低的游戏。记录仅代表提供方收录范围，不保证覆盖自发售以来全部历史；本站跟踪价不包含此前历史。`
-      : `Epic Games Store 当前可在国区免费领取的游戏，含原价、截止时间与商店链接；另附第三方赠品汇总入口。`,
+      : `Epic Games Store 当前可在国区免费领取的游戏，同步核查 Steam 官方限时 -100% 永久入库活动，含原价、截止时间与商店链接；另附第三方赠品汇总入口。`,
     path: steam ? "/freebies/steam" : "/freebies",
-    image: "/og/pages/daily.png",
+    image: "/og/pages/freebies.png",
   });
 }
 
@@ -74,7 +75,7 @@ function FreeCard({ offer, index }: { offer: FreeOffer; index: number }) {
         {upcoming ? <span className="text-ink-4">即将开始</span> : <span className="text-ok">现在可领</span>}
       </div>
       <h2 className="text-[17px] font-semibold leading-snug text-ink">{offer.title}</h2>
-      <div className="mt-auto flex items-end justify-between gap-3">
+      <div className="mt-auto flex flex-wrap items-end justify-between gap-3">
         <div className="text-[13px] text-ink-3">
           {offer.originalPrice !== null && (
             <p><span className="text-ink-4 line-through">{price(offer.originalPrice, offer.currency)}</span> <span className="font-semibold text-accent">免费</span></p>
@@ -82,11 +83,18 @@ function FreeCard({ offer, index }: { offer: FreeOffer; index: number }) {
           {from && <p className="mt-0.5 text-ink-4">开始 {from}</p>}
           {until && <p className="mt-0.5 text-ink-4">截至 {until}</p>}
         </div>
-        <a href={offer.url} target="_blank" rel="noopener noreferrer nofollow"
-          className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full bg-accent px-3.5 text-[13px] font-semibold text-white">
-          去领取
-          <IconExternal size={14} />
-        </a>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Link to={gameNewsHref(offer.title)}
+            className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full border border-line px-3 text-[12.5px] font-medium text-ink-2 hover:border-accent hover:text-accent">
+            <IconSearch size={13} />
+            站内动态
+          </Link>
+          <a href={offer.url} target="_blank" rel="noopener noreferrer nofollow"
+            className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full bg-accent px-3.5 text-[13px] font-semibold text-white">
+            去领取
+            <IconExternal size={14} />
+          </a>
+        </div>
       </div>
     </article>
   );
@@ -110,9 +118,15 @@ function LowRow({ deal, index }: { deal: SteamHistoricalLowDeal; index: number }
       <div className="col-span-2 min-w-0 space-y-1 text-[12px] leading-relaxed text-ink-4 lg:col-span-1 lg:text-right">
         <p>ITAD 记录史低 <span className="num font-semibold text-ink">{price(deal.lowPrice, deal.currency)}</span></p>
         <p>低价发生 <time dateTime={deal.lowAt}>{beijingDate(deal.lowAt)}</time></p>
-        <a href={deal.itadUrl} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 text-accent hover:underline">
-          ITAD 原始页面 <IconExternal size={12} />
-        </a>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 lg:justify-end">
+          <a href={deal.itadUrl} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 text-accent hover:underline">
+            ITAD 原始页面 <IconExternal size={12} />
+          </a>
+          <Link to={gameNewsHref(deal.title)} className="inline-flex items-center gap-1 text-ink-3 hover:text-accent hover:underline">
+            <IconSearch size={11} />
+            站内动态
+          </Link>
+        </div>
       </div>
     </li>
   );
@@ -160,6 +174,12 @@ function SteamRow({ game }: { game: SteamPriceWatch }) {
           <p>本站跟踪最低 <span className="num">{price(game.trackedLow, game.currency)}</span></p>
           <p>{beijingDay(game.trackedLowAt)}{newLow ? " · 跟踪期新低" : ""}</p>
         </div>
+        <div className="flex flex-wrap items-center lg:justify-end">
+          <Link to={gameNewsHref(game.title)} className="inline-flex items-center gap-1 text-ink-3 hover:text-accent hover:underline">
+            <IconSearch size={11} />
+            站内动态
+          </Link>
+        </div>
       </div>
     </li>
   );
@@ -173,7 +193,7 @@ function MoreFreeGames() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-[17px] font-semibold text-ink">更多赠品</h2>
-          <p className="mt-1 text-[12px] leading-relaxed text-ink-4">{more.note}。本站不逐项核实，也不把它计入上方已核实的 Epic 活动。</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-ink-4">{more.note}。本站不逐项核实，也不把它计入上方已核实的官方活动。</p>
         </div>
         <a href={more.url} target="_blank" rel="noopener noreferrer nofollow"
           className="inline-flex min-h-9 shrink-0 items-center gap-1 self-start rounded-full border border-line-strong px-3.5 text-[13px] font-semibold text-ink hover:border-accent hover:text-accent sm:self-auto">
@@ -200,7 +220,7 @@ export default function FreebiesPage() {
         <span className="text-[12px] text-ink-4">
           {tab === "steam"
             ? data.pricesFetchedAt ? `价格更新于 ${fullDateTime(data.pricesFetchedAt)}` : "价格数据正在建立"
-            : data.freeFetchedAt ? `Epic 名单更新于 ${fullDateTime(data.freeFetchedAt)}` : "名单正在建立"}
+            : data.freeFetchedAt ? `免费名单更新于 ${fullDateTime(data.freeFetchedAt)}` : "名单正在建立"}
         </span>
       </div>
 
@@ -231,12 +251,12 @@ export default function FreebiesPage() {
           </div>
         ) : (
           <EmptyState title="当前没有已核实的免费领取活动">
-            暂无符合条件的 Epic 官方限免；其他平台不定期，未核实的不展示。也可以到 <Link to="/picks" className="text-accent hover:underline">游戏推荐</Link> 看看值得玩的。
+            暂无符合条件的 Epic 周免或 Steam 官方限时 -100% 永久入库活动；其他平台不定期，未核实的不展示。也可以到 <Link to="/picks" className="text-accent hover:underline">游戏推荐</Link> 看看值得玩的。
           </EmptyState>
         )}
         <MoreFreeGames />
         <p className="mt-4 text-[12px] leading-relaxed text-ink-4">
-          上方只收录已核实的 Epic Games Store 官方限免；领取条件、地区与期限以商店页面为准。其他平台不定期赠送，未取得可靠来源的活动不展示。
+          上方只收录已核实的 Epic Games Store 周免与 Steam 官方限时 -100% 永久入库活动（确认原价 &gt; 0、现价 = 0、非免费周末试玩与长期 F2P、带明确截止时间）；领取条件、地区与期限以商店页面为准。其他平台不定期赠送，未取得可靠来源的活动不展示。
         </p>
       </>}
 

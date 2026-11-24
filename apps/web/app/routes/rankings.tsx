@@ -1,9 +1,10 @@
 // 排行榜：覆盖 20 个完整游戏类型的 Steam 平台当前热销热度前十，芯片切换直看 Top 10。
 import type { GenreRankingGame, GenreRankingGroup, GenreRankingView, RankingsResponse } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
-import { data as routeData, useLoaderData } from "react-router";
+import { data as routeData, Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/rankings";
 import { apiGet, cachedPage } from "../lib/api.server";
+import { gameNewsHref } from "../lib/game-links";
 import { pageReuse } from "../lib/page-reuse";
 import { fullDateTime } from "../lib/format";
 import { pageMeta } from "../lib/seo";
@@ -12,7 +13,7 @@ import { navUp } from "../components/shell/nav";
 import { IntentLink } from "../components/ui/IntentLink";
 import { ContentImage } from "../components/ui/ContentImage";
 import { EmptyState } from "../components/ui/Page";
-import { IconChevronRight, IconExternal, IconGamepad } from "../components/icons";
+import { IconChevronRight, IconExternal, IconGamepad, IconSearch } from "../components/icons";
 import type { Screen } from "../components/shell/screens";
 
 export const handle: Screen = { home: navUp("/rankings").tab, name: "排行榜" };
@@ -41,7 +42,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
       title: "游戏排行榜：20 大游戏类型热度前十",
       description: `${SITE.name} Steam 全游戏类型热度排行榜：覆盖动作、RPG、射击、ARPG 与类魂、策略战棋、模拟经营等 20 个完整类型的当前热销前十。`,
       path: "/rankings",
-      image: "/og/pages/topics.png",
+      image: "/og/pages/rankings.png",
       jsonLd: {
         "@context": "https://schema.org",
         "@type": "CollectionPage",
@@ -54,7 +55,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
     title: `${active.title}：Steam 热门前十游戏`,
     description: `${active.description} 每日自动同步 Steam 国区当前热销排名、好评率与售价。`,
     path: `/rankings/${active.slug}`,
-    image: "/og/pages/topics.png",
+    image: "/og/pages/rankings.png",
     jsonLd: {
       "@context": "https://schema.org",
       "@type": "CollectionPage",
@@ -252,7 +253,7 @@ export default function RankingsPage() {
         >
           <span className="flex items-center gap-2">
             <IconGamepad size={16} className="text-accent" />
-            <span>想看情侣、亲子、3A 与历年 TGA 推荐与评测简述？</span>
+            <span>想看 TGA 年度、国产精品、双人合作等 10 套游戏推荐？</span>
           </span>
           <IconChevronRight size={14} className="shrink-0 text-ink-4" />
         </IntentLink>
@@ -345,6 +346,13 @@ export default function RankingsPage() {
                           Steam 商店
                           <IconExternal size={11} />
                         </a>
+                        <Link
+                          to={gameNewsHref(game.title)}
+                          className="inline-flex items-center gap-0.5 text-ink-4 hover:text-accent"
+                        >
+                          <IconSearch size={11} />
+                          站内动态
+                        </Link>
                       </div>
                     </div>
                   </div>

@@ -70,27 +70,59 @@ export function verifiedSteamLowDeal(deal: SteamHistoricalLowDeal): deal is Stea
     && !itadUrl.username && !itadUrl.password && itadUrl.pathname.startsWith("/game/");
 }
 
+/** A Steam limited-time giveaway must establish its CNY original price, store app URL, and deadline. */
+export function verifiedSteamFreeOffer(offer: FreeOffer): boolean {
+  const url = typeof offer?.url === "string" ? URL.parse(offer.url) : null;
+  return offer?.store === "steam"
+    && offer.sourceId === "steam"
+    && typeof offer.title === "string" && offer.title.trim() !== ""
+    && !!url && url.protocol === "https:" && url.hostname === "store.steampowered.com"
+    && !url.username && !url.password && /^\/app\/\d+\/?$/.test(url.pathname)
+    && offer.currency === "CNY"
+    && typeof offer.originalPrice === "number" && Number.isSafeInteger(offer.originalPrice) && offer.originalPrice > 0
+    && typeof offer.endsAt === "string" && Number.isFinite(Date.parse(offer.endsAt));
+}
+
 /**
  * Remove retired free-claim sources and their old fields. Only Epic's current store promotion format
- * remains; old free-license guesses and aggregator rows never established permanent ownership.
+ * and verified Steam -100% giveaways remain; old free-license guesses and aggregator rows never
+ * established permanent ownership.
  */
 export function withoutRetiredFreeSources(snapshot: OffersSnapshot): OffersSnapshot {
-  const free: FreeOffer[] = snapshot.free
-    .filter((offer) => offer.store === "epic" && !RETIRED_FREE_SOURCES.has(String(offer.sourceId)))
-    .map((offer) => ({
-      store: offer.store,
-      storeName: offer.storeName,
-      title: offer.title,
-      url: offer.url,
-      originalPrice: offer.originalPrice ?? null,
-      currency: offer.currency,
-      startsAt: offer.startsAt ?? null,
-      endsAt: offer.endsAt ?? null,
-      sourceId: "epic" as const,
-      ...(offer.image ? { image: offer.image } : {}),
-    }));
+  const free: FreeOffer[] = snapshot.free.flatMap((offer): FreeOffer[] => {
+    if (RETIRED_FREE_SOURCES.has(String(offer.sourceId))) return [];
+    if (offer.store === "epic") {
+      return [{
+        store: offer.store,
+        storeName: offer.storeName,
+        title: offer.title,
+        url: offer.url,
+        originalPrice: offer.originalPrice ?? null,
+        currency: offer.currency,
+        startsAt: offer.startsAt ?? null,
+        endsAt: offer.endsAt ?? null,
+        sourceId: "epic" as const,
+        ...(offer.image ? { image: offer.image } : {}),
+      }];
+    }
+    if (verifiedSteamFreeOffer(offer)) {
+      return [{
+        store: "steam" as const,
+        storeName: offer.storeName,
+        title: offer.title,
+        url: offer.url,
+        originalPrice: offer.originalPrice,
+        currency: offer.currency,
+        startsAt: offer.startsAt ?? null,
+        endsAt: offer.endsAt,
+        sourceId: "steam" as const,
+        ...(offer.image ? { image: offer.image } : {}),
+      }];
+    }
+    return [];
+  });
   const freeSources = snapshot.freeSources?.filter((source) => !RETIRED_FREE_SOURCES.has(String(source.id))
-    && String(source.id) === "epic");
+    && (String(source.id) === "epic" || String(source.id) === "steam"));
   return { ...snapshot, free, ...(freeSources ? { freeSources } : {}) };
 }
 

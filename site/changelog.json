@@ -1,6 +1,17 @@
 {
-  "latestVersion": "2026-11-20T13:15",
+  "latestVersion": "2026-11-25T02:30",
   "releases": [
+    {
+      "date": "2026-11-25",
+      "time": "02:30",
+      "kind": "优化",
+      "title": "打通榜单/推荐/史低与站内动态联动、接入 Steam 官方 -100% 限免并补齐分享图字体",
+      "body": [
+        "排行榜（/rankings）、游戏推荐（/picks）、喜加一（/freebies）与 Steam 史低（/freebies/steam）的游戏卡片新增「站内动态」入口，动态站与 Pages 静态快照均可一键跳转搜索站内已收录的发售、更新与评测资讯。",
+        "喜加一接入 Steam 官方限时 -100% 永久入库活动核查作为第二个官方来源，经 Steam 商店详情二次确认原价 > 0、现价 = 0、国区人民币计价、非免费周末试玩与常驻 F2P 且具备明确截止时间后展示。",
+        "为喜加一、排行榜与游戏推荐补齐专属社交分享图（/og/pages/freebies.png、rankings.png、picks.png）并纳入 Pages 静态快照导出，同步修正 /picks 元数据为 10 套专题，并在 OG 分享图与海报管线补齐 Noto Sans 与 Noto Sans CJK 字体，避免繁日韩及拉丁变音符缺字。"
+      ]
+    },
     {
       "date": "2026-11-20",
       "time": "13:15",
