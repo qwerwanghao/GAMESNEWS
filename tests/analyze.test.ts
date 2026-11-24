@@ -13,6 +13,7 @@ import { createSource, updateSource } from "@aihot/backend/admin/sources";
 import { queueProcessing } from "@aihot/backend/jobs/content";
 import { QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
 import { compactAnswerFirstSummary, enforceIdentity, MAX_BODY_CHARS, parseTranslateOutput } from "@aihot/backend/editorial/writing";
+import { wordingProblems } from "@aihot/backend/editorial/wording";
 import { READER_WORDING } from "@aihot/industry/wording";
 import { SELECTION } from "@aihot/industry/selection";
 import { ITEM_TYPES } from "@aihot/industry/taxonomy";
@@ -126,6 +127,12 @@ test("a word the site keeps from readers goes back once to be changed; copy with
     assert.ok(!requests.some((q) => q.step === "wording" && q.marker !== "WORDY"), "the other items' copy uses none");
   } finally {
     (READER_WORDING as Array<readonly [RegExp, string]>).pop();
+  }
+  for (const hype of ["重磅亮相", "不容错过", "想白嫖的玩家", "神作预定", "史诗级巨制", "福利拉满"]) {
+    assert.ok(wordingProblems({ titleZh: `某游戏${hype}`, summaryZh: "公告说明版本安排。", reasonZh: null }).length > 0, hype);
+  }
+  for (const clean of ["《封神演义逆命承天》发售", "新英雄为史诗级品质", "《黄金矿工：派对狂欢》更新", "工作室错过重要里程碑", "自适应扳机用力拉满", "协助厨师长筹备盛宴", "员工医疗福利调整"]) {
+    assert.deepEqual(wordingProblems({ titleZh: clean, summaryZh: `${clean}，详情如下。`, reasonZh: clean }), [], clean);
   }
 });
 
@@ -244,6 +251,17 @@ test("guards: a company the input does not name is not written in; long summarie
   // The identity lexicon: a Chinese rendering of a company the input names in English is no invention.
   const alibaba = { title: "Alibaba ships a new coding model", text: "Alibaba released a coding model with pricing details.", sourceKind: "rss" };
   assert.equal(enforceIdentity(alibaba, { titleZh: "阿里巴巴发布编程模型", summaryZh: "阿里巴巴发布了编程模型并公布价格。" }).identityGuard.outcome, "pass");
+  for (const [en, zh] of [
+    ["FromSoftware", "FromSoftware"],
+    ["Game Science", "游戏科学"],
+    ["CD Projekt RED", "CDPR"],
+    ["Larian Studios", "拉瑞安"],
+    ["KRAFTON", "魁匠团"],
+    ["NVIDIA", "英伟达"],
+  ] as const) {
+    const sample = { title: `${en} shares release update`, text: `${en} announced a milestone update today.`, sourceKind: "rss" };
+    assert.equal(enforceIdentity(sample, { titleZh: `${zh}公布更新`, summaryZh: `${zh}发布了最新进展。` }).identityGuard.outcome, "pass", `${en} -> ${zh}`);
+  }
   const long = "第一句交代了谁做了什么以及关键结果，这一句本身已经足够说明核心事件的来龙去脉。".repeat(3) + "第二句补充数字。".repeat(20);
   assert.ok(compactAnswerFirstSummary(long).length <= 190);
   // A short first sentence and a long second one: the card once ended "…可连接 Google Ads 和 Meta 账号在 Google。".

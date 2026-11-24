@@ -313,6 +313,9 @@ test("industry/sources.json uses only supported configs and platform rules cover
     "rss-uploadvr", "rss-roadtovr", "rss-steamvr",
     "rss-ign-cn", "rss-gnn", "rss-yystv", "rss-chuapp", "rss-4gamers",
     "rss-overwatch2", "rss-diablo4", "rss-mh-wilds", "rss-marvel-rivals", "rss-delta-force",
+    "json-genshin-official", "json-hsr-official", "json-zzz-official", "json-rockstar-newswire",
+    "web-nvidia-geforce", "json-epic-store-news", "rss-rocket-league",
+    "rss-atlus-official", "rss-sega-lad", "rss-sega-sonic",
   ]) {
     assert.ok(sources.some((s) => s.id === requiredId), `missing ${requiredId}`);
   }

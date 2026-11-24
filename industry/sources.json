@@ -1246,6 +1246,248 @@
       "tags": ["官方", "PC", "主机", "RPG"],
       "site_fulltext": false,
       "syndicate_fulltext": false
+    },
+    {
+      "id": "json-genshin-official",
+      "name": "原神 官方公告",
+      "kind": "json_list",
+      "config": {
+        "url": "https://act-api-takumi-static.mihoyo.com/content_v2_user/app/16471662a82d418a/getContentList?iPageSize=8&iPage=1&iChanId=721&sLangKey=zh-cn",
+        "mode": "json_api",
+        "itemsPath": "data.list",
+        "titlePaths": ["sTitle"],
+        "urlTemplate": "https://ys.mihoyo.com/main/news/detail/{iInfoId}",
+        "summaryPaths": ["sContent", "sIntro"],
+        "summaryIsBody": true,
+        "sortByPublishedAt": true,
+        "publishedAtPath": "dtStartTime",
+        "publishedAtUtcOffset": "+08:00",
+        "externalIdPath": "iInfoId",
+        "rawDropKeys": ["sContent", "sExt"],
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": ["概率公示", "祈愿现已开启", "概率UP"]
+        },
+        "_aihot": { "initialBackfillLimit": 3 }
+      },
+      "tier": "T1",
+      "owner_entity_id": "hoyoverse",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "主机", "手游", "中文"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "json-hsr-official",
+      "name": "崩坏：星穹铁道 官方公告",
+      "kind": "json_list",
+      "config": {
+        "url": "https://act-api-takumi-static.mihoyo.com/content_v2_user/app/1963de8dc19e461c/getContentList?iPageSize=8&iPage=1&iChanId=257&sLangKey=zh-cn",
+        "mode": "json_api",
+        "itemsPath": "data.list",
+        "titlePaths": ["sTitle"],
+        "urlTemplate": "https://sr.mihoyo.com/news/{iInfoId}",
+        "summaryPaths": ["sContent", "sIntro"],
+        "summaryIsBody": true,
+        "sortByPublishedAt": true,
+        "publishedAtPath": "dtStartTime",
+        "publishedAtUtcOffset": "+08:00",
+        "externalIdPath": "iInfoId",
+        "rawDropKeys": ["sContent", "sExt"],
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": ["概率公示", "跃迁", "双倍掉落"]
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z",
+        "_aihot": { "initialBackfillLimit": 3 }
+      },
+      "tier": "T1",
+      "owner_entity_id": "hoyoverse",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "主机", "手游", "中文"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "json-zzz-official",
+      "name": "绝区零 官方公告",
+      "kind": "json_list",
+      "config": {
+        "url": "https://act-api-takumi-static.mihoyo.com/content_v2_user/app/706fd13a87294881/getContentList?iPageSize=10&iPage=1&iChanId=273&sLangKey=zh-cn",
+        "mode": "json_api",
+        "itemsPath": "data.list",
+        "titlePaths": ["sTitle"],
+        "urlTemplate": "https://zzz.mihoyo.com/news/{iInfoId}",
+        "summaryPaths": ["sContent", "sIntro"],
+        "summaryIsBody": true,
+        "sortByPublishedAt": true,
+        "publishedAtPath": "dtStartTime",
+        "publishedAtUtcOffset": "+08:00",
+        "externalIdPath": "iInfoId",
+        "rawDropKeys": ["sContent", "sExt"],
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": ["概率公示", "生日快乐", "频段调频"]
+        },
+        "publishedAfter": "2026-11-15T20:00:00Z",
+        "_aihot": { "initialBackfillLimit": 3 }
+      },
+      "tier": "T1",
+      "owner_entity_id": "hoyoverse",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "主机", "手游", "中文"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "json-rockstar-newswire",
+      "name": "Rockstar Newswire 官方公告",
+      "kind": "json_list",
+      "config": {
+        "url": "https://graph.rockstargames.com/",
+        "mode": "json_api",
+        "method": "POST",
+        "bodyJson": {
+          "query": "{ posts(page: 1, tagId: 0, locale: \"zh_hans\") { results { id title subtitle url created tina { payload } } } }"
+        },
+        "itemsPath": "data.posts.results",
+        "titlePaths": ["title", "tina.payload.meta.title"],
+        "urlTemplate": "https://www.rockstargames.com/zh{raw:url}",
+        "summaryPaths": ["tina.payload.meta.blurb", "subtitle"],
+        "summaryIsBody": true,
+        "sortByPublishedAt": true,
+        "publishedAtPath": "created",
+        "publishedAtUtcOffset": "-05:00",
+        "externalIdPath": "id",
+        "rawDropKeys": ["tina"],
+        "publishedAfter": "2026-11-15T20:00:00Z",
+        "_aihot": { "initialBackfillLimit": 3 }
+      },
+      "tier": "T1",
+      "owner_entity_id": "rockstar",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "主机"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-nvidia-geforce",
+      "name": "NVIDIA GeForce 官方新闻",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.nvidia.com/en-us/geforce/news/",
+        "parseMode": "html",
+        "itemSelector": "a[href*=\"/en-us/geforce/news/\"]",
+        "allowUrlPrefixes": ["https://www.nvidia.com/en-us/geforce/news/"],
+        "detail": {
+          "maxFetches": 6,
+          "publishedAtSelector": "meta[name=\"nv-pub-date\"]",
+          "publishedAtAuthoritative": true
+        },
+        "_aihot": { "initialBackfillLimit": 3 }
+      },
+      "tier": "T1",
+      "owner_entity_id": "nvidia",
+      "participation_mode": "editorial",
+      "interval_minutes": 90,
+      "tags": ["官方", "PC", "硬件"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "json-epic-store-news",
+      "name": "Epic Games Store 官方博客",
+      "kind": "json_list",
+      "config": {
+        "url": "https://store-content.ak.epicgames.com/api/zh-CN/content/blog?limit=10",
+        "mode": "json_api",
+        "titlePaths": ["title"],
+        "urlTemplate": "https://store.epicgames.com{raw:url}",
+        "summaryPaths": ["content", "shareDescription"],
+        "summaryIsBody": true,
+        "publishedAtPath": "date",
+        "externalIdPath": "_id",
+        "rawDropKeys": ["content", "_metaTags"],
+        "publishedAfter": "2026-11-15T20:00:00Z",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T1",
+      "owner_entity_id": "epic",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["官方", "PC", "手游", "中文"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-rocket-league",
+      "name": "Rocket League 官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/252950/?l=english",
+        "summaryIsBody": true,
+        "publishedAfter": "2026-11-15T20:00:00Z",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T1",
+      "owner_entity_id": "epic",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["官方", "PC", "主机", "电竞"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-atlus-official",
+      "name": "Atlus 官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/2679460/?l=schinese",
+        "publishedAfter": "2026-11-15T20:00:00Z",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T1",
+      "owner_entity_id": "sega",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["官方", "PC", "主机", "RPG", "中文"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-sega-lad",
+      "name": "世嘉 人中之龙工作室官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/3061810/?l=schinese",
+        "publishedAfter": "2026-11-15T20:00:00Z",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T1",
+      "owner_entity_id": "sega",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["官方", "PC", "主机", "中文"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-sega-sonic",
+      "name": "世嘉 索尼克官方公告",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://store.steampowered.com/feeds/news/app/2486820/?l=schinese",
+        "publishedAfter": "2026-11-15T20:00:00Z",
+        "_aihot": { "initialBackfillLimit": 2 }
+      },
+      "tier": "T1",
+      "owner_entity_id": "sega",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["官方", "PC", "主机", "中文"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
     }
   ]
 }

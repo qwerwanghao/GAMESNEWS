@@ -10,15 +10,17 @@ export const SELECTION = {
    *   T1 官方一手（官网、官方博客、机构）· T1_5 官方账号、准官方创作者 · T2 媒体与个人
    * 分级 EXCLUDE_MP 以及这里没有列出的分级，不参与精选评分（只进“全部动态”）。
    */
-  thresholds: { T1: 60, T1_5: 65, T2: 76 } as Record<string, number>,
+  thresholds: { T1: 60, T1_5: 62, T2: 64 } as Record<string, number>,
   /**
    * 信源类别 → 门槛下限。分级只说明来源是不是官方、一手；有些官方信源的日常内容主要写给开发者或业内，
    * 读者要看的只是其中的大事，就在后台“信源”里给它一个类别，门槛抬到不低于这里的数。
    * 只抬不降：分级门槛本来就更高的（媒体）不受影响。没有类别的信源只按分级。
+   *   live_service 单品长线运营官号：单款长线游戏日常热修/活动公告较多时，适当抬高入选门槛
    *   ecosystem 生态与基础设施：主机硬件、商店规则、开发者工具链和平台工程博客
    *   leaderboard 评测榜单：独立评测和性能对比
    */
   classes: {
+    live_service: { label: "单品长线运营官号", threshold: 63 },
     ecosystem: { label: "平台与开发工具", threshold: 70 },
     leaderboard: { label: "评测与性能对比", threshold: 76 },
   } as Record<string, { label: string; threshold: number }>,
