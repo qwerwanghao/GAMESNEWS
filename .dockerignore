@@ -6,6 +6,7 @@ apps/web/.react-router
 .env
 .env.*
 !.env.example
+docker-compose.override.yml
 .git
 .github
 *.log

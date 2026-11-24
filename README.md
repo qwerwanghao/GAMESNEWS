@@ -75,7 +75,7 @@ npm run test:web
 
 ## 运维注意事项
 
-- 当前生产服务器的部署目录并非 Git 检出，**向源码仓库推送不会自动部署**。各服务镜像的来源尚未统一到可验证的提交；更新前先确认正在运行的版本并备份。
+- 生产部署目录 `~/apps/gamehot` 为只读分离头 Git 检出，**向源码仓库推送不会自动部署**。发布统一通过 [`deploy/release.sh`](deploy/release.sh) 执行（校验 CI → 从干净 worktree 构建并写入 `AIHOT_RELEASE` → 排空并备份 → 迁移 → 切换镜像 → 核对 `/api/health` release 与 smoke/MCP → 触发 Pages 发布）；详情见 [部署文档](docs/deploy.md)。
 - [`industry/sources.json`](industry/sources.json) 只为数据库添加缺失的信源 ID；修改已有条目不会自动覆盖数据库中的配置。运行中信源应在后台核对和维护。
 - 硬件信源包括厂商公告和游戏技术媒体；Free To Keep 是第三方限免聚合源，链接指向聚合站。采集器不会自动核验商店地区、资格或过期状态，领取前应以平台页面为准。
 - 已停用 FreeToGame、GamerPower 和 PS Plus 的自动采集/收录。升级后先备份数据库，在已加载生产 `DATABASE_URL` 的后端环境运行 `node scripts/retire-offer-sources.ts` 预览；确认后加 `--apply`，只删除 `settings` 中 `offers.snapshot` 的退休来源条目和来源状态，保留 Epic、Steam 当前价格及历史。GamerPower 只保留页面外链，不写入快照。脚本不会清空整份快照，重复运行无副作用；旧目录文件导入与公开读取也会排除退休来源。

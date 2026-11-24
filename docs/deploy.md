@@ -93,6 +93,14 @@ docker compose stop api worker web
 docker compose run --rm setup && docker compose up -d
 ```
 
+生产环境推荐使用单命令发布脚本 [`deploy/release.sh`](../deploy/release.sh) 收敛为可追溯发布（校验 `check`/`docker` CI 状态 → 从干净 worktree 构建并注入 `AIHOT_RELEASE` → 暂停 Pages 定时任务与排空服务 → 打标回滚镜像 `gamehot-app:rollback-pre-<sha>` 并验证数据库/附件备份 → 切换分离头检出与 `.env` 的 `AIHOT_RELEASE` → 执行 `setup` 迁移种子与镜像切换 → 校验 `/api/health` 的 `release`、三容器镜像 ID、`smoke.ts` 与 `mcp-check.ts` → 发布 Pages 并恢复定时任务）：
+
+```bash
+bash deploy/release.sh [commit-sha-or-ref]
+```
+
+如需回滚，先停止 `api`/`worker`/`web`，将备份目录中的 `database.dump` 与 `files.tar.gz`（若有）按需恢复并恢复对应 `AIHOT_RELEASE` 与 `gamehot-app:rollback-pre-<sha>` 标签后再 `docker compose up -d`。
+
 迁移成功后再启动服务；迁移失败时先查看错误，不要继续启动。使用 HTTPS 配置的站点继续保留 `--profile https`。旧的 API 和 worker 要在迁移前停下：迁移可能删表删列，旧代码还在跑会出错；正常关闭 worker 会等进行中的付费调用收尾（最长三分多钟）。非 Docker 部署也按“备份、构建、停止 API/worker/web、迁移（`scripts/migrate.ts`）、种子数据（`scripts/seed.ts`）、启动”的顺序更新。
 
 新迁移遇到长期占锁会报出文件名和等待超时，先处理占锁事务，再重跑 setup，不要跳过迁移或改写迁移账本。并发索引创建中断可能留下无效索引：核实报错中的对象后，用 `DROP INDEX CONCURRENTLY <索引名>` 清理该失败索引再重跑；有效但定义不同的同名索引须先核对差异。这些保护不改变上述 Docker 更新顺序，跨旧版本升级仍可能执行历史上的破坏性迁移。

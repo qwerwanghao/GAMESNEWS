@@ -25,6 +25,8 @@ FROM base
 ENV NODE_ENV=production
 COPY --from=build --chown=node:node /app /app
 RUN mkdir -p /data && chown node:node /data
+ARG AIHOT_RELEASE=dev
+ENV AIHOT_RELEASE=$AIHOT_RELEASE
 USER node
 EXPOSE 3000
 CMD ["node", "apps/web/server.ts"]
