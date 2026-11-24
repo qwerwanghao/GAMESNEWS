@@ -21,7 +21,8 @@ import { sectionOf } from "@aihot/industry/sections";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@aihot/backend/sources/web-list";
 import { fetchRss } from "@aihot/backend/sources/rss";
 import { fetchJsonList } from "@aihot/backend/sources/json-list";
-import { noiseFiltered } from "@aihot/backend/sources/filters";
+import { admitListing, noiseFiltered } from "@aihot/backend/sources/filters";
+import type { Candidate, SourceRow } from "@aihot/backend/sources/types";
 
 const source = (config: Record<string, unknown>) => ({ id: "test-list", config }) as never;
 
@@ -315,6 +316,20 @@ test("industry/sources.json uses only supported configs and platform rules cover
   ]) {
     assert.ok(sources.some((s) => s.id === requiredId), `missing ${requiredId}`);
   }
+  const techspot = sources.find((s) => s.id === "rss-techspot");
+  assert.ok(techspot, "missing rss-techspot");
+  const admittedTechspot = admitListing([
+    { url: "https://www.techspot.com/news/114672-gta-6.html", title: "GTA 6 leaker releases Xbox build executable", excerpt: "Grand Theft Auto VI port" },
+    { url: "https://www.techspot.com/downloads/drivers/essentials/nvidia-geforce-hotfix/", title: "Nvidia releases GeForce 621.35 hotfix", excerpt: "Driver update" },
+    { url: "https://www.techspot.com/news/114658-ai-server-prices.html", title: "Dell and HPE are hiking AI server prices", excerpt: "Enterprise servers" },
+    { url: "https://www.techspot.com/news/114665-cars.html", title: "Tech-packed cars are driving up repair bills", excerpt: "Vehicle sensors" },
+    { url: "https://www.techspot.com/article/3101-ipad-buying-guide-26/", title: "Which iPad Model Should You Get? Full 2026 Update", excerpt: "Apple tablet buying guide" },
+    { url: "https://www.techspot.com/products/graphics-cards/rtx-5090/", title: "GeForce RTX 5090 product page", excerpt: "Gaming GPU listing" },
+  ] as unknown as Candidate[], techspot as unknown as SourceRow);
+  assert.deepEqual(admittedTechspot.map((c) => c.url), [
+    "https://www.techspot.com/news/114672-gta-6.html",
+    "https://www.techspot.com/downloads/drivers/essentials/nvidia-geforce-hotfix/",
+  ]);
 
   assert.deepEqual(platformKeysOf({ title: "App Store 周末新游上架", tags: [], url: "https://apps.apple.com/app/id1" }).sort(), ["apple-store", "mobile"]);
   assert.equal(inPlatform("apple-store", { title: "Apple Arcade 新增两款游戏", tags: [] }), true);

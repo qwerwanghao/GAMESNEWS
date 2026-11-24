@@ -1,6 +1,13 @@
 # 给 Agent 的说明
 
-这是一个行业热点网站的框架：采集信源、用模型筛选和写作、归组事件、出日报周报月报，并通过网站、RSS、公开 API、Agent Markdown 和 MCP 对外提供。默认配置为 GAMEHOT，覆盖全球 PC、主机和手游。先读 README，再按任务读 `docs/` 里对应的文档。
+这是一个行业热点网站的框架：采集信源、用模型筛选和写作、归组事件、出日报周报月报，并通过网站、RSS、公开 API、Agent Markdown 和 MCP 对外提供。默认配置为 GAMEHOT，覆盖全球 PC、主机和手游。先读 `README.md`，再按任务读 `docs/` 里对应的文档。
+
+## 仓库结构与边界
+
+- `apps/api/` 是 Fastify API；`apps/worker/` 运行 pg-boss 队列、采集、模型处理、归组、报告和定时任务；`apps/web/` 是 React Router SSR 网页。
+- 业务逻辑在 `packages/backend/`，跨进程类型在 `packages/contracts/`；行业配置在 `industry/`；站点文案、模型、品牌和页面在 `site/`；只属于本站的功能放 `modules/`。
+- `deploy/pages/` 是 GitHub Pages 静态快照导出、交互脚本和发布器；Pages 输出仓库不是源码开发仓库。动态站和静态快照都要验证。
+- 前端只通过 HTTP 读 API；数据库、模型调用、付费服务和密钥只在后端。后端直接运行 TypeScript，不生成后端构建产物。
 
 ## 最常见的任务：改成另一个行业
 
@@ -12,16 +19,26 @@ GAMEHOT 优先采集平台和厂商公告，辅以游戏媒体，以发售、更
 
 ## 运行与检查
 
-- Node.js 24 直接运行 TypeScript，后端没有构建步骤。npm workspaces：`apps/*`、`packages/*`、`industry`、`site`、`modules/*`。
-- 本机运行和 Docker 见 `docs/deploy.md`。
-- 改完至少跑：
+- Node.js `>=24.22.1`，使用 npm workspaces：`packages/*`、`apps/*`、`industry`、`site`、`modules/*`。依赖由 `package-lock.json` 锁定。
+- 首次本机试用：
+  ```bash
+  npm ci
+  node scripts/init-env.ts
+  docker compose up -d --build
+  ```
+  需要模型或采集时再配置 `.env`；只做页面开发时关闭 `COLLECT_ENABLED` 和 `MODEL_CALLS_ENABLED`。
+- 不用 Docker 时，先准备 PostgreSQL 16/17 和 `.env`，再运行 `node --env-file=.env scripts/migrate.ts`、`node --env-file=.env scripts/seed.ts`；开发热更新命令是 `npm run dev:api`、`npm run dev:worker`、`npm run dev:web`。完整部署和生产启动顺序见 `docs/deploy.md`。
+- 代码改动的检查顺序：
   ```bash
   npm run typecheck
-  DATABASE_URL=postgres://127.0.0.1:5432/<名字>_test npm test   # 名字必须以 _test 或 _ci 结尾；没有会自动建好并迁移，账号要能建库
   npm run build -w @aihot/web && npm run test:web
-  node scripts/smoke.ts --base http://localhost:3000             # 站点跑起来以后
+  DATABASE_URL=postgres://127.0.0.1:5432/<名字>_test npm test
+  npm run test:standalone
   ```
-- `tests/` 里部分测试用的是游戏行业的分类、标签和公司，改了 `industry/taxonomy.ts` 后把这些例子换成新行业的对应项。
+- `npm test` 会为每个数据库测试文件创建独立副本；数据库名必须以 `_test` 或 `_ci` 结尾，账号需有建库权限。`*.standalone.test.ts` 不接数据库，由 `npm run test:standalone` 单独运行；测试中的模型、付费接口和推送只连本地假服务。
+- Web 测试使用 Playwright Chromium/WebKit；缺浏览器时运行 `npx playwright install --with-deps chromium webkit`。仓库没有 lint/format 脚本，CI 的权威检查见 `.github/workflows/check.yml`。
+- 站点启动后再运行 `node scripts/smoke.ts --base http://localhost:3000`；MCP 合约检查用 `node scripts/mcp-check.ts http://localhost:3000/api/mcp`。
+- `tests/` 中仍有框架/AI 示例行业的分类、标签和公司（如 `ai-models`、“模型发布”、Anthropic）；改了 `industry/taxonomy.ts` 后把这些测试例子换成新行业对应项，不要误改测试要验证的规则。
 
 ## 要守住的规则
 
@@ -34,12 +51,15 @@ GAMEHOT 优先采集平台和厂商公告，辅以游戏媒体，以发售、更
 - 公开内容匿名，管理员和访客看到的一样；后台只允许管理员。
 - 停用或替换一个功能、机制时，同一个改动删掉它的代码、测试、文档和存下的状态（库表与列、定时任务、settings、环境变量和 `.env.example` 里的项）；会删掉使用者已有数据的，在 `docs/deploy.md` 的更新说明里写明。加锁、重试、兼容旧格式、开关和兜底，先要有证据：真实部署里发生过，或平台的语义决定它会发生。
 - 数据库迁移放在 `database/migrations/`（只属于某个模块的表放在它的 `migrations/`），按完整文件名排序执行和记账；编号相同的不同文件分别执行，新增迁移使用新的文件名，已经发布的迁移不改。从 `0055` 起，每个文件只放一条允许在线执行的语句，PR 会检查；索引使用 `CONCURRENTLY IF NOT EXISTS`，大批数据回填不放进发布迁移。约束验证和破坏性变更先按 [迁移约定](docs/architecture.md#数据库迁移) 设计，不能修改历史文件或关闭检查绕过。
-- 不要提交 `.env`、密钥和 `.data/`。
+- 不要提交 `.env`、密钥和 `.data/`；`node_modules/`、`apps/web/build/`、`apps/web/.react-router/` 也是生成或本地目录。不要手改构建产物或 Pages 输出仓库。
 - 不要使用 AIHOT 的名字和 Logo。
 
 ## 写代码
 
-匹配周围代码的写法、命名和注释密度。选能清楚解决问题的简单方案，只定义正在使用的抽象。验证改动涉及的重要行为，不为简单的样式改动写测试。
+- TypeScript 使用严格模式、ES modules 和显式 `.ts` 相对导入；后端直接由 Node 24 运行。网页路由集中在 `apps/web/app/routes.ts`，每个页面通常对应 `routes/*.tsx`。
+- 模块通过 `site/modules/` 的清单接入后端、网页和 MCP；不要让 `packages/` 反向依赖 `apps/`，不要让 Web 直接导入 backend。
+- 改读者 UI、图片或 Pages 时，同时检查动态路由/API、`deploy/pages/` 静态导出和搜索/链接改写；静态 bundle 的重建命令见 `deploy/pages/README.md`。
+- 匹配周围代码的写法、命名和注释密度。选能清楚解决问题的简单方案，只定义正在使用的抽象。验证改动涉及的重要行为，不为简单的样式改动写测试。
 
 ## 给本仓库提 PR
 
