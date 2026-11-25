@@ -14,7 +14,7 @@ const published = "https://example.invalid/gamehot/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
 const documentHtml = (body = "") => `<html><head><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div class="pb-6">${body}<div class="transition-opacity"></div></div></div></main></body></html>`;
 
-async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; padding?: number } = {}) {
+async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; mediaBudget?: number; padding?: number } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "gamehot-pages-media-"));
   const output = path.join(directory, "snapshot");
   const requested: string[] = [];
@@ -62,10 +62,19 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const source = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const args: string[] = [];
-  if (options.budget !== undefined) {
-    // Lower only the production constant in this isolated process; exercise the real emit/catch path.
+  const budgets = { maxSnapshotBytes: options.budget, maxMediaBytes: options.mediaBudget };
+  if (Object.values(budgets).some((value) => value !== undefined)) {
+    // Exercise the real exporter against small media and snapshot limits.
     const hook = path.join(directory, "budget-hook.mjs");
-    await writeFile(hook, `import { registerHooks } from 'node:module';\nregisterHooks({ load(url, context, nextLoad) { const result = nextLoad(url, context); if (url.endsWith('/scripts/export-pages.ts')) { const source = String(result.source); const original = 'const maxSnapshotBytes = 800 * 1024 * 1024;'; if (!source.includes(original)) throw new Error('budget constant not found'); return { ...result, source: source.replace(original, 'const maxSnapshotBytes = ${options.budget};') }; } return result; } });`);
+    await writeFile(hook, `import { registerHooks } from 'node:module';
+const budgets = ${JSON.stringify(budgets)};
+registerHooks({ load(url, context, nextLoad) {
+  const result = nextLoad(url, context);
+  if (!url.endsWith('/scripts/export-pages.ts')) return result;
+  const source = String(result.source).replace(/const (maxSnapshotBytes|maxMediaBytes) = [^;]+;/g,
+    (line, name) => budgets[name] === undefined ? line : 'const ' + name + ' = ' + budgets[name] + ';');
+  return { ...result, source };
+} });`);
     args.push("--import", pathToFileURL(hook).href);
   }
   const child = spawn(process.execPath, [...args, "scripts/export-pages.ts", "--source", source, "--url", published, "--output", output], { stdio: ["ignore", "pipe", "pipe"] });
@@ -185,6 +194,30 @@ test("Pages aborts immediately when an image exceeds the snapshot budget", async
     assert.notEqual(fixture.status, 0);
     assert.match(fixture.stderr, /Snapshot exceeds its publishing budget/);
     assert.ok(fixture.requested.length > 0 && fixture.requested.length <= 6, `later media batch must not run: ${fixture.requested.length} downloads`);
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages keeps reader pages and primary images when responsive variants exhaust the media budget", async () => {
+  const fixture = await exportFixture({
+    home: `<img src="${proxy("70")}" srcset="${proxy("71")} 720w"><a href="/items/example">报道</a>`,
+    htmlByPath: { "/items/example": `<img src="${proxy("72")}"><img src="${proxy("70")}">` },
+    mediaBudget: 5000,
+    padding: 2000,
+  });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    assert.match(fixture.stderr, /Omitted 1 image rendition/);
+    assert.equal((await readdir(path.join(fixture.output, "media"))).length, 2);
+    const home = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    const detail = load(await readFile(path.join(fixture.output, "items", "example", "index.html"), "utf8"));
+    assert.equal(home('a').attr("href"), `${published}items/example/`);
+    assert.equal(home("img").attr("srcset"), undefined);
+    for (const src of [home("img").attr("src"), detail("img").first().attr("src")]) {
+      assert.ok(src && src.startsWith(`${published}media/`));
+      assert.ok((await readFile(path.join(fixture.output, new URL(src).pathname.replace("/gamehot/", "")))).length > 0);
+    }
+    assert.equal(detail("img").last().attr("src"), home("img").attr("src"));
+    assert.ok((await readFile(path.join(fixture.output, "search-index.json"), "utf8")).length > 0);
   } finally { await fixture.cleanup(); }
 });
 

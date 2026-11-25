@@ -19,7 +19,7 @@ node node_modules/rolldown/bin/cli.mjs deploy/pages/archive-renderer.tsx --tscon
 
 发布时保留最近两小时的旧版样式、脚本和图片，让缓存中的旧页面仍能加载资源；过期资源会自动移除。
 
-快照会保存本次引用的全部媒体文件（页面、脚本加图片，目前一次一两千张、二十多 MB），导出加推送需要几分钟；`gamehot-pages.service` 的 `TimeoutStartSec=15min` 为此预留，改小了发布会在导出中途被杀掉。
+快照的图片文件合计最多 512 MiB，按文件内容去重，优先保留页面和搜索卡片直接使用的图片，再保留响应式图片版本。达到图片上限时，导出器会省略放不下的版本并记录数量，继续导出页面和搜索。整个新快照仍受 800 MiB 上限约束。导出加推送需要几分钟，`gamehot-pages.service` 为此预留 `TimeoutStartSec=15min`。
 
 ## 首次配置
 

@@ -43,6 +43,8 @@ await mkdir(output, { recursive: true });
 if ((await readdir(output)).length > 0) throw new Error("The output directory must be empty");
 // Leave room for recently retired assets below GitHub Pages' 1 GB site limit.
 const maxSnapshotBytes = 800 * 1024 * 1024;
+// Leave the rest of the snapshot budget for reader pages, search and scripts.
+const maxMediaBytes = 512 * 1024 * 1024;
 const outputSizes = new Map<string, number>();
 let outputBytes = 0;
 
@@ -473,13 +475,15 @@ await batches([...ogPageNames].sort(), async (name) => {
 // the private server. Collection covers every snapshot surface, not only initial HTML: emitted JSON
 // (search index, groups, report data) and the search/starred fallback card markup use the same map.
 const mediaRoutes = new Map<string, Set<string>>();
-const collectMedia = (raw: string | null | undefined) => {
+const primaryMedia = new Set<string>();
+const collectMedia = (raw: string | null | undefined, primary = true) => {
   const local = raw ? asLocal(raw) : null;
   if (local && /^\/(?:api\/img-proxy|media\/)/.test(local.pathname)) {
     const identity = mediaIdentity(local);
     const routes = mediaRoutes.get(identity) ?? new Set<string>();
     routes.add(local.pathname + local.search);
     mediaRoutes.set(identity, routes);
+    if (primary) primaryMedia.add(identity);
   }
 };
 const srcsetCandidates = (value: string) => value.split(",").flatMap((part) => {
@@ -495,7 +499,7 @@ const collectSrcset = (value: string, maxWidth?: number) => {
   const all = srcsetCandidates(value);
   const kept = all.filter((c) => withinWidth(c.descriptor, maxWidth));
   const selected = kept.length ? kept : all.filter((c) => /^\d+w$/.test(c.descriptor)).sort((a, b) => Number.parseInt(a.descriptor, 10) - Number.parseInt(b.descriptor, 10)).slice(0, 1);
-  for (const candidate of selected) collectMedia(candidate.url);
+  for (const candidate of selected) collectMedia(candidate.url, false);
 };
 const collectMediaTree = (value: unknown, maxWidth?: number, depth = 0, key = "") => {
   if (!value || depth > 8) return;
@@ -510,7 +514,7 @@ const collectMediaTree = (value: unknown, maxWidth?: number, depth = 0, key = ""
 for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
   const $ = load(markup);
   $("img[src], video[poster]").each((_i, el) => { collectMedia($(el).attr("src")); collectMedia($(el).attr("poster")); });
-  $("img[srcset], source[srcset]").each((_i, el) => { for (const candidate of srcsetCandidates($(el).attr("srcset") ?? "")) collectMedia(candidate.url); });
+  $("img[srcset], source[srcset]").each((_i, el) => { collectSrcset($(el).attr("srcset") ?? ""); });
 }
 // The pool, offer and hot JSON surfaces ship in the snapshot or feed its client-side
 // redraws; their images are part of the export even when no server page rendered them.
@@ -523,8 +527,7 @@ for (const group of groupReports.values()) for (const report of group.reports) c
 if (stats) for (const entry of stats.latest) collectMediaTree((entry as unknown as { image?: unknown }).image, 720);
 const media = new Map<string, string>();
 const mediaFailures: string[] = [];
-const mediaSkip = (route: string, reason: string) => { mediaFailures.push(`${route} (${reason})`); };
-await batches([...mediaRoutes], async ([identity, routes]) => {
+async function fetchMedia(routes: Set<string>) {
   let bytes: Uint8Array | undefined;
   let type: string | undefined;
   let reason = "download failed";
@@ -549,14 +552,35 @@ await batches([...mediaRoutes], async ([identity, routes]) => {
       break;
     } catch (error) { reason = error instanceof Error ? error.message : "download failed"; }
   }
-  if (!bytes) return mediaSkip(identity, reason);
+  if (!bytes) return { reason };
   const extensions: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif", "image/gif": "gif" };
-  if (!type || !extensions[type]) return mediaSkip(identity, `unsupported content type ${type ?? "none"}`);
-  if (bytes.length > 1_000_000) return mediaSkip(identity, `too large (${bytes.length} bytes)`);
+  if (!type || !extensions[type]) return { reason: `unsupported content type ${type ?? "none"}` };
   const file = `media/${createHash("sha256").update(bytes).digest("hex").slice(0, 20)}.${extensions[type]}`;
-  await emit(file, bytes);
-  media.set(identity, file);
-});
+  return { file, bytes };
+}
+// Admit files in priority order even if downloads within a batch complete out of order.
+const orderedMedia = [...mediaRoutes].sort(([a], [b]) => Number(primaryMedia.has(b)) - Number(primaryMedia.has(a)));
+let mediaBytes = 0;
+let omittedMedia = 0;
+for (let i = 0; i < orderedMedia.length; i += 6) {
+  const batch = orderedMedia.slice(i, i + 6);
+  const downloads = await Promise.all(batch.map(async ([identity, routes]) => ({ identity, ...await fetchMedia(routes) })));
+  for (const { identity, file, bytes, reason } of downloads) {
+    if (!file || !bytes) {
+      mediaFailures.push(`${identity} (${reason})`);
+      continue;
+    }
+    if (!outputSizes.has(file)) {
+      if (mediaBytes + bytes.length > maxMediaBytes) {
+        omittedMedia++;
+        continue;
+      }
+      await emit(file, bytes);
+      mediaBytes += bytes.length;
+    }
+    media.set(identity, file);
+  }
+}
 /** One saved snapshot asset for a proxy URL, or null when the download did not succeed. */
 const mediaFile = (raw: string): string | null => {
   const local = asLocal(raw);
@@ -1067,4 +1091,5 @@ if (mediaFailures.length) {
   console.warn(`Media not saved (${mediaFailures.length}):`);
   for (const failure of mediaFailures.sort()) console.warn(`  ${failure}`);
 }
+if (omittedMedia) console.warn(`Omitted ${omittedMedia} image renditions to stay within the ${maxMediaBytes}-byte media budget.`);
 console.log(`Exported ${pages.size} original reader pages, ${timeline.cards.length} selected cards, ${index.length} searchable items, ${media.size} images (${failed.size} unavailable detail pages, ${mediaFailures.length} images not saved).`);
