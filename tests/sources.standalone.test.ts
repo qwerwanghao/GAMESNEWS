@@ -18,6 +18,7 @@ import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
 import { isHardwareReport } from "@aihot/industry/discovery";
 import { inPlatform, platformKeysOf } from "@aihot/industry/platforms";
 import { sectionOf } from "@aihot/industry/sections";
+import { SELECTION } from "@aihot/industry/selection";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@aihot/backend/sources/web-list";
 import { fetchRss } from "@aihot/backend/sources/rss";
 import { fetchJsonList } from "@aihot/backend/sources/json-list";
@@ -306,18 +307,35 @@ test("a source's language is an Accept-Language value, refused by kinds that rea
 
 test("industry/sources.json uses only supported configs and platform rules cover Apple Store and VR without false positives", () => {
   const { sources } = JSON.parse(readFileSync(path.join(REPO_ROOT, "industry/sources.json"), "utf8")) as {
-    sources: Array<{ id: string; kind: "rss" | "web_list" | "json_list" | "x_search" | "mp_account" | "external"; config: Record<string, unknown> }>;
+    sources: Array<{ id: string; kind: "rss" | "web_list" | "json_list" | "x_search" | "mp_account" | "external"; selection_class?: string | null; config: Record<string, unknown> }>;
   };
-  for (const s of sources) assert.deepEqual(unsupportedConfig(s.kind, s.config), [], s.id);
+  for (const s of sources) {
+    assert.deepEqual(unsupportedConfig(s.kind, s.config), [], s.id);
+    if (s.selection_class != null) assert.ok(Object.hasOwn(SELECTION.classes, s.selection_class), `${s.id} selection_class ${s.selection_class}`);
+  }
   for (const requiredId of [
     "rss-uploadvr", "rss-roadtovr", "rss-steamvr",
     "rss-ign-cn", "rss-gnn", "rss-yystv", "rss-chuapp", "rss-4gamers",
     "rss-overwatch2", "rss-diablo4", "rss-mh-wilds", "rss-marvel-rivals", "rss-delta-force",
     "json-genshin-official", "json-hsr-official", "json-zzz-official", "json-rockstar-newswire",
-    "web-nvidia-geforce", "json-epic-store-news", "rss-rocket-league",
+    "web-nvidia-geforce",
     "rss-atlus-official", "rss-sega-lad", "rss-sega-sonic",
   ]) {
     assert.ok(sources.some((s) => s.id === requiredId), `missing ${requiredId}`);
+  }
+  for (const removedId of ["json-epic-store-news", "rss-rocket-league"]) {
+    assert.equal(sources.some((s) => s.id === removedId), false, `stale/broken source ${removedId} must be removed`);
+  }
+  for (const liveId of [
+    "rss-bungie", "rss-path-of-exile", "web-brawl-stars", "rss-cs2", "rss-dota2",
+    "rss-overwatch2", "rss-diablo4", "rss-mh-wilds", "rss-marvel-rivals", "rss-delta-force",
+    "rss-apex-legends", "rss-r6-siege", "rss-tekken8", "rss-ff14",
+    "json-genshin-official", "json-hsr-official", "json-zzz-official",
+  ]) {
+    assert.equal(sources.find((s) => s.id === liveId)?.selection_class, "live_service", `${liveId} must use live_service`);
+  }
+  for (const platformId of ["rss-steam", "rss-playstation", "web-nvidia-geforce"]) {
+    assert.equal(sources.find((s) => s.id === platformId)?.selection_class ?? null, null, `${platformId} must keep default tier threshold`);
   }
   const techspot = sources.find((s) => s.id === "rss-techspot");
   assert.ok(techspot, "missing rss-techspot");

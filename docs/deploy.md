@@ -107,6 +107,12 @@ bash deploy/release.sh [commit-sha-or-ref]
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### 精选校准、Steam 官方 `-100%` 限免与分享图字体/内链优化（2026 年 11 月 25 日）
+
+- 精选门槛与词表：`industry/selection.ts` 将分级门槛校准为 `T1 60`、`T1_5 62`、`T2 64`，并新增 `live_service`（`63`）信源类别；`scripts/seed.ts` 已支持读取 `industry/sources.json` 中的 `selection_class` 写入新库。已有生产部署升级后，请在后台“信源”为单品长线运营官方号手动选择「单品长线运营官号」，并在后台暂停已移除的失效源 `rss-rocket-league`（404）和长期停更的 `json-epic-store-news`；同步启用 `industry/wording.ts` 去营销腔词表，并补齐米哈游、Rockstar、NVIDIA、Atlus/世嘉、`amd` 主题与核心厂商词表。
+- Steam 官方限时 `-100%` 永久入库：`apps/worker/src/schedules.ts` 新增每 3 小时运行的 `offers.steam-free` 定时任务（`primeOffers` 启动预热同步补齐）；仅收录经 `IStoreBrowseService` 二次核验原价 &gt; 0、现价 = 0、CNY、非周末试玩与非 F2P 且具备明确未来截止时间的游戏，与 Epic 周免各自独立记录 `freeSources` 状态。无需数据库结构迁移。
+- 分享图、内链与镜像发布标识：`site/site.ts` 新增 `freebies`、`rankings`、`picks` 专属 OG 卡片，排行榜/游戏推荐（含 TGA 冠军与其余提名）/喜加一/Steam 史低卡片接入站内搜索内链；`assets/og-fonts/noto-sans-cjk-{400,700}.ttf` 保留同名并裁剪为面向繁日韩缺字的轻量补字子集以降低服务端常驻内存，重启 `api` 后会按文件名/版本自动换新 OG 缓存；`docker-compose.yml` 不再在 `.env` 未设 `AIHOT_RELEASE` 时覆盖镜像内烘入的发布版本。部署新镜像并重启后，建议触发一次 GitHub Pages 发布。
+
 #### 全站（非日报界面）图片加载提速与静态站不可变缓存（2026 年 11 月 20 日）
 
 - 后端档位与预热：`packages/backend/src/media/renditions.ts` 新增 `card-480`（480w）档位及对应 AVIF 变体；`packages/backend/src/media/prepare.ts` 新增 `prepareOffersMedia`、`prepareRankingsMedia`、`preparePicksMedia`、`prepareHotMedia`（由 `apps/worker/src/schedules.ts` 和 `apps/worker/src/main.ts` 在刷新与启动时入队预热）。修复 `industry/game-images.json` 中《Minecraft》失效封面源。

@@ -62,6 +62,8 @@ test("pick TGA pages show the winner, nominee covers, and in-depth review summar
   assert.ok(html.includes('href="https://review.example/winner"'));
   assert.equal((html.match(/<img\b/g) ?? []).length, 2);
   assert.ok(html.includes('href="/all?q=Winner"'));
+  assert.ok(html.includes('href="/all?q=Nominee"'));
+  assert.ok(html.includes('href="/all?q=No%20image"'));
   assert.match(html, /loading="eager"/);
   assert.match(html, /fetchPriority="high"|fetchpriority="high"/i);
   assert.ok(html.includes("winner-480.jpg 480w"));

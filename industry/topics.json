@@ -183,6 +183,17 @@
       ]
     },
     {
+      "slug": "amd",
+      "name": "AMD / Radeon",
+      "group": "company",
+      "entityId": "amd",
+      "definition": "Radeon 显卡、FSR 图形技术、Ryzen 游戏处理器与 AMD 游戏动态。",
+      "aliases": [
+        "Radeon",
+        "锐龙"
+      ]
+    },
+    {
       "slug": "fromsoftware",
       "name": "FromSoftware",
       "group": "company",

@@ -360,6 +360,7 @@
         }
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "bungie",
       "participation_mode": "editorial",
       "interval_minutes": 120,
@@ -382,6 +383,7 @@
         }
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "ggg",
       "participation_mode": "editorial",
       "interval_minutes": 120,
@@ -478,6 +480,7 @@
         }
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "supercell",
       "participation_mode": "editorial",
       "interval_minutes": 120,
@@ -858,6 +861,7 @@
         "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "valve",
       "participation_mode": "editorial",
       "interval_minutes": 60,
@@ -881,6 +885,7 @@
         "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "valve",
       "participation_mode": "editorial",
       "interval_minutes": 60,
@@ -1104,6 +1109,7 @@
         "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "blizzard",
       "participation_mode": "editorial",
       "interval_minutes": 90,
@@ -1121,6 +1127,7 @@
         "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "blizzard",
       "participation_mode": "editorial",
       "interval_minutes": 90,
@@ -1138,6 +1145,7 @@
         "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "capcom",
       "participation_mode": "editorial",
       "interval_minutes": 90,
@@ -1155,6 +1163,7 @@
         "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "netease",
       "participation_mode": "editorial",
       "interval_minutes": 90,
@@ -1172,6 +1181,7 @@
         "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "tencent",
       "participation_mode": "editorial",
       "interval_minutes": 90,
@@ -1189,6 +1199,7 @@
         "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "ea",
       "participation_mode": "editorial",
       "interval_minutes": 90,
@@ -1206,6 +1217,7 @@
         "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "ubisoft",
       "participation_mode": "editorial",
       "interval_minutes": 90,
@@ -1223,6 +1235,7 @@
         "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "bandai-namco",
       "participation_mode": "editorial",
       "interval_minutes": 120,
@@ -1240,6 +1253,7 @@
         "publishedAfter": "2026-11-15T20:00:00Z"
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "square-enix",
       "participation_mode": "editorial",
       "interval_minutes": 120,
@@ -1270,6 +1284,7 @@
         "_aihot": { "initialBackfillLimit": 3 }
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "hoyoverse",
       "participation_mode": "editorial",
       "interval_minutes": 90,
@@ -1301,6 +1316,7 @@
         "_aihot": { "initialBackfillLimit": 3 }
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "hoyoverse",
       "participation_mode": "editorial",
       "interval_minutes": 90,
@@ -1332,6 +1348,7 @@
         "_aihot": { "initialBackfillLimit": 3 }
       },
       "tier": "T1",
+      "selection_class": "live_service",
       "owner_entity_id": "hoyoverse",
       "participation_mode": "editorial",
       "interval_minutes": 90,
@@ -1392,49 +1409,6 @@
       "participation_mode": "editorial",
       "interval_minutes": 90,
       "tags": ["官方", "PC", "硬件"],
-      "site_fulltext": false,
-      "syndicate_fulltext": false
-    },
-    {
-      "id": "json-epic-store-news",
-      "name": "Epic Games Store 官方博客",
-      "kind": "json_list",
-      "config": {
-        "url": "https://store-content.ak.epicgames.com/api/zh-CN/content/blog?limit=10",
-        "mode": "json_api",
-        "titlePaths": ["title"],
-        "urlTemplate": "https://store.epicgames.com{raw:url}",
-        "summaryPaths": ["content", "shareDescription"],
-        "summaryIsBody": true,
-        "publishedAtPath": "date",
-        "externalIdPath": "_id",
-        "rawDropKeys": ["content", "_metaTags"],
-        "publishedAfter": "2026-11-15T20:00:00Z",
-        "_aihot": { "initialBackfillLimit": 2 }
-      },
-      "tier": "T1",
-      "owner_entity_id": "epic",
-      "participation_mode": "editorial",
-      "interval_minutes": 120,
-      "tags": ["官方", "PC", "手游", "中文"],
-      "site_fulltext": false,
-      "syndicate_fulltext": false
-    },
-    {
-      "id": "rss-rocket-league",
-      "name": "Rocket League 官方公告",
-      "kind": "rss",
-      "config": {
-        "feedUrl": "https://store.steampowered.com/feeds/news/app/252950/?l=english",
-        "summaryIsBody": true,
-        "publishedAfter": "2026-11-15T20:00:00Z",
-        "_aihot": { "initialBackfillLimit": 2 }
-      },
-      "tier": "T1",
-      "owner_entity_id": "epic",
-      "participation_mode": "editorial",
-      "interval_minutes": 120,
-      "tags": ["官方", "PC", "主机", "电竞"],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },

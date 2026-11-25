@@ -136,6 +136,13 @@ function YearBlock({ year, first = false }: { year: PickYearView; first?: boolea
               <li key={nominee.name} className="min-w-0">
                 <ContentImage image={nominee.image} alt={nominee.zh || nominee.name} eager={Boolean(first && nomineeIndex < 4)} maxWidth={720} className="w-full" sizes="(min-width: 1280px) 240px, (min-width: 640px) 30vw, 45vw" />
                 <p className="mt-1 break-words">{nominee.zh && nominee.zh !== nominee.name ? `${nominee.zh}（${nominee.name}）` : nominee.name}</p>
+                <Link
+                  to={gameNewsHref(nominee.zh || nominee.name)}
+                  className="mt-1 inline-flex items-center gap-0.5 text-[11.5px] text-ink-4 hover:text-accent"
+                >
+                  <IconSearch size={11} className="shrink-0" />
+                  <span>站内动态</span>
+                </Link>
               </li>
             ))}
           </ul>
