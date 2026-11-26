@@ -13,8 +13,9 @@ docker-compose.override.yml
 skills
 *.log
 # Not read at run time: the test suite, the docs and the README banner never enter the image.
+# assets/og-fonts is read by the API when it renders share images (media/og.ts) and must stay.
 tests
 docs
-assets
+assets/README.md
 deploy/aeonfree
 deploy/pages/*.md
