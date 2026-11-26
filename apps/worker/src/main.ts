@@ -2,9 +2,7 @@
 // modules (site/modules/server.ts).
 import { assertProductionSecrets } from "@aihot/backend/config";
 import { closeDb } from "@aihot/backend/db";
-import { primeOffers } from "@aihot/backend/jobs/offers";
-import { primeRankings } from "@aihot/backend/jobs/rankings";
-import { enqueue, getBoss, QUEUES, stopBoss, workModuleQueues } from "@aihot/backend/jobs/queue";
+import { getBoss, stopBoss, workModuleQueues } from "@aihot/backend/jobs/queue";
 import { installModules } from "@aihot/backend/modules";
 import { SERVER_MODULES } from "@aihot/site/modules/server";
 import { registerContentJobs } from "@aihot/backend/jobs/content";
@@ -30,16 +28,8 @@ await registerNotifyJobs(boss);
 await registerPublicationJobs(boss);
 await workModuleQueues(boss);
 await registerSchedules(boss);
-// The first 喜加一 & 排行榜 snapshots should not wait for the next cron slot; they run beside normal work.
-if (process.env.COLLECT_ENABLED === "true") {
-  void primeOffers()
-    .then(() => enqueue(QUEUES.prepareMedia, { surface: "offers" }, { singletonKey: "surface-media:offers" }))
-    .catch((error) => console.error("[offers] prime", error));
-  void primeRankings()
-    .then(() => enqueue(QUEUES.prepareMedia, { surface: "rankings" }, { singletonKey: "surface-media:rankings" }))
-    .catch((error) => console.error("[rankings] prime", error));
-  void enqueue(QUEUES.prepareMedia, { surface: "picks" }, { singletonKey: "surface-media:picks" })
-    .catch((error) => console.error("[picks] prime", error));
+for (const m of SERVER_MODULES) {
+  void m.workerStart?.().catch((error) => console.error(`[${m.name}] worker startup`, error));
 }
 const heartbeat = startHeartbeat("worker");
 console.log(JSON.stringify({ level: "info", msg: "worker started", pid: process.pid }));

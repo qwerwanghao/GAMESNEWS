@@ -28,7 +28,7 @@ export interface JobData {
   "media.prepare":
     | { articleId: string }
     | { report: { kind: ReportKind; key: string } }
-    | { surface: "offers" | "rankings" | "picks" | "hot" }
+    | { surface: string }
     | { url: string; mode: string; format?: "avif" };
 }
 export type QueueName = keyof JobData;

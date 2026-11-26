@@ -9,8 +9,8 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { after, beforeEach, test } from "node:test";
 import { config } from "@aihot/backend/config";
-import { refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@aihot/backend/jobs/offers";
-import { loadOffers, loadOffersSnapshot, saveOffers } from "@aihot/backend/publication/offers";
+import { refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@aihot/game-discovery/backend/jobs/offers";
+import { loadOffers, loadOffersSnapshot, saveOffers } from "@aihot/game-discovery/backend/publication/offers";
 
 after(closeDb);
 beforeEach(async () => { await sql`DELETE FROM settings WHERE key = 'offers.snapshot'`; });
@@ -347,7 +347,7 @@ for (const failure of ["none", "process", "connection"] as const) test(`cross-pr
     import { existsSync } from 'node:fs';
     import { config } from '@aihot/backend/config';
     import { closeDb } from '@aihot/backend/db';
-    import { updateOffers } from '@aihot/backend/publication/offers';
+    import { updateOffers } from '@aihot/game-discovery/backend/publication/offers';
     config.dataDir = process.env.OFFERS_TEST_DIR;
     process.stdout.write('started\\n');
     await updateOffers(current => {

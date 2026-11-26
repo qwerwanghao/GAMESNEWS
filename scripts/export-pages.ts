@@ -7,14 +7,13 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { load } from "cheerio";
 import { mediaIdentity } from "./pages-media.ts";
+import { PAGES_MODULES } from "@aihot/site/modules/pages";
 import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
+import { isChannelKey } from "../packages/contracts/src/taxonomy.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
 import { isHardwareReport } from "../industry/discovery.ts";
 import { PLATFORM_KEYS, platformKeysOf } from "../industry/platforms.ts";
 import { SECTION_KEYS, sectionOf } from "../industry/sections.ts";
-import { GENRE_RANKINGS } from "../industry/rankings.ts";
-import { PICKS } from "../industry/picks.ts";
-import { OFFERS, steamLowPageCount } from "../industry/offers.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
 import { renderReportArchive } from "../deploy/pages/archive-renderer.bundle.mjs";
@@ -23,9 +22,8 @@ import type { V1ItemsResult } from "../packages/backend/src/publication/v1.ts";
 
 type Item = V1ItemsResult["items"][number];
 type Timeline = TimelineResponse;
-type PoolItem = Pick<Item, "id" | "title" | "summary" | "reason" | "category" | "source" | "score" | "selected" | "publishedAt"> & { timelineAt: string; tags: string[]; image?: unknown };
+type PoolItem = Pick<Item, "id" | "title" | "summary" | "reason" | "category" | "source" | "score" | "selected" | "publishedAt"> & { timelineAt: string; tags: string[]; channel: "news" | "x"; image?: unknown };
 type Pool = { pageCount: number; items: PoolItem[] };
-type OffersJson = { free?: Array<{ image?: unknown }>; steam?: Array<{ image?: unknown }>; steamLows?: Array<{ image?: unknown }> };
 
 const { values } = parseArgs({ options: {
   source: { type: "string", default: "http://127.0.0.1:3000" },
@@ -54,6 +52,10 @@ const sections: ReadonlySet<string> = new Set(SECTION_KEYS);
 const platforms: ReadonlySet<string> = new Set(PLATFORM_KEYS);
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const topicPattern = /^[a-zA-Z0-9_-]{1,80}$/;
+const backRoutes: Record<string, string> = Object.assign(
+  { "精选": "", "全部": "all/", "热点": "hot/", "日报": "daily/", "全部主题": "topics/", "我的": "more/" },
+  ...PAGES_MODULES.map((module) => module.backRoutes ?? {}),
+);
 const publicUrl = (part = "") => new URL(part, site).href;
 const routeUrl = (route: string) => new URL(route, origin);
 const asLocal = (raw: string) => {
@@ -106,49 +108,51 @@ async function emit(file: string, content: string | Uint8Array) {
 function destination(url: URL): string | null {
   const pathname = url.pathname.replace(/\/+$/, "") || "/";
   if (pathname === "/" || pathname === "/all") {
-    const q = url.searchParams.get("q")?.trim();
-    const tag = url.searchParams.get("tag")?.trim();
-    const section = url.searchParams.get("section");
-    const platform = url.searchParams.get("platform");
-    if (q || tag) {
-      const search = new URLSearchParams();
-      if (q) search.set("q", q);
-      if (tag) search.set("tag", tag);
-      if (section && sections.has(section)) search.set("section", section);
-      if (platform && platforms.has(platform)) search.set("platform", platform);
-      const category = url.searchParams.get("category");
-      const channel = url.searchParams.get("channel");
-      if (category && categories.has(category)) search.set("category", category);
-      if (channel === "firstParty") search.set("channel", channel);
-      return `search/?${search}`;
-    }
+    const filters = new URLSearchParams();
     const category = url.searchParams.get("category");
     const channel = url.searchParams.get("channel");
-    const sectionFilter = url.searchParams.get("section");
-    const platformFilter = url.searchParams.get("platform");
+    const section = url.searchParams.get("section");
+    const platform = url.searchParams.get("platform");
+    if (isChannelKey(channel) && channel !== "all") filters.set("channel", channel);
+    if (category && categories.has(category)) filters.set("category", category);
+    if (section && sections.has(section)) filters.set("section", section);
+    if (platform && platforms.has(platform)) filters.set("platform", platform);
+    const q = url.searchParams.get("q")?.trim();
+    const tag = url.searchParams.get("tag")?.trim();
     const scope = pathname === "/" ? "selected" : "all";
-    let base = pathname === "/" ? "" : "all/";
-    if (sectionFilter && sections.has(sectionFilter)) base = `filtered/${scope}/s-${sectionFilter}/`;
-    else if (platformFilter && platforms.has(platformFilter)) base = `filtered/${scope}/p-${platformFilter}/`;
-    else if (category && categories.has(category)) base = `filtered/${scope}/${category}/`;
-    else if (channel === "firstParty") base = `filtered/${scope}/first-party/`;
-    const page = Number(url.searchParams.get("page") ?? 1);
-    if (pathname === "/all" && Number.isInteger(page) && page > 1 && page <= 50) base += `page/${page}/`;
-    return base;
+    const page = scope === "all" ? Math.min(Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1, 50) : 1;
+    // The snapshot index handles conjunctions without pre-exporting every possible combination.
+    if (q || tag || filters.size > 1 || channel === "news" || channel === "x") {
+      if (q) filters.set("q", q);
+      if (tag) filters.set("tag", tag);
+      if (scope === "selected") filters.set("scope", scope);
+      if (page > 1) filters.set("page", String(page));
+      return `search/?${filters}`;
+    }
+    const filter = filters.has("section") ? `s-${section}` : filters.has("platform") ? `p-${platform}`
+      : filters.has("category") ? category : filters.has("channel") ? "first-party" : null;
+    const base = filter ? `filtered/${scope}/${filter}/` : scope === "all" ? "all/" : "";
+    return page > 1 ? `${base}page/${page}/` : base;
   }
 
-  if (pathname === "/freebies/steam") {
-    const page = Number(url.searchParams.get("page") ?? 1);
-    return Number.isSafeInteger(page) && page > 1 && page <= steamLowPageCount(OFFERS.steamLowLimit)
-      ? `freebies/steam/page/${page}/` : "freebies/steam/";
+  for (const module of PAGES_MODULES) {
+    const result = module.destination(url, pathname);
+    if (result !== null) return result;
   }
-  if (["/hot", "/daily", "/daily/archive", "/weekly", "/monthly", "/topics", "/starred", "/about", "/terms", "/privacy", "/changelog", "/more", "/freebies", "/rankings", "/picks"].includes(pathname)) return `${pathname.slice(1)}/`;
-  const detail = pathname.match(/^\/(items|story|topics|rankings|picks|daily|weekly|monthly)\/([a-zA-Z0-9_-]+)$/);
+  if (["/hot", "/daily", "/daily/archive", "/weekly", "/monthly", "/topics", "/starred", "/about", "/terms", "/privacy", "/changelog", "/more"].includes(pathname)) return `${pathname.slice(1)}/`;
+  const topicPage = pathname.match(/^\/topics\/([a-zA-Z0-9_-]+)\/page\/(\d+)$/);
+  if (topicPage && topicPattern.test(topicPage[1]!)) {
+    const page = Number(topicPage[2]);
+    if (Number.isSafeInteger(page) && page >= 1) return `topics/${topicPage[1]}/${page > 1 ? `page/${page}/` : ""}`;
+  }
+  const detail = pathname.match(/^\/(items|story|topics|daily|weekly|monthly)\/([a-zA-Z0-9_-]+)$/);
   if (!detail || !topicPattern.test(detail[2]!)) return null;
   if (detail[1] === "items" && !idPattern.test(detail[2]!)) return null;
   return `${detail[1]}/${detail[2]}/`;
 }
 function inputFor(outputRoute: string): string {
+  const moduleRoute = moduleRoutes.get(outputRoute);
+  if (moduleRoute) return moduleRoute;
   const bits = outputRoute.replace(/\/$/, "").split("/");
   if (bits[0] === "filtered") {
     const section = bits[1] === "selected" ? "/" : "/all";
@@ -161,7 +165,6 @@ function inputFor(outputRoute: string): string {
     return `${section}?${query}`;
   }
   if (bits[0] === "all" && bits[1] === "page") return `/all?page=${bits[2]}`;
-  if (bits[0] === "freebies" && bits[1] === "steam" && bits[2] === "page") return `/freebies/steam?page=${bits[3]}`;
   return outputRoute ? `/${outputRoute.replace(/\/$/, "")}` : "/";
 }
 async function batches<T>(values: T[], task: (value: T) => Promise<void>, size = 6) {
@@ -188,7 +191,7 @@ async function readTimeline(query: URLSearchParams): Promise<Timeline> {
   return first;
 }
 
-const [selected, all, timeline, pool, firstPartyPool, hot, stats, offers] = await Promise.all([
+const [selected, all, timeline, pool, firstPartyPool, hot, stats, snapshots] = await Promise.all([
   get("/api/v1/items?mode=selected&window=7d&limit=100").then((r) => r.json() as Promise<V1ItemsResult>),
   get("/api/v1/items?mode=all&window=7d&limit=100").then((r) => r.json() as Promise<V1ItemsResult>),
   readTimeline(new URLSearchParams()),
@@ -196,7 +199,7 @@ const [selected, all, timeline, pool, firstPartyPool, hot, stats, offers] = awai
   get("/api/site/pool?channel=firstParty").then((r) => r.json() as Promise<Pool>),
   get("/api/site/hot").then((r) => r.json() as Promise<HotResponse>).catch(() => null),
   get("/api/site/stats").then((r) => r.json() as Promise<SiteStats>).catch(() => null),
-  get("/api/site/offers").then((r) => r.json() as Promise<OffersJson>).catch(() => null),
+  Promise.all(PAGES_MODULES.map((module) => module.read(get))),
 ]);
 if (selected.schemaVersion !== 1 || all.schemaVersion !== 1 || !Array.isArray(timeline.cards)) throw new Error("Unexpected publication data");
 const items = new Map<string, Item>();
@@ -231,12 +234,9 @@ await batches([...platforms], async (platform) => {
   platformPools.set(platform, await get(`/api/site/pool?platform=${encodeURIComponent(platform)}`).then((r) => r.json() as Promise<Pool>));
 });
 
+const moduleRoutes = new Map(snapshots.flatMap(({ routes }) => Object.entries(routes)));
 const pages = new Map<string, string>();
-const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "monthly/", "topics/", "starred/", "about/", "terms/", "privacy/", "changelog/", "more/", "freebies/", "freebies/steam/", "rankings/", "picks/"];
-for (const genre of GENRE_RANKINGS) primary.push(`rankings/${genre.slug}/`);
-for (const pick of PICKS) primary.push(`picks/${pick.slug}/`);
-const steamPages = steamLowPageCount(offers?.steamLows?.length ?? 0);
-for (let page = 2; page <= steamPages; page++) primary.push(`freebies/steam/page/${page}/`);
+const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "monthly/", "topics/", "starred/", "about/", "terms/", "privacy/", "changelog/", "more/", ...moduleRoutes.keys()];
 for (const section of ["selected", "all"]) {
   primary.push(`filtered/${section}/first-party/`);
   for (const category of categories) primary.push(`filtered/${section}/${category}/`);
@@ -348,15 +348,51 @@ if (hot?.entries.length && hot.entries.length < 3) {
   }
 }
 
-// Export linked public detail pages. Failed publication leaves the previous snapshot intact.
+const feedTitles: Record<string, string> = {
+  "feed.xml": "精选", "feed/all.xml": "全部动态", "feed/daily.xml": "日报", "feed/weekly.xml": "周报", "feed/monthly.xml": "月报",
+};
+const feedDocuments = new Map<string, ReturnType<typeof load>>();
+// RSS emits absolute URLs against SITE_URL, which may be a different host or path from --source.
+const feedBases = new Set([`${origin}/`, "http://localhost:3000/", "http://127.0.0.1:3000/", site.href]);
+await batches(Object.keys(feedTitles), async (feedPath) => {
+  try {
+    const $ = load(await (await get(`/${feedPath}`)).text(), { xml: true });
+    if (!$('rss > channel').length) return;
+    const self = new URL($('channel > atom\\:link[rel="self"]').attr("href") ?? `/${feedPath}`, origin);
+    if (!/^https?:$/.test(self.protocol) || self.username || self.password || self.search || self.hash || !self.pathname.endsWith(`/${feedPath}`)) return;
+    feedBases.add(self.href.slice(0, -feedPath.length));
+    feedDocuments.set(feedPath, $);
+  } catch { /* Unavailable feeds are omitted from the snapshot and its links. */ }
+});
+const orderedFeedBases = [...feedBases].sort((a, b) => b.length - a.length);
+function feedSourceUrl(raw: string): URL | null {
+  try {
+    const href = new URL(raw, origin).href;
+    const base = orderedFeedBases.find((candidate) => href.startsWith(candidate));
+    if (base && raw.trim()) return new URL(`${origin}/${href.slice(base.length)}`);
+  } catch { /* Ignore invalid URLs. */ }
+  return null;
+}
+const isFeedPath = (pathname: string) => /^\/feed(?:\.xml$|\/)/.test(pathname);
+
+// Export linked public detail pages. Feed entries can outlast the HTML lists that originally linked to them.
 const pending = new Set<string>();
+const addDetail = (dest: string | null) => {
+  if (dest && /^(?:(?:items|story|daily|weekly|monthly)\/[^/?]+|topics\/[^/?]+(?:\/page\/\d+)?)\/$/.test(dest) && !pages.has(dest)) pending.add(dest);
+};
+for (const $ of feedDocuments.values()) {
+  $("item > link").each((_i, el) => {
+    const local = feedSourceUrl($(el).text().trim());
+    if (local) addDetail(destination(local));
+  });
+}
 const addLinks = (markup: string) => {
   const $ = load(markup);
   $("a[href]").each((_i, el) => {
     const local = asLocal($(el).attr("href") ?? "");
     if (!local) return;
     const dest = destination(local);
-    if (dest && /^(?:items|story|topics|daily|weekly|monthly)\/[^/?]+\/$/.test(dest) && !pages.has(dest)) pending.add(dest);
+    addDetail(dest);
     if (dest && /^filtered\/all\/[^/]+\/page\/\d+\/$/.test(dest) && !pages.has(dest)) pending.add(dest);
   });
 };
@@ -379,6 +415,44 @@ while (pending.size) {
       failed.add(route);
     }
   });
+}
+
+for (const [feedPath, $] of feedDocuments) {
+  const rewriteReference = (raw: string) => {
+    const local = feedSourceUrl(raw.trim());
+    if (!local) return raw;
+    const dest = destination(local);
+    return dest !== null && pages.has(dest) ? publicUrl(dest) + local.hash : null;
+  };
+  $("channel > link, item > link").each((_i, el) => {
+    const link = $(el);
+    const target = rewriteReference(link.text());
+    if (target) link.text(target);
+    else link.remove();
+  });
+  $('channel > atom\\:link[rel="self"]').attr("href", publicUrl(feedPath));
+  const generator = $("channel > generator");
+  generator.text(generator.text().replace(/\s+\(https?:\/\/[^)]+\)$/, ""));
+  if (feedPath === "feed.xml") {
+    const description = $("channel > description");
+    description.text(description.text().replace(/；需要阅读器内全文可改订 \/feed\/full\.xml。$/, "。"));
+  }
+  $("item > description").each((_i, el) => {
+    const description = $(el);
+    const fragment = load(description.text(), {}, false);
+    fragment("a[href]").each((_j, anchor) => {
+      const link = fragment(anchor);
+      const raw = link.attr("href")!;
+      const target = rewriteReference(raw);
+      if (!target) link.replaceWith(link.contents());
+      else if (target !== raw) {
+        link.attr("href", target);
+        if (link.text() === raw) link.text(target);
+      }
+    });
+    description.text(fragment.html());
+  });
+  await emit(feedPath, $.xml());
 }
 
 // The static event pages need the same public report metadata that powers their
@@ -516,12 +590,12 @@ for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
   $("img[src], video[poster]").each((_i, el) => { collectMedia($(el).attr("src")); collectMedia($(el).attr("poster")); });
   $("img[srcset], source[srcset]").each((_i, el) => { collectSrcset($(el).attr("srcset") ?? ""); });
 }
-// The pool, offer and hot JSON surfaces ship in the snapshot or feed its client-side
+// The pool, module and hot JSON surfaces ship in the snapshot or feed its client-side
 // redraws; their images are part of the export even when no server page rendered them.
 for (const item of poolItems.values()) collectMediaTree(item.image, 720);
-for (const entry of offers?.free ?? []) collectMediaTree(entry.image, 1200);
-for (const entry of offers?.steam ?? []) collectMediaTree(entry.image, 336);
-for (const entry of (offers?.steamLows ?? []).slice(0, OFFERS.steamLowLimit)) collectMediaTree(entry.image, 336);
+for (const snapshot of snapshots) {
+  for (const { image, maxWidth } of snapshot.media) collectMediaTree(image, maxWidth);
+}
 for (const entry of hot?.entries ?? []) { collectMediaTree(entry.image, 1200); collectMediaTree((entry as unknown as { cover?: unknown }).cover, 1200); }
 for (const group of groupReports.values()) for (const report of group.reports) collectMediaTree(report.image, 336);
 if (stats) for (const entry of stats.latest) collectMediaTree((entry as unknown as { image?: unknown }).image, 720);
@@ -689,7 +763,7 @@ const index = [...poolItems.values()].map((item) => {
     tags,
     section: sectionOf({ category: item.category }),
     platforms: platformKeysOf({ title: item.title, tags, url: sourceLink }),
-    source: item.source.name, score: item.score, selected: item.selected, firstParty: firstPartyIds.has(item.id),
+    source: item.source.name, score: item.score, selected: item.selected, channel: item.channel, firstParty: firstPartyIds.has(item.id),
     time: beijingStamp(item.publishedAt ?? item.timelineAt), day: beijingDate(item.timelineAt), original: original(sourceLink),
     image,
     available: pages.has(`items/${item.id}/`),
@@ -732,7 +806,9 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
       $('section[aria-labelledby="how"] a').filter((_i, el) => $(el).find("span").first().text().trim() === "最近精选").attr("data-snapshot-latest", "");
       $("head").append(`<script defer src="${publicUrl(riverPath)}"></script>`);
     }
-    $("p").filter((_i, el) => $(el).text().trim() === "也可以用 RSS、API、MCP 订阅").text("也可以用 RSS 订阅");
+    const subscriptions = $("p").filter((_i, el) => $(el).text().trim() === "也可以用 RSS、API、MCP 订阅");
+    if (feedDocuments.size) subscriptions.text("也可以用 RSS 订阅");
+    else subscriptions.remove();
     $("p").filter((_i, el) => $(el).text().includes("原文版权归各来源所有") && $(el).find('a[href="/feedback"]').length > 0)
       .text("GAMEHOT 是聚合摘要和阅读索引，原文版权归各来源所有。");
   }
@@ -774,7 +850,6 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   // PhoneBar's original back control is a button, so record its destination
   // before the live application's event handlers are removed.
   const phoneBack = $("header[data-phone-bar] > div > div").first().children("button").first();
-  const backRoutes: Record<string, string> = { "精选": "", "全部": "all/", "热点": "hot/", "日报": "daily/", "全部主题": "topics/", "排行榜": "rankings/", "游戏推荐": "picks/", "我的": "more/" };
   const backLabel = phoneBack.text().trim();
   if (Object.hasOwn(backRoutes, backLabel)) phoneBack.attr("data-snapshot-back", backRoutes[backLabel]!);
   if (route.startsWith("story/")) {
@@ -850,6 +925,13 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     const link = $(el);
     const raw = link.attr("href") ?? "";
     if (raw.startsWith("#") || raw.startsWith("mailto:")) return;
+    const feed = raw.includes(".xml") ? feedSourceUrl(raw) : null;
+    if (feed && isFeedPath(feed.pathname)) {
+      const feedPath = feed.pathname.slice(1);
+      if (feedDocuments.has(feedPath)) link.attr("href", publicUrl(feedPath));
+      else link.removeAttr("href");
+      return;
+    }
     const local = asLocal(raw);
     if (!local) {
       const safe = original(raw);
@@ -858,10 +940,6 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
       return;
     }
     const dest = destination(local);
-    if (["/feed.xml", "/feed/all.xml"].includes(local.pathname)) {
-      link.attr("href", publicUrl(local.pathname.slice(1)));
-      return;
-    }
     if (dest !== null && (dest.startsWith("search/") || pages.has(dest))) {
       link.attr("href", publicUrl(dest) + (local.hash || ""));
       return;
@@ -940,8 +1018,17 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   $("link[href]").each((_i, el) => {
     const link = $(el);
     const raw = link.attr("href") ?? "";
-    if (["/favicon.ico", "/icon.png", "/apple-icon.png", "/feed.xml"].includes(raw)) link.attr("href", publicUrl(raw.slice(1)));
+    if (["/favicon.ico", "/icon.png", "/apple-icon.png"].includes(raw)) link.attr("href", publicUrl(raw.slice(1)));
+    if (link.attr("type") !== "application/rss+xml") return;
+    const feedPath = feedSourceUrl(raw)?.pathname.slice(1);
+    if (feedPath && feedDocuments.has(feedPath)) link.attr("href", publicUrl(feedPath));
+    else link.remove();
   });
+  const reportKind = route.match(/^(daily|weekly|monthly)\//)?.[1];
+  const alternate = reportKind ? `feed/${reportKind}.xml` : route === "all/" ? "feed/all.xml" : "feed.xml";
+  if (feedDocuments.has(alternate) && !$(`link[type="application/rss+xml"][href="${publicUrl(alternate)}"]`).length) {
+    $("head").append($("<link>").attr({ rel: "alternate", type: "application/rss+xml", title: `GAMEHOT — ${feedTitles[alternate]}`, href: publicUrl(alternate) }));
+  }
   if (route === "hot/") {
     // A small source set can yield few corroborated hot stories. Keep that
     // ranking honest, and show fresh single-source items in a separate list.
@@ -1079,12 +1166,6 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
   list.before('<p data-search-status="" role="status" class="snapshot-search-status">正在加载…</p>');
   $("main > div > div.pb-6 > nav[aria-label='分页']").remove();
   await emit("search/index.html", $.html());
-}
-for (const feedPath of ["feed.xml", "feed/all.xml"]) {
-  let feed: string;
-  try { feed = await (await get(`/${feedPath}`)).text(); }
-  catch { continue; /* The reader pages remain usable if an optional feed is unavailable. */ }
-  await emit(feedPath, feed.replaceAll("http://localhost:3000/", publicUrl()));
 }
 await emit(".nojekyll", "");
 if (mediaFailures.length) {

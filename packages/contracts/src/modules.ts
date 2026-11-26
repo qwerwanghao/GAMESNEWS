@@ -38,3 +38,18 @@ export interface ModuleDeclaration {
 export function defineModule(module: ModuleDeclaration): ModuleDeclaration {
   return module;
 }
+
+/** A module's contribution to the static site export (scripts/export-pages.ts). */
+export interface PagesExportModule {
+  name: string;
+  /** The published path corresponding to an on-site link. */
+  destination: (url: URL, pathname: string) => string | null;
+  /** Phone bar back button labels and their static paths. */
+  backRoutes?: Record<string, string>;
+  read: (get: (path: string) => Promise<Response>) => Promise<{
+    /** Static destination to source reader path. */
+    routes: Record<string, string>;
+    /** Extra image references whose renditions may not appear in the SSR markup. */
+    media: Array<{ image: unknown; maxWidth: number }>;
+  }>;
+}

@@ -1,22 +1,20 @@
 // 游戏推荐：直接展示当前推荐专题，顶部通过统一的胶囊切换不同专题与历年 TGA 年度游戏。
-import { data as routeData, Link, useLoaderData } from "react-router";
-import type { Route } from "./+types/picks";
-import type { PickCollectionView, PickItemView, PickResponse, PickReviewView, PicksResponse, PickYearView } from "@aihot/contracts/site";
+import { data as routeData, Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
+import type { PickCollectionView, PickItemView, PickResponse, PickReviewView, PicksResponse, PickYearView } from "../../contracts.ts";
 import { SITE } from "@aihot/site";
-import { apiGet, cachedPage, loadOr404 } from "../lib/api.server";
-import { gameNewsHref } from "../lib/game-links";
-import { pageReuse } from "../lib/page-reuse";
-import { pageMeta } from "../lib/seo";
-import { PhoneBar } from "../components/shell/PhoneBar";
-import { navUp } from "../components/shell/nav";
-import { IntentLink } from "../components/ui/IntentLink";
-import { PillTabs } from "../components/ui/Tabs";
-import { ContentImage } from "../components/ui/ContentImage";
-import { IconChart, IconChevronRight, IconExternal, IconSearch } from "../components/icons";
-import type { Screen } from "../components/shell/screens";
+import { apiGet, cachedPage, loadOr404 } from "@aihot/web/lib/api.server.ts";
+import { gameNewsHref } from "../game-links.ts";
+import { pageReuse } from "@aihot/web/lib/page-reuse.ts";
+import { pageMeta } from "@aihot/web/lib/seo.ts";
+import { PhoneBar } from "@aihot/web/components/shell/PhoneBar.tsx";
+import { IntentLink } from "@aihot/web/components/ui/IntentLink.tsx";
+import { PillTabs } from "@aihot/web/components/ui/Tabs.tsx";
+import { ContentImage } from "@aihot/web/components/ui/ContentImage.tsx";
+import { IconChart, IconChevronRight, IconExternal, IconSearch } from "@aihot/web/components/icons.tsx";
+import type { Screen } from "@aihot/web/components/shell/screens.ts";
 
-export const handle: Screen = { home: navUp("/picks").tab, name: "游戏推荐" };
-export { pageHeaders as headers } from "../lib/api.server";
+export const handle: Screen = { home: "me", name: "游戏推荐" };
+export { pageHeaders as headers } from "@aihot/web/lib/api.server.ts";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 function toTabSummary(pick: PickCollectionView): PickCollectionView {
@@ -30,7 +28,7 @@ function toTabSummary(pick: PickCollectionView): PickCollectionView {
   };
 }
 
-export async function loader({ params, request }: Route.LoaderArgs) {
+export async function loader({ params, request }: LoaderFunctionArgs) {
   if (!params.slug) {
     const listing = await apiGet<PicksResponse>("/api/site/picks", { signal: request.signal });
     const active = listing.picks[0];
@@ -45,7 +43,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   return cachedPage(300, { pick: detail.pick, tabs, isDetail: true });
 }
 
-export function meta({ loaderData }: Route.MetaArgs) {
+export function meta({ loaderData }: { loaderData?: Awaited<ReturnType<typeof loader>>["data"] }) {
   if (!loaderData?.pick || !loaderData.isDetail) {
     return pageMeta({
       title: "游戏推荐：必玩清单与权威深度评测简述",
@@ -141,7 +139,7 @@ function NomineeTile({ name, zh, image, eager = false }: { name: string; zh?: st
 function YearSection({ year, first = false }: { year: PickYearView; first?: boolean }) {
   const { main, original } = gameName(year.winnerZh, year.winner);
   return (
-    <section id={`year-${year.year}`} className={`scroll-mt-[calc(var(--bar-h)+1.5rem)]${first ? "" : " cv-year"}`}>
+    <section id={`year-${year.year}`} className={`scroll-mt-[calc(var(--bar-h)+1.5rem)]${first ? "" : " [content-visibility:auto] [contain-intrinsic-size:auto_560px]"}`}>
       <YearHeading year={year.year} count={year.nominees.length} />
       <article className="card p-4 lg:p-5">
         {/* The title row keeps to a cover's own height; the review reads full width below it, so a wide
@@ -197,7 +195,7 @@ function PickCard({ item, index }: { item: PickItemView; index: number }) {
   const { main, original } = gameName(item.zh, item.name);
   const top = item.rank <= 3;
   return (
-    <li className={`card flex flex-col p-4 lg:p-5${index >= 4 ? " cv-pick-row" : ""}`}>
+    <li className={`card flex flex-col p-4 lg:p-5${index >= 4 ? " [content-visibility:auto] [contain-intrinsic-size:auto_240px]" : ""}`}>
       <div className="flex gap-3.5 sm:gap-4">
         <ContentImage
           image={item.image}

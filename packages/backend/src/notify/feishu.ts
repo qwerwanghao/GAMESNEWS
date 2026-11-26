@@ -300,7 +300,7 @@ export async function forwardFeedbackToFeishu(id: number, tell = true): Promise<
   try {
     const shot = await screenshotFor(fb);
     if (!tell) {
-      await sql`UPDATE feedback SET forward_error = NULL WHERE id = ${id}`;
+      await sql`UPDATE feedback SET forward_error = NULL, forward_failed_at = NULL WHERE id = ${id}`;
       return "kept";
     }
     const paragraphs: unknown[][] = [
@@ -312,10 +312,11 @@ export async function forwardFeedbackToFeishu(id: number, tell = true): Promise<
     if (shot.imageKey) paragraphs.push([{ tag: "img", image_key: shot.imageKey }]);
     else if (shot.note) paragraphs.push([{ tag: "text", text: shot.note }]);
     await sendToChat(chat, "post", { zh_cn: { title: `反馈 #${fb.id}`, content: paragraphs } });
-    await sql`UPDATE feedback SET forwarded_at = now(), forward_error = NULL WHERE id = ${id}`;
+    await sql`UPDATE feedback SET forwarded_at = now(), forward_error = NULL, forward_failed_at = NULL WHERE id = ${id}`;
     return "sent";
   } catch (error) {
-    await sql`UPDATE feedback SET forward_error = ${String(error instanceof Error ? error.message : error).slice(0, 300)} WHERE id = ${id}`;
+    await sql`UPDATE feedback SET forward_error = ${String(error instanceof Error ? error.message : error).slice(0, 300)},
+      forward_failed_at = now() WHERE id = ${id}`;
     throw error;
   }
 }

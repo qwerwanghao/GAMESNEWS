@@ -12,7 +12,7 @@ import { withCover, type Cover } from "../content/cover.ts";
 import { feedIssues, type FeedIssue, type ReportKind } from "./reports.ts";
 import { textToHtml } from "../content/sanitize.ts";
 import { xArticleBody } from "../content/posts.ts";
-import { publicCategoryCondition, exportTranslation, xView, type ItemRow } from "./items.ts";
+import { publicCategoryCondition, exportTranslation, FULL_BODY_CONDITION, xView, type ItemRow } from "./items.ts";
 import { publicSourceName } from "./rules.ts";
 import { SELECTION } from "@aihot/industry/selection";
 import { browsedCondition, seatedCondition } from "./scope.ts";
@@ -148,6 +148,7 @@ export type ItemFeedKind = "selected" | "selected-full" | "all";
 
 export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKey | null, { now = new Date() }: { now?: Date } = {}): Promise<string> {
   const includeContent = kind === "selected-full";
+  const syndicate = sql`p.syndicate AND s.syndicate_fulltext AND ${FULL_BODY_CONDITION}`;
   const scope = kind === "all"
     ? sql`${browsedCondition(now)} AND coalesce(p.published_at, p.discovered_at) > ${now}::timestamptz - interval '7 days'
         AND coalesce(p.published_at, p.discovered_at) <= ${now}`
@@ -159,11 +160,11 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
       ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id DESC LIMIT 50
     )
     SELECT p.article_id AS id, p.title, p.summary, p.url, p.category, p.published_at, s.name AS source_name
-      ${includeContent ? sql`, p.channel, p.syndicate, a.language, a.x_post, a.x_article,
+      ${includeContent ? sql`, p.channel, (${syndicate}) AS syndicate, a.language, a.x_post, a.x_article,
         CASE WHEN p.channel = 'x' THEN tr.body_text END AS zh_text, qt.text_zh AS quoted_zh,
         a.body_text, a.body_html, a.cover, tr.body_html AS tr_html, tr.complete AS tr_complete` : sql``}
     FROM page JOIN publications p ON p.article_id = page.article_id JOIN sources s ON s.id = p.source_id
-    ${includeContent ? sql`LEFT JOIN articles a ON a.id = p.article_id AND p.syndicate
+    ${includeContent ? sql`LEFT JOIN articles a ON a.id = p.article_id AND ${syndicate}
       LEFT JOIN translations tr ON tr.article_id = p.article_id AND tr.lang = 'zh' AND tr.revision >= a.revision
       LEFT JOIN quote_translations qt ON p.channel = 'x' AND qt.tweet_id = substring(a.x_post->'quoted'->>'url' from '/status/([0-9]+)')` : sql``}
     ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id DESC`;

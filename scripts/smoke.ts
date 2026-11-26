@@ -2,11 +2,17 @@
 // deploy, and CI's check of the built site on an empty database.
 //   node scripts/smoke.ts [--base http://localhost:3000]
 import { SITE } from "@aihot/site";
+import { MODULES } from "@aihot/site/modules";
+import { SERVER_MODULES } from "@aihot/site/modules/server";
 
 const at = process.argv.indexOf("--base");
 const base = (at > 0 ? process.argv[at + 1] : process.env.SITE_URL) ?? "http://localhost:3000";
 
-const PAGES = ["/", "/all", "/hot", "/daily", "/daily/archive", "/topics", "/rankings", "/picks", "/freebies", "/starred", "/agent", "/about", "/changelog", "/feedback", "/terms", "/privacy", "/more", "/admin/login"];
+const modulePages = MODULES.flatMap((module) => module.pages ?? [])
+  .flatMap((entry) => "layout" in entry ? entry.pages : [entry])
+  .filter((page) => !page.gray && /^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/.test(page.path));
+const PAGES = ["/", "/all", "/hot", "/daily", "/daily/archive", "/topics", "/starred", "/agent", "/about", "/changelog", "/feedback", "/terms", "/privacy", "/more", "/admin/login",
+  ...modulePages.map(({ path }) => `/${path}`)];
 const MACHINE: Array<[path: string, type: RegExp]> = [
   ["/api/health", /json/],
   ["/api/v1/items", /json/],
@@ -20,12 +26,12 @@ const MACHINE: Array<[path: string, type: RegExp]> = [
   ["/manifest.webmanifest", /manifest/],
   ["/openapi-v1.json", /json/],
   ["/og/site.png", /image\/png/],
-  ["/og/pages/freebies.png", /image\/png/],
-  ["/og/pages/rankings.png", /image\/png/],
-  ["/og/pages/picks.png", /image\/png/],
   ["/icon.png", /image\/png/],
   ["/favicon.ico", /icon/],
 ];
+for (const module of SERVER_MODULES) {
+  for (const page of Object.keys(module.pageCards ?? {})) MACHINE.push([`/og/pages/${page}.png`, /image\/png/]);
+}
 
 let failed = 0;
 async function check(path: string, expect: (res: Response, body: string) => string | null) {

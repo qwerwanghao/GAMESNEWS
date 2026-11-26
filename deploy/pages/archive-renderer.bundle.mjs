@@ -424,7 +424,7 @@ const REPORTS = {
 		paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。`
 	}
 };
-subjectAfter("每日", "精选"), SITE.tagline, SITE.description, subjectAfter("全部", "动态"), withSubject("日报"), subjectAfter(`每天 ${spokenTime(EDITION_TIMES.daily)}，一份读得完的`, "日报"), `${subjectAfter("前一天值得关注的", "动态")}`, withSubject("周报"), `${REPORTS.entry.noun}`, withSubject("月报"), `${SITE.name}`, SITE.description, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`, withSubject("排行榜"), withSubject("推荐");
+subjectAfter("每日", "精选"), SITE.tagline, SITE.description, subjectAfter("全部", "动态"), withSubject("日报"), subjectAfter(`每天 ${spokenTime(EDITION_TIMES.daily)}，一份读得完的`, "日报"), `${subjectAfter("前一天值得关注的", "动态")}`, withSubject("周报"), `${REPORTS.entry.noun}`, withSubject("月报"), `${SITE.name}`, SITE.description, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`;
 /** “AI 日报”这类说法：行业词和名词之间，英文词加空格，中文词不加。 */
 function withSubject(noun) {
 	return /[A-Za-z0-9]$/.test(SITE.subject) ? `${SITE.subject} ${noun}` : `${SITE.subject}${noun}`;

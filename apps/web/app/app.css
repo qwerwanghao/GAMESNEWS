@@ -316,14 +316,6 @@
     content-visibility: auto;
     contain-intrinsic-size: auto 120px;
   }
-  .cv-pick-row {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 240px;
-  }
-  .cv-year {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 560px;
-  }
 }
 
 /* Where the browser can animate to an auto height, disclosures open and close smoothly. */

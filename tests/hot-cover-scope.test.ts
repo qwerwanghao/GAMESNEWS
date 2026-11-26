@@ -81,8 +81,8 @@ test('hot lists and strip show current story card images without exposing bodies
 test('hot covers follow current visibility and full-text rights within one ranking', async () => {
   const source = 'cover-scope';
   const at = new Date(Date.now() - 60_000);
-  await sql`INSERT INTO sources (id,name,kind,tier,participation_mode,next_fetch_at)
-    VALUES (${source},${source},'rss','T1','editorial','2100-01-01')`;
+  await sql`INSERT INTO sources (id,name,kind,tier,participation_mode,site_fulltext,next_fetch_at)
+    VALUES (${source},${source},'rss','T1','editorial',true,'2100-01-01')`;
   const [story] = await sql<{id:number;public_id:string}[]>`INSERT INTO stories (public_id,title)
     VALUES (${randomUUID()},'封面范围') RETURNING id,public_id`;
   const [fact] = await sql<{id:number}[]>`INSERT INTO facts (public_id,story_id,title)
@@ -109,6 +109,6 @@ test('hot covers follow current visibility and full-text rights within one ranki
   assert.equal(await cover(),'https://example.org/primary.png');
   await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = 'cover-primary'`;
   assert.equal(await cover(),'https://example.org/fallback.png','a withdrawn secondary report cannot remain the cover');
-  await sql`UPDATE publications SET body_mode = 'summary' WHERE article_id = 'cover-fallback'`;
+  await sql`UPDATE sources SET site_fulltext = false WHERE id = ${source}`;
   assert.equal(await cover(),null,'revoking full-text permission also removes its cover');
 });

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { NAV, subjectAfter, withSubject } from "@aihot/site";
 import { webModules } from "../../site-modules";
 import {
-  IconBolt, IconBookmark, IconChart, IconDoc, IconFlame, IconGamepad, IconGift, IconGrid, IconHeart, IconHistory, IconList, IconMessage, IconPlug, IconUser,
+  IconBolt, IconBookmark, IconDoc, IconFlame, IconGrid, IconHeart, IconHistory, IconList, IconMessage, IconPlug, IconUser,
 } from "../icons";
 
 export interface NavItem {
@@ -27,9 +27,6 @@ const SECTIONS: Array<{ title: string; items: NavItem[] }> = [
       { to: "/all", label: subjectAfter("全部", "动态"), icon: IconList },
       { to: "/hot", label: "热点榜", icon: IconFlame },
       { to: "/daily", label: withSubject("日报"), icon: IconDoc, covers: ["/weekly", "/monthly"] },
-      { to: "/rankings", label: "排行榜", icon: IconChart },
-      { to: "/picks", label: "游戏推荐", icon: IconGamepad },
-      { to: "/freebies", label: "喜加一", icon: IconGift },
       { to: "/topics", label: "主题", icon: IconGrid },
       { to: "/starred", label: "收藏", icon: IconBookmark },
     ],
@@ -51,8 +48,6 @@ export const inNav = (to: string) => !(NAV.hidden as readonly string[]).includes
 const UP = {
   "/hot": { name: "热点榜", back: "热点", tab: "hot" },
   "/topics": { name: "主题", back: "全部主题", tab: "me" },
-  "/rankings": { name: "排行榜", back: "排行榜", tab: "me" },
-  "/picks": { name: "游戏推荐", back: "游戏推荐", tab: "me" },
 } as const;
 
 /**
@@ -72,14 +67,19 @@ export function navUp(entry: keyof typeof UP): { to: string; name: string; back:
 export function sidebar(): Array<{ title: string; items: NavItem[] }> {
   const [content, ...rest] = SECTIONS;
   const more = rest.pop()!;
-  const sections = [content!, ...rest].map((s) => ({ ...s, items: s.items.filter((i) => inNav(i.to)) }));
+  const sections = [content!, ...rest].map((s) => ({ ...s, items: [...s.items] }));
   for (const m of webModules()) {
     if (!m.sidebar) continue;
-    const section = sections.find((s) => s.title === m.sidebar!.section);
-    if (section) section.items.push(...m.sidebar.items);
-    else sections.push({ title: m.sidebar.section, items: [...m.sidebar.items] });
+    const { section: title, items, before } = m.sidebar;
+    const section = sections.find((s) => s.title === title);
+    if (!section) {
+      sections.push({ title, items: [...items] });
+      continue;
+    }
+    const at = section.items.findIndex((item) => item.to === before);
+    section.items.splice(at === -1 ? section.items.length : at, 0, ...items);
   }
-  return [...sections, more];
+  return [...sections, more].map((s) => ({ ...s, items: s.items.filter((i) => inNav(i.to)) }));
 }
 
 /** A sidebar entry is lit on its pages and the ones it covers (日报 also covers weekly and monthly reports). */
@@ -109,7 +109,6 @@ export type TabKey =
   | "featured"
   | "hot"
   | "daily"
-  | "freebies"
   | "me"
   // A module's tab.
   | (string & {});
@@ -128,7 +127,6 @@ const ENGINE_TABS: Tab[] = [
   { key: "featured", to: "/", label: "精选", icon: IconBolt },
   { key: "hot", to: "/hot", label: "热点", icon: IconFlame },
   { key: "daily", to: "/daily", label: "日报", icon: IconDoc, covers: ["/weekly", "/monthly"] },
-  { key: "freebies", to: "/freebies", label: "喜加一", icon: IconGift },
   { key: "me", to: "/more", label: "我的", icon: IconUser, changelog: true },
 ];
 

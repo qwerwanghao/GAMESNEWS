@@ -1,29 +1,28 @@
 // 喜加一：Epic 免费领取、Steam 国区当前史低和本站热门游戏跟踪。
 // 数据由 worker 写入快照，页面只读；没有数据时说明正在建立，而不是显示空白表格。
-import { Link, useLoaderData } from "react-router";
-import type { Route } from "./+types/freebies";
-import type { FreeOffer, OffersResponse, SteamHistoricalLowDeal, SteamPriceWatch } from "@aihot/contracts/site";
+import { Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
+import type { FreeOffer, OffersResponse, SteamHistoricalLowDeal, SteamPriceWatch } from "../../contracts.ts";
 import { SITE } from "@aihot/site";
-import { OFFERS, steamLowPageCount } from "@aihot/industry/offers";
-import { apiGet, cachedPage } from "../lib/api.server";
-import { gameNewsHref } from "../lib/game-links";
-import { pageReuse } from "../lib/page-reuse";
-import { pageMeta } from "../lib/seo";
-import { fullDateTime, monthDayTime } from "../lib/format";
+import { OFFERS, steamLowPageCount } from "../../offers.ts";
+import { apiGet, cachedPage } from "@aihot/web/lib/api.server.ts";
+import { gameNewsHref } from "../game-links.ts";
+import { pageReuse } from "@aihot/web/lib/page-reuse.ts";
+import { pageMeta } from "@aihot/web/lib/seo.ts";
+import { fullDateTime, monthDayTime } from "@aihot/web/lib/format.ts";
 import { beijingDate, beijingDay } from "@aihot/contracts/time";
-import { PhoneBar } from "../components/shell/PhoneBar";
-import { PillTabs } from "../components/ui/Tabs";
-import { EmptyState } from "../components/ui/Page";
-import { ContentImage } from "../components/ui/ContentImage";
-import { IconExternal, IconSearch } from "../components/icons";
-import { Pagination } from "../features/feed/DayList";
-import type { Screen } from "../components/shell/screens";
+import { PhoneBar } from "@aihot/web/components/shell/PhoneBar.tsx";
+import { PillTabs } from "@aihot/web/components/ui/Tabs.tsx";
+import { EmptyState } from "@aihot/web/components/ui/Page.tsx";
+import { ContentImage } from "@aihot/web/components/ui/ContentImage.tsx";
+import { IconExternal, IconSearch } from "@aihot/web/components/icons.tsx";
+import { Pagination } from "@aihot/web/features/feed/DayList.tsx";
+import type { Screen } from "@aihot/web/components/shell/screens.ts";
 
 export const handle: Screen = { tab: "freebies", name: "喜加一" };
-export { pageHeaders as headers } from "../lib/api.server";
+export { pageHeaders as headers } from "@aihot/web/lib/api.server.ts";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
-export async function loader({ request }: Route.LoaderArgs) {
+export async function loader({ request }: LoaderFunctionArgs) {
   const url = new URL(request.url);
   const steam = url.pathname.replace(/\/+$/, "").endsWith("/steam");
   const raw = await apiGet<OffersResponse>("/api/site/offers", { signal: request.signal });
@@ -36,7 +35,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   return cachedPage(120, { data, steam, page, pageCount, displayedCount: lows.length });
 }
 
-export function meta({ loaderData }: Route.MetaArgs) {
+export function meta({ loaderData }: { loaderData?: Awaited<ReturnType<typeof loader>>["data"] }) {
   const steam = loaderData?.steam ?? false;
   return pageMeta({
     title: steam ? "Steam 史低：国区当前史低与价格跟踪" : "喜加一：Epic 与 Steam 限时免费领取的游戏",

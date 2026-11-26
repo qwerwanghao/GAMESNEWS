@@ -1,8 +1,8 @@
 // 全类型游戏热度排行榜的只读快照读取与原子更新。页面只读 PostgreSQL settings 快照，不请求外部接口。
-import type { GenreRankingGame, GenreRankingView, RankingResponse, RankingsResponse } from "@aihot/contracts/site";
-import { GENRE_RANKINGS, genreBySlug, RANKING_GROUPS, RANKINGS_SOURCE } from "@aihot/industry/rankings";
-import { sql } from "../db.ts";
-import { imageView, type ImageSource } from "./images.ts";
+import type { GenreRankingGame, GenreRankingView, RankingResponse, RankingsResponse } from "../../contracts.ts";
+import { GENRE_RANKINGS, genreBySlug, RANKING_GROUPS, RANKINGS_SOURCE } from "../../rankings.ts";
+import { sql } from "@aihot/backend/db";
+import { imageView, type ImageSource } from "@aihot/backend/publication/images";
 
 export interface StoredGenreGame extends Omit<GenreRankingGame, "image"> {
   image: ImageSource | null;

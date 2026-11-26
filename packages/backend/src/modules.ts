@@ -10,6 +10,8 @@ import type { Brand } from "@aihot/contracts/site";
 import type { Db } from "./db.ts";
 import type { QueueOptions } from "./jobs/queue.ts";
 import type { Finding } from "./notify/feishu.ts";
+import type { OgCard } from "./media/og.ts";
+import type { PrepareMediaResult } from "./media/prepare.ts";
 import type { Topic, TopicMember } from "./publication/topics.ts";
 
 /** A cron schedule (Asia/Shanghai), recorded in job_runs like the engine's (apps/worker/src/schedules.ts). */
@@ -184,10 +186,18 @@ export interface ServerModule {
   sitemap?: {
     /** After the stories. */
     entries?: () => Promise<SitemapEntry[]>;
+    /** Override the module name as the XML section, e.g. "pages" for existing pages. */
+    section?: string;
   };
   models?: Record<string, ModelStep>;
   /** Paid services it supplies, named in provider-access and budget alerts (operations/alerts.ts). */
   providers?: Record<string, { name: string; where: string; stops: string }>;
+  /** Named page share cards at /og/pages/<name>.png (apps/api/src/routes/og.ts). */
+  pageCards?: Record<string, OgCard>;
+  /** The worker starts this after registering queues and timers. */
+  workerStart?: () => Promise<void>;
+  /** Named surfaces the existing media.prepare queue can warm (media/prepare.ts). */
+  mediaSurfaces?: Record<string, () => Promise<PrepareMediaResult>>;
   /** Cron schedules (the worker). */
   schedules?: Scheduled[];
   /** What is wrong now, for the owner's alerts (operations/alerts.ts), after the engine's problems. */
@@ -197,6 +207,8 @@ export interface ServerModule {
   on?: Partial<EngineHooks>;
   /** Topic pages (publication/topics.ts). */
   topics?: {
+    /** Public data for the topic directory, under this module's name (publication/topics.ts). */
+    index?: () => unknown | Promise<unknown>;
     /**
      * Its part of a topic page, under its name in TopicPage.modules; its web module draws it. The page names
      * reports only as they are now, so withdrawals and corrections apply although the index is a minute old.

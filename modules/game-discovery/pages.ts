@@ -1,0 +1,37 @@
+import type { PagesExportModule } from "@aihot/contracts/modules";
+import type { OffersResponse } from "./contracts.ts";
+import { gameDiscovery } from "./module.ts";
+import { OFFERS, steamLowPageCount } from "./offers.ts";
+import { PICKS } from "./picks.ts";
+import { GENRE_RANKINGS } from "./rankings.ts";
+
+export const gameDiscoveryPages: PagesExportModule = {
+  name: gameDiscovery.name,
+  destination(url, pathname) {
+    if (pathname === "/freebies/steam") {
+      const page = Number(url.searchParams.get("page") ?? 1);
+      return Number.isSafeInteger(page) && page > 1 && page <= steamLowPageCount(OFFERS.steamLowLimit)
+        ? `freebies/steam/page/${page}/` : "freebies/steam/";
+    }
+    if (/^\/(?:freebies|picks|rankings)$|^\/(?:picks|rankings)\/[a-zA-Z0-9_-]{1,80}$/.test(pathname)) return `${pathname.slice(1)}/`;
+    return null;
+  },
+  backRoutes: { "排行榜": "rankings/", "游戏推荐": "picks/" },
+  async read(get) {
+    const offers = await get("/api/site/offers").then((r) => r.json() as Promise<OffersResponse>).catch(() => null);
+    const paths = ["/freebies", "/freebies/steam", "/rankings", "/picks",
+      ...GENRE_RANKINGS.map(({ slug }) => `/rankings/${slug}`),
+      ...PICKS.map(({ slug }) => `/picks/${slug}`)];
+    const routes = Object.fromEntries(paths.map((p) => [`${p.slice(1)}/`, p]));
+    const pages = steamLowPageCount(offers?.steamLows?.length ?? 0);
+    for (let page = 2; page <= pages; page++) routes[`freebies/steam/page/${page}/`] = `/freebies/steam?page=${page}`;
+    return {
+      routes,
+      media: [
+        ...(offers?.free ?? []).map(({ image }) => ({ image, maxWidth: 1200 })),
+        ...(offers?.steam ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
+        ...(offers?.steamLows ?? []).slice(0, OFFERS.steamLowLimit).map(({ image }) => ({ image, maxWidth: 336 })),
+      ],
+    };
+  },
+};

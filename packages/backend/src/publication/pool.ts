@@ -4,7 +4,7 @@ import { beijingDate, beijingMidnight } from "@aihot/contracts/time";
 import { one, sql, withCustomPlans, type Db } from "../db.ts";
 import { cachedByKey, sharedSearch } from "../lib/cache.ts";
 import {
-  categoryCondition, channelCondition, ITEM_COLUMNS, ITEM_FROM, platformCondition, seatHolders, sectionCondition, tagCondition, toFeedItemSummary,
+  categoryCondition, channelCondition, FULL_BODY_CONDITION, ITEM_COLUMNS, ITEM_FROM, platformCondition, seatHolders, sectionCondition, tagCondition, toFeedItemSummary,
   type ItemRow,
 } from "./items.ts";
 import { browsedCondition, listedCondition } from "./scope.ts";
@@ -105,8 +105,8 @@ export function publicMatchCondition(terms: string[]) {
   // Keep the body lookup correlated to the time-ordered candidates. Without OFFSET 0, PostgreSQL
   // may hash every matching body in pool_search before serving even the first 40 recent items.
   return terms.reduce(
-    (acc, t) => sql`${acc} AND (p.search_text LIKE ${"%" + t + "%"} OR EXISTS (
-      SELECT 1 FROM pool_search ps WHERE ps.article_id = p.article_id AND ${bodyMatch(t)} OFFSET 0))`,
+    (acc, t) => sql`${acc} AND (p.search_text LIKE ${"%" + t + "%"} OR (${FULL_BODY_CONDITION} AND EXISTS (
+      SELECT 1 FROM pool_search ps WHERE ps.article_id = p.article_id AND ${bodyMatch(t)} OFFSET 0)))`,
     sql``,
   );
 }
@@ -173,18 +173,20 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
       // terms, additional terms and selective publication filters retain their existing plans.
       const splitFields = terms.length === 1 && /[\p{L}\p{N}]{3}/u.test(terms[0]!)
         && (!query.channel || query.channel === "all") && !query.category && !query.tag;
+      const searchFrom = sql`FROM pool_search ps JOIN publications p ON p.article_id = ps.article_id JOIN sources s ON s.id = p.source_id`;
+      const bodyLike = (t: string) => sql`(${FULL_BODY_CONDITION} AND ${like(sql`ps.body`, t)})`;
       const partScore = terms.reduce(
-        (acc, t) => sql`${acc} + (CASE WHEN ${like(sql`ps.direct`, t)} THEN 3 ELSE 0 END) + (CASE WHEN ${like(sql`ps.body`, t)} THEN 1 ELSE 0 END)`,
+        (acc, t) => sql`${acc} + (CASE WHEN ${like(sql`ps.direct`, t)} THEN 3 ELSE 0 END) + (CASE WHEN ${bodyLike(t)} THEN 1 ELSE 0 END)`,
         sql`0`,
       );
       const titleScore = terms.reduce((acc, t) => sql`${acc} + (CASE WHEN ${like(sql`lower(p.title)`, t)} THEN 6 ELSE 0 END)`, sql`0`);
-      const anyMatch = terms.reduce((acc, t) => sql`${acc} AND (${like(sql`ps.direct`, t)} OR ${like(sql`ps.body`, t)})`, sql`TRUE`);
+      const anyMatch = terms.reduce((acc, t) => sql`${acc} AND (${like(sql`ps.direct`, t)} OR ${bodyLike(t)})`, sql`TRUE`);
       const matches = splitFields ? sql`
         SELECT coalesce(d.article_id, b.article_id) AS article_id,
           (CASE WHEN d.article_id IS NOT NULL THEN 3 ELSE 0 END) + (CASE WHEN b.article_id IS NOT NULL THEN 1 ELSE 0 END) AS part
         FROM (SELECT article_id FROM pool_search WHERE direct LIKE ${"%" + terms[0]! + "%"}) d
-        FULL JOIN (SELECT article_id FROM pool_search WHERE body LIKE ${"%" + terms[0]! + "%"}) b ON b.article_id = d.article_id`
-        : sql`SELECT ps.article_id, (${partScore}) AS part FROM pool_search ps WHERE ${anyMatch}`;
+        FULL JOIN (SELECT ps.article_id ${searchFrom} WHERE ${bodyLike(terms[0]!)}) b ON b.article_id = d.article_id`
+        : sql`SELECT ps.article_id, (${partScore}) AS part ${searchFrom} WHERE ${anyMatch}`;
       type RankedRow = Omit<ItemRow, "id"> & { id: string | null; rel: number; total: number };
       // Equal relevance: a seated selected item first, then the higher quality score, then the newest.
       const tie = sql`(CASE WHEN p.selected AND p.seat THEN 1000 ELSE 0 END) + coalesce(p.score, 0)`;

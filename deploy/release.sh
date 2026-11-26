@@ -128,10 +128,22 @@ WT_DIR=$(mktemp -d)
 BUILDER_TAG="gamehot-builder:$SHA"
 CANDIDATE_TAG="gamehot-candidate:$SHA"
 PAGES_TIMER_PAUSED=0
-SERVICES_UP=1
+PAGES_TIMER_WAS_ENABLED=0
+PAGES_TIMER_WAS_ACTIVE=0
+CUTOVER_STARTED=0
+RELEASE_VERIFIED=0
 cleanup() {
-  if (( PAGES_TIMER_PAUSED == 1 && SERVICES_UP == 1 )); then
-    systemctl --user enable --now gamehot-pages.timer >/dev/null 2>&1 || true
+  if (( PAGES_TIMER_PAUSED == 1 )); then
+    if (( RELEASE_VERIFIED == 1 )); then
+      systemctl --user enable --now gamehot-pages.timer >/dev/null 2>&1 || true
+    elif (( CUTOVER_STARTED == 0 )); then
+      if (( PAGES_TIMER_WAS_ENABLED == 1 )); then
+        systemctl --user enable gamehot-pages.timer >/dev/null 2>&1 || true
+      fi
+      if (( PAGES_TIMER_WAS_ACTIVE == 1 )); then
+        systemctl --user start gamehot-pages.timer >/dev/null 2>&1 || true
+      fi
+    fi
   fi
   git -C "$LIVE_DIR" worktree remove --force "$WT_DIR" >/dev/null 2>&1 || true
   git -C "$LIVE_DIR" worktree prune >/dev/null 2>&1 || true
@@ -148,16 +160,20 @@ CANDIDATE_ID=$(docker image inspect "$CANDIDATE_TAG" --format '{{.Id}}')
 printf 'Candidate image ID: %s\n' "$CANDIDATE_ID"
 
 PAGES_TIMER_INSTALLED=0
-if systemctl --user list-unit-files gamehot-pages.timer --no-legend 2>/dev/null | grep -q "gamehot-pages.timer"; then
+if [[ -f "$HOME/.config/systemd/user/gamehot-pages.timer" ]] ||
+  systemctl --user list-unit-files gamehot-pages.timer --no-legend 2>/dev/null | grep -q "gamehot-pages.timer"; then
   PAGES_TIMER_INSTALLED=1
 fi
 
 printf '==> [4/8] Pausing Pages timer and draining active publish job\n'
 if (( PAGES_TIMER_INSTALLED == 1 )); then
-  systemctl --user stop gamehot-pages.timer || true
+  if systemctl --user is-enabled --quiet gamehot-pages.timer; then PAGES_TIMER_WAS_ENABLED=1; fi
+  if systemctl --user is-active --quiet gamehot-pages.timer; then PAGES_TIMER_WAS_ACTIVE=1; fi
   PAGES_TIMER_PAUSED=1
+  # A reboot must not resume scheduled publication while the replacement is unverified.
+  systemctl --user disable --now gamehot-pages.timer
   for i in $(seq 1 90); do
-    state=$(systemctl --user show gamehot-pages.service -p ActiveState --value 2>/dev/null || echo inactive)
+    state=$(systemctl --user show gamehot-pages.service -p ActiveState --value)
     if [[ "$state" == "inactive" || "$state" == "failed" ]]; then
       break
     fi
@@ -195,7 +211,7 @@ for i in $(seq 1 30); do
   sleep 2
 done
 
-SERVICES_UP=0
+CUTOVER_STARTED=1
 docker compose stop worker
 docker compose stop api web
 
@@ -253,7 +269,6 @@ PY
 docker tag "$CANDIDATE_TAG" gamehot-app:latest
 docker compose run --rm setup
 docker compose up -d --remove-orphans
-SERVICES_UP=1
 
 if [[ -d "$HOME/.config/systemd/user" || "$PAGES_TIMER_INSTALLED" -eq 1 ]]; then
   install -d "$HOME/.config/systemd/user"
@@ -289,6 +304,7 @@ PY
 
 docker run --rm --network host --entrypoint node "$CANDIDATE_TAG" scripts/smoke.ts --base "$SITE_BASE_URL"
 docker run --rm --network host --entrypoint node "$BUILDER_TAG" scripts/mcp-check.ts "$SITE_BASE_URL/api/mcp"
+RELEASE_VERIFIED=1
 
 printf '==> [8/8] Publishing Pages snapshot and restoring timer\n'
 if (( SKIP_PAGES == 0 )); then

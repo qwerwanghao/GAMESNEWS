@@ -2,7 +2,7 @@
 // items through these columns and views; which rows are public is decided by scope.ts.
 import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PlatformKey, type PublicApiCategoryKey, type SectionKey } from "@aihot/contracts/taxonomy";
 import { HARDWARE_EXCLUDE_PATTERN, HARDWARE_TITLE_PATTERN, isHardwareReport } from "@aihot/industry/discovery";
-import { platformRules } from "@aihot/industry/platforms";
+import { platformHostPattern, platformRules } from "@aihot/industry/platforms";
 import { isSectionKey, sectionRule } from "@aihot/industry/sections";
 import { STORY_INDEX_MIN_REPORTS, type FeedItemSummary, type ItemSummary, type MediaView, type XPostView } from "@aihot/contracts/site";
 import { POLICY } from "@aihot/site";
@@ -54,12 +54,16 @@ export interface ItemRow {
   card_image?: ImageSource | null;
 }
 
+/** A licence restriction applies at read time, even while the worker rebuilds the projection. */
+export const FULL_BODY_CONDITION = sql`p.body_mode = 'full' AND s.site_fulltext`;
+
 /** Columns every item listing selects. Internal judgement details never leave this layer. */
 export const ITEM_COLUMNS = sql`
   p.article_id AS id, p.title, p.original_title, p.summary, p.reason, p.category, p.tags, p.score,
   p.selected, p.seat, p.channel, p.url, p.published_at, p.discovered_at, p.timeline_at, p.visibility,
-  p.body_mode, p.indexable, p.fact_id, s.name AS source_name, s.participation_mode AS source_mode,
-  a.x_post, CASE WHEN p.body_mode = 'full' THEN a.x_article - 'html' END AS x_article, a.author, a.language, a.card_image,
+  CASE WHEN ${FULL_BODY_CONDITION} THEN 'full' ELSE 'summary' END AS body_mode,
+  p.indexable, p.fact_id, s.name AS source_name, s.participation_mode AS source_mode,
+  a.x_post, CASE WHEN ${FULL_BODY_CONDITION} THEN a.x_article - 'html' END AS x_article, a.author, a.language, a.card_image,
   CASE WHEN s.kind = 'x_search' AND ${sourceOwnsPost(sql`s.config`, sql`a.x_post->>'handle'`)} THEN s.icon_url END AS author_avatar_url,
   st.public_id::text AS story_public_id, st.title AS story_title,
   CASE WHEN p.channel = 'x' THEN tr.body_text END AS zh_text, qt.text_zh AS quoted_zh`;
@@ -124,10 +128,7 @@ export function platformCondition(platform: PlatformKey | null | undefined) {
     const any: ReturnType<typeof sql>[] = [];
     if (rule.tags?.length) any.push(sql`p.tags && ${[...rule.tags]}::text[]`);
     if (rule.title) any.push(sql`p.title ~* ${rule.title}`);
-    if (rule.hosts?.length) {
-      const hosts = rule.hosts.map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-      any.push(sql`p.url ~* ${hosts}`);
-    }
+    if (rule.hosts?.length) any.push(sql`p.url ~* ${platformHostPattern(rule.hosts)}`);
     return orSql(any);
   });
   return sql`AND (${orSql(parts)})`;
@@ -200,11 +201,11 @@ export const THIN_PAGE_CHARS = 300;
  * later does not flip the decision.
  */
 export function thinPageCondition() {
-  const post = POLICY.xPostIsFullText ? sql`p.channel = 'x' AND p.body_mode = 'full'` : sql`p.channel = 'x'`;
+  const post = POLICY.xPostIsFullText ? sql`p.channel = 'x' AND ${FULL_BODY_CONDITION}` : sql`p.channel = 'x'`;
   return sql`(p.seo_indexed_at IS NULL AND CASE
     WHEN ${post} THEN char_length(CASE WHEN a.x_post IS NULL THEN coalesce(a.body_text, '') ELSE coalesce(a.x_post->>'text', '') END)
-      + CASE WHEN p.body_mode = 'full' THEN char_length(coalesce(a.x_article->>'text', '')) ELSE 0 END
-    WHEN p.body_mode = 'full' AND a.body_html IS NOT NULL THEN char_length(coalesce(a.body_text, ''))
+      + CASE WHEN ${FULL_BODY_CONDITION} THEN char_length(coalesce(a.x_article->>'text', '')) ELSE 0 END
+    WHEN ${FULL_BODY_CONDITION} AND a.body_html IS NOT NULL THEN char_length(coalesce(a.body_text, ''))
     ELSE 0 END < ${THIN_PAGE_CHARS})`;
 }
 

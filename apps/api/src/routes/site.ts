@@ -1,20 +1,16 @@
 // First-party site API (/api/site/*). Not public, not versioned, never called /api/v2.
 // Reads through the same public read layer as v1; no cookies are read or set.
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { isCategoryKey, isChannelKey, isPlatformKey, isSectionKey, type CategoryKey, type ChannelKey, type PlatformKey, type SectionKey } from "@aihot/contracts/taxonomy";
 import type { ReportIndexResponse, ReportLatestPage, ReportNavigationResponse, SearchSuggestions, SiteContact } from "@aihot/contracts/site";
-import { InvalidCursorError } from "@aihot/backend/lib/cursor";
 import { exportMarkdown, loadItemDetail } from "@aihot/backend/publication/detail";
 import { itemUrl } from "@aihot/backend/publication/links";
-import { loadPool, SearchBusyError } from "@aihot/backend/publication/pool";
+import { loadPool } from "@aihot/backend/publication/pool";
 import { loadTimeline } from "@aihot/backend/publication/timeline";
 import { loadStoryFollowups } from "@aihot/backend/publication/followups";
 import { loadGroupReports } from "@aihot/backend/publication/groups";
 import { hotSearchLinks, loadHotStrip } from "@aihot/backend/publication/hot";
 import { loadChangelog, siteMeta } from "@aihot/backend/site/meta";
-import { loadOffers } from "@aihot/backend/publication/offers";
-import { loadPick, loadPicks } from "@aihot/backend/publication/picks";
-import { loadRanking, loadRankings } from "@aihot/backend/publication/rankings";
 import { loadContact, loadMakerAvatar } from "@aihot/backend/site/contact";
 import { loadSiteStats } from "@aihot/backend/site/stats";
 import { itemAvailability } from "@aihot/backend/publication/availability";
@@ -22,28 +18,8 @@ import { listTopicSummaries, loadTopicPage, topicBrowseLinks } from "@aihot/back
 import { registerFeedback } from "./feedback.ts";
 import { loadHot, loadStoryDetail, resolveStory } from "@aihot/backend/publication/stories";
 import { listReports, loadReport, reportNavigation, loadReportNavigation, loadReportMonth, type ReportKind } from "@aihot/backend/publication/reports";
+import { siteHandler } from "../http/site.ts";
 import { looseQuery, QueryError, sendJsonWithEtag, sendProblem } from "../http/respond.ts";
-
-type Handler = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
-
-class BadRequest extends Error {}
-
-export function siteHandler(fn: Handler): Handler {
-  return async (req, reply) => {
-    try {
-      return await fn(req, reply);
-    } catch (error) {
-      if (error instanceof BadRequest || error instanceof QueryError) return sendProblem(req, reply, { status: 400, code: "invalid_request", detail: error.message });
-      if (error instanceof InvalidCursorError) return sendProblem(req, reply, { status: 400, code: "invalid_cursor", detail: error.message });
-      if (error instanceof SearchBusyError) {
-        req.log = req.log.child({ reason: "search_capacity_exhausted" });
-        return sendProblem(req, reply, { status: 503, code: "temporarily_unavailable", detail: "search busy", retryAfter: error.retryAfter });
-      }
-      req.log.error({ err: error, path: req.url.split("?")[0] }, "site api error");
-      return sendProblem(req, reply, { status: 503, code: "temporarily_unavailable", detail: "temporarily unavailable", retryAfter: 10 });
-    }
-  };
-}
 
 export interface FilterParams {
   channel: ChannelKey;
@@ -55,13 +31,13 @@ export interface FilterParams {
 
 export function parseFilters(q: Record<string, string>): FilterParams {
   const channel = q.channel ?? "all";
-  if (!isChannelKey(channel)) throw new BadRequest("invalid channel");
+  if (!isChannelKey(channel)) throw new QueryError("invalid channel");
   const category = q.category ?? null;
-  if (category !== null && !isCategoryKey(category)) throw new BadRequest("invalid category");
+  if (category !== null && !isCategoryKey(category)) throw new QueryError("invalid category");
   const section = q.section ?? null;
-  if (section !== null && !isSectionKey(section)) throw new BadRequest("invalid section");
+  if (section !== null && !isSectionKey(section)) throw new QueryError("invalid section");
   const platform = q.platform ?? null;
-  if (platform !== null && !isPlatformKey(platform)) throw new BadRequest("invalid platform");
+  if (platform !== null && !isPlatformKey(platform)) throw new QueryError("invalid platform");
   const tag = q.tag?.trim() ? q.tag.trim().slice(0, 60) : null;
   return { channel, category: category as CategoryKey | null, tag, section: section as SectionKey | null, platform: platform as PlatformKey | null };
 }
@@ -69,30 +45,6 @@ export function parseFilters(q: Record<string, string>): FilterParams {
 export function registerSite(app: FastifyInstance) {
   app.get("/api/site/meta", siteHandler(async (req, reply) => {
     return sendJsonWithEtag(req, reply, siteMeta(), { etagPrefix: "meta", cacheControl: "public, max-age=60, s-maxage=60" });
-  }));
-
-  app.get("/api/site/rankings", siteHandler(async (req, reply) => {
-    return sendJsonWithEtag(req, reply, await loadRankings(), { etagPrefix: "rankings", cacheControl: "public, max-age=300, s-maxage=300" });
-  }));
-
-  app.get("/api/site/rankings/:slug", siteHandler(async (req, reply) => {
-    const data = await loadRanking((req.params as { slug: string }).slug);
-    if (!data) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "ranking not found", cacheControl: "public, max-age=60" });
-    return sendJsonWithEtag(req, reply, data, { etagPrefix: "ranking", cacheControl: "public, max-age=300, s-maxage=300" });
-  }));
-
-  app.get("/api/site/picks", siteHandler(async (req, reply) => {
-    return sendJsonWithEtag(req, reply, loadPicks(), { etagPrefix: "picks", cacheControl: "public, max-age=300, s-maxage=300" });
-  }));
-
-  app.get("/api/site/picks/:slug", siteHandler(async (req, reply) => {
-    const pick = loadPick((req.params as { slug: string }).slug);
-    if (!pick) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "pick collection not found", cacheControl: "public, max-age=60" });
-    return sendJsonWithEtag(req, reply, { pick }, { etagPrefix: "pick", cacheControl: "public, max-age=300, s-maxage=300" });
-  }));
-
-  app.get("/api/site/offers", siteHandler(async (req, reply) => {
-    return sendJsonWithEtag(req, reply, await loadOffers(), { etagPrefix: "offers", cacheControl: "public, max-age=120, s-maxage=120" });
   }));
 
   app.get("/api/site/timeline", siteHandler(async (req, reply) => {

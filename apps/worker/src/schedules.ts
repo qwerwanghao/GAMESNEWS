@@ -3,7 +3,6 @@
 import type { PgBoss } from "pg-boss";
 import { enqueue, ensureQueue, QUEUES, recordRun } from "@aihot/backend/jobs/queue";
 import { serverModules, type Scheduled } from "@aihot/backend/modules";
-import type { MediaSurface } from "@aihot/backend/media/prepare";
 import { sweepUnprocessed } from "@aihot/backend/jobs/content";
 import { translatePending } from "@aihot/backend/editorial/translate";
 import { adaptIntervals, scheduleDueSources } from "@aihot/backend/sources/collect";
@@ -22,22 +21,18 @@ import { recoverStaleWork } from "@aihot/backend/operations/recover";
 import { forwardPendingFeedback } from "@aihot/backend/operations/feedback";
 import { backupConfigured, runBackup } from "@aihot/backend/operations/backup";
 import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
-import { refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@aihot/backend/jobs/offers";
-import { refreshGenreRankings } from "@aihot/backend/jobs/rankings";
 
 const collecting = process.env.COLLECT_ENABLED === "true";
-
-async function withSurfaceWarm<T>(surface: MediaSurface, run: () => Promise<T>): Promise<T> {
-  const result = await run();
-  if (collecting) await enqueue(QUEUES.prepareMedia, { surface }, { singletonKey: `surface-media:${surface}` });
-  return result;
-}
 
 const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "content.sweep", cron: "*/5 * * * *", run: sweepUnprocessed },
   // Full-text translations of newly selected items (model calls; off with MODEL_CALLS_ENABLED=false).
   { name: "content.translate", cron: "*/5 * * * *", run: () => translatePending() },
-  { name: "hot.rank", cron: "*/5 * * * *", run: () => withSurfaceWarm("hot", () => computeHotRanking()) },
+  { name: "hot.rank", cron: "*/5 * * * *", run: async () => {
+    const result = await computeHotRanking();
+    if (collecting) await enqueue(QUEUES.prepareMedia, { surface: "hot" }, { singletonKey: "surface-media:hot" });
+    return result;
+  } },
   { name: "hot.snapshot", cron: "2 * * * *", run: () => snapshotHeat() },
   { name: "stories.links", cron: "12 * * * *", run: linkRelatedStories },
   // Every issue that is due and not written yet, each from its edition time (site/site.ts EDITION_TIMES)
@@ -56,8 +51,8 @@ const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "ops.alerts", cron: "*/10 * * * *", run: () => checkAlerts() },
   // One message with other follow-ups and their actual impact (nothing when there are none).
   { name: "ops.digest", cron: "0 9 * * *", missed: "once", run: () => sendDigest() },
-  // Feedback that did not reach the internal Feishu chat when it was sent (off with FEISHU_INTERNAL_ENABLED).
-  { name: "feedback.forward", cron: "*/10 * * * *", run: () => forwardPendingFeedback() },
+  // New feedback and due retries for the internal Feishu chat (requires FEISHU_INTERNAL_ENABLED).
+  { name: "feedback.forward", cron: "* * * * *", run: forwardPendingFeedback },
   ...(backupConfigured() ? [{ name: "ops.backup", cron: "10 4 * * *", missed: "once" as const, run: () => runBackup() }] : []),
   { name: "reports.source-health", cron: "0 9 * * 1", missed: "once", run: () => sourceHealthWeekly() },
   ...(collecting
@@ -68,14 +63,6 @@ const ENGINE_SCHEDULES: Scheduled[] = [
         { name: "sources.x-renames", cron: "50 4 * * *", missed: "once" as const, run: () => followXRenames() },
         // Icons are read from the sources' own sites, so they stop with collection.
         { name: "sources.icons", cron: "40 4 * * *", missed: "once" as const, run: () => refreshSourceIcons() },
-        // 喜加一: free giveaways and the Steam price watch. Store APIs, no model calls.
-        { name: "offers.free", cron: "0 */3 * * *", run: () => withSurfaceWarm("offers", () => refreshFreeOffers()) },
-        { name: "offers.steam-free", cron: "5 */3 * * *", run: () => withSurfaceWarm("offers", () => refreshSteamFreeOffers()) },
-        { name: "offers.steam-prices", cron: "10 9 * * *", missed: "once" as const, run: () => withSurfaceWarm("offers", () => refreshSteamPrices()) },
-        // Current Steam China game deals at or below ITAD's Steam-store low, separate from the price watch.
-        { name: "offers.steam-lows", cron: "40 9 * * *", missed: "once" as const, run: () => withSurfaceWarm("offers", () => refreshSteamStoreLows()) },
-        // Steam top-10 heat rankings across all 20 game genres. Store API, no model calls.
-        { name: "rankings.steam-genres", cron: "25 9 * * *", missed: "once" as const, run: () => withSurfaceWarm("rankings", () => refreshGenreRankings()) },
       ]
     : []),
   // WeChat official accounts through Dajiala (paid), each once per its interval; only with its key.

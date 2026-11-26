@@ -7,6 +7,7 @@ import { after, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
 import { installModules } from "@aihot/backend/modules";
+import { SERVER_MODULES } from "@aihot/site/modules/server";
 import { runsOverview } from "@aihot/backend/admin/runs";
 import { registerSchedules } from "../apps/worker/src/schedules.ts";
 
@@ -14,7 +15,15 @@ after(async () => { await stopBoss(); await closeDb(); });
 
 test("retired schedules leave the current overview and execution queues while live jobs and history remain", async () => {
   const boss = await getBoss();
-  const retired = ["cron.retired.scheduled", "cron.retired.unscheduled", "cron.paused", "cron.renamed.old"];
+  installModules(SERVER_MODULES);
+  await registerSchedules(boss);
+  const gameSchedules = new Map([
+    ["cron.offers.free", "0 */3 * * *"], ["cron.offers.steam-free", "5 */3 * * *"],
+    ["cron.offers.steam-prices", "10 9 * * *"], ["cron.offers.steam-lows", "40 9 * * *"],
+    ["cron.rankings.steam-genres", "25 9 * * *"],
+  ]);
+  assert.deepEqual(new Map((await boss.getSchedules()).filter((s) => gameSchedules.has(s.name)).map((s) => [s.name, s.cron])), gameSchedules);
+  const retired = ["cron.retired.scheduled", "cron.retired.unscheduled", "cron.paused", "cron.renamed.old", ...gameSchedules.keys()];
   for (const name of [...retired, "cron.kept", "cron.renamed.new", "business.kept"]) {
     await boss.createQueue(name);
     await boss.send(name, { fixture: true }, { startAfter: "2099-01-01" });

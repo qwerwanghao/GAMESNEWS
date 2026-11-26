@@ -16,7 +16,7 @@ const id = (suffix: string) => `${T}-${suffix}`;
 const query = (q: string) => ({ channel: "all" as const, category: null, tag: null, tab: "relevance" as const, q, now });
 after(closeDb);
 before(async () => {
-  await sql`INSERT INTO sources (id, name, kind, tier) VALUES (${T}, ${T}, 'rss', 'T1')`;
+  await sql`INSERT INTO sources (id, name, kind, tier, site_fulltext) VALUES (${T}, ${T}, 'rss', 'T1', true)`;
 });
 
 async function add(suffix: string, direct: string, body: string, options: {
@@ -28,10 +28,10 @@ async function add(suffix: string, direct: string, body: string, options: {
   await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
     VALUES (${id(suffix)}, ${T}, ${id(suffix)}, ${articleUrl}, ${options.title ?? "neutral"}, ${at}, ${at})`;
   await sql`INSERT INTO publications (article_id, title, source_id, channel, category, tags, url, discovered_at, timeline_at, sort_at,
-    selected, eligible, visibility, visible_after, search_text)
+    selected, eligible, visibility, visible_after, search_text, body_mode)
     VALUES (${id(suffix)}, ${options.title ?? "neutral"}, ${T}, ${options.channel ?? "news"}, ${options.category ?? "game-releases"}, ${options.tags ?? []},
       ${articleUrl}, ${at}, ${at}, ${at}, ${options.future ?? false}, ${options.eligible ?? true},
-      ${options.visibility ?? "public"}, ${options.future ? new Date(+now + 60_000) : at}, ${direct})`;
+      ${options.visibility ?? "public"}, ${options.future ? new Date(+now + 60_000) : at}, ${direct}, ${body ? "full" : "summary"})`;
   if (!options.noSearchRow) await sql`INSERT INTO pool_search (article_id, direct, body) VALUES (${id(suffix)}, ${direct}, ${body})`;
 }
 
@@ -175,7 +175,8 @@ test("public search needs a plain Latin term to start a word in the body", async
   await add("kv-inside", "", "an mkv file");
   await add("kv-direct", "mkv", "");
   const found = async (q: string) => (await sql<{ article_id: string }[]>`
-    SELECT p.article_id FROM publications p WHERE p.source_id = ${T} ${publicMatchCondition(searchTerms(q))}`)
+    SELECT p.article_id FROM publications p JOIN sources s ON s.id = p.source_id
+    WHERE p.source_id = ${T} ${publicMatchCondition(searchTerms(q))}`)
     .map(r => r.article_id).sort();
   assert.deepEqual(await found("kv"), ["kv-direct", "kv-han", "kv-word"].map(id).sort());
 });

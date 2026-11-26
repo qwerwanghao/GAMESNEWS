@@ -829,22 +829,22 @@ const PLATFORM_GROUPS = [
 				key: "switch",
 				label: "Switch",
 				tags: ["Switch"],
-				title: "Switch|任天堂",
-				hosts: ["nintendo.com"]
+				title: "(?<![A-Za-z])Switch(?![A-Za-z])",
+				hosts: []
 			},
 			{
 				key: "switch2",
 				label: "Switch 2",
-				tags: [],
-				title: "Switch\\s?2",
-				hosts: ["nintendo.com"]
+				tags: ["Switch 2"],
+				title: "Switch\\s?2(?![0-9])",
+				hosts: []
 			},
 			{
 				key: "steam-deck",
 				label: "Steam Deck",
-				tags: ["掌机"],
-				title: "Steam Deck|SteamOS",
-				hosts: ["steampowered.com"]
+				tags: ["Steam Deck"],
+				title: "Steam Deck",
+				hosts: ["steamdeck.com"]
 			},
 			{
 				key: "ps-vita",
@@ -1105,7 +1105,7 @@ const REPORTS = {
 		paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。`
 	}
 };
-subjectAfter("每日", "精选"), SITE.tagline, SITE.description, subjectAfter("全部", "动态"), withSubject("日报"), subjectAfter(`每天 ${spokenTime(EDITION_TIMES.daily)}，一份读得完的`, "日报"), `${subjectAfter("前一天值得关注的", "动态")}`, withSubject("周报"), `${REPORTS.entry.noun}`, withSubject("月报"), `${SITE.name}`, SITE.description, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`, withSubject("排行榜"), withSubject("推荐");
+subjectAfter("每日", "精选"), SITE.tagline, SITE.description, subjectAfter("全部", "动态"), withSubject("日报"), subjectAfter(`每天 ${spokenTime(EDITION_TIMES.daily)}，一份读得完的`, "日报"), `${subjectAfter("前一天值得关注的", "动态")}`, withSubject("周报"), `${REPORTS.entry.noun}`, withSubject("月报"), `${SITE.name}`, SITE.description, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`;
 /**
 * 公开接口（API、RSS、MCP）里和网页不同的类别（选填）。上线后不要改：接口参数和订阅地址里有类别的 key。
 * merge：并进另一类发布的类别，key 是行业包里的类别，值是它并进的类别（公开接口比网页少一类时用）；

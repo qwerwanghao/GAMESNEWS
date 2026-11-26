@@ -1,26 +1,24 @@
 // 排行榜：覆盖 20 个完整游戏类型的 Steam 平台当前热销热度前十，芯片切换直看 Top 10。
-import type { GenreRankingGame, GenreRankingGroup, GenreRankingView, RankingsResponse } from "@aihot/contracts/site";
+import type { GenreRankingGame, GenreRankingGroup, GenreRankingView, RankingsResponse } from "../../contracts.ts";
 import { SITE } from "@aihot/site";
-import { data as routeData, Link, useLoaderData } from "react-router";
-import type { Route } from "./+types/rankings";
-import { apiGet, cachedPage } from "../lib/api.server";
-import { gameNewsHref } from "../lib/game-links";
-import { pageReuse } from "../lib/page-reuse";
-import { fullDateTime } from "../lib/format";
-import { pageMeta } from "../lib/seo";
-import { PhoneBar } from "../components/shell/PhoneBar";
-import { navUp } from "../components/shell/nav";
-import { IntentLink } from "../components/ui/IntentLink";
-import { ContentImage } from "../components/ui/ContentImage";
-import { EmptyState } from "../components/ui/Page";
-import { IconChevronRight, IconExternal, IconGamepad, IconSearch } from "../components/icons";
-import type { Screen } from "../components/shell/screens";
+import { data as routeData, Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
+import { apiGet, cachedPage } from "@aihot/web/lib/api.server.ts";
+import { gameNewsHref } from "../game-links.ts";
+import { pageReuse } from "@aihot/web/lib/page-reuse.ts";
+import { fullDateTime } from "@aihot/web/lib/format.ts";
+import { pageMeta } from "@aihot/web/lib/seo.ts";
+import { PhoneBar } from "@aihot/web/components/shell/PhoneBar.tsx";
+import { IntentLink } from "@aihot/web/components/ui/IntentLink.tsx";
+import { ContentImage } from "@aihot/web/components/ui/ContentImage.tsx";
+import { EmptyState } from "@aihot/web/components/ui/Page.tsx";
+import { IconChevronRight, IconExternal, IconGamepad, IconSearch } from "@aihot/web/components/icons.tsx";
+import type { Screen } from "@aihot/web/components/shell/screens.ts";
 
-export const handle: Screen = { home: navUp("/rankings").tab, name: "排行榜" };
-export { pageHeaders as headers } from "../lib/api.server";
+export const handle: Screen = { home: "me", name: "排行榜" };
+export { pageHeaders as headers } from "@aihot/web/lib/api.server.ts";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
-export async function loader({ params, request }: Route.LoaderArgs) {
+export async function loader({ params, request }: LoaderFunctionArgs) {
   const api = await apiGet<RankingsResponse>("/api/site/rankings", { signal: request.signal });
   const slug = params.slug;
   const active = slug ? api.genres.find((g) => g.slug === slug) : api.genres[0];
@@ -34,7 +32,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   });
 }
 
-export function meta({ loaderData }: Route.MetaArgs) {
+export function meta({ loaderData }: { loaderData?: Awaited<ReturnType<typeof loader>>["data"] }) {
   const active = loaderData?.genres.find((g) => g.slug === loaderData.activeSlug) ?? loaderData?.genres[0];
   const isDetail = loaderData?.isDetail ?? false;
   if (!active || !isDetail) {

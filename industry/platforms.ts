@@ -51,9 +51,9 @@ export const PLATFORM_GROUPS = [
   {
     key: "handheld", label: "掌机", blurb: "Switch、Steam Deck 与 PS Vita",
     platforms: [
-      { key: "switch", label: "Switch", tags: ["Switch"], title: "Switch|任天堂", hosts: ["nintendo.com"] },
-      { key: "switch2", label: "Switch 2", tags: [], title: "Switch\\s?2", hosts: ["nintendo.com"] },
-      { key: "steam-deck", label: "Steam Deck", tags: ["掌机"], title: "Steam Deck|SteamOS", hosts: ["steampowered.com"] },
+      { key: "switch", label: "Switch", tags: ["Switch"], title: "(?<![A-Za-z])Switch(?![A-Za-z])", hosts: [] },
+      { key: "switch2", label: "Switch 2", tags: ["Switch 2"], title: "Switch\\s?2(?![0-9])", hosts: [] },
+      { key: "steam-deck", label: "Steam Deck", tags: ["Steam Deck"], title: "Steam Deck", hosts: ["steamdeck.com"] },
       { key: "ps-vita", label: "PS Vita", tags: ["PS Vita"], title: "PS\\s?Vita|PSV", hosts: [] },
       { key: "handheld-other", label: "其他掌机", tags: ["掌机"], title: "掌机|ROG Ally|Legion Go|AYANEO|GPD", hosts: [] },
     ],
@@ -92,20 +92,16 @@ export function platformRules(key: PlatformKey): readonly PlatformRule[] {
   return group ? group.platforms : PLATFORMS.filter((p) => p.key === key);
 }
 
-function hostOf(url: string | null | undefined): string {
-  if (!url) return "";
-  try {
-    return new URL(url).hostname.toLowerCase();
-  } catch {
-    return "";
-  }
+/** Match the host of an HTTP URL, including subdomains. Used by PostgreSQL and Pages. */
+export function platformHostPattern(hosts: readonly string[]): string {
+  const domains = hosts.map((host) => host.replaceAll(".", "\\.")).join("|");
+  return `^https?://(?:[^/?#@\\\\\\s]*@)?(?:[a-z0-9-]+\\.)*(?:${domains})\\.?(?::[0-9]+)?(?:[/?#]|$)`;
 }
 
 function matchesRule(rule: PlatformRule, input: { title: string; tags: readonly string[]; url?: string | null }): boolean {
   if (rule.tags?.some((t) => input.tags.includes(t))) return true;
   if (rule.title && new RegExp(rule.title, "i").test(input.title)) return true;
-  const host = hostOf(input.url);
-  return !!host && !!rule.hosts?.some((h) => host === h || host.endsWith(`.${h}`));
+  return !!input.url && !!rule.hosts?.length && new RegExp(platformHostPattern(rule.hosts), "i").test(input.url);
 }
 
 /** Every platform key an item belongs to, the group keys included. */

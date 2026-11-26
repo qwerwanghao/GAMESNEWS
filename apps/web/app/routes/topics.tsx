@@ -1,8 +1,7 @@
-import { Link, useLoaderData } from "react-router";
+import { useLoaderData } from "react-router";
 import { SITE, subjectAfter, withSubject } from "@aihot/site";
-import { GENRE_RANKINGS } from "@aihot/industry/rankings";
 import type { Route } from "./+types/topics";
-import type { PicksResponse, TopicSummary, TopicsResponse } from "@aihot/contracts/site";
+import type { TopicSummary, TopicsResponse } from "@aihot/contracts/site";
 import { apiGet, cachedPage } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { breadcrumbLd, pageMeta, siteUrl } from "../lib/seo";
@@ -13,17 +12,16 @@ import { BrandMark } from "../components/BrandMark";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { navUp } from "../components/shell/nav";
 import type { Screen } from "../components/shell/screens";
+import { loadParts } from "../site-modules";
+
+const topicParts = await loadParts((m) => m.topicIndex);
 
 export const handle: Screen = { home: navUp("/topics").tab, name: "主题" };
 export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ request }: { request: Request }) {
-  const [topics, picks] = await Promise.all([
-    apiGet<TopicsResponse>("/api/site/topics", { signal: request.signal }),
-    apiGet<PicksResponse>("/api/site/picks", { signal: request.signal }),
-  ]);
-  return cachedPage(300, { ...topics, picks: picks.picks });
+  return cachedPage(300, await apiGet<TopicsResponse>("/api/site/topics", { signal: request.signal }));
 }
 
 export function meta({ loaderData }: Route.MetaArgs) {
@@ -102,7 +100,7 @@ function TopicCard({ t }: { t: TopicSummary }) {
 }
 
 export default function TopicsPage() {
-  const { groups, topics, picks = [] } = useLoaderData<typeof loader>();
+  const { groups, topics, modules } = useLoaderData<typeof loader>();
   return (
     <div className="pb-10">
       <PhoneBar back={{ to: "/more", label: "我的" }} title="主题" />
@@ -150,46 +148,7 @@ export default function TopicsPage() {
           </section>
         );
       })}
-      <section aria-labelledby="topics-picks" className="pt-10">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-          <h2 id="topics-picks" className="text-[15px] font-bold text-ink">游戏推荐</h2>
-          <p className="text-[12px] text-ink-4">按场景精选的必玩清单与历年 TGA 年度游戏，附权威媒体深度评测简述</p>
-        </div>
-        <div className="card mt-3 flex flex-wrap items-center gap-2 p-4">
-          {picks.map((pick) => (
-            <IntentLink
-              key={pick.slug}
-              to={`/picks/${pick.slug}`}
-              className="inline-flex min-h-8 items-center rounded-full border border-line bg-bg px-3 py-1 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-accent"
-            >
-              {pick.label ?? pick.title}
-            </IntentLink>
-          ))}
-          <Link to="/picks" className="inline-flex min-h-8 items-center rounded-full border border-dashed border-line px-3 py-1 text-[12.5px] font-medium text-accent hover:bg-well">
-            全部游戏推荐 →
-          </Link>
-        </div>
-      </section>
-      <section aria-labelledby="topics-rankings" className="pt-10">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-          <h2 id="topics-rankings" className="text-[15px] font-bold text-ink">排行榜</h2>
-          <p className="text-[12px] text-ink-4">覆盖 20 个完整游戏类型的 Steam 当前热销前十</p>
-        </div>
-        <div className="card mt-3 flex flex-wrap items-center gap-2 p-4">
-          {GENRE_RANKINGS.map((genre) => (
-            <IntentLink
-              key={genre.slug}
-              to={`/rankings/${genre.slug}`}
-              className="inline-flex min-h-8 items-center rounded-full border border-line bg-bg px-3 py-1 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-accent"
-            >
-              {genre.label}
-            </IntentLink>
-          ))}
-          <Link to="/rankings" className="inline-flex min-h-8 items-center rounded-full border border-dashed border-line px-3 py-1 text-[12.5px] font-medium text-accent hover:bg-well">
-            全部类型排行榜 →
-          </Link>
-        </div>
-      </section>
+      {topicParts.map(({ name, part: Part }) => <Part key={name} data={modules?.[name]} />)}
     </div>
   );
 }

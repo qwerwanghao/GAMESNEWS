@@ -8,6 +8,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      migration_base:
+        description: Commit SHA before the migrations under review
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -47,10 +52,19 @@ jobs:
       - name: Install
         run: npm ci --no-audit --no-fund
       - name: Online migration safety
-        # New migrations against the PR base: deployed ones unchanged, no whole-table rewrite or blocking index in a release.
+        # Compare the full PR or push range, including batches of commits pushed directly to main.
         env:
-          MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
-        run: node scripts/check-migrations.ts --base "$MIGRATION_BASE"
+          MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before || inputs.migration_base }}
+        run: |
+          if [[ ! "$MIGRATION_BASE" =~ ^[0-9a-f]{40}$ || "$MIGRATION_BASE" =~ ^0+$ || "$MIGRATION_BASE" == "$(git rev-parse HEAD)" ]]; then
+            echo "Migration safety requires the SHA of a different, existing base commit" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && ! git merge-base --is-ancestor "$MIGRATION_BASE" HEAD; then
+            echo "The manual migration base must be an ancestor of the tested commit" >&2
+            exit 1
+          fi
+          node scripts/check-migrations.ts --base "$MIGRATION_BASE"
       - name: PostgreSQL backup tools
         # 恢复测试需要与 PostgreSQL 17 服务匹配的客户端，不能依赖 runner 的默认版本。
         run: |

@@ -21,6 +21,7 @@ import { itemFeed } from "@aihot/backend/publication/feeds";
 import { loadPool } from "@aihot/backend/publication/pool";
 import { v1Items } from "@aihot/backend/publication/v1";
 import { SELECTION } from "@aihot/industry/selection";
+import { inPlatform, type PlatformKey } from "@aihot/industry/platforms";
 import { loadItemShare } from "@aihot/backend/publication/og";
 import { buildApp } from "../apps/api/src/app.ts";
 
@@ -212,7 +213,6 @@ test("revoking only redistribution keeps the website body and removes it from fu
   const [source] = await sql<{ updated_at: Date }[]>`SELECT updated_at FROM sources WHERE id = ${SOURCE}`;
   try {
     await updateSource(SOURCE, { patch: { syndicate_fulltext: false }, version: source!.updated_at.toISOString(), reason: "test" }, "test");
-    await republishSource(SOURCE);
     const item = await feedItem();
     assert.ok(item, "the article remains in RSS");
     assert.ok(!item.includes(`FULLTEXT-${T}`), "RSS no longer carries the body");
@@ -222,6 +222,51 @@ test("revoking only redistribution keeps the website body and removes it from fu
     assert.ok(detail.body.includes(`FULLTEXT-${T}`), "the website retains its separate full-text permission");
   } finally {
     await sql`UPDATE sources SET syndicate_fulltext = true WHERE id = ${SOURCE}`;
+  }
+});
+
+test("revoking website full text takes effect before the worker republishes", async () => {
+  const id = await article();
+  await sql`UPDATE articles SET grouping_status = 'complete' WHERE id = ${id}`;
+  await publishArticle(id, released());
+  const paths = [`/api/site/items/${id}`, `/api/site/items/${id}/original`, `/items/${id}/markdown`, "/feed/full.xml"];
+  for (const path of paths) assert.ok((await get(path)).body.includes(`FULLTEXT-${T}`), path);
+
+  const [source] = await sql<{ updated_at: Date }[]>`SELECT updated_at FROM sources WHERE id = ${SOURCE}`;
+  try {
+    await updateSource(SOURCE, { patch: { site_fulltext: false }, version: source!.updated_at.toISOString(), reason: "test" }, "test");
+    for (const path of paths) {
+      const res = await get(path);
+      assert.equal(res.status, 200, path);
+      assert.ok(!res.body.includes(`FULLTEXT-${T}`), path);
+    }
+  } finally {
+    await sql`UPDATE sources SET site_fulltext = true WHERE id = ${SOURCE}`;
+  }
+});
+
+test("revoked full text stops matching body-only searches before republish", async () => {
+  const id = await article();
+  await publishArticle(id, released());
+  const text = `FULLTEXT-${T}`;
+  const apiPath = `/api/v1/items?mode=all&q=${encodeURIComponent(text)}`;
+  const webPath = `/api/site/pool?tab=relevance&q=${encodeURIComponent(text)}`;
+  for (const path of [apiPath, webPath]) {
+    const response = await get(path);
+    assert.equal(response.status, 200, path);
+    assert.ok(response.body.includes(id), path);
+  }
+
+  const [source] = await sql<{ updated_at: Date }[]>`SELECT updated_at FROM sources WHERE id = ${SOURCE}`;
+  try {
+    await updateSource(SOURCE, { patch: { site_fulltext: false }, version: source!.updated_at.toISOString(), reason: "test" }, "test");
+    for (const path of [apiPath, webPath]) {
+      const response = await get(path);
+      assert.equal(response.status, 200, path);
+      assert.ok(!response.body.includes(id), path);
+    }
+  } finally {
+    await sql`UPDATE sources SET site_fulltext = true WHERE id = ${SOURCE}`;
   }
 });
 
@@ -636,4 +681,36 @@ test("browsing 全部动态 on every exit leaves out items below the floor, whic
   assert.deepEqual(ours(found.items.map((i) => i.id)), [id("low")], "web search");
   const searched = await v1Items({ mode: "all", window: "24h", by: "timeline", category: null, q: id("low"), limit: 100, cursor: null }, now);
   assert.deepEqual(ours(searched.items.map((i) => i.id)), [id("low")], "v1 search");
+});
+
+test("platform filters agree on actual hosts and require evidence for a specific handheld", async () => {
+  const at = new Date(Date.now() - 3600_000);
+  const tag = `${T}-device-filter`;
+  const fixtures = [
+    { key: "cs2", title: "CS2 更新", url: "https://store.steampowered.com/news/app/730", tags: [] },
+    { key: "media", title: "每周游戏消息", url: "https://example.org/news/steampowered.com", tags: [] },
+    { key: "media-suffix", title: "每周游戏产业", url: "https://notsteampowered.com/", tags: [] },
+    { key: "nintendo", title: "宝可梦赛事", url: "https://www.nintendo.com/news/tournament", tags: [] },
+    { key: "switch2", title: "Switch 2 新作", url: "https://example.org/new", tags: [] },
+    { key: "rog", title: "ROG Ally 固件", url: "https://example.org/rog", tags: ["掌机"] },
+    { key: "deck", title: "便携设备更新", url: "https://www.steamdeck.com/en/news", tags: [] },
+  ];
+  for (const row of fixtures) {
+    const id = `${tag}-${row.key}`;
+    await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at, published_at)
+      VALUES (${id}, ${SOURCE}, ${id}, ${row.url}, ${row.title}, ${at}, ${at}, ${at})`;
+    await sql`INSERT INTO publications (article_id, title, summary, source_id, channel, url, discovered_at, timeline_at, published_at, sort_at,
+        eligible, selected, visibility, tags, score, search_text)
+      VALUES (${id}, ${row.title}, 'fixture summary', ${SOURCE}, 'news', ${row.url}, ${at}, ${at}, ${at}, ${at},
+        true, false, 'public', ${[tag, ...row.tags]}, 85, ${row.title})`;
+  }
+  const cases: Array<[PlatformKey, string[]]> = [
+    ["steam", ["cs2"]], ["steam-deck", ["deck"]], ["switch2", ["switch2"]],
+    ["handheld", ["deck", "rog", "switch2"]],
+  ];
+  for (const [platform, expected] of cases) {
+    const pool = await loadPool({ channel: "all", category: null, platform, tag });
+    assert.deepEqual(pool.items.map((item) => item.id.slice(tag.length + 1)).sort(), expected, `${platform} pool`);
+    assert.deepEqual(fixtures.filter((row) => inPlatform(platform, row)).map((row) => row.key).sort(), expected, `${platform} snapshot`);
+  }
 });

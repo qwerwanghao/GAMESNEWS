@@ -12,6 +12,7 @@
 // whoever handles a report reads the screenshot back from wherever it is.
 import { pointModels, tag } from "./setup.ts";
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -34,11 +35,14 @@ process.env.FEISHU_INTERNAL_CHAT_ID = "oc_test";
 
 // Feishu's message app, answered here: uploads and sends fail while the switches say so.
 const feishu = { uploadFails: false, uploadRefused: false, uploads: 0, uploaded: null as Buffer | null, sendFails: false, sent: [] as Array<{ title: string; content: unknown[][] }> };
-const MODEL_URL = "https://model.test/v1";
+const MODEL_URL = "https://model.test";
 const model = { noise: false, fails: false, calls: 0 };
+const fromApi = new AsyncLocalStorage<boolean>();
+const apiProviderCalls: string[] = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
+  if (fromApi.getStore()) apiProviderCalls.push(url);
   if (url.startsWith(MODEL_URL)) {
     model.calls += 1;
     if (model.fails) return new Response("down", { status: 500 });
@@ -71,10 +75,8 @@ after(async () => {
 let n = 0;
 async function submit(): Promise<{ id: number; file: string }> {
   n += 1;
-  // Submitted while forwarding is off, so the test drives every attempt itself.
-  delete process.env.FEISHU_INTERNAL_ENABLED;
-  const { id } = await submitFeedback({ content: `反馈 ${T}-${n}`, screenshot: { mime: "image/png", data: await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: n, g: 80, b: 120 } } }).png().toBuffer() }, ip: `203.0.113.${n}`, userAgent: "test" });
   process.env.FEISHU_INTERNAL_ENABLED = "true";
+  const { id } = await submitFeedback({ content: `反馈 ${T}-${n}`, screenshot: { mime: "image/png", data: await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: n, g: 80, b: 120 } } }).png().toBuffer() }, ip: `203.0.113.${n}`, userAgent: "test" });
   const [row] = await sql<{ screenshot_key: string }[]>`SELECT screenshot_key FROM feedback WHERE id = ${id}`;
   return { id, file: path.join(config.dataDir, "feedback-screenshots", row!.screenshot_key.slice("local:".length)) };
 }
@@ -83,6 +85,9 @@ const state = async (id: number) =>
     SELECT forwarded_at IS NOT NULL AS forwarded, forward_error, screenshot_key FROM feedback WHERE id = ${id}`)[0]!;
 const sentFor = (id: number) => feishu.sent.find((m) => m.title === `反馈 #${id}`);
 const olderBy = (id: number, interval: string) => sql`UPDATE feedback SET created_at = now() - ${interval}::interval WHERE id = ${id}`;
+const retryDue = (id: number) => sql`UPDATE feedback SET forward_failed_at = now() - interval '10 minutes' WHERE id = ${id}`;
+const failedAt = async (id: number) =>
+  (await sql<{ forward_failed_at: Date | null }[]>`SELECT forward_failed_at FROM feedback WHERE id = ${id}`)[0]!.forward_failed_at;
 
 test("a failed screenshot upload keeps the feedback waiting, and the sweep sends it with the image", async () => {
   const { id, file } = await submit();
@@ -94,7 +99,7 @@ test("a failed screenshot upload keeps the feedback waiting, and the sweep sends
   assert.ok(existsSync(file) && !sentFor(id), "nothing is sent without the screenshot yet");
 
   feishu.uploadFails = false;
-  await olderBy(id, "10 minutes");
+  await retryDue(id);
   await forwardPendingFeedback();
   assert.deepEqual({ ...(await state(id)) }, { forwarded: true, forward_error: null, screenshot_key: `feishu:img_${T}` });
   assert.ok(sentFor(id)?.content.some((p) => JSON.stringify(p).includes(`img_${T}`)), "the message carries the image");
@@ -110,6 +115,24 @@ test("a send that fails after the upload goes out with the same image next time"
   feishu.sendFails = false;
   assert.equal(await forwardFeedbackToFeishu(id), "sent");
   assert.ok(sentFor(id)?.content.some((p) => JSON.stringify(p).includes(`img_${T}`)), "the uploaded image is not lost");
+});
+
+test("the sweep leaves a failed send waiting for its next retry", async () => {
+  const { id } = await submit();
+  await olderBy(id, "10 minutes");
+  feishu.sendFails = true;
+  try {
+    assert.equal((await forwardPendingFeedback()).failed, 1);
+    assert.match((await state(id)).forward_error!, /send broken/);
+  } finally {
+    feishu.sendFails = false;
+  }
+  assert.equal((await forwardPendingFeedback()).sent, 0);
+  assert.equal((await state(id)).forwarded, false);
+  await retryDue(id);
+  assert.equal((await forwardPendingFeedback()).sent, 1);
+  assert.equal((await state(id)).forwarded, true);
+  assert.equal(await failedAt(id), null, "a delivered report has no retry state");
 });
 
 test("a screenshot that cannot be uploaded for a day is dropped, and the text still goes", async () => {
@@ -161,16 +184,40 @@ test("imported feedback that was never forwarded is not sent now", async () => {
   assert.equal(sentFor(row!.id), undefined);
 });
 
-test("a browser retry creates one feedback and forwards one notification", async () => {
+test("anonymous API retries save one pending feedback for the worker to process", async () => {
+  const { buildApp } = await import("../apps/api/src/app.ts");
+  const app = await buildApp();
+  pointModels(MODEL_URL, ["qwen3.7-flash"]);
   process.env.FEISHU_INTERNAL_ENABLED = "true";
-  const input = { ip: "203.0.113.190", userAgent: "Firefox", content: `重试的安全报告 ${T}: <script>alert(1)</script>` };
-  const results = await Promise.all(Array.from({ length: 4 }, () => submitFeedback(input)));
-  assert.equal(new Set(results.map(r => r.id)).size, 1);
-  const id = results[0]!.id;
-  for (let i = 0; i < 100 && !(await state(id)).forwarded; i++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.ok((await state(id)).forwarded);
-  assert.equal(feishu.sent.filter(m => m.title === `反馈 #${id}`).length, 1);
-  assert.ok(JSON.stringify(sentFor(id)?.content).includes(input.content));
+  config.modelCallsEnabled = true;
+  const content = `重试的安全报告 ${T}: <script>alert(1)</script>`;
+  const form = new FormData();
+  form.set("content", content);
+  const req = new Request("http://local/api/site/feedback", { method: "POST", body: form });
+  const payload = Buffer.from(await req.arrayBuffer());
+  const calls = model.calls;
+  try {
+    const results = await fromApi.run(true, () => Promise.all(Array.from({ length: 4 }, () => app.inject({
+      method: "POST", url: "/api/site/feedback",
+      headers: { "content-type": req.headers.get("content-type")!, "x-real-ip": "203.0.113.190", "user-agent": "Firefox" },
+      payload,
+    }))));
+    assert.ok(results.every(r => r.statusCode === 201));
+    assert.equal(new Set(results.map(r => r.json().id)).size, 1);
+    const id = results[0]!.json().id;
+    assert.deepEqual({ ...(await state(id)) }, { forwarded: false, forward_error: "pending", screenshot_key: null });
+    assert.deepEqual(apiProviderCalls, []);
+
+    assert.equal((await forwardPendingFeedback()).sent, 1);
+    assert.equal((await state(id)).forwarded, true);
+    assert.equal(model.calls, calls + 1);
+    assert.deepEqual(apiProviderCalls, []);
+    assert.equal(feishu.sent.filter(m => m.title === `反馈 #${id}`).length, 1);
+    assert.ok(JSON.stringify(sentFor(id)?.content).includes(content));
+  } finally {
+    config.modelCallsEnabled = false;
+    await app.close();
+  }
 });
 
 test("a report the model reads as empty is marked spam and not pushed; a real one, or a model that cannot answer, still goes out", async () => {
@@ -178,20 +225,20 @@ test("a report the model reads as empty is marked spam and not pushed; a real on
   config.modelCallsEnabled = true;
   try {
     const pending = async (content: string, screenshot = false) => {
-      delete process.env.FEISHU_INTERNAL_ENABLED;
-      const { id } = await submitFeedback({ content: `${content} ${T}`, ip: `198.51.100.${100 + ++n}`, userAgent: "Firefox", ...(screenshot ? { screenshot: { mime: "image/png", data: await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: n, g: 1, b: 1 } } }).png().toBuffer() } } : {}) });
       process.env.FEISHU_INTERNAL_ENABLED = "true";
-      await olderBy(id, "10 minutes");
+      const { id } = await submitFeedback({ content: `${content} ${T}`, ip: `198.51.100.${100 + ++n}`, userAgent: "Firefox", ...(screenshot ? { screenshot: { mime: "image/png", data: await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: n, g: 1, b: 1 } } }).png().toBuffer() } } : {}) });
       return id;
     };
     const record = async (id: number) => (await sql<{ status: string; kind: string | null; note: string | null; forward_error: string | null }[]>`SELECT status, kind, note, forward_error FROM feedback WHERE id = ${id}`)[0]!;
 
     model.noise = true;
     const empty = await pending("111111");
+    await retryDue(empty);
     await forwardPendingFeedback();
     assert.equal(sentFor(empty), undefined);
     const dropped = await record(empty);
     assert.deepEqual([dropped.status, dropped.kind, dropped.forward_error], ["spam", "other", null]);
+    assert.equal(await failedAt(empty), null, "a dropped report has no retry state");
     assert.match(dropped.note!, /模型/, "the record says why nobody was told");
     const [logged] = await sql<{ actor: string }[]>`SELECT actor FROM audit_log WHERE subject = ${`feedback:${empty}`} AND action = 'feedback.update'`;
     assert.equal(logged?.actor, "feedback-auto");
@@ -238,11 +285,9 @@ test("a report from a page a module takes itself stays out of the chat; its scre
   installModules([defineServerModule({ name: "deals", feedbackPages: ["/deals"] })]);
   try {
     const from = async (pageUrl: string) => {
-      delete process.env.FEISHU_INTERNAL_ENABLED;
+      process.env.FEISHU_INTERNAL_ENABLED = "true";
       const shot = await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: ++n, g: 200, b: 9 } } }).jpeg().toBuffer();
       const { id } = await submitFeedback({ content: `从页面提的反馈 ${T}-${n}`, pageUrl, screenshot: { mime: "image/jpeg", data: shot }, ip: `198.51.100.${n}`, userAgent: "Firefox" });
-      process.env.FEISHU_INTERNAL_ENABLED = "true";
-      await olderBy(id, "10 minutes");
       const [row] = await sql<{ screenshot_key: string }[]>`SELECT screenshot_key FROM feedback WHERE id = ${id}`;
       return { id, file: path.join(config.dataDir, "feedback-screenshots", row!.screenshot_key.slice("local:".length)) };
     };
@@ -257,11 +302,13 @@ test("a report from a page a module takes itself stays out of the chat; its scre
     assert.ok((await state(taken.id)).forward_error, "the screenshot still waits for Feishu");
     assert.deepEqual(await read(taken.id), { type: "image/png", width: 4 }, "read from the file while it waits here");
     feishu.uploadFails = false;
+    await retryDue(taken.id);
 
     const elsewhere = await from(`${config.siteUrl}/deals/more`);
     await forwardPendingFeedback();
     assert.equal(sentFor(taken.id), undefined, "the owner's chat is not told");
     assert.deepEqual(await state(taken.id), { forwarded: false, forward_error: null, screenshot_key: `feishu:img_${T}` });
+    assert.equal(await failedAt(taken.id), null, "a report handled by the module has no retry state");
     assert.equal(existsSync(taken.file), false, "only the Feishu image key is kept");
     assert.deepEqual(await read(taken.id), { type: "image/png", width: 4 }, "read back from Feishu by its key");
     assert.ok(sentFor(elsewhere.id), "another page's report goes to the chat as before");

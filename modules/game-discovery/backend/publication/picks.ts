@@ -1,13 +1,12 @@
-// 游戏推荐只读发布层：静态挂载权威媒体评测与 industry/game-images.json 中精确匹配的官方封面图。
+// 游戏推荐只读发布层：静态挂载权威媒体评测与精确匹配的官方封面图。
 import { readFileSync } from "node:fs";
-import path from "node:path";
-import type { ImageView, PickCollectionView, PicksResponse } from "@aihot/contracts/site";
-import { PICKS, type PickCollection } from "@aihot/industry/picks";
-import { REPO_ROOT } from "../config.ts";
-import { imageView, type ImageSource } from "./images.ts";
+import type { ImageView } from "@aihot/contracts/site";
+import type { PickCollectionView, PicksResponse } from "../../contracts.ts";
+import { PICKS, type PickCollection } from "../../picks.ts";
+import { imageView, type ImageSource } from "@aihot/backend/publication/images";
 
 type Candidate = Omit<ImageSource, "alt"> & { name: string };
-const candidates = JSON.parse(readFileSync(path.join(REPO_ROOT, "industry/game-images.json"), "utf8")) as Candidate[];
+const candidates = JSON.parse(readFileSync(new URL("../../game-images.json", import.meta.url), "utf8")) as Candidate[];
 const byName = new Map<string, Candidate | null>();
 for (const candidate of candidates) {
   // 重名候选无法唯一确定所属作品时宁缺毋滥。

@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./*.ts": "./app/*.ts",
+    "./*.tsx": "./app/*.tsx",
     "./*": "./app/*.ts"
   },
   "scripts": {

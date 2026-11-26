@@ -12,6 +12,7 @@ import { ogEtag, renderOg, type OgCard } from "@aihot/backend/media/og";
 import { posterEtag, renderPoster, type Poster } from "@aihot/backend/media/poster";
 import { CARDS, ITEM_COPY, REPORTS, subjectAfter, withSubject } from "@aihot/site";
 import { config } from "@aihot/backend/config";
+import { serverModules } from "@aihot/backend/modules";
 
 /** The pages' share cards: the site's texts, and the topic count of the topic list. */
 const PAGES: Record<string, OgCard> = {
@@ -39,11 +40,12 @@ function notFound(reply: FastifyReply) {
 const REPORT_NAMES: Record<ReportKind, string> = { daily: withSubject("日报"), weekly: withSubject("周报"), monthly: withSubject("月报") };
 
 export function registerOg(app: FastifyInstance) {
+  const pages = Object.assign({}, ...serverModules().map((m) => m.pageCards ?? {}), PAGES);
   app.get("/og/site.png", (req, reply) => send(req, reply, PAGES.site!, 86400));
 
   app.get("/og/pages/:file", async (req, reply) => {
     const name = (req.params as { file: string }).file.replace(/\.png$/, "");
-    const card = Object.hasOwn(PAGES, name) ? PAGES[name] : undefined;
+    const card = Object.hasOwn(pages, name) ? pages[name] : undefined;
     if (!card || !(req.params as { file: string }).file.endsWith(".png")) return notFound(reply);
     return send(req, reply, card, 86400);
   });

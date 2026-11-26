@@ -49,7 +49,7 @@ const genreRanking = (slug = "action", label = "动作") => ({
 const portal2HistoricalLow = { source: "itad", country: "CN", currency: "CNY", shop: "Steam", itadId: "018d937f-21e1-728e-86d7-9acb3c59f2bb", price: 300, at: "2019-06-26T03:09:50+02:00", checkedAt: "2026-11-17T08:00:00.000Z", url: "https://isthereanydeal.com/game/portal-2/", coverageSince: null };
 
 test("pick TGA pages show the winner, nominee covers, and in-depth review summary", async () => {
-  const { default: Page } = await import("../app/routes/picks.tsx");
+  const { default: Page } = await import("../../../modules/game-discovery/web/routes/picks.tsx");
   const html = await renderPage(Page, { pick, tabs: [pick] });
   for (const name of ["winner", "nominee"]) {
     assert.ok(html.includes(`src="https://cdn.example/${name}.jpg"`));
@@ -75,7 +75,7 @@ test("pick TGA pages show the winner, nominee covers, and in-depth review summar
 });
 
 test("editorial picks show each game cover, note, and authoritative review link", async () => {
-  const { default: Page } = await import("../app/routes/picks.tsx");
+  const { default: Page } = await import("../../../modules/game-discovery/web/routes/picks.tsx");
   const html = await renderPage(Page, {
     pick: { ...pick, kind: "editorial", years: undefined, items: [{ rank: 1, name: "Game", note: "说明", review: review("game"), image: image("game") }] },
     tabs: [pick],
@@ -94,7 +94,7 @@ test("editorial picks show each game cover, note, and authoritative review link"
 });
 
 test("genre rankings show Steam Top 10 covers, review stats, prices, and genre chips", async () => {
-  const { default: Page } = await import("../app/routes/rankings.tsx");
+  const { default: Page } = await import("../../../modules/game-discovery/web/routes/rankings.tsx");
   const action = genreRanking("action", "动作");
   const rpg = genreRanking("rpg", "角色扮演");
   const html = await renderPage(Page, {
@@ -122,7 +122,7 @@ test("genre rankings show Steam Top 10 covers, review stats, prices, and genre c
 });
 
 test("free and Steam offers show their own covers and keep store links", async () => {
-  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const { default: Page } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [{ store: "epic", storeName: "Epic", title: "Free", url: "https://store.example/free", originalPrice: 100, currency: "CNY", startsAt: null, endsAt: null, image: image("free") }], steam: [{ appid: 1, title: "Steam", url: "https://store.example/steam", discountPercent: 50, finalPrice: 100, normalPrice: 200, trackedLow: 100, trackedLowAt: "2026-01-01", currency: "CNY", image: image("steam") }], steamLows: [{ appid: 2, title: "Low", url: "https://store.steampowered.com/app/2/", currency: "CNY", normalPrice: 200, finalPrice: 50, discountPercent: 75, lowPrice: 50, lowAt: "2026-11-01T00:00:00Z", checkedAt: "2026-11-18T00:00:00Z", itadId: portal2HistoricalLow.itadId, itadUrl: portal2HistoricalLow.url, image: image("low") }] };
   const freeHtml = await renderPage(Page, { data, steam: false });
   assert.ok(freeHtml.includes('src="https://cdn.example/free.jpg"'));
@@ -149,7 +149,7 @@ test("free and Steam offers show their own covers and keep store links", async (
 });
 
 test("free page keeps the GamerPower entry separate from verified Epic offers", async () => {
-  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const { default: Page } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steamLows: [], free: [], steam: [] };
   const html = await renderPage(Page, { data, steam: false });
   assert.ok(html.includes("更多赠品"));
@@ -159,7 +159,7 @@ test("free page keeps the GamerPower entry separate from verified Epic offers", 
 });
 
 test("Steam current lows split the first 100 ranked games into five pages and keep source links", async (t) => {
-  const { default: Page, loader } = await import("../app/routes/freebies.tsx");
+  const { default: Page, loader } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const deal = { appid: 620, title: "Portal 2", url: "https://store.steampowered.com/app/620/", currency: "CNY",
     normalPrice: 4500, finalPrice: 900, discountPercent: 80, lowPrice: 900, lowAt: "2019-06-26T03:09:50+02:00",
     checkedAt: "2026-11-18T00:00:00.000Z", itadId: portal2HistoricalLow.itadId, itadUrl: portal2HistoricalLow.url, image: image("portal-low") };
@@ -190,7 +190,7 @@ test("Steam current lows split the first 100 ranked games into five pages and ke
 });
 
 test("Steam rows attribute verified China-region CNY history to ITAD with its date and original page", async () => {
-  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const { default: Page } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const historicalLow = portal2HistoricalLow;
   const data = { freeFetchedAt: null, pricesFetchedAt: historicalLow.checkedAt, priceSince: "2026-11-01", free: [], steam: [
     { appid: 620, title: "Portal 2", url: "https://store.steampowered.com/app/620/", discountPercent: 80, finalPrice: 900, normalPrice: 4500, trackedLow: 900, trackedLowAt: "2026-11-01T08:00:00.000Z", currency: "CNY", image: image("portal-2"), historicalLow },
@@ -211,7 +211,7 @@ test("Steam rows attribute verified China-region CNY history to ITAD with its da
 });
 
 test("Steam rows reject mismatched or malformed historical records instead of verifying them", async () => {
-  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const { default: Page } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const invalid = [
     ["source", { source: "other" }], ["country", { country: "US" }], ["currency", { currency: "USD" }], ["shop", { shop: "GOG" }],
     ["negative price", { price: -1 }], ["fractional cents", { price: 0.5 }], ["string price", { price: "300" }], ["null price", { price: null }],
@@ -234,7 +234,7 @@ test("Steam rows reject mismatched or malformed historical records instead of ve
 });
 
 test("Steam rows ignore obsolete USD records and keep unverified history separate from site tracking", async () => {
-  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const { default: Page } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: "2026-11-01", free: [], steam: [
     { appid: 1, title: "With record", url: "https://store.example/steam", discountPercent: 50, finalPrice: 100, normalPrice: 200, trackedLow: 100, trackedLowAt: "2026-11-01", currency: "CNY", image: image("steam"), usdAllTimeLow: { price: 775, at: "2026-09-20T12:00:00.000Z" } },
     { appid: 2, title: "No record", url: "https://store.example/none", discountPercent: 30, finalPrice: 300, normalPrice: 400, trackedLow: 300, trackedLowAt: "2026-11-01", currency: "CNY", image: image("none"), usdAllTimeLow: null, historicalLow: null },
@@ -256,7 +256,7 @@ test("Steam rows ignore obsolete USD records and keep unverified history separat
 });
 
 test("Steam metadata describes conditional ITAD history without promising full historical coverage", async () => {
-  const { meta } = await import("../app/routes/freebies.tsx");
+  const { meta } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const steam = meta({ loaderData: { steam: true } } as never);
   const description = steam.find(tag => "name" in tag && tag.name === "description");
   assert.ok(description && "content" in description);
@@ -273,10 +273,10 @@ test("Steam metadata describes conditional ITAD history without promising full h
 });
 
 test("freebies, rankings, and picks expose dedicated OG share cards, updated 10-set picks metadata, and normalized search queries", async () => {
-  const { meta: freebiesMeta } = await import("../app/routes/freebies.tsx");
-  const { meta: rankingsMeta } = await import("../app/routes/rankings.tsx");
-  const { meta: picksMeta } = await import("../app/routes/picks.tsx");
-  const { gameNewsHref, gameSearchQuery } = await import("../app/lib/game-links.ts");
+  const { meta: freebiesMeta } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
+  const { meta: rankingsMeta } = await import("../../../modules/game-discovery/web/routes/rankings.tsx");
+  const { meta: picksMeta } = await import("../../../modules/game-discovery/web/routes/picks.tsx");
+  const { gameNewsHref, gameSearchQuery } = await import("../../../modules/game-discovery/web/game-links.ts");
 
   const ogImage = (tags: Array<Record<string, unknown>>) =>
     String(tags.find((t) => t.property === "og:image")?.content ?? "");
@@ -307,7 +307,7 @@ test("freebies, rankings, and picks expose dedicated OG share cards, updated 10-
 });
 
 test("an empty free-offer snapshot does not assert stores have no promotions", async () => {
-  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const { default: Page } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [], steam: [] };
   const html = await renderPage(Page, { data, steam: false });
   assert.ok(!html.includes("商店暂时没有进行中的免费活动"));
@@ -315,7 +315,7 @@ test("an empty free-offer snapshot does not assert stores have no promotions", a
 });
 
 test("an upcoming free offer shows when it starts, not its deadline as a start", async () => {
-  const { default: Page } = await import("../app/routes/freebies.tsx");
+  const { default: Page } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const startsAt = "2099-06-01T16:00:00.000Z";
   const endsAt = "2099-12-08T16:00:00.000Z";
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [{ store: "epic", storeName: "Epic", title: "Next free", url: "https://store.example/next", originalPrice: 100, currency: "CNY", startsAt, endsAt, image: null }], steam: [] };
@@ -327,8 +327,8 @@ test("an upcoming free offer shows when it starts, not its deadline as a start",
 });
 
 test("picks page renders active collection directly with short switcher pills and freebies links directly to /picks", async () => {
-  const { default: PicksPage } = await import("../app/routes/picks.tsx");
-  const { default: FreebiesPage } = await import("../app/routes/freebies.tsx");
+  const { default: PicksPage } = await import("../../../modules/game-discovery/web/routes/picks.tsx");
+  const { default: FreebiesPage } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const html = await renderPage(PicksPage, {
     pick: { ...pick, label: "TGA 年度" },
     tabs: [
@@ -358,7 +358,7 @@ test("topics page shows compact picks pills, folds zero-recent topics, and shows
     { slug: "quiet", name: "冷门工作室", group: "company" as const, definition: "无近况", brand: null, total: 0, recent: 0, indexable: false, latest: null },
     { slug: "active", name: "热门厂商", group: "company" as const, definition: "有近况", brand: null, total: 5, recent: 5, indexable: true, latest: { title: "新消息", at: "2026-11-18T00:00:00.000Z" } },
   ];
-  const html = await renderPage(Page, { groups, topics, picks: [{ ...pick, label: "TGA 年度" }] });
+  const html = await renderPage(Page, { groups, topics, modules: { "game-discovery": [{ ...pick, label: "TGA 年度" }] } });
   assert.ok(html.includes('href="/picks/example"'));
   assert.ok(html.includes("TGA 年度"));
   assert.ok(html.includes('href="/rankings/action"'));
@@ -368,8 +368,8 @@ test("topics page shows compact picks pills, folds zero-recent topics, and shows
 });
 
 test("pick detail and genre ranking loaders request HTTP endpoints, strip inactive collections and preserve 404", async () => {
-  const { loader: pickLoader } = await import("../app/routes/picks.tsx");
-  const { loader: rankingsLoader } = await import("../app/routes/rankings.tsx");
+  const { loader: pickLoader } = await import("../../../modules/game-discovery/web/routes/picks.tsx");
+  const { loader: rankingsLoader } = await import("../../../modules/game-discovery/web/routes/rankings.tsx");
   const originalFetch = globalThis.fetch;
   const seen: string[] = [];
   const otherPick = { ...pick, slug: "other-pick", label: "其它", years: [{ ...pick.years![0]!, year: 2020 }] };
@@ -449,7 +449,7 @@ test("game image pages fit phones and Steam history fits desktop without losing 
     if (url.pathname === "/api/site/rankings") return { fetchedAt: "2026-11-18T09:25:00.000Z", groups: [{ key: "core", name: "核心动作与角色扮演" }], genres: [actionGenre, rpgGenre] };
     if (url.pathname === "/api/site/picks") return { picks: [editorPick] };
     if (url.pathname === "/api/site/picks/editor") return { pick: editorPick };
-    if (url.pathname === "/api/site/topics") return { groups: [], topics: [] };
+    if (url.pathname === "/api/site/topics") return { groups: [], topics: [], modules: { "game-discovery": [editorPick] } };
     if (url.pathname === "/api/site/offers") return { freeFetchedAt: null, pricesFetchedAt: null, priceSince: "2026-11-01", free: [offer], steam: [game, unverified], steamLows: [deal] };
   });
   const web = await startWebServer(api);
@@ -543,7 +543,7 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
     if (url.pathname === "/api/site/picks") return { picks: [tgaPick, editorPick, ...extraTabs] };
     if (url.pathname === "/api/site/picks/tga-game-of-the-year") return { pick: tgaPick };
     if (url.pathname === "/api/site/picks/couples") return { pick: editorPick };
-    if (url.pathname === "/api/site/topics") return { groups: [], topics: [] };
+    if (url.pathname === "/api/site/topics") return { groups: [], topics: [], modules: { "game-discovery": [editorPick] } };
   }));
   const browser = await chromium.launch({ channel: "chromium" });
   try {

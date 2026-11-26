@@ -3,11 +3,11 @@
 import * as cheerio from "cheerio";
 import type {
   FreeOffer, OffersResponse, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch,
-} from "@aihot/contracts/site";
+} from "../../contracts.ts";
 import { beijingDate } from "@aihot/contracts/time";
-import { OFFERS } from "@aihot/industry/offers";
-import { credential } from "../config.ts";
-import { isNonArticleImage } from "../lib/image-url.ts";
+import { OFFERS } from "../../offers.ts";
+import { credential } from "@aihot/backend/config";
+import { isNonArticleImage } from "@aihot/backend/lib/image-url";
 import { isCurrentFreeOffer, loadOffersSnapshot, updateOffers, type OffersSnapshot } from "../publication/offers.ts";
 
 const timeout = 20_000;

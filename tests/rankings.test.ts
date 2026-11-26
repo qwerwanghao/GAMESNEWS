@@ -2,16 +2,54 @@ import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import Fastify from "fastify";
 import { closeDb, sql } from "@aihot/backend/db";
-import { GENRE_RANKINGS, RANKING_GROUPS } from "@aihot/industry/rankings";
-import { refreshGenreRankings } from "@aihot/backend/jobs/rankings";
-import { loadRanking, loadRankings, loadRankingsSnapshot } from "@aihot/backend/publication/rankings";
-import { registerSite } from "../apps/api/src/routes/site.ts";
+import { GENRE_RANKINGS, RANKING_GROUPS } from "../modules/game-discovery/rankings.ts";
+import { refreshGenreRankings } from "@aihot/game-discovery/backend/jobs/rankings";
+import { loadRanking, loadRankings, loadRankingsSnapshot } from "@aihot/game-discovery/backend/publication/rankings";
+import { gameDiscoveryServer } from "@aihot/game-discovery/server";
+import { SERVER_MODULES } from "@aihot/site/modules/server";
+import { installModules } from "@aihot/backend/modules";
+import { prepareSurfaceMedia } from "@aihot/backend/media/prepare";
+import { buildApp } from "../apps/api/src/app.ts";
+import { loadDiscoveryEntries } from "@aihot/backend/publication/sitemap";
 
 process.env.IMG_PROXY_SIGN_SECRET = "test-img-secret-0123456789";
 
 after(closeDb);
 beforeEach(async () => {
   await sql`DELETE FROM settings WHERE key = 'rankings.snapshot'`;
+});
+
+test("the framework alone exposes no game discovery routes or sitemap links", async () => {
+  const app = await buildApp();
+  try {
+    for (const url of ["/api/site/offers", "/api/site/rankings", "/api/site/rankings/action", "/api/site/picks", "/api/site/picks/tga-game-of-the-year", "/og/pages/freebies.png", "/og/pages/rankings.png", "/og/pages/picks.png"]) {
+      assert.equal((await app.inject(url)).statusCode, 404, url);
+    }
+    const topics = (await app.inject("/api/site/topics")).json();
+    assert.equal(topics.modules, undefined);
+    assert.equal((await prepareSurfaceMedia("picks")).renditions, 0, "a queued module surface can be drained when the module is off");
+    assert.ok(!(await loadDiscoveryEntries()).some(({ loc }) => /^\/(freebies|picks|rankings)(\/|$)/.test(loc)));
+  } finally {
+    await app.close();
+  }
+});
+
+test("the installed module publishes directory links and adds its pages to the usual sitemap", async () => {
+  installModules(SERVER_MODULES);
+  const app = await buildApp();
+  try {
+    for (const url of ["/api/site/offers", "/api/site/rankings", "/api/site/picks", "/og/pages/freebies.png", "/og/pages/rankings.png", "/og/pages/picks.png"]) {
+      assert.equal((await app.inject(url)).statusCode, 200, url);
+    }
+    const topics = (await app.inject("/api/site/topics")).json();
+    assert.ok(topics.modules["game-discovery"].some(({ slug }: { slug: string }) => slug === "tga-game-of-the-year"));
+    const sitemap = await app.inject("/sitemaps/pages.xml");
+    assert.equal(sitemap.statusCode, 200);
+    for (const url of ["/freebies/steam", "/rankings/action", "/picks/tga-game-of-the-year"]) assert.ok(sitemap.body.includes(url), url);
+  } finally {
+    await app.close();
+    installModules([]);
+  }
 });
 
 test("all 20 genres belong to declared groups and have unique slugs", () => {
@@ -30,7 +68,7 @@ test("public rankings read stays pure read-only when snapshot is empty and answe
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error("public reads must not fetch"); };
   const app = Fastify();
-  registerSite(app);
+  gameDiscoveryServer.http?.(app);
   try {
     const empty = await loadRankings();
     assert.equal(empty.fetchedAt, null);
@@ -110,7 +148,7 @@ test("refreshGenreRankings parses top-10 Steam games, filters noise, and persist
   };
 
   const app = Fastify();
-  registerSite(app);
+  gameDiscoveryServer.http?.(app);
   try {
     const snap = await refreshGenreRankings({ pauseMs: 0, retryDelayMs: 0 });
     assert.ok(snap.fetchedAt);

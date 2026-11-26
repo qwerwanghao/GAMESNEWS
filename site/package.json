@@ -10,6 +10,10 @@
     "./modules/server": "./modules/server.ts",
     "./modules/web": "./modules/web.ts",
     "./pages/*": "./pages/*",
-    "./brand/*": "./brand/*"
+    "./brand/*": "./brand/*",
+    "./modules/pages": "./modules/pages.ts"
+  },
+  "dependencies": {
+    "@aihot/game-discovery": "*"
   }
 }

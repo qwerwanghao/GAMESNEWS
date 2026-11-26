@@ -4,7 +4,8 @@
 // control uses an unreadable source identifier (HMAC of client IP + UA family), persistent rate
 // limits, temporary bans and exact-submission retry deduplication. Confirmed email abuse can be
 // paused by a moderator; unverified contact details never link automatic bans across sources.
-// A cheap model reads each report before it is pushed: one with nothing in it stays here, marked spam.
+// A new report waits in the database for the worker. A cheap model reads it before it is pushed:
+// one with nothing in it stays here, marked spam.
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -144,7 +145,7 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
     input.screenshot ? createHash("sha256").update(input.screenshot.data).digest("hex") : null])).digest("hex");
   let file: string | null = null;
   try {
-    const result = await sql.begin(async (tx): Promise<{ id: number; fresh: boolean } | FeedbackRejected> => {
+    const result = await sql.begin(async (tx): Promise<number | FeedbackRejected> => {
       // Concurrent retries and blue/green API processes must share the same decision and saved ID.
       // The upsert also prevents housekeeping from deleting an expired row before it is locked.
       // Lock the shared network before the browser source in every API process.
@@ -180,7 +181,7 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
       await tx`UPDATE feedback_submission_state SET attempts = ${tx.json(networkAttempts)} WHERE source_hash = ${network}`;
       attempts.push(now);
       await tx`UPDATE feedback_submission_state SET attempts = ${tx.json(attempts)}, submissions = ${tx.json(submissions)}, expires_at = ${new Date(now + HOUR)} WHERE source_hash = ${source}`;
-      if (duplicate) return { id: duplicate.id, fresh: false };
+      if (duplicate) return duplicate.id;
       let screenshotKey: string | null = null;
       if (input.screenshot && mime) {
         const name = `${randomUUID()}.${mime.split("/")[1]}`;
@@ -196,12 +197,11 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
       const id = row!.id;
       submissions.push({ id, at: now, fingerprint });
       await tx`UPDATE feedback_submission_state SET submissions = ${tx.json(submissions)} WHERE source_hash = ${source}`;
-      return { id, fresh: true };
+      return id;
     });
     // Rejections are thrown after commit so their counters and temporary bans survive.
     if (result instanceof FeedbackRejected) throw result;
-    if (result.fresh) void pushFeedback(result.id).catch(() => {});
-    return { id: result.id };
+    return { id: result };
   } catch (error) {
     if (file) await unlink(file).catch(() => {});
     throw error;
@@ -268,7 +268,8 @@ async function pushFeedback(id: number): Promise<"sent" | "kept" | "disabled" | 
     SELECT id, content, screenshot_key, page_url, status FROM feedback WHERE id = ${id} AND forwarded_at IS NULL`;
   if (fb?.status === "new" && (await readsAsNoise(fb).catch(() => false))) {
     const dropped = await sql.begin(async (tx) => {
-      const rows = await tx`UPDATE feedback SET status = 'spam', kind = 'other', note = ${`${beijingStamp(new Date())} 模型判断没有内容，未转发`}, forward_error = NULL, updated_at = now()
+      const rows = await tx`UPDATE feedback SET status = 'spam', kind = 'other', note = ${`${beijingStamp(new Date())} 模型判断没有内容，未转发`},
+        forward_error = NULL, forward_failed_at = NULL, updated_at = now()
         WHERE id = ${id} AND status = 'new' RETURNING id`;
       if (rows.length) await audit("feedback-auto", "feedback.update", `feedback:${id}`, "模型判断没有内容", { status: "new" }, { status: "spam", kind: "other" }, { db: tx });
       return rows.length > 0;
@@ -288,14 +289,15 @@ export function screenshotsForwarded(): boolean {
 }
 
 /**
- * Every few minutes: feedback that did not reach the internal chat (Feishu down, a screenshot upload
- * failing) is tried again for a week. Newer than a few minutes is still being sent by its submission.
+ * The worker takes pending submissions each minute. A failed send or upload waits ten minutes
+ * between attempts, up to a week from submission. Imported feedback has no forwarding state.
  */
 export async function forwardPendingFeedback(): Promise<{ sent: number; failed: number }> {
   if (!feishuInternalEnabled()) return { sent: 0, failed: 0 };
   const rows = await sql<{ id: number }[]>`
     SELECT id FROM feedback WHERE forwarded_at IS NULL AND forward_error IS NOT NULL
-      AND created_at < now() - interval '5 minutes' AND created_at > now() - interval '7 days'
+      AND created_at > now() - interval '7 days'
+      AND (forward_failed_at IS NULL OR forward_failed_at <= now() - interval '10 minutes')
     ORDER BY id LIMIT 20`;
   let sent = 0;
   let failed = 0;

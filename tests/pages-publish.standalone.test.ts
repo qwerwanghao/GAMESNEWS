@@ -12,9 +12,9 @@ import { chromium } from "@playwright/test";
 
 const published = "https://example.invalid/gamehot/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
-const documentHtml = (body = "") => `<html><head><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div class="pb-6">${body}<div class="transition-opacity"></div></div></div></main></body></html>`;
+const documentHtml = (body = "") => `<html><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div class="pb-6">${body}<div class="transition-opacity"></div></div></div></main></body></html>`;
 
-async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; mediaBudget?: number; padding?: number } = {}) {
+async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; firstParty?: unknown[]; feeds?: Record<string, string>; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; mediaBudget?: number; padding?: number } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "gamehot-pages-media-"));
   const output = path.join(directory, "snapshot");
   const requested: string[] = [];
@@ -45,7 +45,7 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
         }
         const data = url.pathname === "/api/v1/items" ? { schemaVersion: 1, items: [] }
           : url.pathname === "/api/site/timeline" ? options.timeline ?? { cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } }
-          : url.pathname === "/api/site/pool" ? { pageCount: 1, items: options.pool ?? [] }
+          : url.pathname === "/api/site/pool" ? { pageCount: 1, items: (url.searchParams.get("channel") === "firstParty" ? options.firstParty ?? options.pool : options.pool) ?? [] }
           : url.pathname === "/api/site/hot" ? { entries: [] }
           : url.pathname === "/api/site/stats" ? options.stats ?? { latest: [], sampleSources: [] }
           : url.pathname.startsWith("/api/site/groups/") ? options.group ?? { reports: [] }
@@ -54,8 +54,14 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
           : {};
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data)); return;
       }
-      if (url.pathname.startsWith("/feed")) { response.writeHead(404).end(); return; }
-      const routeBody = options.htmlByPath?.[url.pathname] ?? (url.pathname === "/" && !url.search ? options.home ?? "" : url.pathname === "/daily" ? options.reportPage ?? "" : "");
+      if (url.pathname.startsWith("/feed")) {
+        const feed = options.feeds?.[url.pathname];
+        if (feed) response.writeHead(200, { "content-type": "application/rss+xml" }).end(feed);
+        else response.writeHead(404).end();
+        return;
+      }
+      const routeBody = options.htmlByPath?.[url.pathname + url.search] ?? options.htmlByPath?.[url.pathname]
+        ?? (url.pathname === "/" && !url.search ? options.home ?? "" : url.pathname === "/daily" ? options.reportPage ?? "" : "");
       response.writeHead(200, { "content-type": "text/html" }).end(documentHtml(routeBody));
     } catch (error) { response.writeHead(500).end(String(error)); }
   });
@@ -84,6 +90,132 @@ registerHooks({ load(url, context, nextLoad) {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   return { output, requested, source, status, stdout, stderr, cleanup: () => rm(directory, { recursive: true, force: true }) };
 }
+
+test("Pages preserves combined filters, scope and page on desktop and mobile", async () => {
+  const combined = "/all?channel=firstParty&category=game-releases&section=releases&platform=steam";
+  const params = new URL(combined, published).searchParams;
+  const date = "2026-11-20T10:00:00Z";
+  const row = (id: string, extra = {}) => ({ id, title: `Steam 游戏 ${id}`, category: "game-releases", tags: ["Steam", "游戏发售"],
+    publishedAt: date, timelineAt: date, source: { name: "信源" }, selected: true, channel: "news", ...extra });
+  const matching = Array.from({ length: 41 }, (_, i) => row(`game${i + 1}`, { selected: i === 0 }));
+  const excluded = [row("review", { category: "opinion" }), row("mobile", { title: "安卓游戏", tags: ["手游"] })];
+  const fixture = await exportFixture({
+    home: `<a href="${combined}&amp;page=2">组合第二页</a><a href="${combined.slice(4)}">精选组合</a>`,
+    htmlByPath: {
+      "/all": '<h1>全部动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?section=releases">新作发售</a><a href="/all?channel=firstParty">官方公告</a></nav><nav aria-label="按平台找全部动态"><a href="/all?platform=pc" data-platform-group="pc">PC</a><div data-platform-children="pc" hidden><a href="/all?platform=steam">Steam</a></div></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button>',
+      "/all?platform=steam": '<button type="button" aria-label="筛选">筛选</button>',
+    },
+    pool: [...matching, ...excluded, row("unofficial")],
+    firstParty: [...matching, ...excluded],
+  });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    const lookup = Object.fromEntries($("main a").toArray().map((a) => [$(a).text(), $(a).attr("href")]));
+    const second = new URL(lookup["组合第二页"]!);
+    assert.equal(second.pathname, "/gamehot/search/");
+    assert.deepEqual(Object.fromEntries(second.searchParams), { ...Object.fromEntries(params), page: "2" });
+    const featured = new URL(lookup["精选组合"]!);
+    assert.deepEqual(Object.fromEntries(featured.searchParams), { ...Object.fromEntries(params), scope: "selected" });
+
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(4000);
+      await page.route("https://example.invalid/gamehot/**", async (route) => {
+        const local = new URL(route.request().url()).pathname.slice("/gamehot/".length);
+        const file = path.join(fixture.output, local.endsWith("/") || !local ? `${local}index.html` : local);
+        const body = await readFile(file).catch(() => null);
+        if (!body) { await route.fulfill({ status: 404 }); return; }
+        const contentType = file.endsWith(".html") ? "text/html" : file.endsWith(".js") ? "text/javascript" : file.endsWith(".json") ? "application/json" : "text/css";
+        await route.fulfill({ contentType, body });
+      });
+      await page.goto(second.href);
+      await page.locator('article[data-item-id="game41"]').waitFor();
+      assert.deepEqual(await page.locator("article[data-item-id]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-item-id"))), ["game41"]);
+      const previous = page.getByRole("link", { name: "上一页" });
+      assert.deepEqual(Object.fromEntries(new URL((await previous.getAttribute("href"))!).searchParams), Object.fromEntries(params));
+      await previous.click();
+      await page.locator('article[data-item-id="game1"]').waitFor();
+      assert.equal(await page.locator("article[data-item-id]").count(), 40);
+      const platform = page.getByRole("link", { name: "PC", exact: true });
+      assert.deepEqual(Object.fromEntries(new URL((await platform.getAttribute("href"))!).searchParams), { ...Object.fromEntries(params), platform: "pc" });
+      await page.locator("#site-search").fill("game1");
+      assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), { ...Object.fromEntries(params), q: "game1" });
+      assert.deepEqual(Object.fromEntries(new URL((await platform.getAttribute("href"))!).searchParams), { ...Object.fromEntries(params), q: "game1", platform: "pc" });
+      await page.goto(featured.href);
+      await page.locator('article[data-item-id="game1"]').waitFor();
+      assert.equal(await page.locator("article[data-item-id]").count(), 1);
+      await page.goto(`${published}search/?q=game&platform=steam`);
+      await page.getByRole("link", { name: "下一页" }).waitFor();
+      await page.locator("#site-search").fill("");
+      const next = new URL((await page.getByRole("link", { name: "下一页" }).getAttribute("href"))!);
+      assert.deepEqual(Object.fromEntries(next.searchParams), { platform: "steam", page: "2" });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`${published}filtered/all/p-steam/`);
+      await page.getByRole("button", { name: "筛选" }).click();
+      const official = page.getByRole("dialog").getByRole("link", { name: "官方公告" });
+      assert.deepEqual(Object.fromEntries(new URL((await official.getAttribute("href"))!).searchParams), { channel: "firstParty", platform: "steam" });
+    } finally { await browser.close(); }
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages exports linked topic archives and retains their navigation under the project base", async () => {
+  const fixture = await exportFixture({ htmlByPath: {
+    "/topics": '<a href="/topics/steam">Steam</a>',
+    "/topics/steam": '<a href="/topics/steam/page/2#news">下一页</a>',
+    "/topics/steam/page/2": '<h1 id="news">专题第二页</h1><a href="/topics/steam">第一页</a><a href="/topics/steam/page/3">下一页</a>',
+    "/topics/steam/page/3": '<h1>专题第三页</h1>',
+  } });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const $first = load(await readFile(path.join(fixture.output, "topics/steam/index.html"), "utf8"));
+    assert.equal($first("main a").attr("href"), `${published}topics/steam/page/2/#news`);
+    const $second = load(await readFile(path.join(fixture.output, "topics/steam/page/2/index.html"), "utf8"));
+    assert.equal($second("h1").text(), "专题第二页");
+    assert.deepEqual($second("main a").toArray().map((a) => $second(a).attr("href")), [`${published}topics/steam/`, `${published}topics/steam/page/3/`]);
+    assert.match(await readFile(path.join(fixture.output, "topics/steam/page/3/index.html"), "utf8"), /专题第三页/);
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages publishes and advertises available RSS with project URLs and unchanged external entries", async () => {
+  const canonical = "https://reader.example/reader/";
+  const external = "https://news.example/daily/2026-11-20?a=1&amp;b=2";
+  const issueKeys = { daily: "2026-11-20", weekly: "2026-W47", monthly: "2026-11" };
+  const kinds = Object.entries(issueKeys);
+  const feeder = (self: string, home: string, issue: string) => `<?xml version="1.0" encoding="UTF-8"?>
+  <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>GAMEHOT</title><link>${canonical}${home}</link>
+    <atom:link href="${canonical}${self}" rel="self" type="application/rss+xml"/><generator>GAMEHOT (${canonical}agent)</generator><item>
+    <title>报表</title><link>${canonical}${issue}</link><guid isPermaLink="false">issue</guid>
+    <description><![CDATA[<p><a href="${external}">原文</a> <a href="${canonical}${issue}">${canonical}${issue}</a></p>]]></description></item>
+  </channel></rss>`;
+  const home = ['feed.xml', 'feed/all.xml', 'feed/full.xml', ...kinds.map(([kind]) => `feed/${kind}.xml`)].map((feed) =>
+    `<link rel="alternate" type="application/rss+xml" href="/${feed}"><a href="/${feed}">${feed}</a>`).join("");
+  const fixture = await exportFixture({ home, feeds: Object.fromEntries([
+    ["/feed.xml", feeder("feed.xml", "", "daily/2026-11-20")],
+    ...kinds.map(([kind, key]) => [`/feed/${kind}.xml`, feeder(`feed/${kind}.xml`, kind, `${kind}/${key}`)]),
+  ]) });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    const available = ["feed.xml", ...kinds.map(([kind]) => `feed/${kind}.xml`)].map((feed) => `${published}${feed}`);
+    assert.deepEqual($("link[type='application/rss+xml']").toArray().map((el) => $(el).attr("href")), available);
+    assert.deepEqual($("main a[href]").toArray().map((el) => $(el).attr("href")), available);
+    for (const [kind, key] of kinds) {
+      const raw = await readFile(path.join(fixture.output, `feed/${kind}.xml`), "utf8");
+      const xml = load(raw, { xml: true });
+      assert.equal(xml("channel > link").text(), `${published}${kind}/`);
+      assert.equal(xml("atom\\:link").attr("href"), `${published}feed/${kind}.xml`);
+      assert.equal(xml("item > link").text(), `${published}${kind}/${key}/`);
+      const description = load(xml("item > description").text());
+      assert.deepEqual(description("a").toArray().map((a) => description(a).attr("href")), [external.replace("&amp;", "&"), `${published}${kind}/${key}/`]);
+      assert.doesNotMatch(raw, /reader\.example|\/agent/);
+      await readFile(path.join(fixture.output, `${kind}/${key}/index.html`), "utf8");
+    }
+    await assert.rejects(readFile(path.join(fixture.output, "feed/all.xml")), { code: "ENOENT" });
+    await assert.rejects(readFile(path.join(fixture.output, "feed/full.xml")), { code: "ENOENT" });
+  } finally { await fixture.cleanup(); }
+});
 
 test("Pages exports at most five Steam pages and rewrites pagination links", async () => {
   const fixture = await exportFixture({ home: '<a href="/freebies/steam?page=5">Steam 第五页</a>',

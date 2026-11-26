@@ -111,12 +111,12 @@ export interface WebModule {
   name: string;
   /** The reader's account, from a module that offers one, drawn where the place asks (before hydration: signed out). */
   account?: ComponentType<{ place: AccountPlace }>;
-  /** Desktop sidebar: entries in a section between the engine's 内容 and 更多; modules naming the same section share it. */
-  sidebar?: { section: string; items: NavItem[] };
+  /** Desktop sidebar: entries in a section between the engine's 内容 and 更多; modules naming the same section share it. `before` places entries ahead of that path. */
+  sidebar?: { section: string; items: NavItem[]; before?: string };
   /** Phone tab bar: tabs before 我的. */
   tabs?: Tab[];
   /** The 我的 page: rows ahead of the engine's tools. */
-  tools?: Array<{ to: string; label: string; icon: ReactNode }>;
+  tools?: Array<{ to: string; label: string; icon: ReactNode; detail?: ReactNode }>;
   /** Parts of every public page (root.tsx); the admin has its own chrome and gets none of them. */
   root?: {
     /** An inline script in <head>, after the theme's: it runs before the page paints. */
@@ -130,6 +130,8 @@ export interface WebModule {
   };
   agent?: Part<AgentPart>;
   topicPage?: Part<TopicPagePart>;
+  /** Drawn after the topic directory, with the matching data from the topic index. */
+  topicIndex?: Part<ComponentType<{ data: unknown }>>;
   /** Paths of the marks it serves that are drawn in white, for a dark tile (components/BrandMark.tsx). */
   darkMarks?: string[];
   /** The starred page (routes/starred.tsx): buttons ahead of 导入文件 that bring stars in from elsewhere, each resolving to the line it reports. */

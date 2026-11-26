@@ -18,8 +18,6 @@ import { siteUrl } from "./links.ts";
 import { evidenceCondition, listedCondition, selectedCondition, storyReportCondition } from "./scope.ts";
 import { storyTexts } from "./story-text.ts";
 import { topicPageCounts } from "./topics.ts";
-import { GENRE_RANKINGS } from "@aihot/industry/rankings";
-import { PICKS } from "@aihot/industry/picks";
 import { serverModules, type SitemapEntry } from "../modules.ts";
 
 const MAX_URLS = 45_000;
@@ -65,8 +63,6 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
     ) citations ON true ORDER BY r.kind, r.key DESC`;
   const reportRevision = (kind: string) => sha256(stableJson(reports.filter((r) => r.kind === kind)));
   const topics = await topicPageCounts(at, !limits);
-  const [rankingsRow] = await sql<{ fetched_at: string | null }[]>`SELECT value->>'fetchedAt' AS fetched_at FROM settings WHERE key = 'rankings.snapshot'`;
-  const rankingsRevision = rankingsRow?.fetched_at || "steam-genre-rankings";
   entries.push(
     { loc: "/", revision: activity?.selected ?? "", changefreq: "hourly", priority: 1 },
     { loc: "/all", revision: activity?.listed ?? "", changefreq: "hourly", priority: 0.9 },
@@ -76,10 +72,6 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
     { loc: "/weekly", revision: reportRevision("weekly"), changefreq: "weekly", priority: 0.7 },
     { loc: "/monthly", revision: reportRevision("monthly"), changefreq: "monthly", priority: 0.6 },
     { loc: "/topics", revision: sha256(stableJson(topics)), changefreq: "daily", priority: 0.7 },
-    { loc: "/freebies", revision: "offers", changefreq: "hourly", priority: 0.7 },
-    { loc: "/freebies/steam", revision: "steam-prices", changefreq: "daily", priority: 0.7 },
-    { loc: "/rankings", revision: rankingsRevision, changefreq: "daily", priority: 0.7 },
-    { loc: "/picks", revision: sha256(stableJson(PICKS.map((p) => [p.slug, p.updatedAt]))), changefreq: "monthly", priority: 0.6 },
     { loc: "/agent", revision: sha256(stableJson([SITE, ACCESS, AGENT])), changefreq: "weekly", priority: 0.7 },
     { loc: "/about", revision: sha256(stableJson(ABOUT)), changefreq: "monthly", priority: 0.5 },
     { loc: "/terms", revision: sha256(stableJson([POLICY.terms, await readFile(path.join(REPO_ROOT, "site/pages/terms.md"), "utf8")])), changefreq: "monthly", priority: 0.4 },
@@ -94,8 +86,6 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
     // search: the sitemap leaves them out, notifications still say when they change.
     if (!limits) for (let p = 2; p <= t.pages; p++) entries.push({ loc: `/topics/${t.slug}/page/${p}`, revision: t.revision });
   }
-  for (const g of GENRE_RANKINGS) entries.push({ loc: `/rankings/${g.slug}`, revision: rankingsRevision, changefreq: "daily", priority: 0.5 });
-  for (const p of PICKS) entries.push({ loc: `/picks/${p.slug}`, revision: p.updatedAt, changefreq: "monthly", priority: 0.5 });
   // A story needs listed evidence of its own, and STORY_INDEX_MIN_REPORTS reports: with fewer its page is
   // noindex everywhere, so neither the sitemap nor notifications list it. Its identity follows current
   // readable reports as well as the digest, so a correction or regrouping is visible even when latest_at
@@ -124,7 +114,7 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
     const lastmod = dates.length ? new Date(Math.max(...dates.map(Number))) : null;
     entries.push({ loc: `/story/${s.public_id}`, lastmod, newsAt: lastmod, revision: s.revision, changefreq: "daily", priority: 0.5 });
   }
-  for (const m of serverModules()) if (m.sitemap?.entries) entries.push(...(await m.sitemap.entries()).map((e) => ({ ...e, section: m.name })));
+  for (const m of serverModules()) if (m.sitemap?.entries) entries.push(...(await m.sitemap.entries()).map((e) => ({ ...e, section: m.sitemap?.section ?? m.name })));
   // Material/translation timestamps can also record a retry or a state repair. Hash the content;
   // without a dedicated public modification clock, omitting lastmod is more accurate than guessing.
   // A selection's release is the one date of its own, and it dates the page only in the news section.

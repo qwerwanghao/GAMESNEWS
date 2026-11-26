@@ -2,11 +2,11 @@
 // imported once; page reads never contact stores or invoke models.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { FreeOffer, OffersResponse, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch } from "@aihot/contracts/site";
-import { OFFERS } from "@aihot/industry/offers";
-import { config } from "../config.ts";
-import { sql } from "../db.ts";
-import { imageView } from "./images.ts";
+import type { FreeOffer, OffersResponse, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch } from "../../contracts.ts";
+import { OFFERS } from "../../offers.ts";
+import { config } from "@aihot/backend/config";
+import { sql } from "@aihot/backend/db";
+import { imageView } from "@aihot/backend/publication/images";
 
 const snapshotPath = () => path.join(config.dataDir, "offers.json");
 

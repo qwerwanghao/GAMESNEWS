@@ -1,7 +1,7 @@
 // 全类型热度榜采集：从 Steam 官方 IStoreQueryService 拉取 20 个游戏类型当前热销前 10，写入 settings 快照。
 import { beijingDate } from "@aihot/contracts/time";
-import { GENRE_RANKINGS, RANKINGS_SOURCE, type GenreRankingConfig } from "@aihot/industry/rankings";
-import { isNonArticleImage } from "../lib/image-url.ts";
+import { GENRE_RANKINGS, RANKINGS_SOURCE, type GenreRankingConfig } from "../../rankings.ts";
+import { isNonArticleImage } from "@aihot/backend/lib/image-url";
 import {
   loadRankingsSnapshot,
   updateRankings,

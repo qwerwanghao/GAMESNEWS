@@ -12,13 +12,14 @@ import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { ensureCardImage, verifyCardImage, cardCandidates, originalCardImageUrl } from "@aihot/backend/content/card-image";
-import { prepareArticleMedia, prepareHotMedia, prepareOffersMedia, preparePicksMedia, prepareRankingsMedia, prepareReportMedia } from "@aihot/backend/media/prepare";
-import { saveOffers } from "@aihot/backend/publication/offers";
-import { updateRankings } from "@aihot/backend/publication/rankings";
+import { prepareArticleMedia, prepareSurfaceMedia, prepareReportMedia } from "@aihot/backend/media/prepare";
+import { saveOffers } from "@aihot/game-discovery/backend/publication/offers";
+import { updateRankings } from "@aihot/game-discovery/backend/publication/rankings";
 import { computeHotRanking } from "@aihot/backend/events/hot";
 import { publishArticleTx } from "@aihot/backend/publication/publish";
 import { composeDaily } from "@aihot/backend/reports/compose";
 import { installModules } from "@aihot/backend/modules";
+import { SERVER_MODULES } from "@aihot/site/modules/server";
 import { stopBoss, QUEUES, getBoss } from "@aihot/backend/jobs/queue";
 
 const T = tag();
@@ -575,8 +576,8 @@ test("publishing a daily report queues media preparation and warms only rendered
   const entryUrl = `${base}/report-entry.png`;
   const flashUrl = `${base}/report-flash.png`;
   const relatedUrl = `${base}/report-related.png`;
-  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, icon_url)
-    VALUES (${sourceId}, 'Report Source', 'rss', 'T1', 'editorial', ${iconUrl})`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, site_fulltext, icon_url)
+    VALUES (${sourceId}, 'Report Source', 'rss', 'T1', 'editorial', true, ${iconUrl})`;
 
   const makeItem = async (suffix: string, score: number, selected: boolean, cardUrl: string, bodyMode: "full" | "summary", media: unknown[] = []) => {
     const { articleId } = await upsertMaterial({
@@ -654,7 +655,9 @@ test("publishing a daily report queues media preparation and warms only rendered
   assert.equal(await cached(relatedUrl, "card"), false, "related image skipped");
 });
 
-test("surface media warmers respect COLLECT_ENABLED and warm only each surface's rendered renditions", async () => {
+test("surface media warmers respect COLLECT_ENABLED and warm only each surface's rendered renditions", async (t) => {
+  installModules(SERVER_MODULES);
+  t.after(() => installModules([]));
   const cached = (url: string, mode: string) => {
     const key = createHash("sha256").update(`${mode}|${url}`).digest("hex");
     return access(path.join(config.dataDir, "imgcache", key.slice(0, 2), key)).then(() => true, () => false);
@@ -733,7 +736,7 @@ test("surface media warmers respect COLLECT_ENABLED and warm only each surface's
   const previous = process.env.COLLECT_ENABLED;
   process.env.COLLECT_ENABLED = "false";
   try {
-    for (const r of await Promise.all([prepareOffersMedia(), prepareRankingsMedia(), preparePicksMedia(), prepareHotMedia()])) {
+    for (const r of await Promise.all([prepareSurfaceMedia("offers"), prepareSurfaceMedia("rankings"), prepareSurfaceMedia("picks"), prepareSurfaceMedia("hot")])) {
       assert.deepEqual(r, { renditions: 0, failed: 0, animatedSaved: 0, avifSaved: 0 });
     }
     assert.deepEqual(hits, beforeOff);
@@ -742,19 +745,19 @@ test("surface media warmers respect COLLECT_ENABLED and warm only each surface's
     else process.env.COLLECT_ENABLED = previous;
   }
 
-  const offersRes = await prepareOffersMedia();
+  const offersRes = await prepareSurfaceMedia("offers");
   assert.equal(offersRes.failed, 0);
   for (const mode of ["card", "card-480", "thumb", "image-1200"]) assert.equal(await cached(epicUrl, mode), true, `epic ${mode}`);
   assert.equal(await cached(epicUrl, "full"), false);
   assert.equal(await cached(steamUrl, "card"), true);
   assert.equal(await cached(steamUrl, "card-480"), false);
 
-  const rankingsRes = await prepareRankingsMedia();
+  const rankingsRes = await prepareSurfaceMedia("rankings");
   assert.equal(rankingsRes.failed, 0);
   for (const mode of ["card", "card-480"]) assert.equal(await cached(rankUrl, mode), true, `rank ${mode}`);
   assert.equal(await cached(rankUrl, "thumb"), false);
 
-  const hotRes = await prepareHotMedia();
+  const hotRes = await prepareSurfaceMedia("hot");
   assert.equal(hotRes.failed, 0);
   for (const mode of ["card", "card-480", "thumb", "image-1200"]) assert.equal(await cached(hotUrl, mode), true, `hot ${mode}`);
   assert.equal(await cached(hotUrl, "full"), false);

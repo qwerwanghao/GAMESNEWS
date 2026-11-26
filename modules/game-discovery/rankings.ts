@@ -1,6 +1,6 @@
 // 游戏类型热度排行榜配置：覆盖 20 个完整游戏类型，由 worker 定时同步 Steam 官方当前热销前 10。
 // 页面只读数据库快照，不触发实时抓取或模型调用。
-import type { GenreRankingGroup } from "@aihot/contracts/site";
+import type { GenreRankingGroup } from "./contracts.ts";
 
 export interface GenreRankingConfig {
   slug: string;

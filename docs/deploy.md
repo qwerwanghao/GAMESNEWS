@@ -101,11 +101,19 @@ bash deploy/release.sh [commit-sha-or-ref]
 
 如需回滚，先停止 `api`/`worker`/`web`，将备份目录中的 `database.dump` 与 `files.tar.gz`（若有）按需恢复并恢复对应 `AIHOT_RELEASE` 与 `gamehot-app:rollback-pre-<sha>` 标签后再 `docker compose up -d`。
 
+切换开始后，如果站点检查未通过，Pages 定时器保持停用。修复后重新发布会在验证通过时恢复定时器。手动回滚时，先验证恢复的站点，再运行 `systemctl --user enable --now gamehot-pages.timer`。
+
+迁移检查会比较整个 PR 或这次推送前后的提交。手动运行 Check 时，`migration_base` 填本次变更前的祖先提交 SHA。
+
 迁移成功后再启动服务；迁移失败时先查看错误，不要继续启动。使用 HTTPS 配置的站点继续保留 `--profile https`。旧的 API 和 worker 要在迁移前停下：迁移可能删表删列，旧代码还在跑会出错；正常关闭 worker 会等进行中的付费调用收尾（最长三分多钟）。非 Docker 部署也按“备份、构建、停止 API/worker/web、迁移（`scripts/migrate.ts`）、种子数据（`scripts/seed.ts`）、启动”的顺序更新。
 
 新迁移遇到长期占锁会报出文件名和等待超时，先处理占锁事务，再重跑 setup，不要跳过迁移或改写迁移账本。并发索引创建中断可能留下无效索引：核实报错中的对象后，用 `DROP INDEX CONCURRENTLY <索引名>` 清理该失败索引再重跑；有效但定义不同的同名索引须先核对差异。这些保护不改变上述 Docker 更新顺序，跨旧版本升级仍可能执行历史上的破坏性迁移。
 
 下面按时间从新到旧列出每次更新要注意的事。
+
+#### 读者反馈由 worker 转发
+
+API 保存反馈和附件后返回反馈编号。启用内部飞书推送时，worker 每分钟扫描待处理反馈，先筛选再转发。发送或上传失败后至少等十分钟再试，重试持续到提交满七天。setup 通过 `0129_feedback_forward_failed_at.sql` 添加可空的失败时间列。升级前已等待转发的反馈会在 worker 恢复后继续处理。
 
 #### 精选校准、Steam 官方 `-100%` 限免与分享图字体/内链优化（2026 年 11 月 25 日）
 
@@ -115,12 +123,12 @@ bash deploy/release.sh [commit-sha-or-ref]
 
 #### 全站（非日报界面）图片加载提速与静态站不可变缓存（2026 年 11 月 20 日）
 
-- 后端档位与预热：`packages/backend/src/media/renditions.ts` 新增 `card-480`（480w）档位及对应 AVIF 变体；`packages/backend/src/media/prepare.ts` 新增 `prepareOffersMedia`、`prepareRankingsMedia`、`preparePicksMedia`、`prepareHotMedia`（由 `apps/worker/src/schedules.ts` 和 `apps/worker/src/main.ts` 在刷新与启动时入队预热）。修复 `industry/game-images.json` 中《Minecraft》失效封面源。
+- 后端档位与预热：`packages/backend/src/media/renditions.ts` 新增 `card-480`（480w）档位及对应 AVIF 变体；`packages/backend/src/media/prepare.ts` 新增 `prepareOffersMedia`、`prepareRankingsMedia`、`preparePicksMedia`、`prepareHotMedia`（由 `apps/worker/src/schedules.ts` 和 `apps/worker/src/main.ts` 在刷新与启动时入队预热）。修复 `modules/game-discovery/game-images.json` 中《Minecraft》失效封面源。
 - 前端与动态站：`ContentImage` 支持 `eager` 与 `maxWidth` 候选裁剪；全站页面补齐首屏 `priority`/`eager`、修正 `/hot` 与 `/freebies` 偏宽的 `sizes`，`/rankings` 与 `/picks` loader 仅保留当前视图与切换栏元数据。
 - 静态快照与 Service Worker：更新 `deploy/pages/timeline-renderer.bundle.*`、`scripts/export-pages.ts`（首页首屏 15 张分块、按表面裁剪 JSON 宽度候选、剥离冗余 `<source type="image/avif">`、注入 `<link rel="preload" as="image">`）、新增 `deploy/pages/sw.js` 并在 `deploy/pages/static.js` 注册（只缓带哈希 `media/*` 与 `assets/*`，绝不缓存 HTML/JSON）。
 - 无需数据库迁移或新增环境变量。部署新镜像并重启后，可执行一次全板块新档位（`card-480` + AVIF）预热：
   ```bash
-  docker compose exec -T worker node --input-type=module -e 'const { prepareSurfaceMedia, prepareReportMedia, prepareArticleMedia } = await import("@aihot/backend/media/prepare"); const { listReports } = await import("@aihot/backend/publication/reports"); const { loadTimeline } = await import("@aihot/backend/publication/timeline"); const { loadPool } = await import("@aihot/backend/publication/pool"); const { sql } = await import("@aihot/backend/db"); try { for (const s of ["offers", "rankings", "picks", "hot"]) console.log(s, await prepareSurfaceMedia(s)); for (const r of await listReports("daily", 7)) console.log("daily", r.key, await prepareReportMedia("daily", r.key)); const f = { channel: "all", category: null, tag: null, section: null, platform: null }; const tl = await loadTimeline({ ...f, limit: 20 }); const pool = await loadPool({ ...f, page: 1 }); const ids = [...new Set([...tl.cards.slice(0, 20).map(c => c.item.id), ...pool.items.slice(0, 20).map(i => i.id)])]; for (const id of ids) console.log("item", id, await prepareArticleMedia(id)); } finally { await sql.end(); }'
+  docker compose exec -T worker node --input-type=module -e 'const { prepareSurfaceMedia, prepareReportMedia, prepareArticleMedia } = await import("@aihot/backend/media/prepare"); const { listReports } = await import("@aihot/backend/publication/reports"); const { installModules } = await import("@aihot/backend/modules"); const { SERVER_MODULES } = await import("@aihot/site/modules/server"); installModules(SERVER_MODULES); const { loadTimeline } = await import("@aihot/backend/publication/timeline"); const { loadPool } = await import("@aihot/backend/publication/pool"); const { sql } = await import("@aihot/backend/db"); try { for (const s of ["offers", "rankings", "picks", "hot"]) console.log(s, await prepareSurfaceMedia(s)); for (const r of await listReports("daily", 7)) console.log("daily", r.key, await prepareReportMedia("daily", r.key)); const f = { channel: "all", category: null, tag: null, section: null, platform: null }; const tl = await loadTimeline({ ...f, limit: 20 }); const pool = await loadPool({ ...f, page: 1 }); const ids = [...new Set([...tl.cards.slice(0, 20).map(c => c.item.id), ...pool.items.slice(0, 20).map(i => i.id)])]; for (const id of ids) console.log("item", id, await prepareArticleMedia(id)); } finally { await sql.end(); }'
   ```
   随后触发一次 GitHub Pages 发布。
 
@@ -181,7 +189,7 @@ Steam 史低新增“正在史低”：采集 Steam 中国区当前游戏折扣�
 
 每日 Steam 价格任务在更新当前 CNY 价格后，用精确 Steam AppID 映射查询 `/games/storelow/v2?country=CN&shops=61`，并用游戏详情核对 AppID 和原始来源链接；不使用跨店历史最低或货币换算。历史价单独保存来源、币种、低价发生时间及核验时间；发生时间不是历史覆盖起点。页面标为“ITAD记录史低”，只代表提供方收录记录中的最低，不保证发售以来全部历史，豪华版、升级包和捆绑包不由基础 App 的记录推定。
 
-历史接口故障保留之前已核实的历史记录及原核验时间；Steam 本次成功取得的价格仍保存，任务报告来源失败。升级后重新创建 worker 使新环境生效，执行一次 `docker compose run --rm worker node --input-type=module -e 'const { refreshSteamPrices } = await import("@aihot/backend/jobs/offers"); await refreshSteamPrices();'`，然后触发 Pages 发布。网页和 Pages 只读已有快照，读者访问不消耗 API 配额；Pages 保存署名、来源链接和数据，不包含密钥。升级前仍须备份、恢复验证并保留回滚镜像；生产环境不要执行 `docker compose down -v`。
+历史接口故障保留之前已核实的历史记录及原核验时间；Steam 本次成功取得的价格仍保存，任务报告来源失败。升级后重新创建 worker 使新环境生效，执行一次 `docker compose run --rm worker node --input-type=module -e 'const { refreshSteamPrices } = await import("@aihot/game-discovery/backend/jobs/offers"); await refreshSteamPrices();'`，然后触发 Pages 发布。网页和 Pages 只读已有快照，读者访问不消耗 API 配额；Pages 保存署名、来源链接和数据，不包含密钥。升级前仍须备份、恢复验证并保留回滚镜像；生产环境不要执行 `docker compose down -v`。
 
 #### Steam 国区价格口径修正（2026 年 11 月 17 日）
 
@@ -194,7 +202,7 @@ Steam 史低新增“正在史低”：采集 Steam 中国区当前游戏折扣�
 两个在线迁移（`0127`、`0128`）给 `articles` 加可空的 `cover` 和 `card_image`（jsonb），旧数据不动，setup 自动执行；没有新的必填环境变量。
 
 - 普通公开新闻在发布时自动排队准备代表图（沿用现有的媒体下载安全边界和请求预算）；历史文章用 `scripts/backfill-images.ts` 补：默认只读清单，`--apply` 才写入，`NODE_ENV=production` 时拒绝 `--apply`。先在备份恢复的隔离库核对结果，再到生产显式执行 `docker compose run --rm -e NODE_ENV=development worker node scripts/backfill-images.ts --apply --limit 1000 --batch 50`。逐条输出处理结果：没有可用图片的文章如实记为 missing 保留无图，不算成功也不算失败；补图不改标题、正文、时间和 revision。
-- 游戏条目（喜加一、Steam 折扣、TGA 榜单、编辑推荐）的封面来自 `industry/game-images.json` 的官方图，重名歧义时留空，不用相似图顶替。
+- 游戏条目（喜加一、Steam 折扣、TGA 榜单、编辑推荐）的封面来自 `modules/game-discovery/game-images.json` 的官方图，重名歧义时留空，不用相似图顶替。
 - Pages 导出从“只存前 40 张图”改为保存快照实际引用的全部媒体（本站目前一次约 1500 张、20 MB，仍受 800 MB 预算约束），一次发布要几分钟：`deploy/pages/gamehot-pages.service` 的 `TimeoutStartSec` 从 5 分钟放宽到 15 分钟。已部署的站点升级后要把新的 service 文件安装到 `~/.config/systemd/user/` 并 `systemctl --user daemon-reload`，否则发布会在导出中途超时。
 - Steam “史低”按本站开始跟踪以来的最低价计算，页面标注跟踪起点；游戏恢复原价或跌出热门榜不再丢掉已记录的最低价。
 

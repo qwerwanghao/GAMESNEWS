@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import Fastify from "fastify";
-import { registerSite } from "../apps/api/src/routes/site.ts";
-import type { ImageView, PickCollectionView } from "@aihot/contracts/site";
+import { gameDiscoveryServer } from "@aihot/game-discovery/server";
+import type { ImageView } from "@aihot/contracts/site";
+import type { PickCollectionView } from "@aihot/game-discovery/contracts";
 import { readFileSync } from "node:fs";
 
-const candidates = JSON.parse(readFileSync(new URL("../industry/game-images.json", import.meta.url), "utf8")) as {
+const candidates = JSON.parse(readFileSync(new URL("../modules/game-discovery/game-images.json", import.meta.url), "utf8")) as {
   name: string; url: string; sourceUrl: string; width: number; height: number;
 }[];
 process.env.IMG_PROXY_SIGN_SECRET = "test-img-secret-0123456789";
 
 test("picks are available through the site HTTP API", async () => {
   const app = Fastify();
-  registerSite(app);
+  gameDiscoveryServer.http?.(app);
   try {
     const response = await app.inject({ method: "GET", url: "/api/site/picks" });
     assert.equal(response.statusCode, 200);
@@ -45,7 +46,7 @@ test("picks are available through the site HTTP API", async () => {
 
 test("individual pick HTTP reads match the listing and unknown slugs return 404", async () => {
   const app = Fastify();
-  registerSite(app);
+  gameDiscoveryServer.http?.(app);
   try {
     const list = await app.inject({ url: "/api/site/picks" });
     const picks = list.json().picks as PickCollectionView[];
@@ -64,7 +65,7 @@ test("individual pick HTTP reads match the listing and unknown slugs return 404"
 
 test("every pick entry keeps exact cover attribution and a complete authoritative review summary", async () => {
   const app = Fastify();
-  registerSite(app);
+  gameDiscoveryServer.http?.(app);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error("public reads must not fetch"); };
   try {

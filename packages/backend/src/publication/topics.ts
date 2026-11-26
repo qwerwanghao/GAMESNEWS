@@ -282,9 +282,19 @@ function summarize(t: Topic, seats: TopicMember[], now: Date, brands: Map<string
 }
 
 export async function listTopicSummaries(): Promise<TopicsResponse> {
-  const [index, brands] = await Promise.all([topicIndex(), companyBrands()]);
+  const [index, brands, modules] = await Promise.all([
+    topicIndex(),
+    companyBrands(),
+    Promise.all(serverModules().flatMap((m) => m.topics?.index
+      ? [Promise.resolve(m.topics.index()).then((data) => [m.name, data] as const)]
+      : [])),
+  ]);
   const live = await currentSeats(TOPICS.flatMap((t) => index.bySlug.get(t.slug)!.slice(0, LATEST_CANDIDATES).map((s) => s.id)), new Date());
-  return { groups: TOPIC_GROUPS, topics: TOPICS.map((t) => summarize(t, index.bySlug.get(t.slug)!, index.at, brands, live)) };
+  return {
+    groups: TOPIC_GROUPS,
+    topics: TOPICS.map((t) => summarize(t, index.bySlug.get(t.slug)!, index.at, brands, live)),
+    ...(modules.length ? { modules: Object.fromEntries(modules) } : {}),
+  };
 }
 
 export interface TopicCount {
