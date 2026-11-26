@@ -10,7 +10,7 @@
 // article without a usable picture keeps NULL with the reason audited, never a random stand-in.
 import { parseHTML } from "linkedom";
 import sharp from "sharp";
-import { sql, type Tx } from "../db.ts";
+import { sql } from "../db.ts";
 import { audit } from "../audit.ts";
 import { emit } from "../modules.ts";
 import { guardedFetch } from "../lib/http-fetch.ts";

@@ -12,6 +12,7 @@ import { publicSourceName } from "./rules.ts";
 import { listedCondition } from "./scope.ts";
 import { mentionsIn } from "./mentions.ts";
 import { imageView } from "./images.ts";
+import type { StoredCitation, StoredContent } from "../reports/edition.ts";
 
 export type { ReportKind };
 
@@ -20,7 +21,7 @@ interface ReportRow {
   key: string;
   window_start: Date;
   window_end: Date;
-  content: Record<string, any>;
+  content: StoredContent;
   generated_at: Date;
 }
 
@@ -80,7 +81,7 @@ async function unavailableIds(ids: string[]): Promise<Set<string>> {
  * 401 although the index keeps 400; a back-filled or deleted issue renumbers the ones after it.
  */
 export async function reportIndexRows(kind: ReportKind, limit: number) {
-  return sql<{ key: string; issue_number: number; content: Record<string, any>; generated_at: Date }[]>`
+  return sql<{ key: string; issue_number: number; content: StoredContent; generated_at: Date }[]>`
     SELECT key, generated_at, (row_number() OVER (ORDER BY key))::int AS issue_number, jsonb_build_object(
       'lead', content->'lead', 'headline', content->'headline', 'title', content->'title',
       'leadItemId', content->'leadItemId', 'highlights', content->'highlights',
@@ -94,8 +95,8 @@ export async function reportIndexRows(kind: ReportKind, limit: number) {
 }
 
 /** The entries an issue cites in reading order: a daily's sections, a weekly's or monthly's themes. */
-function entriesOf(content: Record<string, any>, kind: "daily" | "periodic"): Array<Record<string, any>> {
-  return kind === "daily" ? (content.sections ?? []).flatMap((s: any) => s.items ?? []) : (content.themes ?? []).flatMap((t: any) => t.storyRefs ?? []);
+function entriesOf(content: StoredContent, kind: "daily" | "periodic"): StoredCitation[] {
+  return kind === "daily" ? (content.sections ?? []).flatMap((s) => s.items ?? []) : (content.themes ?? []).flatMap((t) => t.storyRefs ?? []);
 }
 
 /**
@@ -104,22 +105,22 @@ function entriesOf(content: Record<string, any>, kind: "daily" | "periodic"): Ar
  * entries as cited. A written lead is matched to its citation just as its cover is, so its
  * withdrawal can replace that lead too. An unmatched written lead has no individual citation.
  */
-function leadCandidates(content: Record<string, any>, kind: "daily" | "periodic"): Array<Record<string, any>> {
+function leadCandidates(content: StoredContent, kind: "daily" | "periodic"): StoredCitation[] {
   const entries = entriesOf(content, kind);
   const leadId = content.leadItemId ?? writtenLeadId(content, kind, entries);
   if (!leadId) return (kind === "daily" ? content.lead?.title : periodicHeadline(content)) ? [] : entries;
   const byId = new Map(entries.filter((e) => e.itemId).map((e) => [String(e.itemId), e]));
   const order = new Set([leadId, ...(content.highlights ?? []), ...entries.map((e) => e.itemId)].filter(Boolean).map(String));
-  return [...order].map((id) => byId.get(id)).filter((e): e is Record<string, any> => !!e);
+  return [...order].map((id) => byId.get(id)).filter((e): e is StoredCitation => !!e);
 }
 
 export interface IssueLead { itemId: string | null; title: string; leadParagraph: string | null }
 
 /** A written lead's citation, using the same title match as a daily's front-page picture. */
-function writtenLeadId(content: Record<string, any>, kind: "daily" | "periodic", entries = entriesOf(content, kind)): string | null {
+function writtenLeadId(content: StoredContent, kind: "daily" | "periodic", entries = entriesOf(content, kind)): string | null {
   const title = kind === "daily" ? content.lead?.title : periodicHeadline(content);
   if (!title) return null;
-  return leadItemOf(title, [], entries as ReportCitation[])?.itemId ?? null;
+  return leadItemOf(title, [], entries)?.itemId ?? null;
 }
 
 /**
@@ -131,7 +132,7 @@ function writtenLeadId(content: Record<string, any>, kind: "daily" | "periodic",
  * before the first public one (see {@link unavailableHeadlineIds}); entries read without summaries lead
  * without a paragraph.
  */
-export function issueLead(content: Record<string, any>, kind: "daily" | "periodic", gone: Set<string>): IssueLead | null {
+export function issueLead(content: StoredContent, kind: "daily" | "periodic", gone: Set<string>): IssueLead | null {
   const candidates = leadCandidates(content, kind);
   if (!candidates.length) {
     const title = kind === "daily" ? content.lead?.title : periodicHeadline(content);
@@ -141,19 +142,21 @@ export function issueLead(content: Record<string, any>, kind: "daily" | "periodi
   if (!first) return null;
   const lead = { itemId: first.itemId ? String(first.itemId) : null, title: String(first.title ?? "") };
   const writtenId = content.leadItemId ? null : writtenLeadId(content, kind);
+  // A daily's written lead is what its lead item was matched to, so it is there whenever writtenId is.
+  const written = kind === "daily" ? content.lead : undefined;
   if (writtenId && first.itemId === writtenId) return { ...lead,
-    title: String(kind === "daily" ? content.lead.title : periodicHeadline(content)),
-    leadParagraph: kind === "daily" ? content.lead.leadParagraph ?? null : null };
+    title: String(written?.title ?? periodicHeadline(content)),
+    leadParagraph: written?.leadParagraph ?? null };
   if (kind === "periodic") return { ...lead, leadParagraph: null };
-  const own = first.itemId === content.leadItemId && typeof content.lead?.leadParagraph === "string";
-  return { ...lead, leadParagraph: own ? content.lead.leadParagraph : (content.leadItemId || writtenId) && typeof first.summary === "string" ? first.summary : null };
+  const own = first.itemId === content.leadItemId ? content.lead?.leadParagraph : undefined;
+  return { ...lead, leadParagraph: typeof own === "string" ? own : (content.leadItemId || writtenId) && typeof first.summary === "string" ? first.summary : null };
 }
 
 /**
  * Projected indexes and feeds keep no citation prose. Fetch just a replacement lead's frozen
  * paragraph after choosing it, in one batch; the 400-issue navigation stays free of full summaries.
  */
-async function dailyLeads(rows: Array<{ key: string; content: Record<string, any> }>, gone: Set<string>): Promise<Map<string, IssueLead | null>> {
+async function dailyLeads(rows: Array<{ key: string; content: StoredContent }>, gone: Set<string>): Promise<Map<string, IssueLead | null>> {
   const leads = new Map(rows.map((r) => [r.key, issueLead(r.content, "daily", gone)]));
   const replacements = rows.flatMap((r) => {
     const lead = leads.get(r.key);
@@ -174,7 +177,7 @@ async function dailyLeads(rows: Array<{ key: string; content: Record<string, any
  * A weekly's or monthly's overview: the one written for it, else what it carries, naming the first three
  * of its lead, highlights and entries still public. `gone` must cover every entry.
  */
-function periodOverview(content: Record<string, any>, kind: "weekly" | "monthly", gone: Set<string>): string | null {
+function periodOverview(content: StoredContent, kind: "weekly" | "monthly", gone: Set<string>): string | null {
   const changed = entriesOf(content, "periodic").some((e) => e.itemId && gone.has(e.itemId));
   if (!changed && typeof content.overview === "string" && content.overview) return content.overview;
   const shown = leadCandidates(content, "periodic").filter((e) => !e.itemId || !gone.has(String(e.itemId)));
@@ -183,14 +186,14 @@ function periodOverview(content: Record<string, any>, kind: "weekly" | "monthly"
 }
 
 /** A weekly or monthly's own headline; the composer's "<site name> 周报 · 2026-W38" names the issue, not its news. */
-function periodicHeadline(content: Record<string, any>): string | null {
+function periodicHeadline(content: StoredContent): string | null {
   const text = String(content.headline ?? content.title ?? "");
   const issueName = text.startsWith(`${SITE.name} `) && /^[周月]报 · /.test(text.slice(SITE.name.length + 1));
   return text && !issueName ? text : null;
 }
 
 /** Check only the first possible lead of each report; advance reports whose candidate was withdrawn. */
-export async function unavailableHeadlineIds(rows: Array<{ content: Record<string, any> }>, kind: "daily" | "periodic"): Promise<Set<string>> {
+export async function unavailableHeadlineIds(rows: Array<{ content: StoredContent }>, kind: "daily" | "periodic"): Promise<Set<string>> {
   const reports = rows.map((r) => leadCandidates(r.content, kind)).filter((items) => items.length > 0);
   const gone = new Set<string>();
   const checked = new Set<string>();
@@ -207,10 +210,10 @@ export async function unavailableHeadlineIds(rows: Array<{ content: Record<strin
 const goneIn = (avail: Map<string, Availability>) => new Set([...avail].filter(([, a]) => !a.available).map(([id]) => id));
 
 /** Items absent from this database (older than the imported window) stay cited as they were published. */
-const stillPublic = (raw: Record<string, any>, avail: Map<string, Availability>) => !raw.itemId || (avail.get(raw.itemId)?.available ?? true);
+const stillPublic = (raw: StoredCitation, avail: Map<string, Availability>) => !raw.itemId || (avail.get(raw.itemId)?.available ?? true);
 
 /** Frozen citation fields, with current source metadata and a public summary only if none was saved. */
-function citationMetadata(raw: Record<string, any>, a: Availability | undefined) {
+function citationMetadata(raw: StoredCitation, a: Availability | undefined) {
   return {
     summary: raw.summary ?? a?.summary ?? null,
     sourceName: String(a?.sourceName ?? raw.sourceName ?? raw.source?.name ?? ""),
@@ -220,12 +223,12 @@ function citationMetadata(raw: Record<string, any>, a: Availability | undefined)
 }
 
 /** An introduction cannot keep quoting an unavailable entry after that entry leaves its section. */
-function sectionSummary(section: Record<string, any>, avail: Map<string, Availability>): string | null {
-  if ((section.storyRefs ?? []).some((e: Record<string, any>) => !stillPublic(e, avail))) return null;
+function sectionSummary(section: NonNullable<StoredContent["themes"]>[number], avail: Map<string, Availability>): string | null {
+  if ((section.storyRefs ?? []).some((e) => !stillPublic(e, avail))) return null;
   return typeof section.summary === "string" && section.summary ? section.summary : null;
 }
 
-function citationFrom(raw: Record<string, any>, avail: Map<string, Availability>): ReportCitation {
+function citationFrom(raw: StoredCitation, avail: Map<string, Availability>): ReportCitation {
   const id = raw.itemId ?? null;
   const a = id ? avail.get(id) : undefined;
   if (!stillPublic(raw, avail)) {
@@ -254,7 +257,7 @@ function citationFrom(raw: Record<string, any>, avail: Map<string, Availability>
  * How many sources an issue cites: those of its entries still public and of what is listed under them, as
  * the database has them, else as the issue recorded them.
  */
-function citedSources(content: Record<string, any>, kind: "daily" | "periodic", avail: Map<string, Availability>): number {
+function citedSources(content: StoredContent, kind: "daily" | "periodic", avail: Map<string, Availability>): number {
   const cited = entriesOf(content, kind).filter((e) => stillPublic(e, avail)).flatMap((e) => [e, ...(e.related ?? [])]);
   return new Set(cited.filter((e) => stillPublic(e, avail)).map((e) => (e.itemId ? avail.get(e.itemId)?.sourceId : undefined) ?? e.sourceId).filter(Boolean)).size;
 }
@@ -267,10 +270,10 @@ const LISTED_DEVELOPMENTS = 4;
  * event, the event's other developments listed under it (the first few, titles only), and the earlier
  * daily it follows.
  */
-function entryCitation(raw: Record<string, any>, avail: Map<string, Availability>): ReportCitation {
+function entryCitation(raw: StoredCitation, avail: Map<string, Availability>): ReportCitation {
   const citation = citationFrom(raw, avail);
   if (!citation.available) return citation;
-  const related: ReportCitation[] = (raw.related ?? []).slice(0, LISTED_DEVELOPMENTS).map((r: Record<string, any>) => ({ ...citationFrom(r, avail), summary: null }));
+  const related: ReportCitation[] = (raw.related ?? []).slice(0, LISTED_DEVELOPMENTS).map((r) => ({ ...citationFrom(r, avail), summary: null }));
   const storyId = raw.itemId ? avail.get(raw.itemId)?.storyId : null;
   return {
     ...citation,
@@ -291,11 +294,11 @@ const bigrams = (text: string) => {
  * the item whose title shares most of the lead's character pairs, if most of them are shared; a lead
  * that matches no item clearly has none.
  */
-export function leadItemOf(leadTitle: string | undefined, highlights: ReportCitation[], all: ReportCitation[]): ReportCitation | undefined {
+export function leadItemOf<T extends { title: string; itemId: string | null; available?: boolean }>(leadTitle: string | undefined, highlights: T[], all: T[]): T | undefined {
   if (!leadTitle) return highlights.find((c) => c.available) ?? all.find((c) => c.available);
   const want = bigrams(leadTitle);
   if (want.size === 0) return undefined;
-  let best: { c: ReportCitation; share: number } | undefined;
+  let best: { c: T; share: number } | undefined;
   for (const c of all) {
     const have = bigrams(c.title);
     const share = [...want].filter((b) => have.has(b)).length / want.size;
@@ -340,11 +343,11 @@ async function neighbors(kind: ReportKind, key: string): Promise<{ prev: string 
 }
 
 /** Whether each report an issue cites is still public: its entries, what is listed under them, its flashes. */
-function issueAvailability(c: Record<string, any>): Promise<Map<string, Availability>> {
-  const entries: Array<Record<string, any>> = [
-    ...(c.sections ?? []).flatMap((s: any) => s.items ?? []),
+function issueAvailability(c: StoredContent): Promise<Map<string, Availability>> {
+  const entries: StoredCitation[] = [
+    ...(c.sections ?? []).flatMap((s) => s.items ?? []),
     ...(c.flashes ?? []),
-    ...(c.themes ?? []).flatMap((t: any) => t.storyRefs ?? []),
+    ...(c.themes ?? []).flatMap((t) => t.storyRefs ?? []),
     ...(c.picks ?? []),
   ];
   const rawItems = [...entries, ...entries.flatMap((e) => e.related ?? [])];
@@ -356,11 +359,11 @@ function issueAvailability(c: Record<string, any>): Promise<Map<string, Availabi
  * by rule records it), or the one standing in for it once withdrawn (issueLead); an earlier daily's written
  * lead matched by title; without a lead of its own, its first highlight still public, else its first entry.
  */
-function issueAsShown(kind: ReportKind, c: Record<string, any>, avail: Map<string, Availability>) {
-  const cite = (raw: Record<string, any>) => entryCitation(raw, avail);
+function issueAsShown(kind: ReportKind, c: StoredContent, avail: Map<string, Availability>) {
+  const cite = (raw: StoredCitation) => entryCitation(raw, avail);
   const sections: ReportDetail["sections"] = kind === "daily"
-    ? (c.sections ?? []).map((s: any) => ({ label: String(s.label), summary: null, items: (s.items ?? []).map(cite) }))
-    : (c.themes ?? []).map((t: any) => ({ label: String(t.heading), summary: sectionSummary(t, avail), items: (t.storyRefs ?? []).map(cite) }));
+    ? (c.sections ?? []).map((s) => ({ label: String(s.label), summary: null, items: (s.items ?? []).map(cite) }))
+    : (c.themes ?? []).map((t) => ({ label: String(t.heading), summary: sectionSummary(t, avail), items: (t.storyRefs ?? []).map(cite) }));
   const all = sections.flatMap((s) => s.items);
   // A thin daily's highlights also name the reports it was filled with (picks), which never lead it.
   const highlightable = [...all, ...(c.picks ?? []).map(cite)];
@@ -434,7 +437,7 @@ export async function loadReport(kind: ReportKind, key: string): Promise<ReportD
  */
 export async function firstDaily(itemId: string): Promise<{ key: string; lead: boolean } | null> {
   // Every daily citing it anywhere, oldest first. strict: in lax mode `.**` reaches every array member a second time.
-  const issues = await sql<{ key: string; content: Record<string, any> }[]>`
+  const issues = await sql<{ key: string; content: StoredContent }[]>`
     SELECT key, content FROM reports
     WHERE kind = 'daily' AND jsonb_path_exists(content, 'strict $.**.itemId ? (@ == $id)', jsonb_build_object('id', ${itemId}::text))
     ORDER BY key`;
@@ -519,23 +522,23 @@ export async function dailyWithNotes(date: string | "latest") {
     : await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = 'daily' AND key = ${date}`;
   if (!r) return null;
   const c = r.content;
-  const items = (c.sections ?? []).flatMap((s: any) => s.items ?? []);
+  const items = (c.sections ?? []).flatMap((s) => s.items ?? []);
   const raw = [...items, ...(c.flashes ?? [])];
   const picks = c.picks ?? [];
-  const avail = await availability([...new Set([...raw, ...raw.flatMap((i: any) => i.related ?? []), ...picks].map((i: any) => i.itemId).filter(Boolean))] as string[]);
-  const ok = (i: any) => !i.itemId || (avail.get(i.itemId)?.available ?? true);
-  const metadata = (i: any) => citationMetadata(i, avail.get(i.itemId));
-  const links = (i: any) => ({ aihot: i.itemId ? itemUrl(i.itemId) : null, original: metadata(i).sourceUrl });
+  const avail = await availability([...new Set([...raw, ...raw.flatMap((i) => i.related ?? []), ...picks].map((i) => i.itemId).filter(Boolean))] as string[]);
+  const ok = (i: StoredCitation) => !i.itemId || (avail.get(i.itemId)?.available ?? true);
+  const metadata = (i: StoredCitation) => citationMetadata(i, avail.get(i.itemId));
+  const links = (i: StoredCitation) => ({ aihot: i.itemId ? itemUrl(i.itemId) : null, original: metadata(i).sourceUrl });
   const url = dailyUrl(r.key);
   const lead = c.lead || c.leadItemId ? issueLead(c, "daily", goneIn(avail)) : null;
   // 今日看点 as the page lists them after the lead: the entries its highlights name and the reports a thin
   // issue was filled with (picks), else its first entries; withdrawn ones are left out, as everywhere in v1.
-  const named: string[] = c.highlights?.length ? c.highlights : items.slice(0, 3).map((i: any) => i.itemId);
-  const highlights = named.map((id) => [...items, ...picks].find((i: any) => i.itemId === id))
-    .filter((i: any) => i && i.itemId !== lead?.itemId).slice(0, 3).filter(ok);
+  const named: string[] = c.highlights?.length ? c.highlights : items.slice(0, 3).map((i) => i.itemId);
+  const highlights = named.map((id) => [...items, ...picks].find((i) => i.itemId === id))
+    .filter((i): i is StoredCitation => !!i && i.itemId !== lead?.itemId).slice(0, 3).filter(ok);
   const notes = new Map<string, DailyNote>();
   for (const i of raw.filter(ok)) {
-    const related = (i.related ?? []).filter((x: any) => x.itemId && ok(x)).map((x: any) => ({ title: String(x.title), link: itemUrl(x.itemId) }));
+    const related = (i.related ?? []).filter((x) => x.itemId && ok(x)).map((x) => ({ title: String(x.title), link: itemUrl(x.itemId) }));
     const otherSources = Number(i.sources) > 1 ? Number(i.sources) - 1 : 0;
     if (otherSources || related.length || i.followUp) notes.set(links(i).aihot ?? links(i).original, { otherSources, related, followUp: i.followUp ?? null });
   }
@@ -549,9 +552,9 @@ export async function dailyWithNotes(date: string | "latest") {
       links: { aihot: url },
       attribution: attribution(url),
       lead: lead ? { title: lead.title, leadParagraph: lead.leadParagraph ?? "" } : null,
-      sections: (c.sections ?? []).map((s: any) => ({
+      sections: (c.sections ?? []).map((s) => ({
         label: String(s.label),
-        items: (s.items ?? []).filter(ok).map((i: any) => ({
+        items: (s.items ?? []).filter(ok).map((i) => ({
           title: String(i.title),
           summary: String(metadata(i).summary ?? ""),
           source: { name: metadata(i).sourceName },
@@ -559,14 +562,14 @@ export async function dailyWithNotes(date: string | "latest") {
           attribution: attribution(i.itemId ? itemUrl(i.itemId) : url),
         })),
       })),
-      flashes: (c.flashes ?? []).filter(ok).map((i: any) => ({
+      flashes: (c.flashes ?? []).filter(ok).map((i) => ({
         title: String(i.title),
         source: { name: metadata(i).sourceName },
         links: links(i),
         publishedAt: metadata(i).publishedAt ?? r.generated_at.toISOString(),
         attribution: attribution(i.itemId ? itemUrl(i.itemId) : url),
       })),
-      highlights: highlights.map((i: any) => ({
+      highlights: highlights.map((i) => ({
         title: String(i.title),
         summary: String(metadata(i).summary ?? ""),
         source: { name: metadata(i).sourceName },
@@ -597,7 +600,7 @@ export interface FeedIssue {
  */
 export async function feedIssues(kind: ReportKind, limit: number): Promise<FeedIssue[]> {
   const rows = kind === "daily"
-    ? await sql<{ key: string; generated_at: Date; content: Record<string, any> }[]>`
+    ? await sql<{ key: string; generated_at: Date; content: StoredContent }[]>`
       SELECT key, generated_at, jsonb_build_object(
         'lead', content->'lead', 'leadItemId', content->'leadItemId', 'highlights', content->'highlights',
         'sections', (SELECT coalesce(jsonb_agg(jsonb_build_object('label', s->'label', 'items',
@@ -605,7 +608,7 @@ export async function feedIssues(kind: ReportKind, limit: number): Promise<FeedI
            FROM jsonb_array_elements(coalesce(s->'items', '[]'::jsonb)) WITH ORDINALITY AS e(i, ord))) ORDER BY sord), '[]'::jsonb)
           FROM jsonb_array_elements(coalesce(content->'sections', '[]'::jsonb)) WITH ORDINALITY AS x(s, sord))) AS content
       FROM reports WHERE kind = 'daily' ORDER BY key DESC LIMIT ${limit}`
-    : await sql<{ key: string; generated_at: Date; content: Record<string, any> }[]>`
+    : await sql<{ key: string; generated_at: Date; content: StoredContent }[]>`
       SELECT key, generated_at, jsonb_build_object(
         'headline', content->'headline', 'title', content->'title', 'overview', content->'overview',
         'leadItemId', content->'leadItemId', 'highlights', content->'highlights',
@@ -619,9 +622,9 @@ export async function feedIssues(kind: ReportKind, limit: number): Promise<FeedI
   const leads = kind === "daily" ? await dailyLeads(rows, gone) : null;
   return rows.map((r) => {
     const lead = leads ? leads.get(r.key) : issueLead(r.content, shape, gone);
-    const groups: Array<{ label: unknown; items?: Array<Record<string, any>> }> = kind === "daily"
-      ? (r.content.sections ?? []).map((s: any) => ({ label: s.label, items: s.items }))
-      : (r.content.themes ?? []).map((t: any) => ({ label: t.heading, items: t.storyRefs }));
+    const groups: Array<{ label: unknown; items?: StoredCitation[] }> = kind === "daily"
+      ? (r.content.sections ?? []).map((s) => ({ label: s.label, items: s.items }))
+      : (r.content.themes ?? []).map((t) => ({ label: t.heading, items: t.storyRefs }));
     return {
       key: r.key,
       generatedAt: r.generated_at,
@@ -676,9 +679,9 @@ export async function v1Period(kind: PeriodKind, key: string | "latest") {
     : await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = ${kind} AND key = ${key}`;
   if (!r) return null;
   const c = r.content;
-  const raw: Array<Record<string, any>> = (c.themes ?? []).flatMap((t: any) => t.storyRefs ?? []);
+  const raw: StoredCitation[] = (c.themes ?? []).flatMap((t) => t.storyRefs ?? []);
   const avail = await availability([...new Set(raw.map((i) => i.itemId).filter(Boolean))] as string[]);
-  const ok = (i: Record<string, any>) => !i.itemId || (avail.get(i.itemId)?.available ?? true);
+  const ok = (i: StoredCitation) => !i.itemId || (avail.get(i.itemId)?.available ?? true);
   const gone = goneIn(avail);
   const url = periodUrl(kind, r.key);
   return {
@@ -692,10 +695,10 @@ export async function v1Period(kind: PeriodKind, key: string | "latest") {
       attribution: attribution(url),
       headline: issueLead(c, "periodic", gone)?.title ?? null,
       overview: periodOverview(c, kind, gone),
-      sections: (c.themes ?? []).map((t: any) => ({
+      sections: (c.themes ?? []).map((t) => ({
         label: String(t.heading),
         summary: sectionSummary(t, avail),
-        items: (t.storyRefs ?? []).filter(ok).map((i: any) => {
+        items: (t.storyRefs ?? []).filter(ok).map((i) => {
           const metadata = citationMetadata(i, avail.get(i.itemId));
           return {
             title: String(i.title),

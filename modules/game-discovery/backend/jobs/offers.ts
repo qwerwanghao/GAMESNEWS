@@ -7,6 +7,7 @@ import type {
 import { beijingDate } from "@aihot/contracts/time";
 import { OFFERS } from "../../offers.ts";
 import { credential } from "@aihot/backend/config";
+import { logError } from "@aihot/backend/lib/log-error";
 import { isNonArticleImage } from "@aihot/backend/lib/image-url";
 import { isCurrentFreeOffer, loadOffersSnapshot, updateOffers, type OffersSnapshot } from "../publication/offers.ts";
 
@@ -659,10 +660,11 @@ export async function refreshSteamStoreLows(): Promise<OffersSnapshot> {
 /** On startup: fill a missing snapshot without waiting for the next schedule. */
 export async function primeOffers(): Promise<void> {
   const current = await loadOffersSnapshot();
-  if (!current.freeFetchedAt) await refreshFreeOffers().catch((error) => console.error("[offers] free", error));
-  if (!current.freeSources?.some((s) => s.id === "steam")) await refreshSteamFreeOffers().catch((error) => console.error("[offers] steam-free", error));
-  if (!current.pricesFetchedAt) await refreshSteamPrices().catch((error) => console.error("[offers] prices", error));
-  if (!current.lowsFetchedAt || current.steamLowOrder !== "topsellers") await refreshSteamStoreLows().catch((error) => console.error("[offers] lows", error));
+  const primeFailure = (step: string) => (error: unknown) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "offers", step, err: logError(error) }));
+  if (!current.freeFetchedAt) await refreshFreeOffers().catch(primeFailure("free"));
+  if (!current.freeSources?.some((s) => s.id === "steam")) await refreshSteamFreeOffers().catch(primeFailure("steam-free"));
+  if (!current.pricesFetchedAt) await refreshSteamPrices().catch(primeFailure("prices"));
+  if (!current.lowsFetchedAt || current.steamLowOrder !== "topsellers") await refreshSteamStoreLows().catch(primeFailure("lows"));
 }
 
 type FreeSource = NonNullable<OffersResponse["freeSources"]>[number];

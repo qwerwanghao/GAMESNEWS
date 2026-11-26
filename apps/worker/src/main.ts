@@ -2,6 +2,7 @@
 // modules (site/modules/server.ts).
 import { assertProductionSecrets } from "@aihot/backend/config";
 import { closeDb } from "@aihot/backend/db";
+import { logError } from "@aihot/backend/lib/log-error";
 import { getBoss, stopBoss, workModuleQueues } from "@aihot/backend/jobs/queue";
 import { installModules } from "@aihot/backend/modules";
 import { SERVER_MODULES } from "@aihot/site/modules/server";
@@ -29,7 +30,7 @@ await registerPublicationJobs(boss);
 await workModuleQueues(boss);
 await registerSchedules(boss);
 for (const m of SERVER_MODULES) {
-  void m.workerStart?.().catch((error) => console.error(`[${m.name}] worker startup`, error));
+  void m.workerStart?.().catch((error) => console.error(JSON.stringify({ level: "warn", msg: "module worker startup failed", module: m.name, err: logError(error) })));
 }
 const heartbeat = startHeartbeat("worker");
 console.log(JSON.stringify({ level: "info", msg: "worker started", pid: process.pid }));

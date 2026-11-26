@@ -10,6 +10,7 @@ import { sql, type Db } from "../db.ts";
 import { isChineseText } from "../lib/text.ts";
 import { isEmptyOrLinkOnly, withXArticle } from "../content/posts.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
+import type { StoredMedia } from "../media/stored.ts";
 import { sourceOwnsPost } from "../sources/account.ts";
 import { displayTags, publicSourceName } from "./rules.ts";
 import { foldableSelectionCondition, seatedCondition, storyReportCondition } from "./scope.ts";
@@ -134,7 +135,7 @@ export function platformCondition(platform: PlatformKey | null | undefined) {
   return sql`AND (${orSql(parts)})`;
 }
 
-function mediaView(m: Record<string, any>, mode: "card" | "thumb" | "full" = "thumb", responsive = false): MediaView | null {
+function mediaView(m: StoredMedia, mode: "card" | "thumb" | "full" = "thumb", responsive = false): MediaView | null {
   const url = proxiedImage(m.url, mode);
   if (!url) return null;
   const srcSet = responsive ? proxiedImageSet(m.poster ?? m.url, mode === "full" ? "body" : "card") : null;
@@ -159,9 +160,9 @@ export function xView(row: Pick<ItemRow, "x_post" | "zh_text"> & Partial<Pick<It
       translation: !isEmptyOrLinkOnly(String(x.quoted.text ?? "")) && row.quoted_zh && row.quoted_zh.trim() !== String(x.quoted.text ?? "").trim() ? row.quoted_zh : null,
     }
     : null;
-  const media = ((x.media ?? []) as Array<Record<string, any>>)
+  const media = ((x.media ?? []) as StoredMedia[])
     .map((raw) => ({ raw, view: mediaView(raw, compact || !responsive ? "thumb" : "full", responsive) }))
-    .filter((entry): entry is { raw: Record<string, any>; view: MediaView } => entry.view !== null);
+    .filter((entry): entry is { raw: StoredMedia; view: MediaView } => entry.view !== null);
   const avatarUrl = row.author_avatar_url ?? x.avatarUrl;
   const avatarSrcSet = responsive ? proxiedImageSet(avatarUrl, "avatar") : null;
   return {

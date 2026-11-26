@@ -3,6 +3,7 @@ import { describePublicationTime } from "../sources/dates.ts";
 import { sql } from "../db.ts";
 import { collapseWhitespace, truncate } from "../lib/text.ts";
 import { produceImage, rasterImage, SVG_PASSTHROUGH_MAX_BYTES } from "../media/images.ts";
+import type { StoredMedia } from "../media/stored.ts";
 import type { ContentPart } from "../providers/llm.ts";
 import { MAX_BODY_CHARS } from "./writing.ts";
 import { withXArticle } from "../content/posts.ts";
@@ -22,7 +23,7 @@ export interface AnalyzeInputArticle {
   /** pending: no body fetched yet; ok; unconfirmed: fetching failed; none. */
   bodyStatus?: string;
   xPost: Record<string, any> | null;
-  media: Array<Record<string, any>>;
+  media: StoredMedia[];
   source: {
     name: string;
     kind: string;
@@ -43,7 +44,7 @@ export async function loadAnalyzeInput(articleId: string): Promise<AnalyzeInputA
   const [row] = await sql<{
     id: string; revision: number; title: string; url: string; author: string | null; published_at: Date | null; publication_time: string | null; discovered_at: Date;
     body_text: string | null; excerpt: string | null; body_status: string; x_post: Record<string, any> | null; x_article: { title?: string; text?: string } | null;
-    media: Array<Record<string, any>>; source_name: string; source_kind: string; tier: string; selection_class: string | null; first_party: boolean; source_tags: string[]; owner_entity_id: string | null;
+    media: StoredMedia[]; source_name: string; source_kind: string; tier: string; selection_class: string | null; first_party: boolean; source_tags: string[]; owner_entity_id: string | null;
     config: Record<string, any>; translation_zh: string | null;
   }[]>`
     SELECT a.id, a.revision, a.title, a.url, a.author, a.published_at, a.publication_time, a.discovered_at, a.body_text, a.excerpt, a.body_status, a.x_post, a.x_article, a.media,
@@ -103,7 +104,7 @@ export function buildMaterial(a: AnalyzeInputArticle): string {
  * A post without its own image shows the quoted post's (a reaction to a chart or a launch card).
  */
 export async function firstImagePart(a: Pick<AnalyzeInputArticle, "media"> & Partial<Pick<AnalyzeInputArticle, "xPost">>): Promise<ContentPart | null> {
-  const image = [...(a.xPost?.media ?? []), ...(a.xPost?.quoted?.media ?? []), ...(a.media ?? [])].find((m: any) => m.kind === "image" && m.url);
+  const image = [...(a.xPost?.media ?? []), ...(a.xPost?.quoted?.media ?? []), ...(a.media ?? [])].find((m) => m.kind === "image" && m.url);
   if (!image) return null;
   try {
     let { body, type } = await produceImage(String(image.url), "thumb");

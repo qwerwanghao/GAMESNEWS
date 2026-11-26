@@ -2,7 +2,7 @@
 // button on phones), the phone bar of 精选 and 全部, and search.
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
-import { CATEGORY_KEYS, CATEGORY_LABELS, type CategoryKey, type ChannelKey, type PlatformKey, type SectionKey } from "@aihot/contracts/taxonomy";
+import { CATEGORY_LABELS, type CategoryKey, type ChannelKey, type PlatformKey, type SectionKey } from "@aihot/contracts/taxonomy";
 import { PLATFORM_GROUPS } from "@aihot/industry/platforms";
 import { SECTIONS, sectionRule } from "@aihot/industry/sections";
 import { SITE } from "@aihot/site";

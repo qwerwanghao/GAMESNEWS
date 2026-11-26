@@ -9,6 +9,7 @@ import { test } from "node:test";
 import sharp from "sharp";
 import { load } from "cheerio";
 import { chromium } from "@playwright/test";
+import { SITE_ROOT_META } from "../deploy/pages/site-root.ts";
 
 const published = "https://example.invalid/gamehot/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
@@ -478,7 +479,7 @@ test("Pages search and saved cards show current snapshot images, never stale pri
     page.setDefaultTimeout(3000);
     const imageUrl = `${published}media/12345678901234567890.png`;
     const item = { id: "item1", title: "搜索测试", available: true, image: { url: imageUrl, alt: "封面" } };
-    const html = '<meta name="gamehot-site-root" content="https://example.invalid/gamehot/"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6"><input id="site-search"><p data-search-status></p><div data-search-results></div></div></div></main></body>';
+    const html = `<meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6"><input id="site-search"><p data-search-status></p><div data-search-results></div></div></div></main></body>`;
     const image = await sharp({ create: { width: 90, height: 60, channels: 3, background: "red" } }).png().toBuffer();
     await page.route("https://example.invalid/**", async (route) => {
       if (route.request().url().endsWith("search-index.json")) await route.fulfill({ json: [item] });
@@ -499,6 +500,24 @@ test("Pages search and saved cards show current snapshot images, never stale pri
     assert.equal(await page.locator('article[data-item-id="item1"] img').getAttribute("src"), imageUrl);
     assert.equal(await page.locator('article[data-item-id="gone"] img').count(), 0);
   } finally { await browser.close(); }
+});
+
+test("Pages hot page names the window the ranking was computed over, and the snapshot scripts agree on the site root", async () => {
+  const fixture = await exportFixture({
+    // The live header's label sits in its own element next to a decorative dot, above the heading.
+    htmlByPath: { "/hot": '<header><div><div class="flex"><span aria-hidden="true"></span>实时热度</div><h1>热点榜</h1><p>过去 24 小时</p></div></header><section id="hot-method"></section>' },
+    json: { "/api/site/hot": { entries: [], windowHours: 24 } },
+  });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const hot = await readFile(path.join(fixture.output, "hot/index.html"), "utf8");
+    assert.ok(hot.includes("近 24 小时热度") && !hot.includes("实时热度"), "the snapshot does not call a windowed ranking real time");
+    const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    assert.equal($(`meta[name="${SITE_ROOT_META}"]`).attr("content"), published);
+    const client = new URL($("script[src*='assets/snapshot-'][src$='.js']").attr("src")!).pathname.replace("/gamehot/", "");
+    const script = await readFile(path.join(fixture.output, client), "utf8");
+    assert.ok(script.includes(`meta[name="${SITE_ROOT_META}"]`), "static.js reads the site root the exporter writes");
+  } finally { await fixture.cleanup(); }
 });
 
 test("Pages publishes the repository README on every replacement of the snapshot", () => {

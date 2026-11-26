@@ -18,6 +18,7 @@
 // (isHistorical) founds no event. A report about to open a card is compared with the cards readers
 // already see (cards.ts). Runs serially (queue concurrency 1).
 import { modelFor, modelRoute } from "../editorial/models.ts";
+import type { FactFrame, StructureOutput } from "../editorial/analyze.ts";
 import { beijingDate, beijingMidnight } from "@aihot/contracts/time";
 import { sql, type Db, type Tx } from "../db.ts";
 import { newShortId, newUuid } from "../lib/ids.ts";
@@ -121,10 +122,10 @@ async function createStory(db: Db, title: string, at: Date): Promise<number> {
   return row!.id;
 }
 
-async function createFact(db: Db, storyId: number, title: string, frame: Record<string, any> | null, at: Date): Promise<number> {
+async function createFact(db: Db, storyId: number, title: string, frame: FactFrame | null, at: Date): Promise<number> {
   let occurred = typeof frame?.occurredAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(frame.occurredAt) ? beijingMidnight(frame.occurredAt) : null;
-  if (occurred && (!Number.isFinite(+occurred) || beijingDate(occurred) !== frame!.occurredAt)) occurred = null;
-  const conditions = Array.isArray(frame?.conditions) ? frame.conditions.map((c: { text?: string }) => c.text).filter(Boolean).join("；") || null : null;
+  if (occurred && (!Number.isFinite(+occurred) || beijingDate(occurred) !== frame?.occurredAt)) occurred = null;
+  const conditions = Array.isArray(frame?.conditions) ? frame.conditions.map((c) => c?.text).filter(Boolean).join("；") || null : null;
   const [row] = await db<{ id: number }[]>`
     INSERT INTO facts (public_id, story_id, title, subject, action, object, conditions, occurred_at, created_at)
     VALUES (${`f${newShortId(8)}`}, ${storyId}, ${title}, ${frame?.subject ?? null}, ${frame?.action ?? null}, ${frame?.object ?? null}, ${conditions}, ${occurred}, ${at})
@@ -288,7 +289,7 @@ export async function groupArticle(articleId: string, opts: GroupOptions = {}): 
 }
 
 /** An analysis that says the material cannot establish what the current news is: grouping confirms no fact for it. */
-export const unsupportedMaterial = (output: Record<string, any> | null | undefined): boolean => output?.scope === "unknown" && !output.fact;
+export const unsupportedMaterial = (output: StructureOutput | null | undefined): boolean => output?.scope === "unknown" && !output.fact;
 
 async function decide(articleId: string, opts: GroupOptions, revision: number, recheckSelection: boolean, addedValue: boolean | null): Promise<GroupResult & { replaces?: { ids: string[]; title: string } }> {
   const [a] = await sql<ArticleRow[]>`
@@ -306,7 +307,7 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
     await markGrouped(articleId, a.revision, { addsValue: true, reason: "人工确认的归属" });
     return { verdict: "manual", factId: manual.factId };
   }
-  const [an] = await sql<{ input_revision: number; relevance: string | null; title_zh: string | null; summary_zh: string | null; output: Record<string, any> | null; composite: boolean }[]>`
+  const [an] = await sql<{ input_revision: number; relevance: string | null; title_zh: string | null; summary_zh: string | null; output: StructureOutput | null; composite: boolean }[]>`
     SELECT input_revision, relevance, title_zh, summary_zh, output, ${latestCompositeCondition(sql`${articleId}`)} AS composite
     FROM analyses WHERE article_id = ${articleId} ORDER BY input_revision DESC, id DESC LIMIT 1`;
   if (an && an.input_revision !== a.revision && a.participation_mode === "editorial") {
@@ -368,7 +369,7 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
     return { verdict: "kept", factId: kept.factId, storyId: kept.storyId, replaces };
   }
 
-  const frame = (an?.output?.fact ?? null) as Record<string, any> | null;
+  const frame = an?.output?.fact ?? null;
   if (!an || an.relevance !== "pass") {
     await markGrouped(articleId, a.revision, { addsValue: false, reason: "未通过内容分析" });
     return { verdict: "standalone" };
@@ -531,7 +532,7 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
     const fact = factId ?? (await createFact(tx, story, newTitle, frame, observedAt));
     const [hasPrimary] = await tx<{ n: number }[]>`SELECT count(*) AS n FROM fact_articles WHERE fact_id = ${fact} AND role = 'primary'`;
     const role = a.first_party && Number(hasPrimary?.n ?? 0) === 0 ? "primary" : "report";
-    const evidence = [frame?.evidence, ...(Array.isArray(frame?.conditions) ? frame.conditions.map((c: { quote?: string }) => c.quote) : [])].filter((x): x is string => typeof x === "string" && !!x).join("\n") || null;
+    const evidence = [frame?.evidence, ...(Array.isArray(frame?.conditions) ? frame.conditions.map((c) => c?.quote) : [])].filter((x): x is string => typeof x === "string" && !!x).join("\n") || null;
     await tx`INSERT INTO fact_articles (fact_id, article_id, role, evidence, created_at) VALUES (${fact}, ${articleId}, ${role}, ${evidence}, ${observedAt}) ON CONFLICT (fact_id, article_id) DO NOTHING`;
     await recordSignal(tx, story, articleId, source, "editorial", observedAt);
     await recordDecision(tx, articleId, fact, story, verdict, decisionCandidates, receipts[0] ?? null);

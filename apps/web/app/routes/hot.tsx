@@ -39,7 +39,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
     : "";
   return pageMeta({
     title: SEO_TITLES.hot,
-    description: `${lead}${subjectAfter("过去 48 小时", "圈")}讨论最多的 10 个事件：热度、走势，以及都有谁在报道。`,
+    description: `${lead}${subjectAfter(hot ? `过去 ${hot.windowHours} 小时` : "近期", "圈")}讨论最多的 10 个事件：热度、走势，以及都有谁在报道。`,
     path: "/hot",
     image: "/og/pages/hot.png",
     jsonLd: entries.length ? archiveLd("/hot", SEO_TITLES.hot, entries.map((e) => ({ path: `/story/${e.story.publicId}`, name: e.story.title }))) : undefined,

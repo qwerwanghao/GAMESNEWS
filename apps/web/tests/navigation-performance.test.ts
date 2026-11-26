@@ -15,6 +15,7 @@ import { readFile } from "node:fs/promises";
 import { before, after, test } from "node:test";
 import { chromium, webkit, expect, type Browser } from "@playwright/test";
 import type { ReportDetail } from "@aihot/contracts/site";
+import { SITE_ROOT_META } from "../../../deploy/pages/site-root.ts";
 import { FIXTURE_AT as at, fakeApi, feedItem, itemDetail, startWebServer, visit, type WebServer } from "./web-server.ts";
 
 const item = feedItem({id:'navigation-fixture',title:'性能检查文章'});
@@ -165,7 +166,7 @@ test('search from a filtered feed keeps tag and category on desktop and phone',a
 
 test('static tag browsing keeps exact tags while combining categories and searches',async()=>{
   const script=await readFile(new URL('../../../deploy/pages/static.js',import.meta.url),'utf8');
-  const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="gamehot-site-root" content="http://snapshot.invalid/"></head>
+  const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="http://snapshot.invalid/"></head>
   <body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
     <header data-phone-bar><button type="button" aria-label="筛选">筛选</button><button type="button" aria-label="搜索">搜索</button></header>
     <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/s-platform/">平台与硬件</a></nav>

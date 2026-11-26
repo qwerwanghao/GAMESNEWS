@@ -138,6 +138,9 @@ export const StructureSchema = z.object({
   subjects: z.array(z.string()).max(6).catch([]),
   fact: FactSchema,
 });
+/** What the structure step stores in `analysis.output`. */
+export type StructureOutput = z.infer<typeof StructureSchema>;
+export type FactFrame = z.infer<typeof FactSchema>;
 
 const UnderstandSchema = z.object({
   itemType: z.enum(ITEM_TYPES),

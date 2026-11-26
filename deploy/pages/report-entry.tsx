@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import type { ReportKind, ReportNavigationEntry } from "@aihot/contracts/site";
 import { Halftone } from "../../apps/web/app/features/report/Halftone";
 import { IssueDots } from "../../apps/web/app/features/report/IssueDots";
+import { SITE_ROOT_SELECTOR } from "./site-root";
 
 interface ReportData { kind: ReportKind; key: string; issueNumber: number; index: ReportNavigationEntry[] }
 
@@ -16,7 +17,7 @@ function Dots({ data, root }: { data: ReportData; root: URL }) {
   return <IssueDots kind={data.kind} reportKey={data.key} issueNumber={data.issueNumber} index={data.index} />;
 }
 
-const rootValue = document.querySelector<HTMLMetaElement>('meta[name="gamehot-site-root"]')?.content;
+const rootValue = document.querySelector<HTMLMetaElement>(SITE_ROOT_SELECTOR)?.content;
 const dataPath = document.body.dataset.snapshotReport;
 if (rootValue && dataPath) {
   const root = new URL(rootValue);

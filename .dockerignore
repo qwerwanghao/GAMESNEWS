@@ -9,4 +9,12 @@ apps/web/.react-router
 docker-compose.override.yml
 .git
 .github
+.claude
+skills
 *.log
+# Not read at run time: the test suite, the docs and the README banner never enter the image.
+tests
+docs
+assets
+deploy/aeonfree
+deploy/pages/*.md

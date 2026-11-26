@@ -15,7 +15,7 @@ x-backend: &backend
   env_file: .env
   environment: &backend-env
     NODE_ENV: production
-    DATABASE_URL: postgres://aihot:${POSTGRES_PASSWORD:-aihot}@db:5432/aihot
+    DATABASE_URL: "postgres://aihot:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is empty: run node scripts/init-env.ts or fill it into .env (docs/deploy.md)}@db:5432/aihot"
     AIHOT_DATA_DIR: /data
     SITE_URL: ${SITE_URL:-http://localhost:3000}
     TRUST_PROXY: ${TRUST_PROXY:-false}
@@ -34,7 +34,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: aihot
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aihot}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is empty: run node scripts/init-env.ts or fill it into .env (docs/deploy.md)}"
       POSTGRES_DB: aihot
     volumes:
       - db:/var/lib/postgresql/data

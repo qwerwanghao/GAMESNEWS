@@ -1,6 +1,7 @@
 // 全类型热度榜采集：从 Steam 官方 IStoreQueryService 拉取 20 个游戏类型当前热销前 10，写入 settings 快照。
 import { beijingDate } from "@aihot/contracts/time";
 import { GENRE_RANKINGS, RANKINGS_SOURCE, type GenreRankingConfig } from "../../rankings.ts";
+import { logError } from "@aihot/backend/lib/log-error";
 import { isNonArticleImage } from "@aihot/backend/lib/image-url";
 import {
   loadRankingsSnapshot,
@@ -248,6 +249,6 @@ export async function primeRankings(): Promise<void> {
   const current = await loadRankingsSnapshot();
   const missing = !current.fetchedAt || GENRE_RANKINGS.some((g) => !(current.genres[g.slug]?.items.length));
   if (missing) {
-    await refreshGenreRankings().catch((error) => console.error("[rankings] prime", error));
+    await refreshGenreRankings().catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "rankings", err: logError(error) })));
   }
 }

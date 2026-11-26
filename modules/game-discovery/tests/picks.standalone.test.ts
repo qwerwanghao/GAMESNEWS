@@ -6,7 +6,7 @@ import type { ImageView } from "@aihot/contracts/site";
 import type { PickCollectionView } from "@aihot/game-discovery/contracts";
 import { readFileSync } from "node:fs";
 
-const candidates = JSON.parse(readFileSync(new URL("../modules/game-discovery/game-images.json", import.meta.url), "utf8")) as {
+const candidates = JSON.parse(readFileSync(new URL("../game-images.json", import.meta.url), "utf8")) as {
   name: string; url: string; sourceUrl: string; width: number; height: number;
 }[];
 process.env.IMG_PROXY_SIGN_SECRET = "test-img-secret-0123456789";
@@ -35,7 +35,7 @@ test("picks are available through the site HTTP API", async () => {
       assert.ok(pick.label && pick.label.trim().length > 0, `${pick.slug} missing short tab label`);
     }
     for (const file of ["site/pages/terms.md", "site/pages/privacy.md"]) {
-      const content = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+      const content = readFileSync(new URL(`../../../${file}`, import.meta.url), "utf8");
       assert.ok(!content.includes("请填写") && !content.includes("草稿") && !content.includes("请写明") && !content.includes("请在这里写明"), `${file} still contains placeholder copy`);
       assert.ok(content.includes("GAMEHOT 项目维护者"), `${file} includes site maintainer`);
     }

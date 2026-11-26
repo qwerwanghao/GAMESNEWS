@@ -31,12 +31,13 @@ GAMEHOT 优先采集平台和厂商公告，辅以游戏媒体，以发售、更
 - 代码改动的检查顺序：
   ```bash
   npm run typecheck
+  npm run lint
   npm run build -w @aihot/web && npm run test:web
   DATABASE_URL=postgres://127.0.0.1:5432/<名字>_test npm test
   npm run test:standalone
   ```
 - `npm test` 会为每个数据库测试文件创建独立副本；数据库名必须以 `_test` 或 `_ci` 结尾，账号需有建库权限。`*.standalone.test.ts` 不接数据库，由 `npm run test:standalone` 单独运行；测试中的模型、付费接口和推送只连本地假服务。
-- Web 测试使用 Playwright Chromium/WebKit；缺浏览器时运行 `npx playwright install --with-deps chromium webkit`。仓库没有 lint/format 脚本，CI 的权威检查见 `.github/workflows/check.yml`。
+- Web 测试使用 Playwright Chromium/WebKit；缺浏览器时运行 `npx playwright install --with-deps chromium webkit`。`npm run lint`（oxlint）只查未使用的变量和确定的错误，仓库没有格式化脚本，缩进和换行按 `.editorconfig`；CI 的权威检查见 `.github/workflows/check.yml`。
 - 站点启动后再运行 `node scripts/smoke.ts --base http://localhost:3000`；MCP 合约检查用 `node scripts/mcp-check.ts http://localhost:3000/api/mcp`。
 - `tests/` 中仍有框架/AI 示例行业的分类、标签和公司（如 `ai-models`、“模型发布”、Anthropic）；改了 `industry/taxonomy.ts` 后把这些测试例子换成新行业对应项，不要误改测试要验证的规则。
 

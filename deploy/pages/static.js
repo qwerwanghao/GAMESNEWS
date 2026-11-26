@@ -1,6 +1,9 @@
 // Small browser-only interactions for the static copies of the original reader pages.
+// The storage keys below are where readers of a published snapshot keep their stars and marks: they
+// stay as they are, whatever the site is called, so an existing reader's data remains readable.
 (() => {
-  const root = document.querySelector('meta[name="gamehot-site-root"]')?.content;
+  // Keep in sync with SITE_ROOT_META in site-root.ts (the pages-publish test checks both).
+  const root = document.querySelector('meta[name="snapshot-site-root"]')?.content;
   if (!root) return;
   const url = (part = "") => new URL(part, root).href;
   const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key) || "null") ?? fallback; } catch { return fallback; } };

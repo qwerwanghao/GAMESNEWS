@@ -11,10 +11,12 @@ function inline(s: string, site: string): string {
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, text: string, href: string) => {
     // A link to this site's own address becomes an in-site path; any other address opens in a new tab.
+    // Only http(s) addresses and in-site paths become links; any other scheme (javascript:, data:, …) stays text.
     const own = href === site || href.startsWith(`${site}/`);
+    const path = own ? href.slice(site.length) || "/" : href;
+    if (!path.startsWith("/") && !/^https?:\/\//.test(href)) return text;
     const external = /^https?:\/\//.test(href) && !own;
-    const h = own ? href.slice(site.length) || "/" : href;
-    return `<a href="${h}"${external ? ' target="_blank" rel="noopener noreferrer"' : ""}>${text}</a>`;
+    return `<a href="${path}"${external ? ' target="_blank" rel="noopener noreferrer"' : ""}>${text}</a>`;
   });
   // Bare URLs.
   out = out.replace(/(^|[\s（(])((?:https?:\/\/)[^\s<）)]+)/g, (_m, pre: string, url: string) => `${pre}<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`);

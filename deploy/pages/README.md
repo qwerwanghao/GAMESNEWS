@@ -4,16 +4,13 @@ GAMEHOT 从本机匿名读者页面和公开资讯接口生成静态快照，沿
 
 快照可提供精选、全部动态和日报、周报、月报五个 RSS 订阅。导出成功的订阅及其站内阅读链接使用配置的 Pages 项目路径。
 
-关于页使用原站的信源河流组件，事件页使用原站的热度图。首页热点少于三条时，也显示真实榜单；当天没有入选精选时，首页单独展示当天最新动态。热点页单独列出最近的单条报道，不把它们当成多信源热点。更新日志记录网站功能改动，新闻仍在资讯流中更新。更新这些原站组件后，安装开发依赖并重新生成随仓库保存的快照组件：
+关于页使用原站的信源河流组件，事件页使用原站的热度图。首页热点少于三条时，也显示真实榜单；当天没有入选精选时，首页单独展示当天最新动态。热点页单独列出最近的单条报道，不把它们当成多信源热点。更新日志记录网站功能改动，新闻仍在资讯流中更新。更新这些原站组件后，重新生成随仓库保存的快照组件：
 
 ```bash
-node node_modules/rolldown/bin/cli.mjs deploy/pages/river-entry.tsx --tsconfig apps/web/tsconfig.json --platform browser --format iife --minify --transform.define 'process.env.NODE_ENV:"production"' --file deploy/pages/river.bundle.js
-node node_modules/rolldown/bin/cli.mjs deploy/pages/report-entry.tsx --tsconfig apps/web/tsconfig.json --platform browser --format iife --minify --transform.define 'process.env.NODE_ENV:"production"' --file deploy/pages/report.bundle.js
-node node_modules/rolldown/bin/cli.mjs deploy/pages/story-entry.tsx --tsconfig apps/web/tsconfig.json --platform browser --format iife --minify --transform.define 'process.env.NODE_ENV:"production"' --file deploy/pages/story.bundle.js
-node node_modules/rolldown/bin/cli.mjs deploy/pages/hot-renderer.tsx --tsconfig apps/web/tsconfig.json --platform node --format esm -e react -e react/jsx-runtime -e react-dom -e react-dom/server -e react-router --file deploy/pages/hot-renderer.bundle.mjs
-node node_modules/rolldown/bin/cli.mjs deploy/pages/timeline-renderer.tsx --tsconfig apps/web/tsconfig.json --platform node --format esm -e react -e react/jsx-runtime -e react-dom -e react-dom/server -e react-router --file deploy/pages/timeline-renderer.bundle.mjs
-node node_modules/rolldown/bin/cli.mjs deploy/pages/archive-renderer.tsx --tsconfig apps/web/tsconfig.json --platform node --format esm -e react -e react/jsx-runtime -e react-dom -e react-dom/server -e react-router --file deploy/pages/archive-renderer.bundle.mjs
+npm run build:pages
 ```
+
+CI 运行 `npm run check:pages`：在临时目录重新打包并与仓库中的文件逐字节比较，改了原站组件却忘记重新生成时检查失败。
 
 发布目标使用独立的公开仓库，默认分支为 `main`，Pages 发布源为 `main` 的根目录。同步器用本次快照替换该分支的文件，因此输出仓库专门存放生成的页面和资源。采集、模型、数据库和管理后台继续在 Ubuntu 上运行。Ubuntu 主动向 GitHub 推送，网页服务在本机回环接口监听。
 

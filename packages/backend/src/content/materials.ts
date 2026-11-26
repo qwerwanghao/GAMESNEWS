@@ -305,15 +305,17 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
     }
     existing = await lockMaterial(db, identityKey);
   }
+  // The insert lost to a concurrent first discovery, whose row the lock now holds; without it there is nothing to update.
+  if (!existing) throw new Error(`material ${identityKey}: not found after the insert lost its race`);
   await db`INSERT INTO article_discoveries (article_id, source_id, via, discovered_at)
-           VALUES (${existing!.id}, ${m.sourceId}, ${m.via}, ${discoveredAt}) ON CONFLICT DO NOTHING`;
-  const unchanged: MaterialResult = { articleId: existing!.id, created: false, revised: false, backfill: existing!.backfill };
+           VALUES (${existing.id}, ${m.sourceId}, ${m.via}, ${discoveredAt}) ON CONFLICT DO NOTHING`;
+  const unchanged: MaterialResult = { articleId: existing.id, created: false, revised: false, backfill: existing.backfill };
   // Configuration may have gained a verified publisher since this same discovery channel last
   // saw the URL. Reconcile before accepting any of that channel's material changes.
-  if (await reconcileMaterialSource(db, existing!.id, { sourceId: m.sourceId, author: m.author })) {
-    if (existing!.participation_mode !== "editorial") {
+  if (await reconcileMaterialSource(db, existing.id, { sourceId: m.sourceId, author: m.author })) {
+    if (existing.participation_mode !== "editorial") {
       const [pending] = await db`SELECT 1 FROM articles a JOIN sources s ON s.id = a.source_id
-        WHERE a.id = ${existing!.id} AND s.participation_mode = 'editorial'
+        WHERE a.id = ${existing.id} AND s.participation_mode = 'editorial'
           AND NOT EXISTS (SELECT 1 FROM analyses an WHERE an.article_id = a.id AND an.input_revision = a.revision AND an.relevance IS NOT NULL)`;
       if (pending) unchanged.processingNeeded = true;
     }
@@ -322,47 +324,47 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
   // Another source listing the same material (an aggregator, a translated mirror, a hot signal) is a
   // discovery only: its title and summary are its own rendering, and taking them made the article flip
   // between the two sources' versions on every fetch. Only the article's own source revises it.
-  if (existing!.source_id !== m.sourceId) {
+  if (existing.source_id !== m.sourceId) {
     return unchanged;
   }
   // Recover source precision only when the new reading describes the stored instant. No guessed
   // midnight heuristic and no paid reanalysis for an unchanged article.
-  if (m.publicationTime && m.publishedAt && existing!.published_at?.getTime() === m.publishedAt.getTime()
-      && (existing!.publication_time === null || existing!.publication_time.length === 10 && m.publicationTime.length > 10)) {
+  if (m.publicationTime && m.publishedAt && existing.published_at?.getTime() === m.publishedAt.getTime()
+      && (existing.publication_time === null || existing.publication_time.length === 10 && m.publicationTime.length > 10)) {
     await db`UPDATE articles SET publication_time = ${m.publicationTime}
-      WHERE id = ${existing!.id}`;
+      WHERE id = ${existing.id}`;
   }
-  const time = existing!.published_at ? null : await fillPublicationTime(db, existing!.id, m.publishedAt, FUTURE_TOLERANCE_MS, m.publicationTime);
+  const time = existing.published_at ? null : await fillPublicationTime(db, existing.id, m.publishedAt, FUTURE_TOLERANCE_MS, m.publicationTime);
   // What the row will hold after this report: a listing without body keeps the stored (extracted) body.
-  const bodyText = m.bodyText ?? existing!.body_text;
-  const excerpt = m.excerpt ?? existing!.excerpt;
+  const bodyText = m.bodyText ?? existing.body_text;
+  const excerpt = m.excerpt ?? existing.excerpt;
   const next = contentHash({ title, bodyText, excerpt });
-  if (!time && existing!.content_hash === next) {
-    await updatePresentation(db, existing!.id, { html: m.bodyHtml, media: m.media });
+  if (!time && existing.content_hash === next) {
+    await updatePresentation(db, existing.id, { html: m.bodyHtml, media: m.media });
     return unchanged;
   }
-  if (!time && existing!.content_hash === null) {
+  if (!time && existing.content_hash === null) {
     // Imported history carries no hash of this form (its collectors normalised differently): the
     // first report here records the baseline instead of a revision, so an import does not send
     // every article a source still lists back to paid analysis. The baseline joins the history, so
     // a later return to it is recognised as a version seen before.
-    await db`UPDATE articles SET content_hash = ${next}, excerpt = coalesce(excerpt, ${m.excerpt ?? null}) WHERE id = ${existing!.id}`;
+    await db`UPDATE articles SET content_hash = ${next}, excerpt = coalesce(excerpt, ${m.excerpt ?? null}) WHERE id = ${existing.id}`;
     await db`INSERT INTO article_revisions (article_id, revision, content_hash, title, body_text)
-             VALUES (${existing!.id}, ${existing!.revision}, ${next}, ${title}, ${bodyText}) ON CONFLICT DO NOTHING`;
+             VALUES (${existing.id}, ${existing.revision}, ${next}, ${title}, ${bodyText}) ON CONFLICT DO NOTHING`;
     return unchanged;
   }
   // A version this article already had is no new material (listings that alternate between two
   // renderings, pages that rotate promotions): the current revision was analysed and published once
   // already. Any earlier version counts, however long ago: a rotation with many variants would
   // otherwise start over, and a real edit reverted later is rare and loses nothing.
-  const [seen] = await db`SELECT 1 FROM article_revisions WHERE article_id = ${existing!.id} AND content_hash = ${next} LIMIT 1`;
+  const [seen] = await db`SELECT 1 FROM article_revisions WHERE article_id = ${existing.id} AND content_hash = ${next} LIMIT 1`;
   if (!time && seen) return unchanged;
   // Nor is the stored version with other characters lost in transit, or with them restored, or with other trailing counts.
-  if (!time && sameBarringLoss(existing!.title, title) && sameBarringLoss(existing!.body_text, bodyText)
-      && (sameBarringLoss(existing!.excerpt, excerpt) || sameBarringLoss(maskTrailingCounts(existing!.excerpt), maskTrailingCounts(excerpt)))) return unchanged;
+  if (!time && sameBarringLoss(existing.title, title) && sameBarringLoss(existing.body_text, bodyText)
+      && (sameBarringLoss(existing.excerpt, excerpt) || sameBarringLoss(maskTrailingCounts(existing.excerpt), maskTrailingCounts(excerpt)))) return unchanged;
 
   const media = m.media ? sql.json(m.media as never) : null;
-  await reviseMaterial(db, existing!.id, {
+  await reviseMaterial(db, existing.id, {
     set: sql`title = ${title}, author = coalesce(${m.author ?? null}, author), language = coalesce(${m.language ?? null}, language),
       source_updated_at = ${m.sourceUpdatedAt ?? null}, excerpt = coalesce(${m.excerpt ?? null}, excerpt),
       body_text = coalesce(${m.bodyText ?? null}, body_text), body_html = coalesce(${m.bodyHtml ?? null}, body_html),
@@ -371,7 +373,7 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
       x_post = coalesce(${m.xPost ? sql.json(m.xPost as never) : null}, x_post)`,
     hash: next, title, bodyText,
   });
-  return { articleId: existing!.id, created: false, revised: true, backfill: time?.backfill ?? existing!.backfill };
+  return { articleId: existing.id, created: false, revised: true, backfill: time?.backfill ?? existing.backfill };
 }
 
 /** Caller holds the material lock. A presentation update preserves all semantic processing state. */
@@ -414,8 +416,9 @@ export async function reviseMaterial(db: Db, articleId: string, revision: { set:
       updated_at = now()
     WHERE id = ${articleId}
     RETURNING revision`;
+  if (!row) return;
   await db`INSERT INTO article_revisions (article_id, revision, content_hash, title, body_text)
-           VALUES (${articleId}, ${row!.revision}, ${revision.hash}, ${revision.title}, ${revision.bodyText})`;
+           VALUES (${articleId}, ${row.revision}, ${revision.hash}, ${revision.title}, ${revision.bodyText})`;
   // Only withdraw an existing projection; the first publication still belongs to completed analysis.
   if ((await db`SELECT 1 FROM publications WHERE article_id = ${articleId}`).length) {
     const published = await publishArticleTx(db as Tx, articleId);

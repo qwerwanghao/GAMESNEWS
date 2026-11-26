@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "ignorePatterns": ["**/*.bundle.js", "**/*.bundle.mjs", "**/build/**", "**/.react-router/**", "site/public/**"],
+  "categories": { "correctness": "off" },
+  "rules": {
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "ignoreRestSiblings": true }],
+    "no-cond-assign": "error",
+    "no-constant-condition": "error",
+    "no-constructor-return": "error",
+    "no-dupe-keys": "error",
+    "no-self-assign": "error",
+    "no-unreachable": "error",
+    "no-unsafe-finally": "error",
+    "no-useless-escape": "error",
+    "valid-typeof": "error"
+  }
+}

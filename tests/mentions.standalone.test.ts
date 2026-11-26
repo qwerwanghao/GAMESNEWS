@@ -1,112 +1,112 @@
 // Names in the site's own text (a summary, an event's overview, a report's paragraphs) link to the page
-// about them: a model's page, a company's topic. Only the first mention on a page links, a longer name
+// about them: a game's page, a company's topic. Only the first mention on a page links, a longer name
 // wins over a name inside it, and a Latin name must stand as a whole word.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { linkMentions, mentionedTargets, withoutSharedNames, type MentionRun, type MentionTarget } from "@aihot/contracts/mentions";
 
 const targets: MentionTarget[] = [
-  { href: "/models/opus", names: ["Claude Opus 5.5"] },
-  { href: "/topics/anthropic", names: ["Anthropic", "Claude"] },
-  { href: "/models/gpt", names: ["GPT-5.5"] },
-  { href: "/topics/openai", names: ["OpenAI"] },
-  { href: "/models/flash", names: ["DeepSeek V4.1 Flash"] },
-  { href: "/models/m27", names: ["MiniMax M 2.7"] },
-  { href: "/models/oss", names: ["gpt-oss-120b"] },
-  { href: "/models/command", names: ["Command A"] },
-  { href: "/topics/meta", names: ["Meta", "Meta AI"] },
+  { href: "/topics/switch", names: ["Nintendo Switch 2"] },
+  { href: "/topics/nintendo", names: ["Nintendo", "任天堂"] },
+  { href: "/topics/ps5-pro", names: ["PlayStation 5 Pro"] },
+  { href: "/topics/capcom", names: ["Capcom", "卡普空"] },
+  { href: "/topics/re9", names: ["Resident Evil 9"] },
+  { href: "/topics/sf6", names: ["Street Fighter 6"] },
+  { href: "/topics/elden-ring", names: ["Elden Ring"] },
+  { href: "/topics/ea", names: ["EA", "艺电"] },
   { href: "/topics/nvidia", names: ["英伟达"] },
-  { href: "/models/k3", names: ["Kimi K3"] },
+  { href: "/topics/gta", names: ["GTA 6"] },
 ];
 
 /** The linked runs of each text as "[name→href]" between plain strings. */
 const show = (runs: MentionRun[][]) => runs.map((r) => r.map((x) => (typeof x === "string" ? x : `[${x.text}→${x.href}]`)).join(""));
 
 test("the longest name wins, and only the first mention of each page links", () => {
-  assert.deepEqual(show(linkMentions(["Anthropic 发布 Claude Opus 5.5，Claude 用户可以直接用。", "Claude Opus 5.5 比 GPT-5.5 便宜。"], targets)), [
-    "[Anthropic→/topics/anthropic] 发布 [Claude Opus 5.5→/models/opus]，Claude 用户可以直接用。",
-    "Claude Opus 5.5 比 [GPT-5.5→/models/gpt] 便宜。",
+  assert.deepEqual(show(linkMentions(["任天堂发布 Nintendo Switch 2，Nintendo 用户可以直接用。", "Nintendo Switch 2 比 PlayStation 5 Pro 便宜。"], targets)), [
+    "[任天堂→/topics/nintendo]发布 [Nintendo Switch 2→/topics/switch]，Nintendo 用户可以直接用。",
+    "Nintendo Switch 2 比 [PlayStation 5 Pro→/topics/ps5-pro] 便宜。",
   ]);
 });
 
 test("a Latin name stands as a whole word; a Chinese one needs no boundary", () => {
-  assert.deepEqual(show(linkMentions(["GPT-5.55 和 GPT-5.5-mini 不是 Metaverse 里的 Meta，Kimi K3.1 也不是。英伟达发布新卡。"], targets)), [
-    "GPT-5.55 和 GPT-5.5-mini 不是 Metaverse 里的 [Meta→/topics/meta]，Kimi K3.1 也不是。[英伟达→/topics/nvidia]发布新卡。",
+  assert.deepEqual(show(linkMentions(["GTA 6.5 和 GTA 6-mini 不是 EAs 里的 EA，Resident Evil 9.1 也不是。卡普空发布新卡。"], targets)), [
+    "GTA 6.5 和 GTA 6-mini 不是 EAs 里的 [EA→/topics/ea]，Resident Evil 9.1 也不是。[卡普空→/topics/capcom]发布新卡。",
   ]);
 });
 
 test("a name followed by a Latin word is the start of a longer name and does not link", () => {
-  assert.deepEqual(show(linkMentions(["Claude Code 和 GPT-5.5 Pro 更新，GPT-5.5 和 Claude 都在"], targets)), [
-    "Claude Code 和 GPT-5.5 Pro 更新，[GPT-5.5→/models/gpt] 和 [Claude→/topics/anthropic] 都在",
+  assert.deepEqual(show(linkMentions(["Capcom Co 和 Nintendo Switch 2 Lite 发布，Nintendo Switch 2 和 Capcom 都在"], targets)), [
+    "Capcom Co 和 Nintendo Switch 2 Lite 发布，[Nintendo Switch 2→/topics/switch] 和 [Capcom→/topics/capcom] 都在",
   ]);
-  assert.deepEqual(show(linkMentions(["英伟达 Kimi K3 合作，英伟达H200"], targets)), ["英伟达 [Kimi K3→/models/k3] 合作，英伟达H200"]);
+  // Also when a Latin name follows directly: "卡普空GP" is held the same way.
+  assert.deepEqual(show(linkMentions(["卡普空 GTA 6 合作，卡普空GP"], targets)), ["卡普空 [GTA 6→/topics/gta] 合作，卡普空GP"]);
   // A shorter name inside the longer one is part of it too, and its page still links at its next mention.
-  const ali = [{ href: "/topics/qwen", names: ["阿里巴巴", "阿里云", "阿里"] }, { href: "/models/q", names: ["Qwen3.8-27B"] }];
-  assert.deepEqual(show(linkMentions(["阿里巴巴 Qwen3.8-27B 开源，阿里云 Qwen3.8-27B 上线，阿里巴巴说"], ali)), [
-    "阿里巴巴 [Qwen3.8-27B→/models/q] 开源，阿里云 Qwen3.8-27B 上线，[阿里巴巴→/topics/qwen]说",
+  const tencent = [{ href: "/topics/tencent", names: ["腾讯游戏", "腾讯"] }, { href: "/topics/valorant", names: ["Valorant"] }];
+  assert.deepEqual(show(linkMentions(["腾讯游戏 Valorant 联动，腾讯 Valorant 上线，腾讯游戏说"], tencent)), [
+    "腾讯游戏 [Valorant→/topics/valorant] 联动，腾讯 Valorant 上线，[腾讯游戏→/topics/tencent]说",
   ]);
 });
 
 test("spaces and hyphens inside a name may differ from how the text writes it", () => {
-  assert.deepEqual(show(linkMentions(["DeepSeek-V4.1-Flash 对比 MiniMax M2.7 和 GPT-OSS-120B"], targets)), [
-    "[DeepSeek-V4.1-Flash→/models/flash] 对比 [MiniMax M2.7→/models/m27] 和 [GPT-OSS-120B→/models/oss]",
+  assert.deepEqual(show(linkMentions(["PlayStation-5-Pro 对比 Resident Evil 9 和 STREET-FIGHTER-6"], targets)), [
+    "[PlayStation-5-Pro→/topics/ps5-pro] 对比 [Resident Evil 9→/topics/re9] 和 [STREET-FIGHTER-6→/topics/sf6]",
   ]);
 });
 
 test("a name without a version number must match its case exactly", () => {
-  assert.deepEqual(show(linkMentions(["use the command a；Command A 上线"], targets)), ["use the command a；[Command A→/models/command] 上线"]);
+  assert.deepEqual(show(linkMentions(["play elden ring；Elden Ring 上线"], targets)), ["play elden ring；[Elden Ring→/topics/elden-ring] 上线"]);
 });
 
 test("a text links at most `perText` names; a name it has no room for links at its next mention", () => {
-  assert.deepEqual(show(linkMentions(["OpenAI、Anthropic、Meta 和英伟达", "OpenAI 和英伟达"], targets, 2)), [
-    "[OpenAI→/topics/openai]、[Anthropic→/topics/anthropic]、Meta 和英伟达",
-    "OpenAI 和[英伟达→/topics/nvidia]",
+  assert.deepEqual(show(linkMentions(["任天堂、Capcom、EA 和英伟达", "任天堂 和英伟达"], targets, 2)), [
+    "[任天堂→/topics/nintendo]、[Capcom→/topics/capcom]、EA 和英伟达",
+    "任天堂 和[英伟达→/topics/nvidia]",
   ]);
 });
 
 test("an address in the text is one link, short as X shows it, and no name inside it links", () => {
-  const withZai = [...targets, { href: "/models/glm", names: ["Z.ai"] }];
-  assert.deepEqual(show(linkMentions(["过去 6 个月，https://Z.ai 的用量增长 20 倍，Z.ai 领先。", "见 https://www.anthropic.com/research/components-of-agent-memory。"], withZai)), [
-    "过去 6 个月，[Z.ai→https://Z.ai] 的用量增长 20 倍，[Z.ai→/models/glm] 领先。",
-    "见 [anthropic.com/research/compon…→https://www.anthropic.com/research/components-of-agent-memory]。",
+  const withItch = [...targets, { href: "/topics/itch", names: ["itch.io"] }];
+  assert.deepEqual(show(linkMentions(["过去 6 个月，https://itch.io 的销量增长 20 倍，itch.io 领先。", "见 https://www.capcom.com/research/components-of-agent-memory。"], withItch)), [
+    "过去 6 个月，[itch.io→https://itch.io] 的销量增长 20 倍，[itch.io→/topics/itch] 领先。",
+    "见 [capcom.com/research/component…→https://www.capcom.com/research/components-of-agent-memory]。",
   ]);
 });
 
 test("missing texts keep their place", () => {
-  assert.deepEqual(show(linkMentions([null, "OpenAI", undefined], targets)), ["", "[OpenAI→/topics/openai]", ""]);
+  assert.deepEqual(show(linkMentions([null, "任天堂", undefined], targets)), ["", "[任天堂→/topics/nintendo]", ""]);
 });
 
 test("a name two pages claim links to neither, but a shorter name inside it does not link there either", () => {
   const shared = withoutSharedNames([
-    { href: "/models/a", names: ["Muse", "Muse Spark 1.3"] },
-    { href: "/topics/meta", names: ["Meta", "muse"] },
+    { href: "/topics/mh", names: ["Monster Hunter", "Monster Hunter Wilds 2"] },
+    { href: "/topics/capcom", names: ["Capcom", "monster hunter"] },
   ]);
   assert.deepEqual(shared, [
-    { href: "/models/a", names: ["Muse Spark 1.3"] },
-    { href: "/topics/meta", names: ["Meta"] },
-    { href: null, names: ["Muse", "muse"] },
+    { href: "/topics/mh", names: ["Monster Hunter Wilds 2"] },
+    { href: "/topics/capcom", names: ["Capcom"] },
+    { href: null, names: ["Monster Hunter", "monster hunter"] },
   ]);
-  const ali = withoutSharedNames([{ href: "/a", names: ["阿里巴巴"] }, { href: "/b", names: ["阿里巴巴"] }, { href: "/c", names: ["阿里"] }]);
-  assert.deepEqual(show(linkMentions(["阿里巴巴发布，阿里说"], ali)), ["阿里巴巴发布，[阿里→/c]说"]);
+  const tencent = withoutSharedNames([{ href: "/a", names: ["腾讯游戏"] }, { href: "/b", names: ["腾讯游戏"] }, { href: "/c", names: ["腾讯"] }]);
+  assert.deepEqual(show(linkMentions(["腾讯游戏发布，腾讯说"], tencent)), ["腾讯游戏发布，[腾讯→/c]说"]);
 });
 
 test("a page is sent only the targets its texts name, with the names it found", () => {
-  assert.deepEqual(mentionedTargets(["Claude Opus 5.5 发布，Anthropic 说"], targets), [
-    { href: "/models/opus", names: ["Claude Opus 5.5"] },
-    { href: "/topics/anthropic", names: ["Anthropic"] },
+  assert.deepEqual(mentionedTargets(["Nintendo Switch 2 发布，任天堂 说"], targets), [
+    { href: "/topics/switch", names: ["Nintendo Switch 2"] },
+    { href: "/topics/nintendo", names: ["任天堂"] },
   ]);
 });
 
 // The api sends a page only the targets its texts name (mentionedTargets); the page links with those.
-// A name that holds its place without linking ("阿里巴巴" before an English name) must reach the page too,
+// A name that holds its place without linking ("腾讯游戏" before an English name) must reach the page too,
 // or the page links the shorter name inside it.
 test("a page linking with the targets sent for it links exactly as with the whole list", () => {
-  const all = [...targets, { href: "/topics/qwen", names: ["阿里巴巴", "阿里云", "阿里"] }, { href: "/models/q", names: ["Qwen3.8-27B"] }];
+  const all = [...targets, { href: "/topics/tencent", names: ["腾讯游戏", "腾讯"] }, { href: "/topics/valorant", names: ["Valorant"] }];
   const pages = [
-    ["阿里巴巴 Qwen3.8-27B 开源，阿里说"],
-    ["阿里云 Qwen3.8-27B 上线", "阿里巴巴说 Claude Code 和 GPT-5.5 Pro 更新，GPT-5.5 和 Claude 都在"],
-    ["GPT-5.55 和 GPT-5.5-mini 不是 Metaverse 里的 Meta，Kimi K3.1 也不是。"],
+    ["腾讯游戏 Valorant 联动，腾讯说"],
+    ["腾讯 Valorant 上线", "腾讯游戏说 Capcom Co 和 Nintendo Switch 2 Lite 发布，Nintendo Switch 2 和 Capcom 都在"],
+    ["GTA 6.5 和 GTA 6-mini 不是 EAs 里的 EA，Resident Evil 9.1 也不是。"],
   ];
   for (const texts of pages) assert.deepEqual(show(linkMentions(texts, mentionedTargets(texts, all))), show(linkMentions(texts, all)), texts[0]);
-  assert.deepEqual(show(linkMentions(pages[0], mentionedTargets(pages[0], all))), ["阿里巴巴 [Qwen3.8-27B→/models/q] 开源，[阿里→/topics/qwen]说"]);
+  assert.deepEqual(show(linkMentions(pages[0], mentionedTargets(pages[0], all))), ["腾讯游戏 [Valorant→/topics/valorant] 联动，[腾讯→/topics/tencent]说"]);
 });

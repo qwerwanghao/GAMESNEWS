@@ -101,7 +101,7 @@ export async function previewSource(draft: Pick<SourceRow, "id" | "kind" | "conf
   // The listing and its detail pages as collection reads them, within the fixed publication boundary;
   // the limits of a first import and of later runs depend on the source's runs and are not previewed.
   let candidates = await listingEntries(source, found);
-  const known = await storedDetails(candidates.map((c) => c.identityKey!));
+  const known = await storedDetails(candidates.map((c) => c.identityKey));
   const admits = (c: Candidate) => filterPublicationWindow([c], source.config.publishedAfter).length > 0;
   const reads = await enrichDetails(candidates, source, known, { budget: Number(source.config.detail?.maxFetches ?? 0), datedOut: {}, retries: {}, admits });
   // A page that fails keeps its listing data, as in collection; when none can be read, the rules are what fails.

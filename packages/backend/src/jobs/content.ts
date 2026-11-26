@@ -277,8 +277,8 @@ export async function resumeAfterRelease(receipt: { purpose: string; subject: st
 }
 
 /** How the runs page groups failures: the message with ids and numbers masked. */
-export const failureGroupSql = (column = "processing_error") =>
-  sql.unsafe(`regexp_replace(left(coalesce(${column}, '(no message)'), 120), '[0-9a-f]{8,}|[0-9]{4,}', '…', 'g')`);
+export const failureGroupSql = () =>
+  sql`regexp_replace(left(coalesce(processing_error, '(no message)'), 120), '[0-9a-f]{8,}|[0-9]{4,}', '…', 'g')`;
 
 /**
  * Admin: failed articles of the last 30 days back into processing, all or one failure group. The

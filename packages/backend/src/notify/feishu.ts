@@ -10,6 +10,7 @@ import path from "node:path";
 import { beijingStamp } from "@aihot/contracts/time";
 import { config, credential } from "../config.ts";
 import { sql } from "../db.ts";
+import { logError } from "../lib/log-error.ts";
 
 const API = "https://open.feishu.cn/open-apis";
 
@@ -194,7 +195,7 @@ async function toldThroughHub(pieces: string[]): Promise<string[]> {
       });
       if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
     } catch (error) {
-      console.error(JSON.stringify({ level: "warn", msg: "alert not taken by the hub; the rest sent to the alert group", taken: i, error: String(error) }));
+      console.error(JSON.stringify({ level: "warn", msg: "alert not taken by the hub; the rest sent to the alert group", taken: i, err: logError(error) }));
       return pieces.slice(i);
     }
   }

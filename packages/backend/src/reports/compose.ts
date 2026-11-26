@@ -236,7 +236,7 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     receiptId = res.receiptId;
   } catch (error) {
     if (shutdownSignal.signal.aborted) throw error;
-    console.error(JSON.stringify({ level: "warn", msg: "period writer failed; the issue goes out with its plain overview", report: `${kind}:${key}`, error: logError(error) }));
+    console.error(JSON.stringify({ level: "warn", msg: "period writer failed; the issue goes out with its plain overview", report: `${kind}:${key}`, err: logError(error) }));
   }
   const usable = (text: string | undefined, max: number) => {
     const fit = fitted(text ?? "", max);
@@ -336,7 +336,7 @@ export async function composeDueReports(now = new Date(), limit = 8): Promise<{ 
         // An issue interrupted by the stop is not a failure: it is written after the restart.
         if (shutdownSignal.signal.aborted) break kinds;
         failed.push(`${k.kind}:${key}`);
-        console.error(JSON.stringify({ level: "error", msg: "report failed", report: `${k.kind}:${key}`, error: logError(error) }));
+        console.error(JSON.stringify({ level: "error", msg: "report failed", report: `${k.kind}:${key}`, err: logError(error) }));
       }
     }
   }

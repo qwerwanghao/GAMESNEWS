@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { SignalRiver, type RiverSource } from "../../apps/web/app/features/about/SignalRiver";
+import { SITE_ROOT_SELECTOR } from "./site-root";
 
 interface LatestItem { id: string; title: string; source: string }
 interface RiverData { sources: RiverSource[]; latest: LatestItem[] }
@@ -50,7 +51,7 @@ function River({ data, root, section }: { data: RiverData; root: URL; section: H
 
 const host = document.querySelector<HTMLElement>("[data-snapshot-river]");
 const section = host?.closest<HTMLElement>('section[aria-labelledby="how"]');
-const rootValue = document.querySelector<HTMLMetaElement>('meta[name="gamehot-site-root"]')?.content;
+const rootValue = document.querySelector<HTMLMetaElement>(SITE_ROOT_SELECTOR)?.content;
 if (host && section && rootValue) {
   const root = new URL(rootValue);
   fetch(new URL("about-data.json", root))

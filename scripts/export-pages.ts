@@ -7,6 +7,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { load } from "cheerio";
 import { mediaIdentity } from "./pages-media.ts";
+import { SITE } from "@aihot/site";
 import { PAGES_MODULES } from "@aihot/site/modules/pages";
 import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { isChannelKey } from "../packages/contracts/src/taxonomy.ts";
@@ -17,6 +18,7 @@ import { SECTION_KEYS, sectionOf } from "../industry/sections.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
 import { renderReportArchive } from "../deploy/pages/archive-renderer.bundle.mjs";
+import { SITE_ROOT_META } from "../deploy/pages/site-root.ts";
 import type { GroupReportsResponse, HotResponse, ReportDetail, ReportKind, ReportLatestPage, ReportNavigationResponse, SiteStats, StoryDetail, TimelineResponse } from "../packages/contracts/src/site.ts";
 import type { V1ItemsResult } from "../packages/backend/src/publication/v1.ts";
 
@@ -796,7 +798,7 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   $("script, link[rel=modulepreload], link[rel=manifest], meta[name=aihot-release]").remove();
   $("html").attr("lang", "zh-CN");
   $("head").prepend(`<script>${themeInit}</script>`);
-  $("head").append(`<meta name="gamehot-site-root" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script><script type="speculationrules">${speculationRules}</script>`);
+  $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script><script type="speculationrules">${speculationRules}</script>`);
   if (route === "about/") {
     const canvas = $('section[aria-labelledby="how"] canvas').first();
     const river = canvas.parent();
@@ -810,7 +812,7 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     if (feedDocuments.size) subscriptions.text("也可以用 RSS 订阅");
     else subscriptions.remove();
     $("p").filter((_i, el) => $(el).text().includes("原文版权归各来源所有") && $(el).find('a[href="/feedback"]').length > 0)
-      .text("GAMEHOT 是聚合摘要和阅读索引，原文版权归各来源所有。");
+      .text(`${SITE.name} 是聚合摘要和阅读索引，原文版权归各来源所有。`);
   }
   const reportVisual = reportVisuals.get(route);
   if (reportVisual) {
@@ -1027,13 +1029,16 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   const reportKind = route.match(/^(daily|weekly|monthly)\//)?.[1];
   const alternate = reportKind ? `feed/${reportKind}.xml` : route === "all/" ? "feed/all.xml" : "feed.xml";
   if (feedDocuments.has(alternate) && !$(`link[type="application/rss+xml"][href="${publicUrl(alternate)}"]`).length) {
-    $("head").append($("<link>").attr({ rel: "alternate", type: "application/rss+xml", title: `GAMEHOT — ${feedTitles[alternate]}`, href: publicUrl(alternate) }));
+    $("head").append($("<link>").attr({ rel: "alternate", type: "application/rss+xml", title: `${SITE.name} — ${feedTitles[alternate]}`, href: publicUrl(alternate) }));
   }
   if (route === "hot/") {
     // A small source set can yield few corroborated hot stories. Keep that
     // ranking honest, and show fresh single-source items in a separate list.
+    // The live page says the ranking is real time; the snapshot can only claim the window it was
+    // computed over, which the hot response states (or, without it, no window at all).
+    const heatLabel = hot?.windowHours ? `近 ${hot.windowHours} 小时热度` : "近期热度";
     $("header").find("div").filter((_i, el) => $(el).children().length > 0 && $(el).text().trim() === "实时热度").contents().each((_i, el) => {
-      if (el.type === "text") el.data = el.data.replace("实时热度", "近 48 小时热度");
+      if (el.type === "text") el.data = el.data.replace("实时热度", heatLabel);
     });
     const recent = pool.items.filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`) && Number.isFinite(Date.parse(item.publishedAt ?? item.timelineAt)))
       .sort((a, b) => Date.parse(b.publishedAt ?? b.timelineAt) - Date.parse(a.publishedAt ?? a.timelineAt)).slice(0, 4);
@@ -1159,7 +1164,7 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
 {
   const $ = load(await readFile(path.join(output, "all/index.html"), "utf8"));
   $("body").attr("data-snapshot-view", "search");
-  $("title").text("搜索 · GAMEHOT");
+  $("title").text(`搜索 · ${SITE.name}`);
   $('link[rel="canonical"]').attr("href", publicUrl("search/"));
   const list = $("main > div > div.pb-6 > div.transition-opacity").first();
   list.empty().attr("data-search-results", "");

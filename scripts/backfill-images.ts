@@ -1,5 +1,6 @@
 // Backfills representative card images (articles.card_image) for ordinary public news: a read-only,
-// offline inventory by default, --apply to verify and write. Runs against an isolated copy of the database (plan.md: history is
+// offline inventory by default, --apply to verify and write. Runs against an isolated copy of the database
+// (docs/archive/plan-2026-11-free-offers-steam-lows.md: history is
 // enriched on a restored backup first); it never loads .env — run it with the DATABASE_URL of the
 // copy in the environment — and refuses to write in production. Walks articles by id (a stable
 // cursor) in batches, leaves an article alone once it has an image, and reports every item: a real

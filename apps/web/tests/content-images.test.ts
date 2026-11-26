@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { render, renderPage } from "./render.ts";
-import { feedItem, itemDetail } from "./web-server.ts";
+import { feedItem } from "./web-server.ts";
 import { chromium, expect } from "@playwright/test";
 import { fakeApi, startWebServer, visit } from "./web-server.ts";
 

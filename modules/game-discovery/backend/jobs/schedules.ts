@@ -1,4 +1,5 @@
 import { enqueue, QUEUES } from "@aihot/backend/jobs/queue";
+import { logError } from "@aihot/backend/lib/log-error";
 import type { Scheduled } from "@aihot/backend/modules";
 import { primeOffers, refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "./offers.ts";
 import { primeRankings, refreshGenreRankings } from "./rankings.ts";
@@ -28,8 +29,8 @@ export const schedules: Scheduled[] = [
 export async function primeGameDiscovery(): Promise<void> {
   if (!collecting()) return;
   await Promise.allSettled([
-    primeOffers().then(() => warm("offers")).catch((error) => console.error("[offers] prime", error)),
-    primeRankings().then(() => warm("rankings")).catch((error) => console.error("[rankings] prime", error)),
-    warm("picks").catch((error) => console.error("[picks] prime", error)),
+    primeOffers().then(() => warm("offers")).catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "offers", err: logError(error) }))),
+    primeRankings().then(() => warm("rankings")).catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "rankings", err: logError(error) }))),
+    warm("picks").catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "picks", err: logError(error) }))),
   ]);
 }

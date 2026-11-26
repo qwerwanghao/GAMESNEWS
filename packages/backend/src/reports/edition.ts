@@ -69,6 +69,50 @@ export interface DailyEntry extends ReportEntry {
   fillIn?: true;
 }
 
+/**
+ * A citation as an issue's `content` stores it, read back without trusting the shape: a daily entry
+ * (DailyEntry), a report a period cites (ReportEntry) or a listed development (RelatedReport) all fit.
+ * Older issues also carry the source and link objects, which are read as fallbacks.
+ */
+export interface StoredCitation {
+  itemId: string;
+  title: string;
+  summary?: string;
+  factId?: string | null;
+  storyPublicId?: string | null;
+  sourceId?: string;
+  sourceName?: string;
+  sourceUrl?: string;
+  publishedAt?: string;
+  role?: string;
+  score?: number | null;
+  firstParty?: boolean;
+  /** Daily entries composed by rule. */
+  sources?: number;
+  related?: RelatedReport[];
+  followUp?: string;
+  /** Older issues. */
+  source?: { name?: string };
+  links?: { original?: string };
+}
+
+/** A report's stored `content` (reports/compose.ts writes it): a daily's sections and flashes, a period's themes. */
+export interface StoredContent {
+  lead?: { title: string; leadParagraph: string } | null;
+  leadItemId?: string | null;
+  highlights?: string[];
+  picks?: StoredCitation[];
+  sections?: Array<{ label: string; items?: StoredCitation[] }>;
+  flashes?: StoredCitation[];
+  themes?: Array<{ heading: string; summary?: string | null; storyRefs?: StoredCitation[] }>;
+  storyOrder?: string[];
+  headline?: string;
+  /** A period's issue name, "<site name> 周报 · 2026-W38"; a daily has none. */
+  title?: string;
+  overview?: string | null;
+  metrics?: Record<string, number>;
+}
+
 /** An entry while its issue is edited: what ranking and the editors need besides what is stored. */
 export interface EditionEntry {
   entry: DailyEntry;
@@ -167,9 +211,9 @@ export async function candidates(start: Date, end: Date): Promise<Candidate[]> {
  * highlight, the days it was carried), its coverage and its best score. Reports withdrawn since drop out.
  */
 export async function periodEntries(startDate: string, endDate: string): Promise<{ entries: Candidate[]; issues: number; hasEntries: boolean }> {
-  const issues = await sql<{ key: string; content: Record<string, any> }[]>`
+  const issues = await sql<{ key: string; content: StoredContent }[]>`
     SELECT key, content FROM reports WHERE kind = 'daily' AND key >= ${startDate} AND key <= ${endDate} ORDER BY key`;
-  const carried = issues.flatMap((issue) => (issue.content.sections ?? []).flatMap((s: any) => (s.items ?? []).filter((it: any) => it.itemId).map((it: any) => ({
+  const carried = issues.flatMap((issue) => (issue.content.sections ?? []).flatMap((s) => (s.items ?? []).filter((it) => it.itemId).map((it) => ({
     id: String(it.itemId),
     key: issue.key,
     sources: Number(it.sources) || 1,
@@ -200,9 +244,9 @@ export async function periodEntries(startDate: string, endDate: string): Promise
 }
 
 /** Every report an issue cites: its entries, what is listed under them, its flashes. */
-export function citedIn(content: Record<string, any>): Array<Record<string, any>> {
-  const entries = [...(content.sections ?? []).flatMap((s: any) => s.items ?? []), ...(content.flashes ?? [])];
-  return [...entries, ...entries.flatMap((e: any) => e.related ?? [])];
+export function citedIn(content: StoredContent): StoredCitation[] {
+  const entries = [...(content.sections ?? []).flatMap((s) => s.items ?? []), ...(content.flashes ?? [])];
+  return [...entries, ...entries.flatMap((e) => e.related ?? [])];
 }
 
 /** A report a thin issue's highlights are filled with scored at least what any source needs to be selected. */
@@ -252,7 +296,7 @@ export async function dailyPicks(date: string, start: Date, end: Date, issue: Ed
  * current grouping, so a later merge or regrouping still counts.
  */
 export async function dailyMemory(date: string, picks = false): Promise<{ keys: Set<string>; stories: Map<number, { key: string; title: string }> }> {
-  const issues = await sql<{ key: string; content: Record<string, any> }[]>`
+  const issues = await sql<{ key: string; content: StoredContent }[]>`
     SELECT key, content FROM reports WHERE kind = 'daily' AND key < ${date} AND key >= ${addDays(date, -MEMORY_DAYS)} ORDER BY key DESC`;
   const keys = new Set<string>();
   const cited = new Map<string, { key: string; title: string }>();

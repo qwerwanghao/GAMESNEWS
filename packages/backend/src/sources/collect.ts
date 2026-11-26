@@ -62,6 +62,8 @@ const DAY_MS = 86_400_000;
 
 /** `cover`: what the entry's detail page declared (null: none), when its body came from that page. */
 export type CollectionCandidate = Candidate & { detailRules?: string; cover?: Cover | null };
+/** A listing entry once its identity is settled (listingEntries): everything after that keys by it. */
+export type IdentifiedCandidate = CollectionCandidate & { identityKey: string };
 
 /** The detail rules in force; a page read under other rules is read again. */
 const detailRulesOf = (source: SourceRow) => (source.config.detail ? sha256(JSON.stringify(source.config.detail)) : null);
@@ -73,12 +75,12 @@ const detailRulesOf = (source: SourceRow) => (source.config.detail ? sha256(JSON
  * material will store; a source whose entries are sections of one page (#september-24-2026 …) keeps
  * their fragments in it. Listing dates marked unreliable give way to the detail page's rule.
  */
-export async function listingEntries(source: SourceRow, found: Candidate[]): Promise<CollectionCandidate[]> {
+export async function listingEntries(source: SourceRow, found: Candidate[]): Promise<IdentifiedCandidate[]> {
   let candidates = admitListing(found, source);
   if (source.kind === "json_list" && source.config.externalIdPath) candidates = await reuseExternalMaterialIdentities(source.id, candidates);
   if (source.config.sortByPublishedAt) candidates.sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
   const unreliableDates = source.config.detail?.publishedAtAuthoritative === true;
-  const unique = new Map<string, CollectionCandidate>();
+  const unique = new Map<string, IdentifiedCandidate>();
   for (const c of candidates) {
     const requestedIdentity = c.identityKey
       ?? (source.config.preserveUrlFragment === true ? identityKeyForUrl(c.url, { keepFragment: true }) : null)
@@ -101,9 +103,9 @@ export async function listingEntries(source: SourceRow, found: Candidate[]): Pro
 function admission(source: SourceRow, known: Map<string, StoredDetail>, firstImport: boolean) {
   const months = Number(source.config._aihot?.initialBackfillMonths ?? 12);
   const floor = firstImport ? Date.now() - months * 30 * DAY_MS
-    : source.kind === "x_search" ? null : Date.parse(String(source.cursor!.initializedAt)) - STALE_ON_DISCOVERY_MS;
-  const byListing = (c: Candidate) => floor === null || !firstImport && known.has(c.identityKey!) || !(c.publishedAt && c.publishedAt.getTime() < floor);
-  return { byListing, admits: (c: Candidate) => byListing(c) && filterPublicationWindow([c], source.config.publishedAfter).length > 0 };
+    : source.kind === "x_search" ? null : Date.parse(String(source.cursor?.initializedAt)) - STALE_ON_DISCOVERY_MS;
+  const byListing = (c: IdentifiedCandidate) => floor === null || !firstImport && known.has(c.identityKey) || !(c.publishedAt && c.publishedAt.getTime() < floor);
+  return { byListing, admits: (c: IdentifiedCandidate) => byListing(c) && filterPublicationWindow([c], source.config.publishedAfter).length > 0 };
 }
 
 /** Excluded detail dates expire: an undated listing cannot reveal a corrected date on the page. */
@@ -155,7 +157,8 @@ function fromStored(c: CollectionCandidate, stored: StoredDetail, source: Source
 
 /** What a detail page should add to an entry, or null when it would add nothing. */
 function detailNeed(c: CollectionCandidate, stored: StoredDetail | undefined, source: SourceRow, listingTitle: string): DetailNeed | null {
-  const d = source.config.detail!;
+  const d = source.config.detail;
+  if (!d) return null;
   const storedHeadline = !!stored && isCallToActionTitle(listingTitle) && !isCallToActionTitle(stored.title);
   const need: DetailNeed = {
     date: !c.listingDatesOriginal && (d.publishedAtAuthoritative === true || !(stored?.published_at || c.publishedAt) || d.upgradeDatePrecision === true),
@@ -198,40 +201,41 @@ function applyDetail(c: CollectionCandidate, got: Awaited<ReturnType<typeof fetc
  * between tries (`retries`, retryWait). Each run continues after the last attempted identity, so a
  * recoverable failure cannot keep taking the budget from all later entries.
  */
-export async function enrichDetails(candidates: CollectionCandidate[], source: SourceRow, known: Map<string, StoredDetail>,
-  opts: { budget: number; after?: string; datedOut: DatedOut; retries: Retries; admits: (c: Candidate) => boolean }): Promise<DetailReads> {
+export async function enrichDetails(candidates: IdentifiedCandidate[], source: SourceRow, known: Map<string, StoredDetail>,
+  opts: { budget: number; after?: string; datedOut: DatedOut; retries: Retries; admits: (c: IdentifiedCandidate) => boolean }): Promise<DetailReads> {
   const rules = detailRulesOf(source);
   const reads: DetailReads = { attempts: 0, pending: 0, failures: [], refused: [], listed: new Map(), retries: {} };
   let providerBudgetSpent = false;
   const start = candidates.findIndex(c => c.identityKey === opts.after) + 1;
   const ordered = [...candidates.slice(start), ...candidates.slice(0, start)];
   for (const c of ordered) {
-    const stored = known.get(c.identityKey!);
+    const stored = known.get(c.identityKey);
     if (stored && stored.source_id !== source.id) continue;
     const listingTitle = c.title;
     if (stored && fromStored(c, stored, source, rules)) continue;
-    const need = rules === null ? null : detailNeed(c, stored, source, listingTitle);
+    if (rules === null) continue;
+    const need = detailNeed(c, stored, source, listingTitle);
     if (!need) continue;
     const listed = c.publishedAt?.toISOString() ?? null;
-    const seen = opts.datedOut[c.identityKey!];
+    const seen = opts.datedOut[c.identityKey];
     const remembered = seen?.[1] ? new Date(seen[1]) : null;
-    const retry = opts.retries[c.identityKey!];
+    const retry = opts.retries[c.identityKey];
     if (seen && seen[0] === listed && !opts.admits({ ...c, publishedAt: remembered })) {
       c.publishedAt = remembered;
-      reads.listed.set(c.identityKey!, seen);
+      reads.listed.set(c.identityKey, seen);
       if (currentDateRead(seen)) continue;
     }
     if (providerBudgetSpent || reads.attempts >= opts.budget || retry && Date.now() < Date.parse(retry[1]) + retryWait(retry[0])) {
       reads.pending += 1;
-      if (retry) reads.retries[c.identityKey!] = retry;
+      if (retry) reads.retries[c.identityKey] = retry;
     } else {
       reads.attempts += 1;
       reads.after = c.identityKey;
       try {
         const got = await fetchDetail(c.url, source, need);
         if (got.publishedAt) c.publishedAt = listed ? new Date(listed) : null;
-        applyDetail(c, got, rules!);
-        reads.listed.set(c.identityKey!, [listed, c.publishedAt?.toISOString() ?? null, Date.now()]);
+        applyDetail(c, got, rules);
+        reads.listed.set(c.identityKey, [listed, c.publishedAt?.toISOString() ?? null, Date.now()]);
       } catch (error) {
         if (shutdownSignal.signal.aborted) throw error;
         // A spent provider budget is not the source's failure.
@@ -243,12 +247,12 @@ export async function enrichDetails(candidates: CollectionCandidate[], source: S
         if (!failed) providerBudgetSpent = true;
         else (refused ? reads.refused : reads.failures).push({ url: c.url, error: String(error instanceof Error ? error.message : error).slice(0, 300) });
         if (refused) {
-          c.detailRules = rules!;
-          reads.listed.set(c.identityKey!, [listed, c.publishedAt?.toISOString() ?? null, null]);
+          c.detailRules = rules;
+          reads.listed.set(c.identityKey, [listed, c.publishedAt?.toISOString() ?? null, null]);
         } else {
           reads.pending += 1;
-          if (failed) reads.retries[c.identityKey!] = [(retry?.[0] ?? 0) + 1, new Date().toISOString()];
-          else if (retry) reads.retries[c.identityKey!] = retry;
+          if (failed) reads.retries[c.identityKey] = [(retry?.[0] ?? 0) + 1, new Date().toISOString()];
+          else if (retry) reads.retries[c.identityKey] = retry;
         }
       }
     }
@@ -375,16 +379,17 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
       detail = { pages: x.pages, truncated: x.truncated, backlog: x.backlog.length, backlogPages: x.backlogPages, dropped: x.dropped };
     }
     found = candidates.length;
-    candidates = await listingEntries(source, candidates);
+    // From here on every entry has its identity: what is listed, admitted and stored is keyed by it.
+    const identified = await listingEntries(source, candidates);
     // Admission of old archive entries and detail recovery both need the same stored identities.
     // A later date correction must still reach material that was already admitted without a date.
     const known = d || (!firstImport && source.kind !== "x_search")
-      ? await storedDetails(candidates.map((c) => c.identityKey!)) : new Map<string, StoredDetail>();
+      ? await storedDetails(identified.map((c) => c.identityKey)) : new Map<string, StoredDetail>();
     const { byListing, admits } = admission(source, known, firstImport);
-    candidates = candidates.filter(byListing);
+    let admitted = identified.filter(byListing);
     // First import of a new source: bounded, and archived by source time (never "today", never pushed).
-    if (firstImport) candidates = candidates.slice(0, Number(source.config._aihot?.initialBackfillLimit ?? 30));
-    const reads = await enrichDetails(candidates, source, known, {
+    if (firstImport) admitted = admitted.slice(0, Number(source.config._aihot?.initialBackfillLimit ?? 30));
+    const reads = await enrichDetails(admitted, source, known, {
       budget: Number(d?.maxFetches ?? 0), admits,
       after: source.cursor?.detailRules === rules ? source.cursor?.detailAfter : undefined,
       datedOut: source.cursor?.detailRules === rules ? source.cursor?.detailDatedOut ?? {} : {},
@@ -401,37 +406,37 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     // Detail pages can establish a date the listing did not have, including an old archive date: such an
     // entry is not stored, and the cursor remembers what its page said (enrichDetails).
     const datedOut: DatedOut = {};
-    candidates = candidates.filter((c) => {
+    admitted = admitted.filter((c) => {
       if (admits(c)) return true;
       // A future entry can become admissible without changing the feed's bytes or validator.
       if (source.kind === "rss" && c.publishedAt && c.publishedAt.getTime() > Date.now() + FUTURE_TOLERANCE_MS) delete nextCursor.rss;
-      const listed = reads.listed.get(c.identityKey!);
-      if (listed !== undefined) datedOut[c.identityKey!] = listed;
+      const listed = reads.listed.get(c.identityKey);
+      if (listed !== undefined) datedOut[c.identityKey] = listed;
       return false;
     });
     // Kept while the listing offers them; a 304 offers no entries and keeps the last ones.
     if (found) { nextCursor.detailDatedOut = datedOut; nextCursor.detailRetries = reads.retries; }
     if (!d || !Object.keys(nextCursor.detailDatedOut ?? {}).length) delete nextCursor.detailDatedOut;
     if (!d || !Object.keys(nextCursor.detailRetries ?? {}).length) delete nextCursor.detailRetries;
-    const stored = await store(sourceId, source.kind, candidates, firstImport ? "first-import" : null);
+    const stored = await store(sourceId, source.kind, admitted, firstImport ? "first-import" : null);
     ({ created, revised } = stored);
     for (const id of await fillScheduledPublications(sourceId)) await queueProcessing(id);
 
     if (firstImport) nextCursor.initializedAt = new Date().toISOString();
     nextCursor.lastOkAt = new Date().toISOString();
     await sql.begin(async (tx) => {
-      await recordFetch(tx, sourceId, run!.id, { found, created, detail, cursor: nextCursor });
+      await recordFetch(tx, sourceId, run.id, { found, created, detail, cursor: nextCursor });
       for (const receiptId of paidReceiptIds) await completeReceipt(tx, receiptId);
     });
     return { sourceId, status: "ok", found, created, revised };
   } catch (error) {
     if (shutdownSignal.signal.aborted) {
       await sql`UPDATE fetch_runs SET status = 'skipped', finished_at = now(), found_count = ${found}, new_count = ${created},
-        error = 'worker stopped before collection completed' WHERE id = ${run!.id} AND status = 'running'`;
+        error = 'worker stopped before collection completed' WHERE id = ${run.id} AND status = 'running'`;
       throw error;
     }
     const message = String(error instanceof Error ? error.message : error).slice(0, 1000);
-    await sql.begin(tx => recordFetch(tx, sourceId, run!.id, { found, created, detail: null, error: message, budget: error instanceof BudgetExceededError }));
+    await sql.begin(tx => recordFetch(tx, sourceId, run.id, { found, created, detail: null, error: message, budget: error instanceof BudgetExceededError }));
     return { sourceId, status: "failed", found, created, revised, error: message };
   }
 }
@@ -445,8 +450,8 @@ const xIdAt = (ms: number) => (BigInt(Math.max(0, ms - 1288834974657)) << 22n);
  * post alone would re-read months of the other accounts' posts. Ten minutes before the check allows
  * for posts that reach the search late.
  */
-function coveredTo(m: SourceRow): bigint {
-  const own = BigInt(m.cursor!.lastTweetId);
+function coveredTo(m: SourceRow, watermark: string): bigint {
+  const own = BigInt(watermark);
   const checked = Date.parse(String(m.cursor?.lastOkAt ?? ""));
   if (!Number.isFinite(checked)) return own;
   const byTime = xIdAt(checked - 10 * 60_000);
@@ -466,33 +471,38 @@ export async function collectXShard(key: string, sourceIds: string[]): Promise<{
     await sql<SourceRow[]>`
       SELECT id, name, kind, config, tier, participation_mode, uses, first_party, interval_minutes, enabled, cursor, fail_count
       FROM sources WHERE id IN ${sql(sourceIds)} ORDER BY id`
-  ).filter((m) => m.enabled && shardHandle(m));
+  ).flatMap((source) => {
+    const cursor = source.enabled ? source.cursor : null;
+    const handle = cursor ? shardHandle(source) : null;
+    // shardHandle names an account only once its cursor holds a watermark (x.ts), so both are known here.
+    return handle && cursor?.lastTweetId ? [{ source, handle, watermark: String(cursor.lastTweetId) }] : [];
+  });
   if (members.length === 0) return { key, status: "skipped", accounts: 0, found: 0, created: 0 };
   const owner = await runOwner();
   const runs = new Map((await sql<{ id: number; source_id: string }[]>`
-    INSERT INTO fetch_runs ${sql(members.map(m => ({ source_id: m.id, detail: sql.json({ owner }) })), "source_id", "detail")} RETURNING id, source_id`
+    INSERT INTO fetch_runs ${sql(members.map(m => ({ source_id: m.source.id, detail: sql.json({ owner }) })), "source_id", "detail")} RETURNING id, source_id`
   ).map(r => [r.source_id, r.id]));
   let found = 0;
   let created = 0;
   try {
-    const since = members.map(coveredTo).reduce((a, b) => (b < a ? b : a));
+    const since = members.map((m) => coveredTo(m.source, m.watermark)).reduce((a, b) => (b < a ? b : a));
     // readXSearch keeps one copy per query and gives up stretches left over for days.
-    const backlog: XBacklog[] = members.flatMap((m) => (Array.isArray(m.cursor?.xBacklog) ? m.cursor.xBacklog as XBacklog[] : []));
-    const read = await readXSearch(shardQuery(members.map((m) => shardHandle(m)!), members.map(selfThreadHandle).filter((h): h is string => h !== null)), { lastId: String(since), backlog, subject: `x-shard:${key}` });
+    const backlog: XBacklog[] = members.flatMap((m) => (Array.isArray(m.source.cursor?.xBacklog) ? m.source.cursor.xBacklog as XBacklog[] : []));
+    const read = await readXSearch(shardQuery(members.map((m) => m.handle), members.map((m) => selfThreadHandle(m.source)).filter((h): h is string => h !== null)), { lastId: String(since), backlog, subject: `x-shard:${key}` });
     const detail = { shard: key, accounts: members.length, pages: read.pages, truncated: read.truncated, backlog: read.backlog.length, backlogPages: read.backlogPages, dropped: read.dropped };
     const counts = new Map<string, { found: number; created: number; newest: string }>();
     for (const m of members) {
-      const handle = shardHandle(m)!.toLowerCase();
+      const handle = m.handle.toLowerCase();
       const mine = read.tweets.filter((t) => t.user.screen_name.toLowerCase() === handle);
-      const stored = await store(m.id, m.kind, admitListing(mine.map(tweetToCandidate), m), null);
+      const stored = await store(m.source.id, m.source.kind, admitListing(mine.map(tweetToCandidate), m.source), null);
       found += mine.length;
       created += stored.created;
-      const newest = mine.reduce((a, t) => (BigInt(t.id_str) > BigInt(a) ? t.id_str : a), String(m.cursor!.lastTweetId));
-      counts.set(m.id, { found: mine.length, created: stored.created, newest });
+      const newest = mine.reduce((a, t) => (BigInt(t.id_str) > BigInt(a) ? t.id_str : a), m.watermark);
+      counts.set(m.source.id, { found: mine.length, created: stored.created, newest });
     }
     // A stretch left over before a regrouping still names accounts now in other shards, which hold no copy
     // of it and whose coverage has moved on: their posts go to them from here.
-    const here = new Set(members.map((m) => shardHandle(m)!.toLowerCase()));
+    const here = new Set(members.map((m) => m.handle.toLowerCase()));
     const strays = read.tweets.filter((t) => !here.has(t.user.screen_name.toLowerCase()));
     if (strays.length) {
       const owners = await sql<SourceRow[]>`
@@ -508,14 +518,14 @@ export async function collectXShard(key: string, sourceIds: string[]): Promise<{
     // material already committed is idempotent, and no member is left half-finished. The unread stretch
     // is written once, on the shard's first account: on every member it travelled with them when shards
     // were regrouped, and each shard then bought its own copy of the same pages.
-    const keeper = members[0]!.id;
+    const keeper = members[0].source.id;
     await sql.begin(async tx => {
       for (const m of members) {
-        const { newest, ...count } = counts.get(m.id)!;
-        const cursor: Record<string, unknown> = { ...m.cursor, lastTweetId: newest, lastOkAt: new Date().toISOString() };
-        if (read.backlog.length && m.id === keeper) cursor.xBacklog = read.backlog;
+        const { newest, ...count } = counts.get(m.source.id)!;
+        const cursor: Record<string, unknown> = { ...m.source.cursor, lastTweetId: newest, lastOkAt: new Date().toISOString() };
+        if (read.backlog.length && m.source.id === keeper) cursor.xBacklog = read.backlog;
         else delete cursor.xBacklog;
-        await recordFetch(tx, m.id, runs.get(m.id)!, { ...count, detail, cursor });
+        await recordFetch(tx, m.source.id, runs.get(m.source.id)!, { ...count, detail, cursor });
       }
       for (const receiptId of read.receiptIds) await completeReceipt(tx, receiptId);
     });
@@ -530,7 +540,7 @@ export async function collectXShard(key: string, sourceIds: string[]): Promise<{
     const budget = error instanceof BudgetExceededError;
     await sql.begin(async tx => {
       for (const m of members) {
-        await recordFetch(tx, m.id, runs.get(m.id)!, { found: 0, created: 0, detail: { shard: key, accounts: members.length }, error: message, budget });
+        await recordFetch(tx, m.source.id, runs.get(m.source.id)!, { found: 0, created: 0, detail: { shard: key, accounts: members.length }, error: message, budget });
       }
     });
     return { key, status: "failed", accounts: members.length, found, created, error: message };

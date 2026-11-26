@@ -79,6 +79,10 @@ jobs:
           /usr/lib/postgresql/17/bin/pg_restore --version
       - name: Typecheck
         run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Pages bundles match their sources
+        run: npm run check:pages
       - name: Build web
         run: npm run build -w @aihot/web
       - name: Browser test engines
