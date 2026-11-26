@@ -14,5 +14,11 @@ export async function discoveryEntries(): Promise<SitemapEntry[]> {
     { loc: "/picks", revision: sha256(stableJson(PICKS.map((p) => [p.slug, p.updatedAt]))), changefreq: "monthly", priority: 0.6 },
     ...GENRE_RANKINGS.map((g) => ({ loc: `/rankings/${g.slug}`, revision: rankingsRevision, changefreq: "daily", priority: 0.5 })),
     ...PICKS.map((p) => ({ loc: `/picks/${p.slug}`, revision: p.updatedAt, changefreq: "monthly", priority: 0.5 })),
+    ...PICKS.flatMap((p) => (p.years ?? []).map((y) => ({
+      loc: `/picks/${p.slug}/${y.year}`,
+      revision: p.updatedAt,
+      changefreq: "monthly" as const,
+      priority: 0.5,
+    }))),
   ];
 }

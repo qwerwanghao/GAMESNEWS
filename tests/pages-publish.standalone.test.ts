@@ -243,6 +243,8 @@ test("Pages exports dedicated og/pages share cards and rewrites /all?q game link
       "/freebies": pageWithOg("freebies", "免费游戏"),
       "/rankings": pageWithOg("rankings", "天国 拯救 2"),
       "/picks": pageWithOg("picks", "双人成行"),
+      "/picks/tga-game-of-the-year": pageWithOg("picks", "光与影") + '<a href="/picks/tga-game-of-the-year/2025">2025</a><a href="/picks/tga-game-of-the-year/2014">2014</a>',
+      "/picks/tga-game-of-the-year/2024": pageWithOg("picks", "宇宙机器人"),
       "/about": pageWithOg("missing"),
     },
   });
@@ -255,6 +257,15 @@ test("Pages exports dedicated og/pages share cards and rewrites /all?q game link
       assert.equal($('meta[property="og:image"]').attr("content"), `${published}og/pages/${name}.png`);
       assert.equal($('meta[name="twitter:image"]').attr("content"), `${published}og/pages/${name}.png`);
     }
+    for (const year of ["2025", "2024", "2014"]) {
+      await readFile(path.join(fixture.output, "picks", "tga-game-of-the-year", year, "index.html"), "utf8");
+    }
+    const $tga = load(await readFile(path.join(fixture.output, "picks", "tga-game-of-the-year", "index.html"), "utf8"));
+    assert.equal($tga("a").filter((_, a) => $tga(a).text() === "2025").attr("href"), `${published}picks/tga-game-of-the-year/2025/`);
+    assert.equal($tga("a").filter((_, a) => $tga(a).text() === "2014").attr("href"), `${published}picks/tga-game-of-the-year/2014/`);
+    const $tga2024 = load(await readFile(path.join(fixture.output, "picks", "tga-game-of-the-year", "2024", "index.html"), "utf8"));
+    assert.equal($tga2024('meta[property="og:image"]').attr("content"), `${published}og/pages/picks.png`);
+    assert.equal($tga2024('meta[name="twitter:image"]').attr("content"), `${published}og/pages/picks.png`);
     const $rankings = load(await readFile(path.join(fixture.output, "rankings", "index.html"), "utf8"));
     assert.equal($rankings("a").filter((_, a) => $rankings(a).text() === "站内动态").attr("href"), `${published}search/?${new URLSearchParams({ q: "天国 拯救 2" })}`);
     const $about = load(await readFile(path.join(fixture.output, "about", "index.html"), "utf8"));

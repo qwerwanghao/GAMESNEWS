@@ -1,4 +1,4 @@
-// 游戏推荐：直接展示当前推荐专题，顶部通过统一的胶囊切换不同专题与历年 TGA 年度游戏。
+// 游戏推荐：直接展示当前推荐专题，顶部通过统一的胶囊切换不同专题，历年 TGA 按年份各自成页查看。
 import { data as routeData, Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
 import type { PickCollectionView, PickItemView, PickResponse, PickReviewView, PicksResponse, PickYearView } from "../../contracts.ts";
 import { SITE } from "@aihot/site";
@@ -10,7 +10,7 @@ import { PhoneBar } from "@aihot/web/components/shell/PhoneBar.tsx";
 import { IntentLink } from "@aihot/web/components/ui/IntentLink.tsx";
 import { PillTabs } from "@aihot/web/components/ui/Tabs.tsx";
 import { ContentImage } from "@aihot/web/components/ui/ContentImage.tsx";
-import { IconChart, IconChevronRight, IconExternal, IconSearch } from "@aihot/web/components/icons.tsx";
+import { IconChart, IconChevronLeft, IconChevronRight, IconExternal, IconSearch } from "@aihot/web/components/icons.tsx";
 import type { Screen } from "@aihot/web/components/shell/screens.ts";
 
 export const handle: Screen = { home: "me", name: "游戏推荐" };
@@ -28,19 +28,59 @@ function toTabSummary(pick: PickCollectionView): PickCollectionView {
   };
 }
 
+function selectPickYear(pick: PickCollectionView, rawYear?: string) {
+  if (rawYear !== undefined && !/^\d{4}$/.test(rawYear)) {
+    throw routeData({ message: "not_found" }, { status: 404 });
+  }
+  const sortedYears = pick.years ? [...pick.years].sort((a, b) => b.year - a.year) : [];
+  if (rawYear !== undefined) {
+    if (sortedYears.length === 0) throw routeData({ message: "not_found" }, { status: 404 });
+    const matched = sortedYears.find((y) => y.year === Number(rawYear));
+    if (!matched) throw routeData({ message: "not_found" }, { status: 404 });
+    const totalCount = sortedYears.reduce((sum, y) => sum + 1 + y.nominees.length, 0);
+    return {
+      pick: { ...pick, years: [matched] },
+      years: sortedYears.map((y) => y.year),
+      activeYear: matched.year,
+      totalCount,
+    };
+  }
+  if (sortedYears.length > 0) {
+    const latest = sortedYears[0]!;
+    const totalCount = sortedYears.reduce((sum, y) => sum + 1 + y.nominees.length, 0);
+    return {
+      pick: { ...pick, years: [latest] },
+      years: sortedYears.map((y) => y.year),
+      activeYear: latest.year,
+      totalCount,
+    };
+  }
+  return {
+    pick,
+    years: [] as number[],
+    activeYear: null as number | null,
+    totalCount: pick.items?.length ?? 0,
+  };
+}
+
 export async function loader({ params, request }: LoaderFunctionArgs) {
+  if (params.year !== undefined && !/^\d{4}$/.test(params.year)) {
+    throw routeData({ message: "not_found" }, { status: 404 });
+  }
   if (!params.slug) {
     const listing = await apiGet<PicksResponse>("/api/site/picks", { signal: request.signal });
     const active = listing.picks[0];
     if (!active) throw routeData({ message: "not_found" }, { status: 404 });
-    return cachedPage(300, { pick: active, tabs: listing.picks.map(toTabSummary), isDetail: false });
+    const selected = selectPickYear(active);
+    return cachedPage(300, { ...selected, tabs: listing.picks.map(toTabSummary), isDetail: false, isYearDetail: false });
   }
   const [detail, listing] = await Promise.all([
     loadOr404<PickResponse>(`/api/site/picks/${encodeURIComponent(params.slug)}`, { signal: request.signal }),
     apiGet<PicksResponse>("/api/site/picks", { signal: request.signal }).catch(() => null),
   ]);
+  const selected = selectPickYear(detail.pick, params.year);
   const tabs: PickCollectionView[] = Array.isArray(listing?.picks) && listing.picks.length > 0 ? listing.picks.map(toTabSummary) : [toTabSummary(detail.pick)];
-  return cachedPage(300, { pick: detail.pick, tabs, isDetail: true });
+  return cachedPage(300, { ...selected, tabs, isDetail: true, isYearDetail: Boolean(params.year) });
 }
 
 export function meta({ loaderData }: { loaderData?: Awaited<ReturnType<typeof loader>>["data"] }) {
@@ -59,6 +99,21 @@ export function meta({ loaderData }: { loaderData?: Awaited<ReturnType<typeof lo
     });
   }
   const { pick } = loaderData;
+  if (loaderData.isYearDetail) {
+    const yearEntry = pick.years?.find((y) => y.year === loaderData.activeYear) ?? pick.years?.[0];
+    if (yearEntry) {
+      const winner = gameName(yearEntry.winnerZh, yearEntry.winner).main;
+      const nominees = yearEntry.nominees.map((n) => `《${gameName(n.zh, n.name).main}》`).join("、");
+      return pageMeta({
+        title: pick.kind === "tga" ? `${yearEntry.year} 年 TGA 年度游戏：${winner}` : `${yearEntry.year} 年 · ${pick.title}`,
+        description: pick.kind === "tga"
+          ? `${yearEntry.year} 年 TGA 年度游戏获奖作《${winner}》深度评测简述与原文入口${nominees ? `，其余提名包括${nominees}` : ""}。`
+          : pick.description,
+        path: `/picks/${pick.slug}/${yearEntry.year}`,
+        image: "/og/pages/picks.png",
+      });
+    }
+  }
   return pageMeta({
     title: `${pick.title}：游戏推荐与深度评测简述`,
     description: pick.description,
@@ -117,14 +172,14 @@ function Review({ review, query }: { review?: PickReviewView | null; query: stri
 function YearHeading({ year, count }: { year: number; count: number }) {
   return (
     <div className="mb-3 flex items-center gap-3">
-      <h2 className="num text-[22px] font-black leading-none tracking-tight text-ink lg:text-[25px]">{year}</h2>
+      <h2 id={`year-${year}`} className="num text-[22px] font-black leading-none tracking-tight text-ink lg:text-[25px]">{year}</h2>
       <span className="h-px min-w-4 flex-1 bg-line" aria-hidden="true" />
       <span className="shrink-0 text-[11.5px] font-medium text-ink-4">{count > 0 ? `年度游戏 · ${count} 部提名` : "年度游戏"}</span>
     </div>
   );
 }
 
-function NomineeTile({ name, zh, image, eager = false }: { name: string; zh?: string; image?: PickYearView["nominees"][number]["image"]; eager?: boolean }) {
+function NomineeTile({ name, zh, image, eager = true }: { name: string; zh?: string; image?: PickYearView["nominees"][number]["image"]; eager?: boolean }) {
   const { main, original } = gameName(zh, name);
   return (
     <li className="min-w-0">
@@ -136,10 +191,10 @@ function NomineeTile({ name, zh, image, eager = false }: { name: string; zh?: st
   );
 }
 
-function YearSection({ year, first = false }: { year: PickYearView; first?: boolean }) {
+function YearSection({ year }: { year: PickYearView }) {
   const { main, original } = gameName(year.winnerZh, year.winner);
   return (
-    <section id={`year-${year.year}`} className={`scroll-mt-[calc(var(--bar-h)+1.5rem)]${first ? "" : " [content-visibility:auto] [contain-intrinsic-size:auto_560px]"}`}>
+    <section aria-labelledby={`year-${year.year}`}>
       <YearHeading year={year.year} count={year.nominees.length} />
       <article className="card p-4 lg:p-5">
         {/* The title row keeps to a cover's own height; the review reads full width below it, so a wide
@@ -148,7 +203,7 @@ function YearSection({ year, first = false }: { year: PickYearView; first?: bool
           <ContentImage
             image={year.winnerImage}
             alt={main}
-            priority={first}
+            priority
             maxWidth={480}
             className="w-[128px] shrink-0 self-start sm:w-[200px] lg:w-[240px]"
             sizes="(min-width: 700px) 240px, (min-width: 641px) 200px, 128px"
@@ -181,7 +236,7 @@ function YearSection({ year, first = false }: { year: PickYearView; first?: bool
           </p>
           <ul className="grid grid-cols-3 gap-2.5 sm:grid-cols-5 sm:gap-3">
             {year.nominees.map((nominee) => (
-              <NomineeTile key={nominee.name} name={nominee.name} zh={nominee.zh} image={nominee.image} eager={first} />
+              <NomineeTile key={nominee.name} name={nominee.name} zh={nominee.zh} image={nominee.image} eager />
             ))}
           </ul>
         </div>
@@ -234,10 +289,15 @@ function PickCard({ item, index }: { item: PickItemView; index: number }) {
 }
 
 export default function PicksPage() {
-  const { pick, tabs = [] } = useLoaderData<typeof loader>();
+  const { pick, tabs = [], years: loaderYears, activeYear: loaderActiveYear, totalCount } = useLoaderData<typeof loader>();
   const switcher = tabs.length > 0 ? tabs : [pick];
-  const years = pick.years ? [...pick.years].sort((a, b) => b.year - a.year) : null;
-  const count = years ? years.reduce((sum, year) => sum + 1 + year.nominees.length, 0) : (pick.items?.length ?? 0);
+  const sortedYears = pick.years ? [...pick.years].sort((a, b) => b.year - a.year) : [];
+  const yearList = loaderYears && loaderYears.length > 0 ? loaderYears : sortedYears.map((y) => y.year);
+  const currentYear = sortedYears.find((y) => y.year === loaderActiveYear) ?? sortedYears[0] ?? null;
+  const count = totalCount ?? (sortedYears.length > 0 ? sortedYears.reduce((sum, year) => sum + 1 + year.nominees.length, 0) : (pick.items?.length ?? 0));
+  const activeIndex = currentYear ? yearList.indexOf(currentYear.year) : -1;
+  const olderYear = activeIndex >= 0 && activeIndex + 1 < yearList.length ? yearList[activeIndex + 1]! : null;
+  const newerYear = activeIndex > 0 ? yearList[activeIndex - 1]! : null;
 
   return (
     <div className="pb-12">
@@ -250,7 +310,7 @@ export default function PicksPage() {
         </h1>
         <p className="mt-2 max-w-[44em] text-[13.5px] leading-[1.8] text-ink-3">{pick.description}</p>
         <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-4">
-          <span className="num">{count} 款</span>
+          <span className="num">{yearList.length > 1 ? `${yearList.length} 届共 ${count} 款` : `${count} 款`}</span>
           <span aria-hidden="true">·</span>
           <span className="num">更新于 {pick.updatedAt}</span>
           {pick.sourceUrl && (
@@ -285,27 +345,60 @@ export default function PicksPage() {
         </IntentLink>
       </div>
 
-      {years && years.length > 1 && (
-        <nav aria-label="按年份查看" className="scrollbar-none mb-5 flex items-center gap-1.5 overflow-x-auto pb-1">
-          <span className="shrink-0 pr-1 text-[11.5px] font-medium text-ink-4">跳到</span>
-          {years.map((year) => (
-            <a
-              key={year.year}
-              href={`#year-${year.year}`}
-              className="num inline-flex h-7 shrink-0 items-center rounded-full border border-line-soft bg-bg-sunk/60 px-2.5 text-[12px] font-medium text-ink-3 transition-colors hover:border-accent/30 hover:text-accent"
-            >
-              {year.year}
-            </a>
-          ))}
+      {yearList.length > 1 && currentYear && (
+        <nav aria-label="按年份查看" className="mb-5 flex flex-wrap items-center gap-1.5">
+          <span className="shrink-0 pr-1 text-[12px] font-medium text-ink-4">年份</span>
+          {yearList.map((year) => {
+            const selected = year === currentYear.year;
+            return (
+              <IntentLink
+                key={year}
+                to={`/picks/${pick.slug}/${year}`}
+                preventScrollReset
+                aria-current={selected ? "page" : undefined}
+                className={`num inline-flex h-8 shrink-0 items-center justify-center rounded-full border px-3 text-[12.5px] transition-colors ${
+                  selected
+                    ? "border-accent bg-accent font-semibold text-accent-contrast"
+                    : "border-line bg-surface font-medium text-ink-2 hover:border-accent/40 hover:text-accent"
+                }`}
+              >
+                {year}
+              </IntentLink>
+            );
+          })}
         </nav>
       )}
 
-      {years ? (
-        <div className="space-y-7 lg:space-y-8">
-          {years.map((year, index) => (
-            <YearSection key={year.year} year={year} first={index === 0} />
-          ))}
-        </div>
+      {currentYear ? (
+        <>
+          <YearSection key={currentYear.year} year={currentYear} />
+          {(olderYear !== null || newerYear !== null) && (
+            <nav aria-label="切换相邻年份" className="mt-6 flex items-center justify-between gap-3 border-t border-line-soft pt-4 text-[13px] font-medium">
+              {olderYear !== null ? (
+                <IntentLink
+                  to={`/picks/${pick.slug}/${olderYear}`}
+                  className="inline-flex items-center gap-1 text-ink-2 transition-colors hover:text-accent"
+                >
+                  <IconChevronLeft size={14} />
+                  <span className="num">{olderYear} 年</span>
+                </IntentLink>
+              ) : (
+                <span />
+              )}
+              {newerYear !== null ? (
+                <IntentLink
+                  to={`/picks/${pick.slug}/${newerYear}`}
+                  className="inline-flex items-center gap-1 text-ink-2 transition-colors hover:text-accent"
+                >
+                  <span className="num">{newerYear} 年</span>
+                  <IconChevronRight size={14} />
+                </IntentLink>
+              ) : (
+                <span />
+              )}
+            </nav>
+          )}
+        </>
       ) : (
         <ol className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:gap-4 side:grid-cols-2">
           {(pick.items ?? []).map((item, index) => (

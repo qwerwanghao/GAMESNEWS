@@ -9,5 +9,6 @@ export const gameDiscovery = defineModule({
     { path: "rankings/:slug", file: "web/routes/rankings.tsx", id: "ranking-genre" },
     { path: "picks", file: "web/routes/picks.tsx", id: "routes/picks" },
     { path: "picks/:slug", file: "web/routes/picks.tsx", id: "pick" },
+    { path: "picks/:slug/:year", file: "web/routes/picks.tsx", id: "pick-year" },
   ],
 });

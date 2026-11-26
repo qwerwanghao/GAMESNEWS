@@ -72,6 +72,23 @@ test("pick TGA pages show the winner, nominee covers, and in-depth review summar
   assert.ok(!html.includes("winner-720.jpg 720w"));
   assert.ok(html.includes("nominee-720.jpg 720w"));
   assert.ok(!html.includes("nominee-1200.jpg 1200w"));
+
+  const twoYearPick = {
+    ...pick,
+    years: [
+      pick.years[0]!,
+      { year: 2025, winner: "Champion2025", winnerImage: image("champion-2025"), review: review("champion-2025"), nominees: [{ name: "Contender2025", image: image("contender-2025") }] },
+    ],
+  };
+  const yearHtml = await renderPage(Page, { pick: twoYearPick, tabs: [twoYearPick], years: [2026, 2025], activeYear: 2025, totalCount: 5 });
+  assert.ok(yearHtml.includes("Champion2025"));
+  assert.ok(yearHtml.includes("Contender2025"));
+  assert.ok(!yearHtml.includes("Winner"));
+  assert.ok(!yearHtml.includes("Nominee"));
+  assert.ok(yearHtml.includes('href="/picks/example/2026"'));
+  assert.ok(yearHtml.includes('href="/picks/example/2025"'));
+  assert.match(yearHtml, /href="\/picks\/example\/2025"[^>]*aria-current="page"|aria-current="page"[^>]*href="\/picks\/example\/2025"/);
+  assert.ok(!yearHtml.includes('href="#year-'));
 });
 
 test("editorial picks show each game cover, note, and authoritative review link", async () => {
@@ -296,6 +313,12 @@ test("freebies, rankings, and picks expose dedicated OG share cards, updated 10-
   assert.equal((picksDefault.find((t) => "script:ld+json" in t)?.["script:ld+json"] as { numberOfItems?: number })?.numberOfItems, 10);
   const picksDetail = picksMeta({ loaderData: { pick, tabs: [pick], isDetail: true } } as never) as Array<Record<string, unknown>>;
   assert.match(ogImage(picksDetail), /\/og\/pages\/picks\.png$/);
+  const picksYearDetail = picksMeta({
+    loaderData: { pick, tabs: [pick], years: [2026], activeYear: 2026, totalCount: 3, isDetail: true, isYearDetail: true },
+  } as never) as Array<Record<string, unknown>>;
+  assert.match(String(picksYearDetail.find((t) => "title" in t)?.title ?? ""), /2026/);
+  assert.match(String(picksYearDetail.find((t) => t.rel === "canonical")?.href ?? ""), /\/picks\/example\/2026$/);
+  assert.match(ogImage(picksYearDetail), /\/og\/pages\/picks\.png$/);
 
   assert.equal(gameSearchQuery("《黑神话：悟空》"), "黑神话 悟空");
   assert.equal(gameSearchQuery("天国：拯救2"), "天国 拯救 2");
@@ -372,13 +395,30 @@ test("pick detail and genre ranking loaders request HTTP endpoints, strip inacti
   const { loader: rankingsLoader } = await import("../../../modules/game-discovery/web/routes/rankings.tsx");
   const originalFetch = globalThis.fetch;
   const seen: string[] = [];
+  const multiYearPick = {
+    ...pick,
+    years: [
+      pick.years![0]!,
+      { ...pick.years![0]!, year: 2024, winner: "Winner2024", nominees: [{ name: "Nominee2024", image: image("nominee-2024") }] },
+    ],
+  };
+  const editorialPick = {
+    slug: "editorial",
+    kind: "editorial",
+    label: "编辑推荐",
+    title: "编辑推荐",
+    description: "介绍",
+    updatedAt: "2026-01-01",
+    items: [{ rank: 1, name: "Game", note: "说明", review: review("game"), image: image("game") }],
+  };
   const otherPick = { ...pick, slug: "other-pick", label: "其它", years: [{ ...pick.years![0]!, year: 2020 }] };
   globalThis.fetch = async (input) => {
     const url = String(input);
     seen.push(url);
-    if (url.includes("/api/site/picks/example")) return Response.json({ pick });
+    if (url.includes("/api/site/picks/example")) return Response.json({ pick: multiYearPick });
+    if (url.includes("/api/site/picks/editorial")) return Response.json({ pick: editorialPick });
     if (url.includes("/api/site/picks/missing")) return Response.json({ error: "not found" }, { status: 404 });
-    if (url.endsWith("/api/site/picks")) return Response.json({ picks: [pick, otherPick] });
+    if (url.endsWith("/api/site/picks")) return Response.json({ picks: [multiYearPick, otherPick] });
     if (url.endsWith("/api/site/rankings")) return Response.json({ fetchedAt: null, groups: [{ key: "core", name: "核心" }], genres: [genreRanking("action", "动作"), genreRanking("rpg", "角色扮演")] });
     return Response.json({ error: "not found" }, { status: 404 });
   };
@@ -386,14 +426,33 @@ test("pick detail and genre ranking loaders request HTTP endpoints, strip inacti
     const rootResult = await pickLoader({ params: {}, request: new Request("http://localhost/picks") } as never);
     assert.equal(rootResult.data.pick.slug, "example");
     assert.equal(rootResult.data.isDetail, false);
+    assert.equal(rootResult.data.isYearDetail, false);
+    assert.deepEqual(rootResult.data.years, [2026, 2024]);
+    assert.equal(rootResult.data.activeYear, 2026);
+    assert.equal(rootResult.data.pick.years?.length, 1);
+    assert.equal(rootResult.data.pick.years?.[0]?.year, 2026);
     assert.equal(rootResult.data.tabs.length, 2);
     assert.equal(rootResult.data.tabs[1]?.years, undefined, "inactive pick tabs omit heavy years/items payloads");
 
     const request = new Request("http://localhost/picks/example");
     const result = await pickLoader({ params: { slug: "example" }, request } as never);
     assert.equal(result.data.pick.years?.[0]?.winnerImage?.url, image("winner").url);
+    assert.equal(result.data.pick.years?.length, 1);
+    assert.equal(result.data.activeYear, 2026);
     assert.equal(result.data.isDetail, true);
+    assert.equal(result.data.isYearDetail, false);
     assert.equal(result.data.tabs[0]?.years, undefined);
+
+    const yearResult = await pickLoader({ params: { slug: "example", year: "2024" }, request: new Request("http://localhost/picks/example/2024") } as never);
+    assert.equal(yearResult.data.activeYear, 2024);
+    assert.equal(yearResult.data.isDetail, true);
+    assert.equal(yearResult.data.isYearDetail, true);
+    assert.deepEqual(yearResult.data.pick.years?.map((y) => y.year), [2024]);
+    assert.equal(yearResult.data.pick.years?.[0]?.winner, "Winner2024");
+
+    await assert.rejects(() => pickLoader({ params: { slug: "example", year: "1999" }, request } as never), (error: any) => error.init?.status === 404);
+    await assert.rejects(() => pickLoader({ params: { slug: "example", year: "abc" }, request } as never), (error: any) => error.init?.status === 404);
+    await assert.rejects(() => pickLoader({ params: { slug: "editorial", year: "2024" }, request } as never), (error: any) => error.init?.status === 404);
     await assert.rejects(() => pickLoader({ params: { slug: "missing" }, request } as never), (error: any) => error.init?.status === 404);
     assert.ok(seen.some((u) => u.endsWith("/api/site/picks/example")));
     assert.ok(seen.some((u) => u.endsWith("/api/site/picks/missing")));
@@ -511,14 +570,24 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
     title: "历年 TGA 年度游戏必玩推荐（2014–2025）",
     description: "历年年度回顾",
     updatedAt: "2026-11-18",
-    years: [{
-      year: 2025,
-      winner: "Winner",
-      winnerZh: "光与影",
-      winnerImage: cover,
-      review: review("winner"),
-      nominees: [{ name: "Death Stranding 2: On the Beach", zh: "死亡搁浅2：冥滩之上", image: cover }],
-    }],
+    years: [
+      {
+        year: 2025,
+        winner: "Winner2025",
+        winnerZh: "光与影",
+        winnerImage: cover,
+        review: review("winner2025"),
+        nominees: [{ name: "Death Stranding 2: On the Beach", zh: "死亡搁浅2：冥滩之上", image: cover }],
+      },
+      {
+        year: 2024,
+        winner: "Astro Bot",
+        winnerZh: "宇宙机器人",
+        winnerImage: cover,
+        review: review("astro"),
+        nominees: [{ name: "Black Myth: Wukong", zh: "黑神话：悟空", image: cover }],
+      },
+    ],
   };
   const editorPick = {
     slug: "couples",
@@ -554,6 +623,16 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
     await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
     await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/rankings"]')).toBeVisible();
     await expect(desktop.getByRole("heading", { name: tgaPick.title })).toBeVisible();
+    await expect(desktop.getByRole("heading", { name: "光与影" })).toBeVisible();
+    await expect(desktop.getByRole("heading", { name: "宇宙机器人" })).toBeHidden();
+    await expect(desktop.locator('nav[aria-label="按年份查看"] a[href="/picks/tga-game-of-the-year/2025"]')).toHaveAttribute("aria-current", "page");
+    await desktop.locator('nav[aria-label="按年份查看"] a[href="/picks/tga-game-of-the-year/2024"]').click();
+    await expect(desktop).toHaveURL(/\/picks\/tga-game-of-the-year\/2024$/);
+    await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.locator('nav[aria-label="推荐专题切换"] a[href="/picks/tga-game-of-the-year"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.locator('nav[aria-label="按年份查看"] a[href="/picks/tga-game-of-the-year/2024"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.getByRole("heading", { name: "宇宙机器人" })).toBeVisible();
+    await expect(desktop.getByRole("heading", { name: "光与影" })).toBeHidden();
     await desktop.locator('nav[aria-label="推荐专题切换"] a[href="/picks/couples"]').click();
     await expect(desktop).toHaveURL(/\/picks\/couples$/);
     await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
@@ -590,6 +669,20 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
       return { height: Math.round(box.height), clipped: box.bottom > tile.bottom + 1 };
     });
     assert.ok(subtitleFit.height > 0 && !subtitleFit.clipped, `long nominee English subtitle stays unclipped on phone: ${JSON.stringify(subtitleFit)}`);
+
+    await phone.locator('nav[aria-label="按年份查看"] a[href="/picks/tga-game-of-the-year/2024"]').click();
+    await expect(phone).toHaveURL(/\/picks\/tga-game-of-the-year\/2024$/);
+    await expect(phone.getByRole("heading", { name: "宇宙机器人" })).toBeVisible();
+    await expect(phone.getByRole("heading", { name: "光与影" })).toBeHidden();
+    await phone.setViewportSize({ width: 320, height: 720 });
+    const phoneYearLayout = await phone.evaluate(() => ({
+      scrollOverflow: document.documentElement.scrollWidth - innerWidth,
+      tabs: [...document.querySelectorAll('nav[aria-label="按年份查看"] a')].map((a) => Math.round(a.getBoundingClientRect().right)),
+      viewport: innerWidth,
+    }));
+    assert.ok(phoneYearLayout.scrollOverflow <= 1, `320px picks year page has no horizontal overflow: ${JSON.stringify(phoneYearLayout)}`);
+    assert.ok(phoneYearLayout.tabs.every((right) => right <= phoneYearLayout.viewport + 1), `all year pills stay inside 320px viewport: ${JSON.stringify(phoneYearLayout)}`);
+    await phone.setViewportSize({ width: 390, height: 844 });
 
     await visit(phone, web.origin + "/picks/couples");
     await expect(phone.locator("header[data-phone-bar] button", { hasText: "我的" })).toBeVisible();

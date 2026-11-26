@@ -54,6 +54,7 @@ GAMEHOT 优先采集平台和厂商公告，辅以游戏媒体，以发售、更
 - 数据库迁移放在 `database/migrations/`（只属于某个模块的表放在它的 `migrations/`），按完整文件名排序执行和记账；编号相同的不同文件分别执行，新增迁移使用新的文件名，已经发布的迁移不改。从 `0055` 起，每个文件只放一条允许在线执行的语句，PR 会检查；索引使用 `CONCURRENTLY IF NOT EXISTS`，大批数据回填不放进发布迁移。约束验证和破坏性变更先按 [迁移约定](docs/architecture.md#数据库迁移) 设计，不能修改历史文件或关闭检查绕过。
 - 不要提交 `.env`、密钥和 `.data/`；`node_modules/`、`apps/web/build/`、`apps/web/.react-router/` 也是生成或本地目录。不要手改构建产物或 Pages 输出仓库。
 - 不要使用 AIHOT 的名字和 Logo。
+- 每次改动准备部署上线时，都先在 `site/changelog.json` 顶部补充对应的更新日志（按北京时间更新 `latestVersion` 与 `releases` 首条），再一起提交、推送并部署。
 
 ## 写代码
 

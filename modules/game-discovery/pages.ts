@@ -13,7 +13,7 @@ export const gameDiscoveryPages: PagesExportModule = {
       return Number.isSafeInteger(page) && page > 1 && page <= steamLowPageCount(OFFERS.steamLowLimit)
         ? `freebies/steam/page/${page}/` : "freebies/steam/";
     }
-    if (/^\/(?:freebies|picks|rankings)$|^\/(?:picks|rankings)\/[a-zA-Z0-9_-]{1,80}$/.test(pathname)) return `${pathname.slice(1)}/`;
+    if (/^\/(?:freebies|picks|rankings)$|^\/(?:picks|rankings)\/[a-zA-Z0-9_-]{1,80}$|^\/picks\/[a-zA-Z0-9_-]{1,80}\/\d{4}$/.test(pathname)) return `${pathname.slice(1)}/`;
     return null;
   },
   backRoutes: { "排行榜": "rankings/", "游戏推荐": "picks/" },
@@ -21,7 +21,8 @@ export const gameDiscoveryPages: PagesExportModule = {
     const offers = await get("/api/site/offers").then((r) => r.json() as Promise<OffersResponse>).catch(() => null);
     const paths = ["/freebies", "/freebies/steam", "/rankings", "/picks",
       ...GENRE_RANKINGS.map(({ slug }) => `/rankings/${slug}`),
-      ...PICKS.map(({ slug }) => `/picks/${slug}`)];
+      ...PICKS.map(({ slug }) => `/picks/${slug}`),
+      ...PICKS.flatMap(({ slug, years }) => (years ?? []).map(({ year }) => `/picks/${slug}/${year}`))];
     const routes = Object.fromEntries(paths.map((p) => [`${p.slice(1)}/`, p]));
     const pages = steamLowPageCount(offers?.steamLows?.length ?? 0);
     for (let page = 2; page <= pages; page++) routes[`freebies/steam/page/${page}/`] = `/freebies/steam?page=${page}`;
