@@ -1,7 +1,7 @@
-// 游戏推荐：直接展示当前推荐专题，顶部通过短标签胶囊切换不同推荐与历年 TGA 年度游戏。
+// 游戏推荐：直接展示当前推荐专题，顶部通过统一的胶囊切换不同专题与历年 TGA 年度游戏。
 import { data as routeData, Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/picks";
-import type { PickCollectionView, PickResponse, PickReviewView, PicksResponse, PickYearView } from "@aihot/contracts/site";
+import type { PickCollectionView, PickItemView, PickResponse, PickReviewView, PicksResponse, PickYearView } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
 import { apiGet, cachedPage, loadOr404 } from "../lib/api.server";
 import { gameNewsHref } from "../lib/game-links";
@@ -10,6 +10,7 @@ import { pageMeta } from "../lib/seo";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { navUp } from "../components/shell/nav";
 import { IntentLink } from "../components/ui/IntentLink";
+import { PillTabs } from "../components/ui/Tabs";
 import { ContentImage } from "../components/ui/ContentImage";
 import { IconChart, IconChevronRight, IconExternal, IconSearch } from "../components/icons";
 import type { Screen } from "../components/shell/screens";
@@ -68,178 +69,249 @@ export function meta({ loaderData }: Route.MetaArgs) {
   });
 }
 
-function ReviewBox({ review, newsQuery }: { review?: PickReviewView | null; newsQuery?: string }) {
-  if (!review) {
-    if (!newsQuery) return null;
-    return (
-      <div className="mt-2">
-        <Link
-          to={gameNewsHref(newsQuery)}
-          className="inline-flex items-center gap-1 text-[12.5px] font-medium text-ink-3 hover:text-accent hover:underline"
-        >
-          <IconSearch size={12} className="shrink-0" />
-          <span>站内动态</span>
-        </Link>
-      </div>
-    );
-  }
+/** A game's Chinese and original name, "中文（English）" only when both exist and differ. */
+function gameName(zh: string | undefined, name: string): { main: string; original: string | null } {
+  return zh && zh !== name ? { main: zh, original: name } : { main: name, original: null };
+}
+
+/** "站内动态": the site's own coverage of this game, the quiet end of every entry. */
+function NewsLink({ query, className = "" }: { query: string; className?: string }) {
   return (
-    <div className="mt-3 rounded-tile border border-line-soft bg-bg-sunk/60 p-3.5 sm:p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[12px] font-semibold text-accent">
-          深度评测简述 · {review.source}
-        </span>
-      </div>
-      <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2">{review.summary}</p>
+    <Link to={gameNewsHref(query)} className={`inline-flex items-center gap-1 text-[12.5px] font-medium text-ink-3 hover:text-accent hover:underline ${className}`}>
+      <IconSearch size={12} className="shrink-0" />
+      <span>站内动态</span>
+    </Link>
+  );
+}
+
+/**
+ * The authoritative review summary, quoted beside a hairline rather than boxed: the source and its
+ * verdict first, the summary at a reading measure, then the two ways out (the original piece, the site's news).
+ */
+function Review({ review, query }: { review?: PickReviewView | null; query: string }) {
+  if (!review) return <NewsLink query={query} />;
+  return (
+    <figure className="border-l-2 border-accent/25 pl-3.5">
+      <figcaption className="flex flex-wrap items-baseline gap-x-2 text-[11.5px] leading-none">
+        <span className="font-semibold text-accent">{review.source}</span>
+        <span className="text-ink-4">深度评测简述</span>
+      </figcaption>
+      <p className="mt-1.5 max-w-[40em] text-[13.5px] leading-[1.85] text-ink-2">{review.summary}</p>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
         <a
           href={review.url}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex max-w-full items-center gap-1 break-words text-[12.5px] font-medium text-accent hover:underline"
+          title={review.title}
+          aria-label={`阅读《${review.title}》原文`}
+          className="inline-flex max-w-full items-center gap-1 text-[12.5px] font-medium text-accent hover:underline"
         >
-          <span>阅读《{review.title}》原文</span>
-          <IconExternal size={13} className="shrink-0" />
+          <span>阅读原文</span>
+          <IconExternal size={12} className="shrink-0" />
         </a>
-        {newsQuery && (
-          <Link
-            to={gameNewsHref(newsQuery)}
-            className="inline-flex items-center gap-1 text-[12.5px] font-medium text-ink-3 hover:text-accent hover:underline"
-          >
-            <IconSearch size={12} className="shrink-0" />
-            <span>站内动态</span>
-          </Link>
-        )}
+        <NewsLink query={query} />
       </div>
+    </figure>
+  );
+}
+
+/** A year's own rule: the numeral set large, a hairline taking the rest of the row. */
+function YearHeading({ year, count }: { year: number; count: number }) {
+  return (
+    <div className="mb-3 flex items-center gap-3">
+      <h2 className="num text-[22px] font-black leading-none tracking-tight text-ink lg:text-[25px]">{year}</h2>
+      <span className="h-px min-w-4 flex-1 bg-line" aria-hidden="true" />
+      <span className="shrink-0 text-[11.5px] font-medium text-ink-4">{count > 0 ? `年度游戏 · ${count} 部提名` : "年度游戏"}</span>
     </div>
   );
 }
 
-function YearBlock({ year, first = false }: { year: PickYearView; first?: boolean }) {
-  const title = year.winnerZh && year.winnerZh !== year.winner ? `${year.winnerZh}（${year.winner}）` : year.winner;
+function NomineeTile({ name, zh, image, eager = false }: { name: string; zh?: string; image?: PickYearView["nominees"][number]["image"]; eager?: boolean }) {
+  const { main, original } = gameName(zh, name);
   return (
-    <section className={`card p-5 lg:p-6${first ? "" : " cv-year"}`}>
-      <div className="flex items-baseline gap-3 border-b border-line-soft pb-3">
-        <h2 className="num text-[20px] font-bold text-ink">{year.year}</h2>
-        <span className="text-[12px] text-ink-4">年度游戏必玩推荐</span>
-      </div>
-      <div className="mt-3.5 flex items-center gap-3 sm:gap-4">
-        <ContentImage image={year.winnerImage} alt={year.winnerZh || year.winner} priority={first} maxWidth={480} className="w-24 shrink-0 sm:w-36" sizes="144px" />
-        <p className="min-w-0 break-words text-[16px] font-semibold text-accent sm:text-[17px]">{title}</p>
-      </div>
-      <ReviewBox review={year.review} newsQuery={year.winnerZh || year.winner} />
+    <li className="min-w-0">
+      <ContentImage image={image} alt={main} eager={eager} maxWidth={720} className="w-full" sizes="(min-width: 1536px) 320px, (min-width: 1280px) 240px, (min-width: 641px) 18vw, 31vw" />
+      <p className="mt-1.5 line-clamp-2 break-words text-[13px] font-medium leading-snug text-ink-2">{main}</p>
+      {original && <p className="mt-0.5 truncate text-[11.5px] font-normal leading-snug text-ink-4">{original}</p>}
+      <NewsLink query={main} className="mt-1 text-[11.5px]" />
+    </li>
+  );
+}
+
+function YearSection({ year, first = false }: { year: PickYearView; first?: boolean }) {
+  const { main, original } = gameName(year.winnerZh, year.winner);
+  return (
+    <section id={`year-${year.year}`} className={`scroll-mt-[calc(var(--bar-h)+1.5rem)]${first ? "" : " cv-year"}`}>
+      <YearHeading year={year.year} count={year.nominees.length} />
+      <article className="card p-4 lg:p-5">
+        {/* The title row keeps to a cover's own height; the review reads full width below it, so a wide
+            cover never gets stretched into a column beside a long paragraph. */}
+        <div className="flex gap-3.5 sm:gap-4">
+          <ContentImage
+            image={year.winnerImage}
+            alt={main}
+            priority={first}
+            maxWidth={480}
+            className="w-[128px] shrink-0 self-start sm:w-[200px] lg:w-[240px]"
+            sizes="(min-width: 700px) 240px, (min-width: 641px) 200px, 128px"
+          />
+          <div className="min-w-0 flex-1 self-center">
+            <p className="text-[11px] font-semibold tracking-[0.18em] text-accent">年度游戏</p>
+            <h3 className="mt-1 break-words text-[17px] font-bold leading-snug text-ink lg:text-[22px]">
+              {main}
+              {original && <span className="mt-0.5 block text-[12.5px] font-medium text-ink-4">{original}</span>}
+            </h3>
+            {year.sourceUrl && (
+              <div className="mt-2">
+                <a href={year.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-ink-3 hover:text-accent">
+                  奖项来源
+                  <IconExternal size={11} />
+                </a>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="mt-3.5 border-t border-line-soft pt-3">
+          <Review review={year.review} query={main} />
+        </div>
+      </article>
       {year.nominees.length > 0 && (
-        <>
-          <p className="mt-4 text-[12px] font-semibold text-ink-4">其余提名</p>
-          <ul className="mt-2 grid grid-cols-2 gap-3 text-[13.5px] text-ink-3 sm:grid-cols-3 lg:grid-cols-4">
-            {year.nominees.map((nominee, nomineeIndex) => (
-              <li key={nominee.name} className="min-w-0">
-                <ContentImage image={nominee.image} alt={nominee.zh || nominee.name} eager={Boolean(first && nomineeIndex < 4)} maxWidth={720} className="w-full" sizes="(min-width: 1280px) 240px, (min-width: 640px) 30vw, 45vw" />
-                <p className="mt-1 break-words">{nominee.zh && nominee.zh !== nominee.name ? `${nominee.zh}（${nominee.name}）` : nominee.name}</p>
-                <Link
-                  to={gameNewsHref(nominee.zh || nominee.name)}
-                  className="mt-1 inline-flex items-center gap-0.5 text-[11.5px] text-ink-4 hover:text-accent"
-                >
-                  <IconSearch size={11} className="shrink-0" />
-                  <span>站内动态</span>
-                </Link>
-              </li>
+        <div className="mt-3.5">
+          <p className="mb-2 flex items-center gap-3 text-[11.5px] font-medium text-ink-4">
+            <span className="shrink-0">其余提名</span>
+            <span className="h-px flex-1 bg-line-soft" aria-hidden="true" />
+          </p>
+          <ul className="grid grid-cols-3 gap-2.5 sm:grid-cols-5 sm:gap-3">
+            {year.nominees.map((nominee) => (
+              <NomineeTile key={nominee.name} name={nominee.name} zh={nominee.zh} image={nominee.image} eager={first} />
             ))}
           </ul>
-        </>
-      )}
-      {year.sourceUrl && (
-        <a href={year.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="mt-4 inline-block text-[12px] text-ink-4 hover:text-accent">
-          奖项来源
-        </a>
+        </div>
       )}
     </section>
   );
 }
 
+/** A numbered editorial entry: the rank beside the name, the artwork beside the reason, the review below. */
+function PickCard({ item, index }: { item: PickItemView; index: number }) {
+  const { main, original } = gameName(item.zh, item.name);
+  const top = item.rank <= 3;
+  return (
+    <li className={`card flex flex-col p-4 lg:p-5${index >= 4 ? " cv-pick-row" : ""}`}>
+      <div className="flex gap-3.5 sm:gap-4">
+        <ContentImage
+          image={item.image}
+          alt={main}
+          priority={index === 0}
+          eager={index > 0 && index < 4}
+          maxWidth={480}
+          className="w-[92px] shrink-0 self-start sm:w-[140px]"
+          sizes="(min-width: 641px) 140px, 92px"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2">
+            <span className={`num shrink-0 text-[13px] font-black tabular-nums ${top ? "text-accent" : "text-ink-4"}`}>{item.rank}</span>
+            <h3 className="min-w-0 break-words text-[15.5px] font-semibold leading-snug text-ink lg:text-[16.5px]">
+              {main}
+              {original && <span className="mt-0.5 block truncate text-[12px] font-normal text-ink-4">{original}</span>}
+            </h3>
+          </div>
+          {item.platforms?.length ? (
+            <p className="mt-1.5 flex flex-wrap gap-x-1.5 gap-y-1 text-[11.5px] text-ink-4">
+              {item.platforms.map((platform) => (
+                <span key={platform} className="rounded-mark border border-line-soft bg-bg-sunk/70 px-1.5 py-px leading-tight">
+                  {platform}
+                </span>
+              ))}
+            </p>
+          ) : null}
+          {item.note && <p className="mt-2 text-[13.5px] font-medium leading-relaxed text-ink-2">{item.note}</p>}
+        </div>
+      </div>
+      <div className="mt-3.5 border-t border-line-soft pt-3">
+        <Review review={item.review} query={main} />
+      </div>
+    </li>
+  );
+}
+
 export default function PicksPage() {
   const { pick, tabs = [] } = useLoaderData<typeof loader>();
-  const switcherTabs = tabs.length > 0 ? tabs : [pick];
+  const switcher = tabs.length > 0 ? tabs : [pick];
+  const years = pick.years ? [...pick.years].sort((a, b) => b.year - a.year) : null;
+  const count = years ? years.reduce((sum, year) => sum + 1 + year.nominees.length, 0) : (pick.items?.length ?? 0);
+
   return (
-    <div className="pb-10">
+    <div className="pb-12">
       <PhoneBar back={{ to: "/more", label: "我的" }} title="游戏推荐" />
-      <div className="mb-5 mt-2 lg:mt-0">
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2.5">
-          <nav aria-label="推荐专题切换" className="flex max-w-full min-w-0 items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
-            {switcherTabs.map((tab) => {
-              const active = tab.slug === pick.slug;
-              return (
-                <IntentLink
-                  key={tab.slug}
-                  to={`/picks/${tab.slug}`}
-                  preventScrollReset
-                  aria-current={active ? "page" : undefined}
-                  className={`inline-flex min-h-8 shrink-0 items-center rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors ${
-                    active
-                      ? "border-accent bg-accent font-semibold text-accent-contrast"
-                      : "border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
-                  }`}
-                >
-                  {tab.label ?? tab.title}
-                </IntentLink>
-              );
-            })}
-          </nav>
-          <IntentLink
-            to="/rankings"
-            className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[12px] font-medium text-ink-3 transition-colors hover:border-line-strong hover:text-accent sm:inline-flex"
-          >
-            <IconChart size={14} />
-            <span>全类型热度排行榜</span>
-            <IconChevronRight size={12} />
-          </IntentLink>
-        </div>
-        <h1 data-page-title="" className="mt-3.5 text-[24px] font-semibold leading-[1.3] text-ink">{pick.title}</h1>
-        <p className="mt-1 max-w-[46em] text-[13px] leading-relaxed text-ink-3">{pick.description}</p>
-        <p className="mt-1 text-[12px] text-ink-4">
-          更新于 {pick.updatedAt}
+
+      <header className="mt-1 lg:mt-0">
+        <p className="text-[11px] font-semibold tracking-[0.28em] text-accent">{SITE.name} · 游戏推荐</p>
+        <h1 data-page-title="" className="mt-2 max-w-[24em] text-[25px] font-semibold leading-[1.3] tracking-[-0.01em] text-ink lg:text-[30px]">
+          {pick.title}
+        </h1>
+        <p className="mt-2 max-w-[44em] text-[13.5px] leading-[1.8] text-ink-3">{pick.description}</p>
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-4">
+          <span className="num">{count} 款</span>
+          <span aria-hidden="true">·</span>
+          <span className="num">更新于 {pick.updatedAt}</span>
           {pick.sourceUrl && (
             <>
-              {" · "}
-              <a href={pick.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="hover:text-accent">
+              <span aria-hidden="true">·</span>
+              <a href={pick.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-0.5 hover:text-accent">
                 数据来源
+                <IconExternal size={11} />
               </a>
             </>
           )}
         </p>
+      </header>
+
+      <div className="mb-5 mt-4 flex flex-wrap items-center justify-between gap-2.5 lg:mt-5">
+        <PillTabs
+          layoutId="picks-switcher"
+          size="sm"
+          wrap
+          label="推荐专题切换"
+          active={pick.slug}
+          className="min-w-0"
+          items={switcher.map((tab) => ({ key: tab.slug, label: tab.label ?? tab.title, to: `/picks/${tab.slug}`, prefetchOnPress: true }))}
+        />
+        <IntentLink
+          to="/rankings"
+          className="inline-flex shrink-0 items-center gap-1.5 text-[12.5px] font-medium text-ink-3 transition-colors hover:text-accent"
+        >
+          <IconChart size={13} />
+          <span>全类型热度排行榜</span>
+          <IconChevronRight size={12} />
+        </IntentLink>
       </div>
 
-      {pick.years ? (
-        <div className="space-y-3 lg:space-y-4">
-          {[...pick.years].sort((a, b) => b.year - a.year).map((year, index) => (
-            <YearBlock key={year.year} year={year} first={index === 0} />
+      {years && years.length > 1 && (
+        <nav aria-label="按年份查看" className="scrollbar-none mb-5 flex items-center gap-1.5 overflow-x-auto pb-1">
+          <span className="shrink-0 pr-1 text-[11.5px] font-medium text-ink-4">跳到</span>
+          {years.map((year) => (
+            <a
+              key={year.year}
+              href={`#year-${year.year}`}
+              className="num inline-flex h-7 shrink-0 items-center rounded-full border border-line-soft bg-bg-sunk/60 px-2.5 text-[12px] font-medium text-ink-3 transition-colors hover:border-accent/30 hover:text-accent"
+            >
+              {year.year}
+            </a>
+          ))}
+        </nav>
+      )}
+
+      {years ? (
+        <div className="space-y-7 lg:space-y-8">
+          {years.map((year, index) => (
+            <YearSection key={year.year} year={year} first={index === 0} />
           ))}
         </div>
       ) : (
-        <ol className="card divide-y divide-line-soft">
+        <ol className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:gap-4 side:grid-cols-2">
           {(pick.items ?? []).map((item, index) => (
-            <li key={`${item.rank}-${item.name}`} className={`grid grid-cols-[26px_minmax(0,1fr)] gap-x-3 px-4 py-4 sm:grid-cols-[28px_minmax(0,1fr)] sm:px-5 sm:py-5${index > 0 ? " cv-pick-row" : ""}`}>
-              <span className={`num pt-0.5 text-[15px] font-black ${item.rank <= 3 ? "text-accent" : "text-ink-4"}`}>
-                {item.rank}
-              </span>
-              <div className="min-w-0">
-                <div className="flex min-w-0 items-start gap-3 sm:gap-4">
-                  <ContentImage image={item.image} alt={item.zh || item.name} priority={index === 0} eager={index > 0 && index < 4} maxWidth={480} className="w-20 shrink-0 sm:w-32" sizes="(min-width: 640px) 128px, 80px" />
-                  <div className="min-w-0">
-                    <p className="break-words text-[15.5px] font-semibold text-ink sm:text-[16px]">
-                      {item.zh && item.zh !== item.name ? `${item.zh}（${item.name}）` : item.name}
-                    </p>
-                    {item.platforms?.length ? (
-                      <p className="mt-0.5 text-[12px] text-ink-4">{item.platforms.join(" · ")}</p>
-                    ) : null}
-                    {item.note && (
-                      <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-3">{item.note}</p>
-                    )}
-                  </div>
-                </div>
-                <ReviewBox review={item.review} newsQuery={item.zh || item.name} />
-              </div>
-            </li>
+            <PickCard key={`${item.rank}-${item.name}`} item={item} index={index} />
           ))}
         </ol>
       )}

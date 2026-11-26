@@ -58,13 +58,15 @@ test("pick TGA pages show the winner, nominee covers, and in-depth review summar
   }
   assert.ok(html.includes("No image"));
   assert.ok(html.includes('href="https://source.example/award"'));
-  assert.ok(html.includes("深度评测简述 · 游民星空"));
+  assert.ok(html.includes("游民星空"));
+  assert.ok(html.includes("深度评测简述"));
+  assert.ok(html.includes('aria-label="阅读《winner深度评测》原文"'));
   assert.ok(html.includes('href="https://review.example/winner"'));
   assert.equal((html.match(/<img\b/g) ?? []).length, 2);
-  assert.ok(html.includes('href="/all?q=Winner"'));
+  assert.equal((html.match(/href="\/all\?q=Winner"/g) ?? []).length, 1);
   assert.ok(html.includes('href="/all?q=Nominee"'));
   assert.ok(html.includes('href="/all?q=No%20image"'));
-  assert.match(html, /loading="eager"/);
+  assert.equal((html.match(/loading="eager"/g) ?? []).length, 2);
   assert.match(html, /fetchPriority="high"|fetchpriority="high"/i);
   assert.ok(html.includes("winner-480.jpg 480w"));
   assert.ok(!html.includes("winner-720.jpg 720w"));
@@ -80,7 +82,9 @@ test("editorial picks show each game cover, note, and authoritative review link"
   });
   assert.ok(html.includes('src="https://cdn.example/game.jpg"'));
   assert.ok(html.includes("说明"));
-  assert.ok(html.includes("阅读《game深度评测》原文"));
+  assert.ok(html.includes("阅读原文"));
+  assert.ok(html.includes('title="game深度评测"'));
+  assert.ok(html.includes('aria-label="阅读《game深度评测》原文"'));
   assert.ok(html.includes('href="https://review.example/game"'));
   assert.ok(html.includes('href="/all?q=Game"'));
   assert.match(html, /loading="eager"/);
@@ -336,7 +340,7 @@ test("picks page renders active collection directly with short switcher pills an
   assert.ok(html.includes("3A 入门"));
   assert.ok(html.includes('href="/picks/example"'));
   assert.ok(html.includes('href="/picks/aaa-starters"'));
-  assert.ok(html.includes("深度评测简述 · 游民星空"));
+  assert.ok(html.includes("深度评测简述"));
   assert.ok(!html.includes("全部游戏推荐"));
 
   const freebiesHtml = await renderPage(FreebiesPage, {
@@ -507,7 +511,14 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
     title: "历年 TGA 年度游戏必玩推荐（2014–2025）",
     description: "历年年度回顾",
     updatedAt: "2026-11-18",
-    years: [{ year: 2025, winner: "Winner", winnerZh: "光与影", winnerImage: cover, review: review("winner"), nominees: [] }],
+    years: [{
+      year: 2025,
+      winner: "Winner",
+      winnerZh: "光与影",
+      winnerImage: cover,
+      review: review("winner"),
+      nominees: [{ name: "Death Stranding 2: On the Beach", zh: "死亡搁浅2：冥滩之上", image: cover }],
+    }],
   };
   const editorPick = {
     slug: "couples",
@@ -516,13 +527,20 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
     title: "适合情侣的双人游戏",
     description: "介绍",
     updatedAt: "2026-11-18",
-    items: [{ rank: 1, name: "It Takes Two", zh: "双人成行", platforms: ["PC"], note: "说明", review: review("ItTakesTwo"), image: cover }],
+    items: [
+      { rank: 1, name: "It Takes Two", zh: "双人成行", platforms: ["PC"], note: "说明", review: review("ItTakesTwo"), image: cover },
+      { rank: 2, name: "Split Fiction", zh: "双影奇境", platforms: ["PC", "PS5"], note: "双人合作冒险", review: review("SplitFiction"), image: cover },
+    ],
   };
+  const extraTabs = [
+    { ...editorPick, slug: "aaa-starters", label: "3A 入门" },
+    { ...editorPick, slug: "kids-switch", label: "儿童 Switch" },
+  ];
   const actionGenre = { ...genreRanking("action", "动作"), items: [{ ...genreRanking("action", "动作").items[0]!, image: cover }] };
   const rpgGenre = { ...genreRanking("rpg", "角色扮演"), items: [{ ...genreRanking("rpg", "角色扮演").items[1]!, image: cover }] };
   const web = await startWebServer(fakeApi((url) => {
     if (url.pathname === "/api/site/rankings") return { fetchedAt: "2026-11-18T09:25:00.000Z", groups: [{ key: "core", name: "核心动作与角色扮演" }], genres: [actionGenre, rpgGenre] };
-    if (url.pathname === "/api/site/picks") return { picks: [tgaPick, editorPick] };
+    if (url.pathname === "/api/site/picks") return { picks: [tgaPick, editorPick, ...extraTabs] };
     if (url.pathname === "/api/site/picks/tga-game-of-the-year") return { pick: tgaPick };
     if (url.pathname === "/api/site/picks/couples") return { pick: editorPick };
     if (url.pathname === "/api/site/topics") return { groups: [], topics: [] };
@@ -539,7 +557,18 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
     await desktop.locator('nav[aria-label="推荐专题切换"] a[href="/picks/couples"]').click();
     await expect(desktop).toHaveURL(/\/picks\/couples$/);
     await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
-    await expect(desktop.getByText("深度评测简述 · 游民星空")).toBeVisible();
+    await expect(desktop.getByText("深度评测简述", { exact: false }).first()).toBeVisible();
+    const wideGrid = await desktop.locator("main ol > li").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+    assert.equal(wideGrid[0], wideGrid[1], "wide desktop displays editorial picks in 2 columns");
+
+    await desktop.setViewportSize({ width: 700, height: 900 });
+    const narrowLayout = await desktop.locator("main ol > li").evaluateAll((els) => els.map((el) => {
+      const box = el.getBoundingClientRect();
+      const textCol = el.querySelector(":scope > div > div")?.getBoundingClientRect();
+      return { top: Math.round(box.top), textWidth: Math.round(textCol?.width ?? 0) };
+    }));
+    assert.ok(narrowLayout[1]!.top > narrowLayout[0]!.top, "narrow 700px desktop keeps editorial picks single-column");
+    assert.ok(narrowLayout[0]!.textWidth >= 200, `700px editorial text column stays readable: ${JSON.stringify(narrowLayout)}`);
 
     await visit(desktop, web.origin + "/rankings");
     await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/rankings"]')).toHaveAttribute("aria-current", "page");
@@ -553,8 +582,26 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
     await phone.getByRole("link", { name: /游戏推荐/ }).click();
     await expect(phone).toHaveURL(/\/picks$/);
     await expect(phone.getByRole("heading", { name: tgaPick.title })).toBeVisible();
+    const nomineeSubtitle = phone.getByText("Death Stranding 2: On the Beach", { exact: true });
+    await expect(nomineeSubtitle).toBeVisible();
+    const subtitleFit = await nomineeSubtitle.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const tile = el.closest("li")!.getBoundingClientRect();
+      return { height: Math.round(box.height), clipped: box.bottom > tile.bottom + 1 };
+    });
+    assert.ok(subtitleFit.height > 0 && !subtitleFit.clipped, `long nominee English subtitle stays unclipped on phone: ${JSON.stringify(subtitleFit)}`);
+
     await visit(phone, web.origin + "/picks/couples");
     await expect(phone.locator("header[data-phone-bar] button", { hasText: "我的" })).toBeVisible();
+    await phone.setViewportSize({ width: 320, height: 720 });
+    const narrowSwitcher = await phone.evaluate(() => ({
+      scrollOverflow: document.documentElement.scrollWidth - innerWidth,
+      tabs: [...document.querySelectorAll('nav[aria-label="推荐专题切换"] a')].map((a) => Math.round(a.getBoundingClientRect().right)),
+      viewport: innerWidth,
+    }));
+    assert.ok(narrowSwitcher.scrollOverflow <= 1, `320px picks switcher has no horizontal overflow: ${JSON.stringify(narrowSwitcher)}`);
+    assert.ok(narrowSwitcher.tabs.every((right) => right <= narrowSwitcher.viewport + 1), `all wrapped tabs stay visible at 320px: ${JSON.stringify(narrowSwitcher)}`);
+
     await visit(phone, web.origin + "/rankings/rpg");
     await expect(phone.locator("header[data-phone-bar] button", { hasText: "排行榜" })).toBeVisible();
   } finally {
