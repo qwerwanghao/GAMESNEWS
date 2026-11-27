@@ -91,8 +91,9 @@ if (( SKIP_CI_CHECK == 0 )); then
   printf '==> [2/8] Verifying GitHub Actions check-runs for %s\n' "$SHA"
   CHECKS_JSON=""
   for attempt in 1 2 3 4; do
-    # --paginate --slurp: commits with more than one page of check runs are not truncated.
-    if CHECKS_JSON=$(gh api --paginate --slurp "repos/${GITHUB_REPO}/commits/${SHA}/check-runs" 2>/dev/null); then
+    # --paginate: commits with more than one page of check runs are not truncated;
+    # decode concatenated JSON pages in Python so gh versions without --slurp (e.g. 2.46) work too.
+    if CHECKS_JSON=$(gh api --paginate "repos/${GITHUB_REPO}/commits/${SHA}/check-runs" 2>/dev/null); then
       break
     fi
     if (( attempt == 4 )); then
@@ -104,9 +105,20 @@ if (( SKIP_CI_CHECK == 0 )); then
   python3 - "$SHA" "$CHECKS_JSON" <<'PY'
 import json, sys
 sha, raw = sys.argv[1], sys.argv[2]
-pages = json.loads(raw)
-if isinstance(pages, dict):
-    pages = [pages]
+decoder = json.JSONDecoder()
+pages = []
+idx = 0
+length = len(raw)
+while idx < length:
+    while idx < length and raw[idx].isspace():
+        idx += 1
+    if idx >= length:
+        break
+    obj, idx = decoder.raw_decode(raw, idx)
+    if isinstance(obj, list):
+        pages.extend(obj)
+    else:
+        pages.append(obj)
 runs = [run for page in pages for run in page.get("check_runs") or []]
 by_name = {}
 for run in runs:
