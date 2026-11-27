@@ -59,7 +59,12 @@ async function processBirth(pid: number): Promise<string | null | undefined> {
 
 let owner: Promise<RunOwner> | undefined;
 export function runOwner(): Promise<RunOwner> {
-  return owner ??= processBirth(process.pid).then(birth => ({ host: hostname(), platform: process.platform, pid: process.pid, birth: birth ?? null }));
+  return owner ??= processBirth(process.pid)
+    .then(birth => ({ host: hostname(), platform: process.platform, pid: process.pid, birth: birth ?? null }))
+    .catch((error) => {
+      owner = undefined;
+      throw error;
+    });
 }
 
 /** No age threshold: a live API, CLI or host task keeps its runs even across a worker restart. */

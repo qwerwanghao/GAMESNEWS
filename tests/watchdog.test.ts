@@ -19,6 +19,7 @@ const hookedAt: number[] = [];
 let hookDelay = 0;
 const hookedBytes: number[] = [];
 let failing = false;
+let beforeAlert: (() => Promise<void>) | undefined;
 const provider = await stub(async (_hit, req) => {
   if (req.url.endsWith("/auth/v3/tenant_access_token/internal")) return { code: 0, tenant_access_token: "fictional-token", expire: 7200 };
   const body = JSON.parse(req.body);
@@ -31,6 +32,7 @@ const provider = await stub(async (_hit, req) => {
   }
   assert.equal(body.receive_id, `oc_test_${T}`);
   attempts.push(JSON.parse(body.content).text as string);
+  await beforeAlert?.();
   return failing ? { code: 99, msg: "synthetic send failure" } : { code: 0, data: { message_id: `message-${T}` } };
 });
 const realFetch = globalThis.fetch;
@@ -60,6 +62,7 @@ beforeEach(async () => {
   hookDelay = 0;
   hookedBytes.length = 0;
   failing = false;
+  beforeAlert = undefined;
   process.env.FEISHU_APP_ID = "test-app";
   process.env.FEISHU_APP_SECRET = "test-secret";
   process.env.FEISHU_ALERT_CHAT_ID = `oc_test_${T}`;
@@ -101,6 +104,29 @@ test("a failed send is tried again at the next check", async () => {
   await checkWorkerHeartbeat();
   assert.equal(attempts.length, 2, "the failed alert goes out at the next check, and only then");
   assert.ok(attempts.every((text) => text.includes("后台处理服务停了")));
+});
+
+test("a slow alert leaves the database lock free while another API check skips the claimed transition", async () => {
+  await heartbeat(true);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  beforeAlert = () => {
+    entered.resolve();
+    return release.promise;
+  };
+  const sending = checkWorkerHeartbeat();
+  try {
+    await Promise.race([entered.promise, sending]);
+    const [lock] = await sql<{ acquired: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtext('watchdog.worker')) AS acquired`;
+    assert.equal(lock?.acquired, true);
+    await checkWorkerHeartbeat();
+    assert.equal(attempts.length, 1);
+  } finally {
+    release.resolve();
+    await sending;
+  }
+  await checkWorkerHeartbeat();
+  assert.equal(attempts.length, 1);
 });
 
 test("with an alert webhook, alerts go to the group bot alone and need no message app", async () => {

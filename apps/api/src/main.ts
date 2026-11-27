@@ -1,5 +1,7 @@
-import { assertProductionSecrets, config } from "@aihot/backend/config";
+import { assertProductionSecrets, config, isProduction } from "@aihot/backend/config";
 import { closeDb } from "@aihot/backend/db";
+import { stopBoss } from "@aihot/backend/jobs/queue";
+import { logError } from "@aihot/backend/lib/log-error";
 import { installModules } from "@aihot/backend/modules";
 import { SERVER_MODULES } from "@aihot/site/modules/server";
 import { DEPLOYMENT } from "@aihot/site";
@@ -15,22 +17,37 @@ assertProductionSecrets([
   ...DEPLOYMENT.requiredSecrets,
 ]);
 // Somebody must be able to sign in to the admin.
-if (config.environmentName === "production" && !(config.adminPassword && config.adminPassword.length >= 12) && !feishuLoginConfigured()) {
+if (isProduction() && !(config.adminPassword && config.adminPassword.length >= 12) && !feishuLoginConfigured()) {
   throw new Error("Refusing to start in production: set ADMIN_PASSWORD (at least 12 characters) or configure Feishu sign-in");
 }
 
 const app = await buildApp();
 await app.listen({ port: config.apiPort, host: process.env.API_HOST || "127.0.0.1" });
-startHeartbeat(`api:${config.apiPort}`);
-startWorkerWatchdog();
+const heartbeat = startHeartbeat(`api:${config.apiPort}`);
+const watchdog = startWorkerWatchdog();
+process.on("unhandledRejection", (error) => app.log.error({ err: error }, "unhandled rejection"));
 
 let stopping = false;
 const shutdown = async () => {
   if (stopping) return;
   stopping = true;
-  await app.close();
-  await closeDb();
-  process.exit(0);
+  clearInterval(heartbeat);
+  clearInterval(watchdog);
+  const forceExit = setTimeout(() => {
+    app.log.error("API shutdown timed out");
+    process.exit(1);
+  }, 9_000).unref();
+  let exitCode = 0;
+  for (const [step, close] of [["http", () => app.close()], ["queue", stopBoss], ["database", closeDb]] as const) {
+    try {
+      await close();
+    } catch (error) {
+      exitCode = 1;
+      console.error(JSON.stringify({ level: "error", msg: "API shutdown failed", step, err: logError(error) }));
+    }
+  }
+  clearTimeout(forceExit);
+  process.exit(exitCode);
 };
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);

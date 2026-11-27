@@ -1,9 +1,44 @@
 // Failure modes: shutdown must report actual local jobs without their payloads, wait for them,
 // stop accepting queued work, and distinguish queue drain completion from database shutdown.
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { closeDb } from "@aihot/backend/db";
+import { after, test } from "node:test";
+import { closeDb, sql } from "@aihot/backend/db";
 import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
+import { primeOffers } from "../modules/game-discovery/backend/jobs/offers.ts";
+import { primeRankings } from "../modules/game-discovery/backend/jobs/rankings.ts";
+
+after(closeDb);
+
+test("cancelling discovery startup stops the active requests before publishing snapshots", async (t) => {
+  const controller = new AbortController();
+  const entered = Promise.withResolvers<void>();
+  let hits = 0;
+  t.mock.method(globalThis, "fetch", (_input: RequestInfo | URL, { signal }: RequestInit) => {
+    if (++hits === 2) entered.resolve();
+    if (!signal) throw new Error("expected a cancellable request");
+    return new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  });
+  const results = Promise.allSettled([primeOffers(controller.signal), primeRankings(controller.signal)]);
+  try {
+    await Promise.race([entered.promise, results]);
+    const [before] = await sql`SELECT value, updated_at FROM settings WHERE key = 'offers.snapshot'`;
+    assert.ok(before);
+    controller.abort();
+    for (const result of await results) {
+      assert.equal(result.status, "rejected");
+      if (result.status === "rejected") assert.equal(result.reason, controller.signal.reason);
+    }
+    const [later] = await sql`SELECT value, updated_at FROM settings WHERE key = 'offers.snapshot'`;
+    assert.deepEqual(later, before);
+    assert.equal((await sql`SELECT value FROM settings WHERE key = 'rankings.snapshot'`).length, 0);
+    assert.equal(hits, 2);
+  } finally {
+    controller.abort();
+    await results;
+  }
+});
 
 test("queue drain reports concurrent work and waits without exposing payloads or taking another job", async (t) => {
   const boss = await getBoss();
@@ -43,6 +78,5 @@ test("queue drain reports concurrent work and waits without exposing payloads or
   } finally {
     release.resolve();
     await (stopping ?? stopBoss());
-    await closeDb();
   }
 });

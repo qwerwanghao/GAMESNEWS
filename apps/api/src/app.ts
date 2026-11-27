@@ -1,10 +1,13 @@
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import type { IncomingMessage } from "node:http";
+import { BlockList, isIP } from "node:net";
 import { OAUTH_PROBE_PATHS, resolveRedirect } from "@aihot/contracts/http-policy";
 import { ADMIN } from "@aihot/site";
 import { sql } from "@aihot/backend/db";
 import { logError } from "@aihot/backend/lib/log-error";
+import { cached } from "@aihot/backend/lib/cache";
 import { serverModules } from "@aihot/backend/modules";
 import { registerSite } from "./routes/site.ts";
 import { registerOg } from "./routes/og.ts";
@@ -31,6 +34,15 @@ class RequestLogs extends LogController {
 
 export async function buildApp(): Promise<FastifyInstance> {
   const logs = new RequestLogs();
+  const trustProxy = process.env.TRUST_PROXY === "true";
+  // Compose keeps the API private and its Web service rewrites the visitor address even for plain HTTP.
+  const compose = URL.parse(process.env.API_BASE_URL ?? "")?.hostname === "api";
+  const webPeers = compose ? cached(async () => {
+    return lookup("web", { all: true }).catch(() => []);
+  }, { freshMs: 5_000, maxStaleMs: 5_000 }) : null;
+  const loopback = new BlockList();
+  loopback.addSubnet("127.0.0.0", 8);
+  loopback.addAddress("::1", "ipv6");
   const app = Fastify({
     // Access logs never record query strings (tokens).
     logger: {
@@ -38,10 +50,31 @@ export async function buildApp(): Promise<FastifyInstance> {
       serializers: { err: logError, req: (req) => ({ method: req.method, path: req.url.split("?")[0] }) },
     },
     logController: logs,
-    trustProxy: true,
+    // The first onRequest hook verifies the socket peer before any route reads forwarded headers.
+    trustProxy: trustProxy || compose ? (_ip, hop) => hop === 0 : false,
     genReqId: () => randomUUID(),
     bodyLimit: 10 * 1024 * 1024,
     routerOptions: { ignoreTrailingSlash: false, maxParamLength: 300 },
+  });
+
+  app.addHook("onRequest", async (req) => {
+    if (!trustProxy && !compose) return;
+    const peer = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+    const headers = req.raw.headers;
+    const localProxy = trustProxy && loopback.check(peer, isIP(peer) === 6 ? "ipv6" : "ipv4");
+    const webProxy = !localProxy && headers["x-forwarded-for"] && webPeers
+      && (await webPeers.get()).some(({ address }) => address === peer);
+    if (!localProxy && !webProxy) delete headers["x-forwarded-for"];
+    if (!trustProxy || (!localProxy && !webProxy)) {
+      delete headers["x-forwarded-host"];
+      delete headers["x-forwarded-proto"];
+    }
+  });
+
+  app.addHook("onSend", async (_req, reply, payload) => {
+    if (!reply.hasHeader("X-Content-Type-Options")) reply.header("X-Content-Type-Options", "nosniff");
+    if (!reply.hasHeader("Referrer-Policy")) reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    return payload;
   });
 
   app.setChildLoggerFactory((logger, bindings, options, request) => {

@@ -2,7 +2,8 @@
 // Search Console reports indexing section by section, plus a news section of the last 48 hours. Process
 // and HTTP caches share one five-minute deadline; a saved copy may bridge a restart only for the remainder
 // of that original lifetime.
-import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, open, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { STORY_INDEX_MIN_REPORTS } from "@aihot/contracts/site";
 import { ABOUT, ACCESS, AGENT, POLICY, SITE } from "@aihot/site";
@@ -13,6 +14,7 @@ import { latestHotRanking } from "./hot.ts";
 import { eventPageCondition, ITEM_FROM, thinPageCondition } from "./items.ts";
 import { sql } from "../db.ts";
 import { shared } from "../lib/cache.ts";
+import { logError } from "../lib/log-error.ts";
 import { escapeXml } from "../lib/text.ts";
 import { siteUrl } from "./links.ts";
 import { evidenceCondition, listedCondition, selectedCondition, storyReportCondition } from "./scope.ts";
@@ -178,20 +180,46 @@ export function loadSitemap(): Promise<SitemapDocument> {
 }
 
 async function refreshSitemap(): Promise<SitemapDocument> {
+  const at = Date.now();
+  let files: Record<string, string>;
   try {
-    const at = Date.now();
-    const files = await build(new Date(at));
-    lastGood = { files, expiresAt: at + TTL_MS };
-    await mkdir(path.dirname(CACHE_FILE), { recursive: true });
-    // The file's timestamp preserves the same deadline when another process loads it after restart.
-    await writeFile(CACHE_FILE, JSON.stringify(files)).then(() => utimes(CACHE_FILE, new Date(at), new Date(at))).catch(() => {});
-    return lastGood;
+    files = await build(new Date(at));
   } catch (error) {
-    if (lastGood && lastGood.expiresAt > Date.now()) return lastGood;
-    const saved = await Promise.all([readFile(CACHE_FILE, "utf8"), stat(CACHE_FILE)]).catch(() => null);
-    if (saved && saved[1].mtimeMs + TTL_MS > Date.now()) {
-      return (lastGood = { files: JSON.parse(saved[0]) as Record<string, string>, expiresAt: saved[1].mtimeMs + TTL_MS });
-    }
+    const saved = await readSavedSitemap();
+    if (saved) return (lastGood = saved);
     throw error;
+  }
+
+  const document = (lastGood = { files, expiresAt: at + TTL_MS });
+  const tmp = `${CACHE_FILE}.${randomUUID()}.tmp`;
+  try {
+    await mkdir(path.dirname(CACHE_FILE), { recursive: true });
+    await writeFile(tmp, JSON.stringify(files));
+    // Preserve the original deadline and publish the bytes and timestamp together.
+    await utimes(tmp, new Date(at), new Date(at));
+    await rename(tmp, CACHE_FILE);
+  } catch (error) {
+    console.error(JSON.stringify({ level: "warn", msg: "sitemap cache write failed", err: logError(error) }));
+    await rm(tmp, { force: true }).catch((cleanup) => {
+      console.error(JSON.stringify({ level: "warn", msg: "sitemap cache cleanup failed", err: logError(cleanup) }));
+    });
+  }
+  return document;
+}
+
+async function readSavedSitemap(): Promise<SitemapDocument | null> {
+  const file = await open(CACHE_FILE, "r").catch(() => null);
+  if (!file) return null;
+  try {
+    const expiresAt = (await file.stat()).mtimeMs + TTL_MS;
+    if (expiresAt <= Date.now()) return null;
+    const files = JSON.parse(await file.readFile("utf8")) as Record<string, string>;
+    if (!files || typeof files[INDEX] !== "string" || !Object.values(files).every((xml) => typeof xml === "string")) return null;
+    return { files, expiresAt };
+  } catch {
+    // A partial file left by an older process cannot replace the original rebuild error.
+    return null;
+  } finally {
+    await file.close();
   }
 }

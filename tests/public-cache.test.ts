@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import { sql, closeDb } from '@aihot/backend/db';
 import { stopBoss } from '@aihot/backend/jobs/queue';
 import { publishArticle } from '@aihot/backend/publication/publish';
+import { ledgerEpoch } from '@aihot/backend/publication/v1';
 import { upsertMaterial } from '@aihot/backend/content/materials';
 import { buildApp } from '../apps/api/src/app.ts';
 
@@ -31,6 +32,13 @@ before(async () => {
   }
 });
 after(async()=>{await app.close();await stopBoss();await closeDb();});
+
+test("sitemaps serve generated files and return 404 for inherited names", async () => {
+  assert.equal((await app.inject("/sitemap.xml")).statusCode, 200);
+  for (const file of ["toString", "constructor", "__proto__"]) {
+    assert.equal((await app.inject(`/sitemaps/${file}`)).statusCode, 404);
+  }
+});
 
 test('mutable content never authorizes a reader to reuse stale data beyond the withdrawal window',async(t)=>{
   const paths = ['/api/v1/agent','/openapi-v1.json','/api/v1/items','/api/v1/dailies','/api/v1/dailies/2099-10-04',
@@ -60,4 +68,15 @@ test('mutable content never authorizes a reader to reuse stale data beyond the w
     }
   }
   assert.deepEqual(failures,[], 'a cache purge cannot evict a reader\'s private HTTP cache');
+});
+
+test('the selected ledger epoch is refreshed after its cache lifetime', async (t) => {
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now });
+  t.mock.timers.tick(61_000);
+  const previous = await ledgerEpoch();
+  await sql`UPDATE settings SET value = ${sql.json({ epoch: T })} WHERE key = 'selected_ledger_epoch'`;
+  assert.equal(await ledgerEpoch(), previous);
+  t.mock.timers.tick(61_000);
+  assert.equal(await ledgerEpoch(), T);
 });

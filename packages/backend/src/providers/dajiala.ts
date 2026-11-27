@@ -56,6 +56,15 @@ function outcomeOf(json: { code?: number; msg?: string; cost_money?: number }, l
   return typeof json.cost_money === "number" ? { amount: json.cost_money, currency: "CNY", basis: "actual" } : null;
 }
 
+function parseResponse(text: string, endpoint: string): { code?: number; msg?: string; cost_money?: number } {
+  try {
+    return JSON.parse(text);
+  } catch {
+    // A 2xx response may have been billed. Keep an unknown receipt without storing the raw body.
+    throw new Error(`dajiala ${endpoint}: invalid JSON response`);
+  }
+}
+
 /** Latest posts of one account (first page, newest first). `window` buckets the receipt identity. */
 export async function mpHistory(ghid: string, opts: { subject: string; window: string }): Promise<MpHistory> {
   const { url, key } = base();
@@ -71,7 +80,7 @@ export async function mpHistory(ghid: string, opts: { subject: string; window: s
       });
       const text = res.text();
       assertAccepted("dajiala", res.status, text);
-      const json = JSON.parse(text) as { code?: number; msg?: string; cost_money?: number };
+      const json = parseResponse(text, "post_history");
       const cost = outcomeOf(json, "post_history");
       return { response: json, cost, usage: { posts: Array.isArray((json as { data?: unknown[] }).data) ? (json as { data: unknown[] }).data.length : 0 } };
     },
@@ -95,7 +104,7 @@ export async function mpArticle(articleUrl: string, opts: { subject: string; ide
       });
       const text = res.text();
       assertAccepted("dajiala", res.status, text);
-      const json = JSON.parse(text) as { code?: number; msg?: string; cost_money?: number };
+      const json = parseResponse(text, "article_detail");
       const cost = outcomeOf(json, "article_detail");
       return { response: json, cost, usage: { chars: String((json as { content?: string }).content ?? "").length } };
     },

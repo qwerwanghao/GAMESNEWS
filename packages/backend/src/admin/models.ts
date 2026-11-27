@@ -110,12 +110,13 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
 
 /** Switches a capability to another registered model (or back to the environment/default when null). */
 export async function switchModel(capability: string, model: string | null, reason: string, actor: string) {
-  const c = capabilities()[capability];
-  if (!c) throw Object.assign(new Error("unknown capability"), { statusCode: 400 });
+  const specs = capabilities();
+  if (!Object.hasOwn(specs, capability)) throw Object.assign(new Error("unknown capability"), { statusCode: 400 });
+  const c = specs[capability]!;
   if (!reason.trim()) throw Object.assign(new Error("a reason is required"), { statusCode: 400 });
   if (model !== null) {
-    const spec = MODELS[model];
-    if (!spec) throw Object.assign(new Error("unknown model"), { statusCode: 400 });
+    if (!Object.hasOwn(MODELS, model)) throw Object.assign(new Error("unknown model"), { statusCode: 400 });
+    const spec = MODELS[model]!;
     if (!capabilityAcceptsModel(c, spec)) throw Object.assign(new Error("this capability needs a vision model"), { statusCode: 400 });
   }
   const before = (await modelSources())[capability];

@@ -140,9 +140,9 @@ export function strictQuery(req: FastifyRequest, allowed: readonly string[]): Re
   return out;
 }
 
-/** The client's address as nginx passes it on (X-Real-IP), else the connection's. */
+/** Fastify resolves the client address using the socket and the configured proxy trust. */
 export function clientIp(req: FastifyRequest): string {
-  return String(req.headers["x-real-ip"] ?? req.ip ?? "");
+  return req.ip ?? "";
 }
 
 /** Lenient parsing for site endpoints: first value wins, unknown keys ignored. */
@@ -151,9 +151,9 @@ export function looseQuery(req: FastifyRequest): Record<string, string> {
   const qIndex = raw.indexOf("?");
   const params = new URLSearchParams(qIndex >= 0 ? raw.slice(qIndex + 1) : "");
   const out: Record<string, string> = {};
-  for (const [k, v] of params) if (!(k in out)) {
-    if (v.includes("\0")) throw new QueryError("Query parameters must not contain NUL.");
-    out[k] = v;
+  for (const [k, v] of params) {
+    if (k.includes("\0") || v.includes("\0")) throw new QueryError("Query parameters must not contain NUL.");
+    if (!(k in out)) out[k] = v;
   }
   return out;
 }

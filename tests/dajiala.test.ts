@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { stopBoss } from "@aihot/backend/jobs/queue";
-import { mpArticle } from "@aihot/backend/providers/dajiala";
+import { mpArticle, mpHistory } from "@aihot/backend/providers/dajiala";
 import { checkMpAccount } from "@aihot/backend/sources/mp";
 
 const T = tag();
@@ -70,6 +70,30 @@ async function origin(answer: (url: URL, res: http.ServerResponse) => void) {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { hits, url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
+
+test("an unreadable success response leaves the request outcome unknown without retaining the response text", async () => {
+  const provider = await origin((_url, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end("<html>private fixture response</html>");
+  });
+  const saved = process.env.DAJIALA_BASE_URL;
+  process.env.DAJIALA_BASE_URL = provider.url;
+  try {
+    const subject = `${T}-malformed`;
+    await assert.rejects(mpHistory("fictional-account", { subject, window: T }), /post_history: invalid JSON response/);
+    await assert.rejects(mpArticle("https://example.org/malformed", { subject, identity: T }), /article_detail: invalid JSON response/);
+    const rows = await sql<{ status: string; error: string }[]>`SELECT status,error FROM receipts WHERE service='dajiala' AND subject=${subject}`;
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.equal(row.status, "unknown");
+      assert.match(row.error, /invalid JSON response/);
+      assert.doesNotMatch(row.error, /private fixture response/);
+    }
+  } finally {
+    process.env.DAJIALA_BASE_URL = saved;
+    await provider.close();
+  }
+});
 
 test("the Dajiala key never follows a redirect to another origin; a same-origin redirect still works", async () => {
   const json = (res: http.ServerResponse) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"code":0,"title":"fixture","content":"fixture"}'); };

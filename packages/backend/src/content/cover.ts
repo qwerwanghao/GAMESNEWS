@@ -75,12 +75,19 @@ async function readSharePicture(url: string, budget?: PageReadBudget): Promise<s
 
 /** A site's articles share its home, section and other pages: each is read once an hour, not once per article. */
 const SITE_PAGE_MS = 3600_000;
+const MAX_SITE_PICTURES = 1000;
 const sitePictures = new Map<string, { at: number; page: string; picture: Promise<string | null> }>();
 function remember(key: string, page: string, budget?: PageReadBudget): Promise<string | null> {
   // Budget refusal is neither an unreadable page nor a result to keep in the hourly cache.
   budget?.check();
+  const at = Date.now();
+  sitePictures.delete(key);
+  for (const [oldest, entry] of sitePictures) {
+    if (at - entry.at < SITE_PAGE_MS && sitePictures.size < MAX_SITE_PICTURES) break;
+    sitePictures.delete(oldest);
+  }
   const picture = readSharePicture(page, budget);
-  sitePictures.set(key, { at: Date.now(), page, picture });
+  sitePictures.set(key, { at, page, picture });
   return picture;
 }
 function sitePagePicture(url: string, budget?: PageReadBudget): Promise<string | null> {

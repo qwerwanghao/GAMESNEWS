@@ -4,7 +4,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { safeReturn, SIGN_IN_HOME } from "@aihot/contracts/admin";
 import { audit } from "../audit.ts";
-import { config, credential } from "../config.ts";
+import { config, credential, isProduction } from "../config.ts";
 import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 
@@ -219,7 +219,7 @@ export async function sessionPrincipal(cookieHeader: string | undefined): Promis
       await sql`DELETE FROM admin_sessions WHERE id_hash = ${hash}`;
     }
   }
-  if (config.devAdmin && config.environmentName !== "production") return { userId: null, name: config.devAdmin.displayName, csrf: "dev", dev: true };
+  if (config.devAdmin && !isProduction()) return { userId: null, name: config.devAdmin.displayName, csrf: "dev", dev: true };
   return null;
 }
 

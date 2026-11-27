@@ -10,6 +10,13 @@ import { MODELS } from "@aihot/backend/providers/llm";
 
 after(closeDb);
 
+test("inherited object names are not model or capability choices", async () => {
+  for (const name of ["toString", "constructor", "__proto__"]) {
+    await assert.rejects(switchModel(name, null, "test", "test"), { statusCode: 400, message: "unknown capability" });
+    await assert.rejects(switchModel("score", name, "test", "test"), { statusCode: 400, message: "unknown model" });
+  }
+});
+
 test("every step takes a model that reads images; only a step that needs images refuses a text model", async () => {
   const understand = CAPABILITIES.understand;
   assert.equal(capabilityAcceptsModel(understand, MODELS["glm-5.3-flash"]!), true);

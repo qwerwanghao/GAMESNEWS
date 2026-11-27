@@ -1,9 +1,10 @@
 // Image fetch, resize and cache, shared by the signed image proxy and the vision analysis: a (mode, url)
 // is fetched once through the egress route and both get the same file.
 import { createHash, randomUUID } from "node:crypto";
-import { brotliCompressSync, constants as zlibConstants } from "node:zlib";
+import { brotliCompress, constants as zlibConstants } from "node:zlib";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import sharp, { type Sharp } from "sharp";
 import { config } from "../config.ts";
 import { guardedFetch, type GuardedResponse } from "../lib/http-fetch.ts";
@@ -15,6 +16,7 @@ import { luma, ssim } from "./similarity.ts";
 import { recordUpstream, upstreamAllowed } from "./upstream.ts";
 
 const CACHE_DIR = path.join(config.dataDir, "imgcache");
+const compressBrotli = promisify(brotliCompress);
 const ORIGINAL_TTL_MS = 60_000;
 const ORIGINAL_MAX_BYTES = 32 * 1024 * 1024;
 const ORIGINAL_MAX_ENTRIES = 32;
@@ -369,9 +371,9 @@ async function encodeImage(body: Buffer, upstreamType: string, mode: string, vec
     const webp = await image.webp({ quality: 88, alphaQuality: 100, smartSubsample: true, effort: 4 }).toBuffer();
     // SVG is compressed as text in transit. Rasterizing a compact transfer would add bytes even
     // when its uncompressed file is larger; retain its sharp vector representation in that case.
-    if (vectors && type === "image/svg+xml" && !avatar && webp.length >= brotliCompressSync(body, {
+    if (vectors && type === "image/svg+xml" && !avatar && webp.length >= (await compressBrotli(body, {
       params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 },
-    }).length) return { body, type };
+    })).length) return { body, type };
     return { body: webp, type: "image/webp" };
   }
   if (type === "image/webp") return { body: await image.webp({ quality: 82 }).toBuffer(), type };

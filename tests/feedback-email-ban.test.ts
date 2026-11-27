@@ -82,7 +82,7 @@ test("the authenticated moderation API enforces the pause on multipart submissio
     const request = new Request("http://local/api/site/feedback", { method: "POST", body: form });
     const multipart = Buffer.from(await request.arrayBuffer());
     for (const host of ["primary.example", "compatible.example"]) {
-      const response = await app.inject({ method: "POST", url: "/api/site/feedback", headers: { host, "content-type": request.headers.get("content-type")!, "x-real-ip": "203.0.113.240", "user-agent": "Chrome" }, payload: multipart });
+      const response = await app.inject({ method: "POST", url: "/api/site/feedback", remoteAddress: "203.0.113.240", headers: { host, "content-type": request.headers.get("content-type")!, "user-agent": "Chrome" }, payload: multipart });
       assert.equal(response.statusCode, 429, response.body);
       assert.equal(response.json().code, "rate_limited");
       assert.ok(Number(response.headers["retry-after"]) > 172000);

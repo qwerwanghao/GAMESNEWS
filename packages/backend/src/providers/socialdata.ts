@@ -75,7 +75,14 @@ async function get<T>(path: string, request: Omit<ReceiptRequest, "service">,
     if (res.status === 404 && read.missing) return { response: null, usage: read.missing, cost: objectsCost(0) };
     const text = res.text();
     assertAccepted("socialdata", res.status, text);
-    return read.settle(JSON.parse(text) as T);
+    let json: T;
+    try {
+      json = JSON.parse(text) as T;
+    } catch {
+      // A 2xx response may have been billed. Keep an unknown receipt without storing the raw body.
+      throw new Error("socialdata: invalid JSON response");
+    }
+    return read.settle(json);
   });
 }
 

@@ -30,21 +30,29 @@ import { sendProblem } from "../http/respond.ts";
 const secure = (req: FastifyRequest) => req.protocol === "https";
 
 /**
- * Password attempts: at most 10 per client address and 50 in all per 15 minutes. The overall cap holds
- * even when a client forges its address; with a 12+ character password that is far too slow to guess.
+ * Password attempts: at most 10 per client address and 50 in all per 15 minutes.
  */
+const ATTEMPT_WINDOW_MS = 15 * 60_000;
+const MAX_CLIENT_WINDOWS = 5000;
 const attempts = new Map<string, number[]>();
-function over(key: string, limit: number, now: number): boolean {
-  const recent = (attempts.get(key) ?? []).filter((t) => now - t < 15 * 60_000);
-  recent.push(now);
-  attempts.set(key, recent);
-  return recent.length > limit;
-}
 function tooManyAttempts(ip: string): boolean {
   const now = Date.now();
-  if (attempts.size > 5000) attempts.clear();
-  const perClient = over(`ip:${ip}`, 10, now);
-  return over("all", 50, now) || perClient;
+  const cutoff = now - ATTEMPT_WINDOW_MS;
+  const key = `ip:${ip}`;
+  const all = (attempts.get("all") ?? []).filter((t) => t > cutoff);
+  const client = (attempts.get(key) ?? []).filter((t) => t > cutoff);
+  if (all.length >= 50 || client.length >= 10) return true;
+
+  // Client windows are ordered by their most recent accepted attempt.
+  attempts.delete(key);
+  for (const [oldest, times] of attempts) {
+    if (oldest === "all") continue;
+    if (times.at(-1)! > cutoff && attempts.size <= MAX_CLIENT_WINDOWS) break;
+    attempts.delete(oldest);
+  }
+  attempts.set("all", [...all, now]);
+  attempts.set(key, [...client, now]);
+  return false;
 }
 
 const loginPage = (returnTo: string, error?: string) => `/admin/login?${new URLSearchParams({ return: safeReturn(returnTo), ...(error ? { error } : {}) })}`;

@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { beijingDate, beijingWeekday } from "@aihot/contracts/time";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
+import { STOP_TIMEOUT_MS } from "../jobs/queue.ts";
 import { screenshotsForwarded } from "./feedback.ts";
 
 const run = promisify(execFile);
@@ -99,9 +100,10 @@ export async function runBackup(now = new Date()) {
     env[key === "user" ? "PGUSER" : "PGPASSWORD"] = decodeURIComponent(option.slice(separator + 1));
     return false;
   }).join("&");
-  await run("pg_dump", ["--format=custom", "--compress=6", "--no-owner", "--file", dump, connection.href], { env, maxBuffer: 16 * 1024 * 1024 });
+  // Allow in-flight backups to drain on SIGTERM, with an explicit limit for each child.
+  await run("pg_dump", ["--format=custom", "--compress=6", "--no-owner", "--file", dump, connection.href], { env, timeout: STOP_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
   // Verify before shipping: the archive must list cleanly.
-  await run("pg_restore", ["--list", dump], { maxBuffer: 64 * 1024 * 1024 });
+  await run("pg_restore", ["--list", dump], { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
   const files = path.join(dir, `${name}-files-${stamp}.tar.gz`);
   // No archive when there are no attachments. A failure to read or pack existing files is
   // tried once more and otherwise reported: the database dump still ships, but the run fails.
@@ -120,7 +122,7 @@ export async function runBackup(now = new Date()) {
       if ((await readdir(path.join(config.dataDir, d), { recursive: true, withFileTypes: true })).some(entry => !entry.isDirectory())) kept.push(d);
     }
     if (kept.length) {
-      const pack = () => run("tar", ["-czf", files, "-C", config.dataDir, ...kept]);
+      const pack = () => run("tar", ["-czf", files, "-C", config.dataDir, ...kept], { timeout: STOP_TIMEOUT_MS });
       await pack().catch(() => pack());
     }
   } catch (error: unknown) {

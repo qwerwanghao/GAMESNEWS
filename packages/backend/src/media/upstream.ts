@@ -6,14 +6,20 @@
 import { beijingDate } from "@aihot/contracts/time";
 import { DEPLOYMENT } from "@aihot/site";
 import { sql } from "../db.ts";
+import { logError } from "../lib/log-error.ts";
 import type { Finding } from "../notify/feishu.ts";
 
-function budget(env: string | undefined, site: number | undefined, unit: number): number {
-  const value = env ?? site;
-  return value === undefined ? Infinity : Number(value) * unit;
+function budget(name: string, site: number | undefined, unit: number): number {
+  const override = process.env[name]?.trim();
+  if (override) {
+    const value = Number(override) * unit;
+    if (Number.isFinite(value) && value >= 0) return value;
+    console.error(JSON.stringify({ level: "warn", msg: "invalid image upstream budget", variable: name }));
+  }
+  return (site ?? Infinity) * unit;
 }
-const MINUTE_BUDGET = budget(process.env.IMGPROXY_UPSTREAM_MB_PER_MINUTE, DEPLOYMENT.imageUpstreamBudget?.mbPerMinute, 1e6);
-const DAY_BUDGET = budget(process.env.IMGPROXY_UPSTREAM_GB_PER_DAY, DEPLOYMENT.imageUpstreamBudget?.gbPerDay, 1e9);
+const MINUTE_BUDGET = budget("IMGPROXY_UPSTREAM_MB_PER_MINUTE", DEPLOYMENT.imageUpstreamBudget?.mbPerMinute, 1e6);
+const DAY_BUDGET = budget("IMGPROXY_UPSTREAM_GB_PER_DAY", DEPLOYMENT.imageUpstreamBudget?.gbPerDay, 1e9);
 
 let minute = { at: 0, bytes: 0 };
 let day = { key: "", bytes: 0 };
@@ -36,7 +42,9 @@ function trip(window: "minute" | "day", now: number): { ok: false; reason: strin
   if (tripped !== window) {
     tripped = window;
     void sql`INSERT INTO settings (key, value, updated_by) VALUES ('egress.imgproxy', ${sql.json({ window, reason, at: new Date(now).toISOString(), dayBytes: day.bytes })}, 'api')
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`.catch(() => {});
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`.catch((error) => {
+      console.error(JSON.stringify({ level: "error", msg: "image upstream budget state write failed", err: logError(error) }));
+    });
   }
   return { ok: false, reason };
 }

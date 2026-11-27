@@ -40,17 +40,19 @@ export function fallbackFontFiles(files: string[]): string[] {
 /** None by default: the share images and their cache keys are then what they were without this. */
 export const FALLBACK_FONTS = fallbackFontFiles(readdirSync(FONT_DIR));
 
-function fonts() {
-  fontsPromise ??= Promise.all([
+function fonts(): NonNullable<typeof fontsPromise> {
+  return fontsPromise ??= Promise.all([
     readFile(path.join(FONT_DIR, "noto-sans-sc-400.ttf")),
     readFile(path.join(FONT_DIR, "noto-sans-sc-700.ttf")),
     ...FALLBACK_FONTS.map((f) => readFile(path.join(FONT_DIR, f))),
   ]).then(([regular, bold, ...more]) => [
-    { name: "Noto Sans SC", data: regular!, weight: 400, style: "normal" },
-    { name: "Noto Sans SC", data: bold!, weight: 700, style: "normal" },
+    { name: "Noto Sans SC", data: regular!, weight: 400 as const, style: "normal" as const },
+    { name: "Noto Sans SC", data: bold!, weight: 700 as const, style: "normal" as const },
     ...more.map((data, i) => ({ name: FALLBACK_FONTS[i]!.replace(/-(400|700)\.ttf$/, ""), data, weight: (FALLBACK_FONTS[i]!.endsWith("-700.ttf") ? 700 : 400) as 400 | 700, style: "normal" as const })),
-  ]);
-  return fontsPromise;
+  ]).catch((error) => {
+    fontsPromise = null;
+    throw error;
+  });
 }
 
 export type Node = { type: string; props: Record<string, unknown> & { style?: Record<string, unknown>; children?: unknown } };

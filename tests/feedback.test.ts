@@ -198,8 +198,8 @@ test("anonymous API retries save one pending feedback for the worker to process"
   const calls = model.calls;
   try {
     const results = await fromApi.run(true, () => Promise.all(Array.from({ length: 4 }, () => app.inject({
-      method: "POST", url: "/api/site/feedback",
-      headers: { "content-type": req.headers.get("content-type")!, "x-real-ip": "203.0.113.190", "user-agent": "Firefox" },
+      method: "POST", url: "/api/site/feedback", remoteAddress: "203.0.113.190",
+      headers: { "content-type": req.headers.get("content-type")!, "user-agent": "Firefox" },
       payload,
     }))));
     assert.ok(results.every(r => r.statusCode === 201));

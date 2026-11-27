@@ -33,7 +33,7 @@ async function upload(file: Buffer, ip: string, type = "image/png") {
   form.set("screenshot", new File([new Uint8Array(file)], "screenshot.png", { type }));
   const request = new Request("http://local/api/site/feedback", { method: "POST", body: form });
   const payload = Buffer.from(await request.arrayBuffer());
-  return app.inject({ method: "POST", url: "/api/site/feedback", headers: { "content-type": request.headers.get("content-type")!, "x-real-ip": ip }, payload });
+  return app.inject({ method: "POST", url: "/api/site/feedback", remoteAddress: ip, headers: { "content-type": request.headers.get("content-type")! }, payload });
 }
 
 test("a 5 MiB multipart screenshot waits intact for forwarding", async () => {
@@ -98,8 +98,8 @@ test("multipart retries reuse one screenshot and ID across both Host headers", a
   const request = new Request("http://local/api/site/feedback", { method: "POST", body: form });
   const payload = Buffer.from(await request.arrayBuffer());
   const before = (await readdir(path.join(config.dataDir, "feedback-screenshots"))).length;
-  const post = (host: string) => app.inject({ method: "POST", url: "/api/site/feedback", headers: {
-    host, "content-type": request.headers.get("content-type")!, "x-real-ip": "203.0.113.219", "user-agent": "Firefox",
+  const post = (host: string) => app.inject({ method: "POST", url: "/api/site/feedback", remoteAddress: "203.0.113.219", headers: {
+    host, "content-type": request.headers.get("content-type")!, "user-agent": "Firefox",
   }, payload });
   const first = await post("primary.example");
   const retry = await post("compatible.example");

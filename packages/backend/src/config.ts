@@ -31,7 +31,7 @@ function bool(name: string, fallback: boolean): boolean {
   return value === "true";
 }
 
-export const isProduction = env.NODE_ENV === "production";
+const productionNode = env.NODE_ENV === "production";
 
 /** AIHOT_CREDENTIALS_DIR, else the site's own default (relative to the repository). */
 const credentialsDir = env.AIHOT_CREDENTIALS_DIR || DEPLOYMENT.credentialsDir;
@@ -57,7 +57,7 @@ export const config = {
   credentialsDir: credentialsDir ? path.resolve(REPO_ROOT, credentialsDir) : null,
   dataDir: str("AIHOT_DATA_DIR", path.join(REPO_ROOT, ".data")),
   // Name of this deployment in alerts ("production" sends them without a prefix).
-  environmentName: str("AIHOT_ENVIRONMENT", isProduction ? "production" : "development"),
+  environmentName: str("AIHOT_ENVIRONMENT", productionNode ? "production" : "development"),
   // External-action valve: off unless the environment turns it on, like COLLECT_ENABLED (read by the
   // worker).
   modelCallsEnabled: bool("MODEL_CALLS_ENABLED", false),
@@ -68,6 +68,10 @@ export const config = {
   adminUnionIds: (env.ADMIN_FEISHU_UNION_IDS || "").split(",").map((v) => v.trim()).filter(Boolean),
   adminEmails: (env.ADMIN_EMAILS || "").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean),
 };
+
+export function isProduction(): boolean {
+  return productionNode || config.environmentName === "production";
+}
 
 export type CredentialGroup = "models" | "collectors" | "integrations" | "auth";
 
@@ -102,11 +106,11 @@ const PLACEHOLDER = /^(changeme|placeholder|dummy|test|xxx+|your[-_ ].*|<.*>)$/i
 
 /** Production refuses to start with missing or placeholder critical secrets, or dev-login bypasses. */
 export function assertProductionSecrets(names: ReadonlyArray<readonly [CredentialGroup, string]>): void {
-  if (!isProduction) return;
+  if (!isProduction()) return;
   const problems: string[] = [];
   for (const [group, name] of names) {
     const value = credential(group, name);
-    if (!value || PLACEHOLDER.test(value) || value.length < 8) problems.push(name);
+    if (!value || PLACEHOLDER.test(value) || value.length < 24) problems.push(name);
   }
   for (const key of Object.keys(env)) if (key.startsWith("DEV_AUTH_")) problems.push(`${key} (dev login bypass)`);
   if (config.allowPrivateNetworkFetch) problems.push("ALLOW_PRIVATE_NETWORK_FETCH");

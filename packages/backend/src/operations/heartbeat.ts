@@ -1,6 +1,7 @@
 // Process heartbeats for the runs view and the watchdog: one settings row per process role.
 import { hostname } from "node:os";
 import { sql } from "../db.ts";
+import { logError } from "../lib/log-error.ts";
 
 const startedAt = new Date().toISOString();
 
@@ -21,8 +22,11 @@ async function beat(role: string) {
 
 /** Beats now and every minute until the process exits. */
 export function startHeartbeat(role: string): NodeJS.Timeout {
-  void beat(role).catch(() => {});
-  const timer = setInterval(() => void beat(role).catch(() => {}), 60_000);
+  const tick = () => void beat(role).catch((error) => {
+    console.error(JSON.stringify({ level: "error", msg: "heartbeat write failed", role, err: logError(error) }));
+  });
+  tick();
+  const timer = setInterval(tick, 60_000);
   timer.unref();
   return timer;
 }

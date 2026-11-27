@@ -3,7 +3,7 @@
 import { assertProductionSecrets } from "@aihot/backend/config";
 import { closeDb } from "@aihot/backend/db";
 import { logError } from "@aihot/backend/lib/log-error";
-import { getBoss, stopBoss, workModuleQueues } from "@aihot/backend/jobs/queue";
+import { getBoss, shutdownSignal, stopBoss, workModuleQueues } from "@aihot/backend/jobs/queue";
 import { installModules } from "@aihot/backend/modules";
 import { SERVER_MODULES } from "@aihot/site/modules/server";
 import { registerContentJobs } from "@aihot/backend/jobs/content";
@@ -29,9 +29,13 @@ await registerNotifyJobs(boss);
 await registerPublicationJobs(boss);
 await workModuleQueues(boss);
 await registerSchedules(boss);
-for (const m of SERVER_MODULES) {
-  void m.workerStart?.().catch((error) => console.error(JSON.stringify({ level: "warn", msg: "module worker startup failed", module: m.name, err: logError(error) })));
-}
+const moduleStartup = Promise.all(SERVER_MODULES.map(async (m) => {
+  try {
+    await m.workerStart?.();
+  } catch (error) {
+    console.error(JSON.stringify({ level: "warn", msg: "module worker startup failed", module: m.name, err: logError(error) }));
+  }
+}));
 const heartbeat = startHeartbeat("worker");
 console.log(JSON.stringify({ level: "info", msg: "worker started", pid: process.pid }));
 
@@ -42,12 +46,25 @@ const shutdown = async () => {
   const started = performance.now();
   console.log(JSON.stringify({ level: "info", msg: "worker stopping" }));
   clearInterval(heartbeat);
-  await stopBoss();
+  shutdownSignal.abort();
+  await moduleStartup;
+  let exitCode = 0;
+  try {
+    await stopBoss();
+  } catch (error) {
+    exitCode = 1;
+    console.error(JSON.stringify({ level: "error", msg: "worker queue shutdown failed", err: logError(error) }));
+  }
   const closing = performance.now();
-  await closeDb();
+  try {
+    await closeDb();
+  } catch (error) {
+    exitCode = 1;
+    console.error(JSON.stringify({ level: "error", msg: "worker database shutdown failed", err: logError(error) }));
+  }
   console.log(JSON.stringify({ level: "info", msg: "worker stopped", elapsedMs: Math.round(performance.now() - started),
     databaseCloseMs: Math.round(performance.now() - closing) }));
-  process.exit(0);
+  process.exit(exitCode);
 };
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);

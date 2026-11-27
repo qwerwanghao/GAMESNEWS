@@ -88,6 +88,7 @@ async function loadFile(file: string, fill = false): Promise<Entry> {
 
 function sendEntry(req: FastifyRequest, reply: FastifyReply, entry: Entry, opts: { type: string; cacheControl: string; publicApi?: boolean }) {
   if (opts.publicApi) applyPublicHeaders(reply);
+  if (opts.type === TYPES[".svg"]) reply.header("Content-Security-Policy", "default-src 'none'; sandbox");
   reply.header("Content-Type", opts.type);
   reply.header("Cache-Control", opts.cacheControl);
   reply.header("ETag", entry.etag);
@@ -110,8 +111,8 @@ export function registerStatic(app: FastifyInstance) {
   const sendSitemap = async (req: FastifyRequest, reply: FastifyReply, file: string) => {
     try {
       const { files, expiresAt } = await loadSitemap();
-      const xml = files[file];
-      if (xml === undefined) return reply.code(404).type("text/plain; charset=utf-8").send("Not found");
+      if (!Object.hasOwn(files, file)) return reply.code(404).type("text/plain; charset=utf-8").send("Not found");
+      const xml = files[file]!;
       const seconds = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
       return sendTextWithEtag(req, reply, xml, { etagPrefix: "sitemap", cacheControl: seconds > 0 ? `public, max-age=0, s-maxage=${seconds}, must-revalidate` : "no-store", contentType: "application/xml" });
     } catch (error) {
@@ -151,6 +152,7 @@ export function registerStatic(app: FastifyInstance) {
   // (replacing a code changes its file name).
   for (const { slot, file } of CONTACT_ALIASES) {
     app.get(`/${file}`, async (_req, reply) => {
+      reply.header("Content-Security-Policy", "default-src 'none'; sandbox");
       const contact = await loadContact();
       return reply.code(302).header("Location", contact[`${slot}Qr`]).header("Cache-Control", "public, max-age=3600").send();
     });
@@ -158,6 +160,7 @@ export function registerStatic(app: FastifyInstance) {
 
   // Contact codes on the about page: uploaded in the admin (content-hashed names), or shipped in the pack.
   app.get("/contact/:file", async (req, reply) => {
+    reply.header("Content-Security-Policy", "default-src 'none'; sandbox");
     const file = (req.params as { file: string }).file;
     if (!/^[\w.-]+\.(png|jpg|jpeg|webp)$/.test(file)) return reply.code(404).send();
     const hashed = /-[0-9a-f]{8}\./.test(file);

@@ -1,5 +1,6 @@
 // 喜加一：Epic 免费活动、Steam 热门游戏价格/历史低，以及 Steam 国区当前史低列表。
 // 商店公开接口及可选的 ITAD 正式 API，不调用模型；来源失败由 job_runs 记录。
+import { setTimeout as sleep } from "node:timers/promises";
 import * as cheerio from "cheerio";
 import type {
   FreeOffer, OffersResponse, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch,
@@ -8,20 +9,23 @@ import { beijingDate } from "@aihot/contracts/time";
 import { OFFERS } from "../../offers.ts";
 import { credential } from "@aihot/backend/config";
 import { logError } from "@aihot/backend/lib/log-error";
+import { shutdownSignal } from "@aihot/backend/lib/shutdown";
 import { isNonArticleImage } from "@aihot/backend/lib/image-url";
 import { isCurrentFreeOffer, loadOffersSnapshot, updateOffers, type OffersSnapshot } from "../publication/offers.ts";
 
 const timeout = 20_000;
 const DAY = 86_400_000;
 
-async function getJson<T>(url: string, init?: RequestInit, timeoutMs = timeout): Promise<T> {
-  const response = await fetch(url, { ...init, headers: { "user-agent": OFFERS.userAgent, accept: "application/json", ...(init?.headers ?? {}) }, signal: AbortSignal.timeout(timeoutMs) });
-  if (!response.ok) throw new Error(`${new URL(url).host}: HTTP ${response.status}`);
-  return await response.json() as T;
+function requestSignal(signal?: AbortSignal | null, timeoutMs = timeout): AbortSignal {
+  const deadline = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, deadline]) : deadline;
 }
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+async function getJson<T>(url: string, init?: RequestInit, timeoutMs = timeout): Promise<T> {
+  init?.signal?.throwIfAborted();
+  const response = await fetch(url, { ...init, headers: { "user-agent": OFFERS.userAgent, accept: "application/json", ...(init?.headers ?? {}) }, signal: requestSignal(init?.signal, timeoutMs) });
+  if (!response.ok) throw new Error(`${new URL(url).host}: HTTP ${response.status}`);
+  return await response.json() as T;
 }
 
 /** Epic's own storefront list: current and upcoming free promotions, no key needed. */
@@ -54,8 +58,8 @@ function sortFreeOffers(offers: FreeOffer[]): FreeOffer[] {
   });
 }
 
-async function collectEpicFreeOffers(): Promise<FreeOffer[]> {
-  const data = await getJson<{ data?: { Catalog?: { searchStore?: { elements?: EpicElement[] } } } }>(OFFERS.epicFreeGames);
+async function collectEpicFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]> {
+  const data = await getJson<{ data?: { Catalog?: { searchStore?: { elements?: EpicElement[] } } } }>(OFFERS.epicFreeGames, { signal });
   const elements = data.data?.Catalog?.searchStore?.elements;
   if (!Array.isArray(elements)) throw new Error("Epic free games response is invalid");
   const now = Date.now();
@@ -98,8 +102,8 @@ async function collectEpicFreeOffers(): Promise<FreeOffer[]> {
   return [...unique.values()];
 }
 
-export async function refreshFreeOffers(): Promise<OffersSnapshot> {
-  return refreshFreeSource({ id: "epic", name: "Epic Games Store", url: "https://store.epicgames.com/free-games" }, collectEpicFreeOffers);
+export async function refreshFreeOffers(signal?: AbortSignal): Promise<OffersSnapshot> {
+  return refreshFreeSource({ id: "epic", name: "Epic Games Store", url: "https://store.epicgames.com/free-games" }, collectEpicFreeOffers, signal);
 }
 
 interface SteamBrowseStoreItem {
@@ -175,25 +179,26 @@ function isActiveFreeWeekend(fw: SteamBrowseStoreItem["free_weekend"], now: numb
   return typeof fw.end_time !== "number" || !Number.isFinite(fw.end_time) || fw.end_time * 1000 > now;
 }
 
-async function fetchSteamJsonWithRetry<T>(url: string, label: string): Promise<T> {
+async function fetchSteamJsonWithRetry<T>(url: string, label: string, signal?: AbortSignal): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await fetch(url, {
         headers: { "user-agent": OFFERS.userAgent, accept: "application/json" },
-        signal: AbortSignal.timeout(20_000),
+        signal: requestSignal(signal),
       });
       if (response.status === 429 || response.status >= 500) {
         const retry = Number(response.headers.get("retry-after") ?? 0);
-        if (attempt < 2) await sleep((Number.isFinite(retry) && retry > 0 ? Math.min(retry, 30) : 5 * (attempt + 1)) * 1000);
+        if (attempt < 2) await sleep((Number.isFinite(retry) && retry > 0 ? Math.min(retry, 30) : 5 * (attempt + 1)) * 1000, undefined, { signal });
         lastError = new Error(`${label}: HTTP ${response.status}`);
         continue;
       }
       if (!response.ok) throw new Error(`${label}: HTTP ${response.status}`);
       return await response.json() as T;
     } catch (error) {
+      signal?.throwIfAborted();
       lastError = error;
-      if (attempt < 2) await sleep(2000 * (attempt + 1));
+      if (attempt < 2) await sleep(2000 * (attempt + 1), undefined, { signal });
     }
   }
   throw lastError instanceof Error ? lastError : new Error(`${label} failed`);
@@ -267,10 +272,10 @@ function resolveSteamFreeCover(assets: SteamBrowseStoreItem["assets"], rowImage:
  * Steam China -100% limited-time free-to-keep promotions: discover with a single search request,
  * then verify base-game status, CNY original price, non-trial/non-F2P, and explicit deadline via IStoreBrowseService.
  */
-async function collectSteamFreeOffers(): Promise<FreeOffer[]> {
+async function collectSteamFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]> {
   const search = await fetchSteamJsonWithRetry<{ total_count?: number; results_html?: string }>(
     OFFERS.steamFreeSpecials,
-    "Steam free specials",
+    "Steam free specials", signal,
   );
   if (!Number.isSafeInteger(search.total_count) || (search.total_count ?? 0) < 0) {
     throw new Error("Steam free specials response is invalid");
@@ -307,7 +312,7 @@ async function collectSteamFreeOffers(): Promise<FreeOffer[]> {
   });
   const browse = await fetchSteamJsonWithRetry<{ response?: { store_items?: SteamBrowseStoreItem[] } }>(
     `${OFFERS.steamBrowseItems}?input_json=${encodeURIComponent(browseInput)}`,
-    "Steam browse items",
+    "Steam browse items", signal,
   );
   const storeItems = browse.response?.store_items;
   if (!Array.isArray(storeItems)) throw new Error("Steam browse response is invalid");
@@ -363,8 +368,8 @@ async function collectSteamFreeOffers(): Promise<FreeOffer[]> {
   return offers;
 }
 
-export async function refreshSteamFreeOffers(): Promise<OffersSnapshot> {
-  return refreshFreeSource({ id: "steam", name: "Steam", url: OFFERS.steamFreeGamesPage }, collectSteamFreeOffers);
+export async function refreshSteamFreeOffers(signal?: AbortSignal): Promise<OffersSnapshot> {
+  return refreshFreeSource({ id: "steam", name: "Steam", url: OFFERS.steamFreeGamesPage }, collectSteamFreeOffers, signal);
 }
 
 function startsLater(startsAt: string | null, now: number): boolean {
@@ -398,10 +403,11 @@ interface SteamAppDetails {
   };
 }
 
-export async function refreshSteamPrices(): Promise<OffersSnapshot> {
-  const top = await getJson<SteamTopResponse>(OFFERS.steamTopPlayed);
+export async function refreshSteamPrices(signal?: AbortSignal): Promise<OffersSnapshot> {
+  const top = await getJson<SteamTopResponse>(OFFERS.steamTopPlayed, { signal });
   const appids = [...new Set((top.response?.ranks ?? []).map((r) => r.appid).filter((id): id is number => typeof id === "number" && id > 0))].slice(0, OFFERS.steamTopLimit);
   if (!appids.length) throw new Error("Steam top-played list was empty");
+  signal?.throwIfAborted();
   const previous = await loadOffersSnapshot();
   const before = new Map([...(previous.steamHistory ?? []), ...previous.steam].filter((game) => game.currency === "CNY").map((game) => [game.appid, game]));
   const now = new Date();
@@ -409,7 +415,7 @@ export async function refreshSteamPrices(): Promise<OffersSnapshot> {
   const games: SteamPriceWatch[] = [];
   for (const appid of appids) {
     try {
-      const details = await getJson<Record<string, SteamAppDetails>>(`${OFFERS.steamAppDetails}?appids=${appid}&cc=cn&l=schinese`);
+      const details = await getJson<Record<string, SteamAppDetails>>(`${OFFERS.steamAppDetails}?appids=${appid}&cc=cn&l=schinese`, { signal });
       const data = details[String(appid)];
       const price = data?.data?.price_overview;
       const title = data?.data?.name?.trim();
@@ -430,14 +436,17 @@ export async function refreshSteamPrices(): Promise<OffersSnapshot> {
         isNewLow,
       });
     } catch {
+      signal?.throwIfAborted();
       // One app failing (removed, region-locked) must not lose the rest.
     }
-    await sleep(OFFERS.steamPauseMs);
+    await sleep(OFFERS.steamPauseMs, undefined, { signal });
   }
   if (!games.length) throw new Error("Steam price watch read no prices");
   // Biggest discount first; the price watch is for spotting a deal, not a ranking.
   games.sort((a, b) => b.discountPercent - a.discountPercent || a.finalPrice - b.finalPrice);
+  signal?.throwIfAborted();
   const snapshot = await updateOffers((current) => {
+    signal?.throwIfAborted();
     const history = new Map([...(current.steamHistory ?? []), ...current.steam].filter((game) => game.currency === "CNY").map((game) => [game.appid, game]));
     const merged = games.map((game) => {
       const old = history.get(game.appid);
@@ -450,7 +459,7 @@ export async function refreshSteamPrices(): Promise<OffersSnapshot> {
     return { ...current, steam: merged, steamHistory: [...history.values()], priceSince: current.priceSince ?? since, pricesFetchedAt: new Date().toISOString() };
   });
   const key = credential("collectors", "ITAD_API_KEY");
-  return key ? refreshSteamHistoricalLows(snapshot.steam, key) : snapshot;
+  return key ? refreshSteamHistoricalLows(snapshot.steam, key, signal) : snapshot;
 }
 
 interface ItadStoreLow {
@@ -464,15 +473,16 @@ interface ItadStoreLow {
 }
 
 /** Use the exact Steam app mapping, never a title search or another shop's Steam activation key. */
-async function refreshSteamHistoricalLows(games: SteamPriceWatch[], key: string): Promise<OffersSnapshot> {
+async function refreshSteamHistoricalLows(games: SteamPriceWatch[], key: string, signal?: AbortSignal): Promise<OffersSnapshot> {
   const request = async <T>(path: string, body?: string[]): Promise<T> => {
     try {
       return await getJson<T>(`${OFFERS.itadApi}${path}`, {
         method: body ? "POST" : "GET", headers: { "content-type": "application/json", "ITAD-API-Key": key },
-        redirect: "error",
+        redirect: "error", signal,
         ...(body ? { body: JSON.stringify(body) } : {}),
       }, 30_000);
     } catch (error) {
+      signal?.throwIfAborted();
       // Fetch/header errors can include request details. Never put a key or raw provider body in logs.
       const status = error instanceof Error ? /HTTP (\d{3})$/.exec(error.message)?.[1] : undefined;
       throw new Error(`ITAD: ${status ? `HTTP ${status}` : "request failed"}`);
@@ -481,6 +491,7 @@ async function refreshSteamHistoricalLows(games: SteamPriceWatch[], key: string)
   const mapping = await request<Record<string, string | null>>("/lookup/id/shop/61/v1", games.map((game) => `app/${game.appid}`));
   if (!mapping || typeof mapping !== "object" || Array.isArray(mapping)) throw new Error("ITAD: invalid Steam app mapping");
   const ids = [...new Set(games.map((game) => mapping[`app/${game.appid}`]).filter((id): id is string => typeof id === "string"))];
+  signal?.throwIfAborted();
   if (!ids.length) return loadOffersSnapshot();
   const records = await request<ItadStoreLow[]>("/games/storelow/v2?country=CN&shops=61", ids);
   if (!Array.isArray(records)) throw new Error("ITAD: invalid historical price response");
@@ -502,7 +513,9 @@ async function refreshSteamHistoricalLows(games: SteamPriceWatch[], key: string)
     lows.set(game.appid, { source: "itad", country: "CN", currency: "CNY", shop: "Steam", itadId: record.id,
       price: cents, at, checkedAt, url: info.urls!.game!, coverageSince: null });
   }
+  signal?.throwIfAborted();
   return updateOffers((current) => {
+    signal?.throwIfAborted();
     const enrich = (game: SteamPriceWatch): SteamPriceWatch => {
       const low = lows.get(game.appid);
       if (!low || (game.historicalLow && Date.parse(low.checkedAt) <= Date.parse(game.historicalLow.checkedAt))) return game;
@@ -522,7 +535,7 @@ interface SteamSpecialRow {
 }
 
 /** Fetch every page of Steam's China-region game discounts. The store can throttle; retry with its Retry-After. */
-async function collectSteamSpecials(): Promise<SteamSpecialRow[]> {
+async function collectSteamSpecials(signal?: AbortSignal): Promise<SteamSpecialRow[]> {
   const rows = new Map<number, SteamSpecialRow>();
   let total: number | null = null;
   for (let start = 0, page = 0; total === null || start < total; start += 100, page++) {
@@ -531,20 +544,21 @@ async function collectSteamSpecials(): Promise<SteamSpecialRow[]> {
     for (let attempt = 0; attempt < 5 && !data; attempt++) {
       try {
         const response = await fetch(OFFERS.steamSpecials.replace("{start}", String(start)), {
-          headers: { "user-agent": OFFERS.userAgent, accept: "application/json" }, signal: AbortSignal.timeout(30_000),
+          headers: { "user-agent": OFFERS.userAgent, accept: "application/json" }, signal: requestSignal(signal, 30_000),
         });
         if (response.status === 429 || response.status >= 500) {
           const retry = Number(response.headers.get("retry-after") ?? 0);
-          await sleep((Number.isFinite(retry) && retry > 0 ? Math.min(retry, 60) : 15) * 1000);
+          await sleep((Number.isFinite(retry) && retry > 0 ? Math.min(retry, 60) : 15) * 1000, undefined, { signal });
           lastError = new Error(`Steam specials: HTTP ${response.status}`);
           continue;
         }
         if (!response.ok) throw new Error(`Steam specials: HTTP ${response.status}`);
         data = await response.json() as { total_count?: number; results_html?: string };
       } catch (error) {
+        signal?.throwIfAborted();
         lastError = error;
         if (attempt === 4) break;
-        await sleep(3000 * (attempt + 1));
+        await sleep(3000 * (attempt + 1), undefined, { signal });
       }
     }
     if (!data) throw lastError instanceof Error ? lastError : new Error("Steam specials failed");
@@ -577,32 +591,32 @@ async function collectSteamSpecials(): Promise<SteamSpecialRow[]> {
     });
     if (parsed === 0) throw new Error(`Steam specials page ${page} is empty`);
     // No silent cap: the store's own total controls the loop.
-    await sleep(OFFERS.steamSpecialsPauseMs);
+    await sleep(OFFERS.steamSpecialsPauseMs, undefined, { signal });
   }
   return [...rows.values()];
 }
 
-async function mapSteamApps(appids: number[], key: string): Promise<Record<string, string | null>> {
+async function mapSteamApps(appids: number[], key: string, signal?: AbortSignal): Promise<Record<string, string | null>> {
   const mapping: Record<string, string | null> = {};
   for (let i = 0; i < appids.length; i += 200) {
     const batch = appids.slice(i, i + 200);
     const result = await getJson<Record<string, string | null>>(`${OFFERS.itadApi}/lookup/id/shop/61/v1`, {
-      method: "POST", headers: { "content-type": "application/json", "ITAD-API-Key": key }, redirect: "error",
+      method: "POST", headers: { "content-type": "application/json", "ITAD-API-Key": key }, redirect: "error", signal,
       body: JSON.stringify(batch.map((appid) => `app/${appid}`)),
     }, 30_000);
     if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("ITAD: invalid Steam app mapping");
     Object.assign(mapping, result);
-    await sleep(400);
+    await sleep(400, undefined, { signal });
   }
   return mapping;
 }
 
-async function fetchSteamStoreLows(ids: string[], key: string): Promise<Map<string, ItadStoreLow["lows"]>> {
+async function fetchSteamStoreLows(ids: string[], key: string, signal?: AbortSignal): Promise<Map<string, ItadStoreLow["lows"]>> {
   const lows = new Map<string, ItadStoreLow["lows"]>();
   for (let i = 0; i < ids.length; i += 200) {
     const batch = ids.slice(i, i + 200);
     const records = await getJson<ItadStoreLow[]>(`${OFFERS.itadApi}/games/storelow/v2?country=CN&shops=61`, {
-      method: "POST", headers: { "content-type": "application/json", "ITAD-API-Key": key }, redirect: "error",
+      method: "POST", headers: { "content-type": "application/json", "ITAD-API-Key": key }, redirect: "error", signal,
       body: JSON.stringify(batch),
     }, 30_000);
     if (!Array.isArray(records)) throw new Error("ITAD: invalid historical price response");
@@ -610,7 +624,7 @@ async function fetchSteamStoreLows(ids: string[], key: string): Promise<Map<stri
       if (!record?.id || !batch.includes(record.id) || !Array.isArray(record.lows)) throw new Error("ITAD: invalid historical price response");
       lows.set(record.id, record.lows);
     }
-    await sleep(400);
+    await sleep(400, undefined, { signal });
   }
   if (lows.size === 0) throw new Error("ITAD: no Steam store lows returned");
   return lows;
@@ -620,18 +634,19 @@ async function fetchSteamStoreLows(ids: string[], key: string): Promise<Map<stri
  * "正在史低": current Steam China game discounts at or below ITAD's Steam-store low.
  * Use the store's top-selling order, not the size of the discount.
  */
-export async function refreshSteamStoreLows(): Promise<OffersSnapshot> {
+export async function refreshSteamStoreLows(signal?: AbortSignal): Promise<OffersSnapshot> {
+  signal?.throwIfAborted();
   const key = credential("collectors", "ITAD_API_KEY");
   if (!key) return loadOffersSnapshot();
-  const specials = await collectSteamSpecials();
+  const specials = await collectSteamSpecials(signal);
   if (!specials.length) throw new Error("Steam specials returned no games");
-  const mapping = await mapSteamApps(specials.map((row) => row.appid), key);
+  const mapping = await mapSteamApps(specials.map((row) => row.appid), key, signal);
   const candidates = specials.flatMap((row) => {
     const id = mapping[`app/${row.appid}`];
     return typeof id === "string" ? [{ row, id }] : [];
   });
   const ids = [...new Set(candidates.map((entry) => entry.id))];
-  const lows = await fetchSteamStoreLows(ids, key);
+  const lows = await fetchSteamStoreLows(ids, key, signal);
   const checkedAt = new Date().toISOString();
   const verified: SteamHistoricalLowDeal[] = [];
   for (const { row, id } of candidates) {
@@ -654,27 +669,39 @@ export async function refreshSteamStoreLows(): Promise<OffersSnapshot> {
   }
   const steamLowTotal = verified.length;
   const steamLows = verified.slice(0, OFFERS.steamLowLimit);
-  return updateOffers((current) => ({ ...current, steamLows, steamLowTotal, lowsFetchedAt: checkedAt, steamLowOrder: "topsellers" }));
+  signal?.throwIfAborted();
+  return updateOffers((current) => {
+    signal?.throwIfAborted();
+    return { ...current, steamLows, steamLowTotal, lowsFetchedAt: checkedAt, steamLowOrder: "topsellers" };
+  });
 }
 
 /** On startup: fill a missing snapshot without waiting for the next schedule. */
-export async function primeOffers(): Promise<void> {
+export async function primeOffers(signal = shutdownSignal.signal): Promise<void> {
+  signal.throwIfAborted();
   const current = await loadOffersSnapshot();
-  const primeFailure = (step: string) => (error: unknown) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "offers", step, err: logError(error) }));
-  if (!current.freeFetchedAt) await refreshFreeOffers().catch(primeFailure("free"));
-  if (!current.freeSources?.some((s) => s.id === "steam")) await refreshSteamFreeOffers().catch(primeFailure("steam-free"));
-  if (!current.pricesFetchedAt) await refreshSteamPrices().catch(primeFailure("prices"));
-  if (!current.lowsFetchedAt || current.steamLowOrder !== "topsellers") await refreshSteamStoreLows().catch(primeFailure("lows"));
+  const primeFailure = (step: string) => (error: unknown) => {
+    signal.throwIfAborted();
+    console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "offers", step, err: logError(error) }));
+  };
+  if (!current.freeFetchedAt) await refreshFreeOffers(signal).catch(primeFailure("free"));
+  if (!current.freeSources?.some((s) => s.id === "steam")) await refreshSteamFreeOffers(signal).catch(primeFailure("steam-free"));
+  if (!current.pricesFetchedAt) await refreshSteamPrices(signal).catch(primeFailure("prices"));
+  if (!current.lowsFetchedAt || current.steamLowOrder !== "topsellers") await refreshSteamStoreLows(signal).catch(primeFailure("lows"));
+  signal.throwIfAborted();
 }
 
 type FreeSource = NonNullable<OffersResponse["freeSources"]>[number];
 
-async function refreshFreeSource(source: Pick<FreeSource, "id" | "name" | "url">, collect: () => Promise<FreeOffer[]>): Promise<OffersSnapshot> {
+async function refreshFreeSource(source: Pick<FreeSource, "id" | "name" | "url">, collect: (signal?: AbortSignal) => Promise<FreeOffer[]>, signal?: AbortSignal): Promise<OffersSnapshot> {
+  signal?.throwIfAborted();
   const checkedAt = new Date().toISOString();
   let offers: FreeOffer[] = [];
   let failure: unknown;
-  try { offers = await collect(); } catch (error) { failure = error; }
+  try { offers = await collect(signal); } catch (error) { failure = error; }
+  signal?.throwIfAborted();
   const snapshot = await updateOffers(previous => {
+    signal?.throwIfAborted();
     const before = previous.freeSources?.find(entry => entry.id === source.id);
     const free = failure ? previous.free : sortFreeOffers([...previous.free.filter(offer => offer.sourceId !== source.id), ...offers]);
     const status: FreeSource = { ...source, checkedAt, status: failure ? "error" : "ok",

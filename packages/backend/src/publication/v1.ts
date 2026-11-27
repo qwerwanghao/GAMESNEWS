@@ -6,7 +6,7 @@ import { newShortId } from "../lib/ids.ts";
 import { publicCategoryCondition, API_ITEM_COLUMNS, API_ITEM_FROM, type ApiItemRow } from "./items.ts";
 import { browsedCondition, listedCondition, seatedCondition } from "./scope.ts";
 import { publicMatchCondition, searchTerms, withSearchCapacity } from "./pool.ts";
-import { sharedSearch } from "../lib/cache.ts";
+import { cached, sharedSearch } from "../lib/cache.ts";
 import { v1Payload, type V1ItemPayload } from "./publish.ts";
 
 export interface V1ItemsQuery {
@@ -93,17 +93,21 @@ const SYNC_PREFIX = "ax1"; // any other watermark answers 409
 
 const isWatermark = (value: number) => Number.isSafeInteger(value) && value >= 0;
 
-let epochCache: string | null = null;
+const EPOCH_TTL_MS = 60_000;
+const epochCache = cached(loadLedgerEpoch, { freshMs: EPOCH_TTL_MS, maxStaleMs: EPOCH_TTL_MS });
 
 /** Ledger epoch: changes whenever the ledger is rebuilt (e.g. after an import), invalidating old watermarks. */
-export async function ledgerEpoch(): Promise<string> {
-  if (epochCache) return epochCache;
+export function ledgerEpoch(): Promise<string> {
+  return epochCache.get();
+}
+
+async function loadLedgerEpoch(): Promise<string> {
   const [row] = await sql<{ value: { epoch: string } }[]>`SELECT value FROM settings WHERE key = 'selected_ledger_epoch'`;
-  if (row) return (epochCache = row.value.epoch);
+  if (row) return row.value.epoch;
   const epoch = newShortId(6);
   await sql`INSERT INTO settings (key, value) VALUES ('selected_ledger_epoch', ${sql.json({ epoch })}) ON CONFLICT (key) DO NOTHING`;
   const [again] = await sql<{ value: { epoch: string } }[]>`SELECT value FROM settings WHERE key = 'selected_ledger_epoch'`;
-  return (epochCache = again!.value.epoch);
+  return again!.value.epoch;
 }
 
 /** The ledger's latest sequence: a snapshot and a page of changes read up to it. */

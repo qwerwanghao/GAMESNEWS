@@ -1,7 +1,9 @@
 // 全类型热度榜采集：从 Steam 官方 IStoreQueryService 拉取 20 个游戏类型当前热销前 10，写入 settings 快照。
+import { setTimeout as sleep } from "node:timers/promises";
 import { beijingDate } from "@aihot/contracts/time";
 import { GENRE_RANKINGS, RANKINGS_SOURCE, type GenreRankingConfig } from "../../rankings.ts";
 import { logError } from "@aihot/backend/lib/log-error";
+import { shutdownSignal } from "@aihot/backend/lib/shutdown";
 import { isNonArticleImage } from "@aihot/backend/lib/image-url";
 import {
   loadRankingsSnapshot,
@@ -50,10 +52,6 @@ interface SteamQueryResponse {
   };
 }
 
-function sleep(ms: number) {
-  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
-}
-
 function validHttpsUrl(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const parsed = URL.parse(value);
@@ -85,14 +83,14 @@ function buildQueryInput(genre: GenreRankingConfig): string {
   });
 }
 
-async function fetchGenreQuery(genre: GenreRankingConfig, retryDelayMs: number): Promise<SteamQueryStoreItem[]> {
+async function fetchGenreQuery(genre: GenreRankingConfig, retryDelayMs: number, signal?: AbortSignal): Promise<SteamQueryStoreItem[]> {
   const url = `${RANKINGS_SOURCE.queryApi}?input_json=${encodeURIComponent(buildQueryInput(genre))}`;
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await fetch(url, {
         headers: { "user-agent": RANKINGS_SOURCE.userAgent, accept: "application/json" },
-        signal: AbortSignal.timeout(20_000),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
       });
       if (response.status === 429 || response.status >= 500) {
         const retry = Number(response.headers.get("retry-after") ?? 0);
@@ -100,7 +98,7 @@ async function fetchGenreQuery(genre: GenreRankingConfig, retryDelayMs: number):
           ? (Number.isFinite(retry) && retry > 0 ? Math.min(retry, 30) * 1000 : retryDelayMs * (attempt + 1))
           : 0;
         lastError = new Error(`Steam genre ${genre.slug}: HTTP ${response.status}`);
-        if (attempt < 2) await sleep(waitMs);
+        if (attempt < 2 && waitMs > 0) await sleep(waitMs, undefined, { signal });
         continue;
       }
       if (!response.ok) throw new Error(`Steam genre ${genre.slug}: HTTP ${response.status}`);
@@ -109,8 +107,9 @@ async function fetchGenreQuery(genre: GenreRankingConfig, retryDelayMs: number):
       if (!Array.isArray(items)) throw new Error(`Steam genre ${genre.slug}: invalid store_items response`);
       return items;
     } catch (error) {
+      signal?.throwIfAborted();
       lastError = error;
-      if (attempt < 2 && retryDelayMs > 0) await sleep(retryDelayMs * (attempt + 1));
+      if (attempt < 2 && retryDelayMs > 0) await sleep(retryDelayMs * (attempt + 1), undefined, { signal });
     }
   }
   throw lastError instanceof Error ? lastError : new Error(`Steam genre ${genre.slug} failed`);
@@ -205,24 +204,27 @@ function parseGenreItems(genre: GenreRankingConfig, rawItems: SteamQueryStoreIte
   return out;
 }
 
-export async function refreshGenreRankings(options?: { pauseMs?: number; retryDelayMs?: number }): Promise<RankingsSnapshot> {
+export async function refreshGenreRankings(options?: { pauseMs?: number; retryDelayMs?: number; signal?: AbortSignal }): Promise<RankingsSnapshot> {
   const pauseMs = options?.pauseMs ?? RANKINGS_SOURCE.pauseMs;
   const retryDelayMs = options?.retryDelayMs ?? 3_000;
+  const signal = options?.signal;
   const checkedAt = new Date().toISOString();
   const updatedGenres: Record<string, StoredGenreBucket> = {};
   const failures: string[] = [];
 
   for (let i = 0; i < GENRE_RANKINGS.length; i++) {
+    signal?.throwIfAborted();
     const genre = GENRE_RANKINGS[i]!;
     try {
-      const rawItems = await fetchGenreQuery(genre, retryDelayMs);
+      const rawItems = await fetchGenreQuery(genre, retryDelayMs, signal);
       const items = parseGenreItems(genre, rawItems);
       if (items.length === 0) throw new Error(`Steam genre ${genre.slug}: returned no valid games`);
       updatedGenres[genre.slug] = { fetchedAt: checkedAt, items };
     } catch (error) {
+      signal?.throwIfAborted();
       failures.push(error instanceof Error ? error.message : `${genre.slug}: failed`);
     }
-    if (i < GENRE_RANKINGS.length - 1 && pauseMs > 0) await sleep(pauseMs);
+    if (i < GENRE_RANKINGS.length - 1 && pauseMs > 0) await sleep(pauseMs, undefined, { signal });
   }
 
   const succeeded = Object.keys(updatedGenres).length;
@@ -230,13 +232,14 @@ export async function refreshGenreRankings(options?: { pauseMs?: number; retryDe
     throw new Error(`All Steam genre rankings failed: ${failures.slice(0, 5).join("; ")}`);
   }
 
-  const snapshot = await updateRankings((current) => ({
-    fetchedAt: failures.length === 0 || !current.fetchedAt ? checkedAt : current.fetchedAt,
-    genres: {
-      ...current.genres,
-      ...updatedGenres,
-    },
-  }));
+  signal?.throwIfAborted();
+  const snapshot = await updateRankings((current) => {
+    signal?.throwIfAborted();
+    return {
+      fetchedAt: failures.length === 0 || !current.fetchedAt ? checkedAt : current.fetchedAt,
+      genres: { ...current.genres, ...updatedGenres },
+    };
+  });
 
   if (failures.length > 0) {
     throw new Error(`Steam genre rankings incomplete (${succeeded}/${GENRE_RANKINGS.length}): ${failures.join("; ")}`);
@@ -245,10 +248,15 @@ export async function refreshGenreRankings(options?: { pauseMs?: number; retryDe
 }
 
 /** Worker 启动时若尚未建立或缺失部分类型快照，后台补齐而不阻塞队列启动。 */
-export async function primeRankings(): Promise<void> {
+export async function primeRankings(signal = shutdownSignal.signal): Promise<void> {
+  signal.throwIfAborted();
   const current = await loadRankingsSnapshot();
   const missing = !current.fetchedAt || GENRE_RANKINGS.some((g) => !(current.genres[g.slug]?.items.length));
   if (missing) {
-    await refreshGenreRankings().catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "rankings", err: logError(error) })));
+    await refreshGenreRankings({ signal }).catch((error) => {
+      signal.throwIfAborted();
+      console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "rankings", err: logError(error) }));
+    });
   }
+  signal.throwIfAborted();
 }
