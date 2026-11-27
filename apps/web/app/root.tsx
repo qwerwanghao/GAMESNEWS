@@ -141,6 +141,8 @@ export function ErrorBoundary() {
   const { pathname, search, hash } = useLocation();
   const status = isRouteErrorResponse(error) ? error.status : 500;
   const notFound = status === 404;
+  // The sign-in page and unmatched admin paths fall back to the root boundary.
+  const admin = pathname === "/admin" || pathname.startsWith("/admin/");
   const body = (
     <div className="flex min-h-[70vh] items-center justify-center px-2 py-16">
       <div className="max-w-sm text-center">
@@ -148,23 +150,22 @@ export function ErrorBoundary() {
         <div className="mono text-[12px] text-ink-4">{status}</div>
         <h1 className="mt-1.5 text-[20px] font-bold text-ink">{notFound ? "找不到这个页面" : "暂时无法加载"}</h1>
         <p className="mt-2 text-[13.5px] leading-relaxed text-ink-3">
-          {notFound ? "链接可能有误，或者这条内容已经下架。" : "页面暂时无法显示，请重新加载后再试。"}
+          {notFound ? (admin ? "后台没有这个地址。" : "链接可能有误，或者这条内容已经下架。") : "页面暂时无法显示，请重新加载后再试。"}
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2.5">
           {!notFound && <Link reloadDocument to={pathname + search + hash} className={buttonClass("primary")}>
             重新加载
           </Link>}
-          <Link reloadDocument to="/" className={buttonClass(notFound ? "primary" : "secondary")}>
-            回到精选
+          <Link reloadDocument to={admin ? "/admin" : "/"} className={buttonClass(notFound ? "primary" : "secondary")}>
+            {admin ? "返回后台" : "回到精选"}
           </Link>
-          <Link reloadDocument to="/all" className={buttonClass("secondary")}>
+          {!admin && <Link reloadDocument to="/all" className={buttonClass("secondary")}>
             浏览全部动态
-          </Link>
+          </Link>}
         </div>
       </div>
     </div>
   );
-  // Admin errors stay inside the admin's own chrome.
-  if (pathname === "/admin" || pathname.startsWith("/admin/")) return body;
+  if (admin) return <main className="min-h-dvh bg-bg">{body}</main>;
   return <SiteShell changelogVersion={site?.changelogVersion ?? null}>{body}</SiteShell>;
 }

@@ -1,11 +1,22 @@
 import { motion } from "motion/react";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { ADMIN, SITE } from "@aihot/site";
-import { Await, data, NavLink, Outlet, useLocation, useNavigation, type ShouldRevalidateFunction } from "react-router";
+import {
+  Await,
+  data,
+  isRouteErrorResponse,
+  NavLink,
+  Outlet,
+  useLocation,
+  useNavigation,
+  useRouteLoaderData,
+  type ShouldRevalidateFunction,
+} from "react-router";
 import type { Route } from "./+types/layout";
 import { RingMark } from "@aihot/site/brand/Logo.tsx";
 import { NavigationProgress } from "../../components/shell/Chrome";
 import type { AdminMe, AdminNavCounts } from "@aihot/contracts/admin";
+import { ButtonLink } from "../../features/admin/ui";
 import { Toaster } from "../../features/admin/toast";
 import { adminGet } from "../../lib/admin.server";
 
@@ -29,7 +40,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 // Verify identity and update badges on every navigation/command; badges do not hold up the page.
 export const shouldRevalidate: ShouldRevalidateFunction = () => true;
 
-export const meta: Route.MetaFunction = () => [{ title: `${SITE.name} 后台` }, { name: "robots", content: "noindex, nofollow" }];
+export const meta: Route.MetaFunction = ({ error }) => {
+  const failed = error ? `${isRouteErrorResponse(error) && error.status === 404 ? "页面不存在" : "暂时无法加载"} · ` : "";
+  return [{ title: `${failed}${SITE.name} 后台` }, { name: "robots", content: "noindex, nofollow" }];
+};
 
 export const headers: Route.HeadersFunction = () => ({ "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "X-Accel-Buffering": "no" });
 
@@ -81,8 +95,8 @@ function NavItem({ to, label, count, counts, countsKey, tone }: AdminNavEntry & 
   );
 }
 
-export default function AdminLayout({ loaderData }: Route.ComponentProps) {
-  const { me, counts, countsKey } = loaderData;
+/** Sidebar, phone bar and main column around an admin page, or around what replaces one that failed. */
+function AdminShell({ me, counts, countsKey, children }: Counts & { me: AdminMe; children: ReactNode }) {
   const navigation = useNavigation();
   const location = useLocation();
   const groups = nav();
@@ -95,7 +109,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
           <RingMark className="size-6 text-accent" />
           <span className="text-[15px] font-semibold tracking-tight text-ink">{`${SITE.name} 后台`}</span>
         </a>
-        <nav className="scrollbar-thin flex-1 space-y-4 overflow-y-auto">
+        <nav aria-label="后台导航" className="scrollbar-thin flex-1 space-y-4 overflow-y-auto">
           {groups.map((g) => (
             <div key={g.group}>
               <div className="mb-1 px-3 text-[11.5px] font-medium tracking-wide text-ink-4">{g.group}</div>
@@ -124,7 +138,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
             <span className="text-[14px] font-semibold text-ink">{`${SITE.name} 后台`}</span>
             {me.dev && <span className="rounded-mark bg-amber/15 px-1.5 text-[11px] font-medium text-amber">开发</span>}
           </div>
-          <nav className="no-scrollbar flex gap-1 overflow-x-auto px-3 py-2">
+          <nav aria-label="后台快捷导航" className="no-scrollbar flex gap-1 overflow-x-auto px-3 py-2">
             {flat.map((i) => {
               const active = location.pathname === i.to || location.pathname.startsWith(`${i.to}/`);
               return (
@@ -137,10 +151,68 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
           </nav>
         </div>
         <main className="min-w-0 flex-1">
-          <Outlet />
+          {children}
         </main>
       </div>
       <Toaster />
     </div>
+  );
+}
+
+export default function AdminLayout({ loaderData }: Route.ComponentProps) {
+  return (
+    <AdminShell me={loaderData.me} counts={loaderData.counts} countsKey={loaderData.countsKey}>
+      <Outlet />
+    </AdminShell>
+  );
+}
+
+const ERROR_COPY: Record<number, readonly [string, string]> = {
+  404: ["找不到这个页面", "后台没有这个地址，或者这条内容已经不在了。"],
+  401: ["需要重新登录", "登录状态已经失效，请重新登录后再打开。"],
+  403: ["没有权限", "这个账号不能打开后台页面，请重新登录。"],
+};
+
+function AdminFailure({ error }: { error: unknown }) {
+  const { pathname, search, hash } = useLocation();
+  const response = isRouteErrorResponse(error) ? error : null;
+  const status = response?.status ?? 500;
+  const [title, text] = ERROR_COPY[status] ?? ["暂时无法加载", "页面暂时无法显示，请重新加载后再试。"];
+  const message: unknown = response ? response.data?.message : error instanceof Error ? error.message : undefined;
+  const signIn = status === 401 || status === 403;
+
+  return (
+    <div className="flex min-h-[70vh] items-center justify-center px-4 py-16">
+      <div className="w-full max-w-sm text-center">
+        <RingMark className="mx-auto mb-5 size-10 text-accent" />
+        <div className="mono text-[12px] text-ink-4">{status}</div>
+        <h1 className="mt-1.5 text-[20px] font-bold text-ink">{title}</h1>
+        <p className="mt-2 text-[13.5px] leading-relaxed text-ink-3">{text}</p>
+        {typeof message === "string" && message !== "not_found" && (
+          <p className="mono mt-3 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-control bg-surface p-3 text-left text-[12px] text-ink-3">{message}</p>
+        )}
+        <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+          {signIn && <ButtonLink to="/admin/login" tone="primary">重新登录</ButtonLink>}
+          <ButtonLink to={pathname + search + hash} reloadDocument tone={status >= 500 ? "primary" : "secondary"}>重新加载</ButtonLink>
+          <ButtonLink to="/admin" tone={status === 404 ? "primary" : "secondary"}>返回后台</ButtonLink>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  const frame = useRouteLoaderData<typeof loader>("admin-layout");
+  if (!frame) {
+    return (
+      <main className="min-h-dvh bg-bg">
+        <AdminFailure error={error} />
+      </main>
+    );
+  }
+  return (
+    <AdminShell me={frame.me} counts={frame.counts} countsKey={frame.countsKey}>
+      <AdminFailure error={error} />
+    </AdminShell>
   );
 }

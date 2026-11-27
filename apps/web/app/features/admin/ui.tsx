@@ -1,8 +1,9 @@
 // Shared admin building blocks: page frame, cards, stats, badges, tables, buttons, fields and a
 // reason dialog (manual changes always carry a reason for the audit log).
 import { AnimatePresence, motion } from "motion/react";
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Children, cloneElement, createContext, isValidElement, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
+import { useModal } from "../../components/ui/modal";
 import { ago, bj } from "./format";
 
 export function AdminPage({ title, subtitle, actions, children }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
@@ -119,6 +120,14 @@ export function DataTable<T>({ rows, columns, rowKey, empty = "暂无数据", on
             <tr
               key={rowKey(r)}
               onClick={onRowClick ? () => onRowClick(r) : undefined}
+              // A focused row answers Enter and Space like a click; the controls inside it keep their own keys.
+              onKeyDown={onRowClick ? (e) => {
+                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  onRowClick(r);
+                }
+              } : undefined}
+              tabIndex={onRowClick ? 0 : undefined}
               className={`border-b border-line/70 last:border-0 ${onRowClick ? "cursor-pointer transition-colors hover:bg-bg-sunk/60" : ""}`}
             >
               {columns.map((c) => (
@@ -169,10 +178,11 @@ export function Button({
   );
 }
 
-export function ButtonLink({ to, children, tone = "secondary", size = "md" }: { to: string; children: ReactNode; tone?: ButtonTone; size?: "sm" | "md" }) {
+export function ButtonLink({ to, reloadDocument = false, children, tone = "secondary", size = "md" }: { to: string; reloadDocument?: boolean; children: ReactNode; tone?: ButtonTone; size?: "sm" | "md" }) {
   return (
     <Link
       to={to}
+      reloadDocument={reloadDocument}
       className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-control font-medium transition-[opacity,background-color] ${
         size === "sm" ? "h-7 px-2.5 text-[12.5px]" : "h-9 px-3.5 text-[13.5px]"
       } ${BTN[tone]}`}
@@ -184,14 +194,34 @@ export function ButtonLink({ to, children, tone = "secondary", size = "md" }: { 
 
 const INPUT = "w-full rounded-control bg-surface px-3 py-2 text-[13.5px] text-ink ring-1 ring-line-strong outline-none transition-shadow placeholder:text-ink-4 focus:ring-2 focus:ring-accent";
 
+const CONTROL = new Set<unknown>(["input", "select", "textarea", Input, Textarea, Select]);
+
 export function Field({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
   const id = useId();
+  const controls = Children.toArray(children);
+  const [first] = controls;
+  const control = controls.length === 1 && isValidElement<{ id?: string; "aria-describedby"?: string }>(first) && CONTROL.has(first.type) ? first : null;
+  const labelClass = "mb-1 block text-[12.5px] font-medium text-ink-2";
+  const hintId = hint ? `${id}-hint` : undefined;
+  const hintText = hint && <span id={hintId} className="mt-1 block text-[12px] text-ink-4">{hint}</span>;
+  if (control) {
+    const target = control.props.id || id;
+    const describedBy = [control.props["aria-describedby"], hintId].filter(Boolean).join(" ") || undefined;
+    return (
+      <div className="block">
+        <label htmlFor={target} className={labelClass}>{label}</label>
+        <span className="[&>*]:w-full">{cloneElement(control, { id: target, "aria-describedby": describedBy })}</span>
+        {hintText}
+      </div>
+    );
+  }
+  // Groups of controls have their own labels, such as the source-use checkboxes.
   return (
-    <label htmlFor={id} className="block">
-      <span className="mb-1 block text-[12.5px] font-medium text-ink-2">{label}</span>
-      <span className="[&>*]:w-full" id={id}>{children}</span>
-      {hint && <span className="mt-1 block text-[12px] text-ink-4">{hint}</span>}
-    </label>
+    <fieldset className="min-w-0" aria-describedby={hintId}>
+      <legend className={labelClass}>{label}</legend>
+      <div className="[&>*]:w-full">{children}</div>
+      {hintText}
+    </fieldset>
   );
 }
 
@@ -300,31 +330,30 @@ export function ReasonDialog({
 }) {
   const [reason, setReason] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
+  const panel = useRef<HTMLFormElement>(null);
+  const titleId = useId();
   useEffect(() => {
-    if (!open) return;
-    setReason("");
-    const t = setTimeout(() => ref.current?.focus(), 60);
-    return () => clearTimeout(t);
+    if (open) setReason("");
   }, [open]);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  // The focus opens inside (on the panel when there is no text field), stays until the dialog closes and
+  // returns to what opened it; Escape closes it.
+  useModal({ open, panel, initialFocus: ref, onClose });
   return (
     <AnimatePresence>
       {open && (
         <motion.div className="fixed inset-0 z-[75] flex items-end justify-center p-3 sm:items-center" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
           <div className="absolute inset-0 bg-ink/30 backdrop-blur-[2px]" onClick={onClose} />
           <motion.form
+            ref={panel}
             role="dialog"
             aria-modal="true"
+            aria-labelledby={titleId}
+            tabIndex={-1}
             initial={{ y: 16, scale: 0.98, opacity: 0 }}
             animate={{ y: 0, scale: 1, opacity: 1 }}
             exit={{ y: 10, scale: 0.98, opacity: 0 }}
             transition={{ duration: 0.22, ease: [0.25, 1, 0.5, 1] }}
-            className="relative w-full max-w-lg rounded-sheet bg-raised p-5 shadow-2xl ring-1 ring-line-strong"
+            className="relative w-full max-w-lg rounded-sheet bg-raised p-5 shadow-2xl ring-1 ring-line-strong outline-none"
             onSubmit={async (e) => {
               e.preventDefault();
               if (requireReason && !reason.trim()) return;
@@ -332,7 +361,7 @@ export function ReasonDialog({
               if (closed !== false) onClose();
             }}
           >
-            <h2 className="text-[16px] font-semibold text-ink">{title}</h2>
+            <h2 id={titleId} className="text-[16px] font-semibold text-ink">{title}</h2>
             {description && <div className="mt-1.5 text-[13px] leading-relaxed text-ink-3">{description}</div>}
             {children && <div className="mt-4 space-y-3">{children}</div>}
             {requireReason && (

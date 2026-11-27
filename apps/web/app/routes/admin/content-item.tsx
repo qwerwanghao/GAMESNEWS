@@ -41,9 +41,17 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
   const { run, pending } = useAdminAction();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [presentation, setPresentation] = useState<AdminPresentationRefresh | null>(null);
-  const [visibility, setVisibility] = useState<string>(p?.visibility ?? "public");
+  const savedVisibility = p?.visibility ?? "public";
+  const [visibility, setVisibility] = useState(savedVisibility);
   const [fields, setFields] = useState({ title: "", summary: "", reason: "", category: "", tags: "", scoreMode: "", score: "", selected: "", silent: "" });
   const [mergeInto, setMergeInto] = useState("");
+  // Navigation and revalidation can replace the item while keeping this component mounted.
+  const [previousData, setPreviousData] = useState(loaderData);
+  if (previousData !== loaderData) {
+    setPreviousData(loaderData);
+    setVisibility(savedVisibility);
+    setMergeInto("");
+  }
   const version = c.override?.version ?? 0;
   const base = `/api/admin/content/${encodeURIComponent(a.id)}`;
   const story = c.membership[0];
@@ -63,6 +71,14 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
       silent: f.silent === undefined ? "" : String(f.silent),
     });
     setDialog("override");
+  };
+  const openVisibility = () => {
+    setVisibility(savedVisibility);
+    setDialog("visibility");
+  };
+  const openMerge = () => {
+    setMergeInto("");
+    setDialog("merge");
   };
 
   return (
@@ -85,7 +101,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
       }
       actions={
         <>
-          <Button onClick={() => setDialog("visibility")}>公开范围</Button>
+          <Button onClick={openVisibility}>公开范围</Button>
           {p && <Button onClick={() => setDialog("seo")}>{p.indexable ? "取消收录" : "标记收录"}</Button>}
           <Button onClick={openOverride}>人工修正</Button>
           <Button onClick={() => { setPresentation(null); setDialog("presentation"); }}>刷新正文展示</Button>
@@ -243,7 +259,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button size="sm" onClick={() => setDialog("group")}>重新归组</Button>
                 {c.membership.length > 0 && <Button size="sm" onClick={() => setDialog("detach")}>移出事件</Button>}
-                {story?.story_id && <Button size="sm" onClick={() => setDialog("merge")}>把这个事件并入…</Button>}
+                {story?.story_id && <Button size="sm" onClick={openMerge}>把这个事件并入…</Button>}
               </div>
             </Step>
             <Step title="投递" last meta={`${c.deliveries.length} 条`} tone={c.deliveries.some((d) => d.status === "unknown") ? "bad" : c.deliveries.length ? "accent" : "muted"}>
