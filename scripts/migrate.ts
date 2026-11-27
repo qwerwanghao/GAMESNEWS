@@ -25,6 +25,9 @@ async function waitForBackupDump(session: postgres.ReservedSql, waitMs: number, 
   }
 }
 
+/** The catalog name of an index token: an unquoted identifier is folded to lower case. */
+const indexCatalogName = (token: string) => token.startsWith('"') ? token.slice(1, -1).replaceAll('""', '"') : token.toLowerCase();
+
 /** `backupWaitMs`: how long to wait for a running backup dump before each migration (none by default). */
 export async function runMigrations(sql: postgres.Sql, root: string, { backupWaitMs = 0 } = {}): Promise<number> {
   const sqlFiles = (dir: string) => existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".sql")).map((name) => ({ name, file: path.join(dir, name) })) : [];
@@ -45,7 +48,14 @@ export async function runMigrations(sql: postgres.Sql, root: string, { backupWai
     return { ...migration, text, plan };
   });
   const session = await sql.reserve();
+  let locked = false;
   try {
+    // setup and db:migrate can be started at the same time (a release and an operator, or two releases):
+    // queue the later one here, with no statement timeout, so both never read the ledger before the other
+    // has written it. The wait is bounded by the holder's own migration timeouts.
+    await session`SELECT set_config('statement_timeout', '0', false)`;
+    await session`SELECT pg_advisory_lock(hashtext('gamehot.migrations'))`;
+    locked = true;
     await session`SET lock_timeout = '1s'`;
     await session`SET statement_timeout = '10s'`;
     await session`CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`;
@@ -61,7 +71,7 @@ export async function runMigrations(sql: postgres.Sql, root: string, { backupWai
         if (plan.kind === "index") {
           // A concurrent build's internal transactions cannot be wrapped in our transaction. Its
           // retry must not trust IF NOT EXISTS: an interrupted build leaves an invalid index of that name.
-          const indexName = plan.index.startsWith('"') ? plan.index.slice(1, -1).replaceAll('""', '"') : plan.index.toLowerCase();
+          const indexName = indexCatalogName(plan.index);
           await session.unsafe(text);
           const [index] = await session<{ indisvalid: boolean; same_table: boolean }[]>`
             SELECT i.indisvalid, i.indrelid = to_regclass(${plan.table}) AS same_table
@@ -70,6 +80,16 @@ export async function runMigrations(sql: postgres.Sql, root: string, { backupWai
               AND c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass(${plan.table}))`;
           if (!index?.indisvalid) throw new Error(`index ${plan.index} is missing or invalid; inspect it and DROP INDEX CONCURRENTLY before retrying`);
           if (!index.same_table) throw new Error(`index ${plan.index} belongs to a different table`);
+          await session`INSERT INTO schema_migrations (name) VALUES (${name})`;
+        } else if (plan.kind === "indexDrop") {
+          // Also outside a transaction. IF EXISTS makes the retry after interrupted bookkeeping a no-op,
+          // and the check below refuses to record a drop that left the index in place.
+          const indexName = indexCatalogName(plan.index);
+          await session.unsafe(text);
+          const remaining = await session<{ schema: string }[]>`
+            SELECT n.nspname AS schema FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE c.relname = ${indexName} AND c.relkind = 'i'`;
+          if (remaining.length) throw new Error(`index ${plan.index} is still present after DROP INDEX CONCURRENTLY (${remaining.map((row) => row.schema).join(", ")}); inspect it before retrying`);
           await session`INSERT INTO schema_migrations (name) VALUES (${name})`;
         } else {
           await session`BEGIN`;
@@ -91,7 +111,10 @@ export async function runMigrations(sql: postgres.Sql, root: string, { backupWai
     console.log(count === 0 ? "database is up to date" : `${count} migration(s) applied`);
     return count;
   } finally {
-    try { await session`RESET lock_timeout`; await session`RESET statement_timeout`; }
+    try {
+      if (locked) await session`SELECT pg_advisory_unlock(hashtext('gamehot.migrations'))`;
+      await session`RESET lock_timeout`; await session`RESET statement_timeout`;
+    }
     finally { session.release(); }
   }
 }

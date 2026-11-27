@@ -2,7 +2,9 @@
 // Production, 2026-10-02: a strong lock, a whole-table backfill and a plain index build inside one migration
 // transaction blocked public reads and writes for two minutes.
 export const FIRST_ONLINE_MIGRATION = 55;
-export type MigrationPlan = { kind: "transaction" | "validation" | "statistics" } | { kind: "index"; index: string; table: string };
+export type MigrationPlan = { kind: "transaction" | "validation" | "statistics" }
+  | { kind: "index"; index: string; table: string }
+  | { kind: "indexDrop"; index: string };
 
 // Keep quoted values opaque, including their semicolons and comment markers. SQL bodies are not in
 // the accepted vocabulary; rejecting them also prevents hiding writes in DO or function definitions.
@@ -56,6 +58,9 @@ const LITERAL = `(?:'(?:[^']|'')*'|-?\\d+(?:\\.\\d+)?|true|false|null)(?: :: ${T
 const addColumn = new RegExp(`^alter table ${RELATION} add column (?:if not exists )?${IDENT} ${TYPE}(?: not null)?(?: default ${LITERAL})?(?: not null)?$`, "i");
 const alterDefault = new RegExp(`^alter table ${RELATION} alter column ${IDENT} (?:set default ${LITERAL}|drop default)$`, "i");
 const indexStart = new RegExp(`^create (unique )?index concurrently if not exists (${IDENT}) on (${RELATION}) `, "i");
+// Like CREATE INDEX CONCURRENTLY: it does not lock the table for writes, and it cannot run inside a
+// transaction. Nothing may depend on the index name, so it names one index and never takes CASCADE.
+const indexDrop = new RegExp(`^drop index concurrently if exists (${IDENT})$`, "i");
 
 function singleAction(tokens: string[]) {
   let depth = 0;
@@ -77,6 +82,11 @@ export function migrationPlan(text: string): MigrationPlan {
     const match = indexStart.exec(sql);
     if (!match) throw new Error("indexes require CREATE INDEX CONCURRENTLY IF NOT EXISTS");
     return { kind: "index", index: match[2], table: match[3].replace(/ \. /g, ".") };
+  }
+  if (/^drop index\b/i.test(sql)) {
+    const match = indexDrop.exec(sql);
+    if (!match) throw new Error("index drops require DROP INDEX CONCURRENTLY IF EXISTS");
+    return { kind: "indexDrop", index: match[1] };
   }
   if (new RegExp(`^alter table ${RELATION} validate constraint ${IDENT}$`, "i").test(sql)) return { kind: "validation" };
   // These take SHARE UPDATE EXCLUSIVE, which permits ordinary reads and writes. Keep ANALYZE
@@ -106,5 +116,5 @@ export function migrationPlan(text: string): MigrationPlan {
   }
   if (alterDefault.test(sql)) return { kind: "transaction" };
   if (new RegExp(`^alter table ${RELATION} add constraint ${IDENT} (?:check \\(.*\\)|foreign key \\(.*\\) references .*) not valid$`, "i").test(sql)) return { kind: "transaction" };
-  throw new Error(`not safe for an online migration: ${sql.slice(0, 180)}. Use constant-default columns, NOT VALID then separate validation, concurrent indexes, column MCV statistics with separate column ANALYZE, bounded per-table vacuum scale factors, or DROP TABLE IF EXISTS / DROP COLUMN IF EXISTS / DROP CONSTRAINT IF EXISTS for one object nothing uses; backfill data in bounded batches outside release migrations.`);
+  throw new Error(`not safe for an online migration: ${sql.slice(0, 180)}. Use constant-default columns, NOT VALID then separate validation, concurrent index creation and drops, column MCV statistics with separate column ANALYZE, bounded per-table vacuum scale factors, or DROP TABLE IF EXISTS / DROP COLUMN IF EXISTS / DROP CONSTRAINT IF EXISTS for one object nothing uses; backfill data in bounded batches outside release migrations.`);
 }

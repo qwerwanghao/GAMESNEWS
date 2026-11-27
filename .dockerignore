@@ -1,5 +1,5 @@
 node_modules
-apps/web/node_modules
+**/node_modules
 apps/web/build
 apps/web/.react-router
 .data
@@ -12,10 +12,22 @@ docker-compose.override.yml
 .claude
 skills
 *.log
-# Not read at run time: the test suite, the docs and the README banner never enter the image.
-# assets/og-fonts is read by the API when it renders share images (media/og.ts) and must stay.
-tests
+# Nothing read by a build or a running container: the test suites, the docs and dev-only configuration.
+# The image still carries what the roles need: apps/web/app (SSR), assets/og-fonts (share images,
+# media/og.ts), deploy/pages (export-pages.ts reads its bundles and styles), the scripts the containers
+# run (migrate, seed, smoke, mcp-check, export-pages, pages-media) and the tsconfig the web build reads
+# (apps/web/tsconfig.json, re-included below, and the tsconfig.base.json it extends).
+**/tests
 docs
 assets/README.md
 deploy/aeonfree
 deploy/pages/*.md
+deploy/release.sh
+deploy/Caddyfile
+deploy/gamehot.news.env
+industry/*.jsonl
+# Typecheck-only configuration; the web build's own tsconfig is the exception.
+**/tsconfig.json
+!apps/web/tsconfig.json
+.oxlintrc.json
+.editorconfig

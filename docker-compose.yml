@@ -7,6 +7,8 @@ x-app: &app
     context: .
     args:
       AIHOT_RELEASE: ${AIHOT_RELEASE:-dev}
+      # Empty by default; set it to switch npm to a mirror (see deploy/release.sh).
+      NPM_REGISTRY: ${NPM_REGISTRY:-}
   image: gamehot-app
   restart: unless-stopped
 
@@ -60,6 +62,13 @@ services:
     depends_on:
       setup:
         condition: service_completed_successfully
+    healthcheck:
+      # The api serves its own health read; a failing process or database must fail this check.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
 
   worker:
     <<: *backend
@@ -86,7 +95,14 @@ services:
       - "${PORT:-3000}:3000"
     depends_on:
       api:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      # The whole site answers here: the web process proxies /api to the api it waits for.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
 
   caddy:
     image: caddy:2-alpine

@@ -13,15 +13,24 @@ if [[ ! $GAMEHOT_PAGES_REPO =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]; then
 fi
 
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+# The timer and a manual run must never publish at the same time: both would clone, replace and push the
+# same branch. The second run leaves the work to the first one.
+command -v flock >/dev/null || { printf '%s\n' 'flock from util-linux is required to serialise Pages publishes' >&2; exit 1; }
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/gamehot-pages-publish.lock"
+if ! flock -n 9; then
+  printf '%s\n' 'Another Pages publish is already running; leaving the snapshot to it.' >&2
+  exit 0
+fi
+
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/site"
 
+# The exporter and the bundles it reads come from the verified release image, never from the checkout this
+# script happens to live in: only the empty snapshot directory is mounted in.
 runtime_args=(
   --rm --read-only --cap-drop ALL --security-opt no-new-privileges
   --network gamehot_default --user "$(id -u):$(id -g)" --workdir /app
-  --mount "type=bind,source=$project/scripts/export-pages.ts,target=/app/scripts/export-pages.ts,readonly"
-  --mount "type=bind,source=$project/deploy/pages,target=/app/deploy/pages,readonly"
   --mount "type=bind,source=$scratch/site,target=/snapshot"
 )
 docker run "${runtime_args[@]}" gamehot-app node scripts/export-pages.ts \

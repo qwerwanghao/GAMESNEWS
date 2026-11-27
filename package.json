@@ -20,13 +20,13 @@
     "dev:api": "npm run dev -w @aihot/api",
     "dev:worker": "npm run dev -w @aihot/worker",
     "dev:web": "npm run dev -w @aihot/web",
-    "typecheck": "tsc -p packages/contracts && tsc -p packages/backend && tsc -p apps/api && tsc -p apps/worker && tsc -p scripts && tsc -p tests && tsc -p modules && npm run typecheck -w @aihot/web && tsc -p deploy",
+    "typecheck": "tsc -p packages/contracts && tsc -p packages/backend && tsc -p apps/api && tsc -p apps/worker && tsc -p scripts && tsc -p tests && tsc -p modules && tsc -p industry && tsc -p site && npm run typecheck -w @aihot/web && tsc -p deploy",
     "lint": "oxlint apps packages industry site modules scripts tests deploy",
     "build:pages": "node scripts/build-pages.ts",
     "check:pages": "node scripts/build-pages.ts --check",
     "test": "node --test-global-setup=tests/databases.ts --import ./tests/databases.ts --test --test-concurrency=6 --test-timeout=120000 \"tests/*.test.ts\" \"modules/*/tests/*.test.ts\"",
     "test:standalone": "node --import ./tests/standalone.ts --test --test-concurrency=6 --test-timeout=120000 \"tests/*.standalone.test.ts\" \"modules/*/tests/*.standalone.test.ts\"",
-    "test:web": "node --test --test-concurrency=1 \"apps/web/tests/*.test.ts\""
+    "test:web": "node --test --test-concurrency=1 --test-timeout=120000 \"apps/web/tests/*.test.ts\""
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.3.0",

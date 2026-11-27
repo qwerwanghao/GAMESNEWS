@@ -97,6 +97,22 @@ test("concurrent indexes have one retriable statement per file, outside a transa
   assert.throws(() => migrationPlan("CREATE INDEX CONCURRENTLY IF NOT EXISTS article_idx ON articles (id); ALTER TABLE articles ADD COLUMN flag text;"));
 });
 
+// A concurrent drop takes the same weak lock as a concurrent build, cannot run inside a transaction,
+// and must name one index so nothing disappears along with it.
+test("concurrent index drops have one retriable statement per file and no dependents", () => {
+  assert.deepEqual(migrationPlan("DROP INDEX CONCURRENTLY IF EXISTS article_idx;"), { kind: "indexDrop", index: "article_idx" });
+  assert.deepEqual(migrationPlan("-- retired\ndrop index concurrently if exists \"ArticleIdx\";"), { kind: "indexDrop", index: '"ArticleIdx"' });
+  for (const statement of [
+    "DROP INDEX CONCURRENTLY article_idx;",
+    "DROP INDEX IF EXISTS article_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS article_idx CASCADE;",
+    "DROP INDEX CONCURRENTLY IF EXISTS article_idx RESTRICT;",
+    "DROP INDEX CONCURRENTLY IF EXISTS article_idx, other_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS public.article_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS article_idx; ALTER TABLE articles ADD COLUMN flag text;",
+  ]) assert.throws(() => migrationPlan(statement), statement);
+});
+
 test("comments and string literals cannot disguise dangerous statements or split safe defaults", () => {
   assert.equal(migrationPlan("/* outer /* nested */ comment */ ALTER TABLE articles ADD COLUMN note text DEFAULT 'CHECK; -- it''s text'; -- UPDATE articles\n").kind, "transaction");
   assert.throws(() => migrationPlan("CREATE /* misleading */ INDEX article_idx ON articles (id);"));

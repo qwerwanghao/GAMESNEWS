@@ -42,3 +42,25 @@ test("new module migrations are checked even when untracked or named below the c
   write("modules/example/migrations/0055_safe.sql", "CREATE INDEX CONCURRENTLY IF NOT EXISTS example_idx ON example (id);");
   assert.deepEqual(checkMigrations(root, "HEAD"), []);
 });
+
+// Files apply in full-name order: a number used twice leaves the order between the two to their names.
+test("a new migration may not reuse the number of an existing migration", () => {
+  write("modules/example/migrations/0061_existing.sql", "CREATE TABLE example_existing (id int);");
+  git("add", ".");
+  git("commit", "-qm", "existing module migration");
+  const colliding = "database/migrations/0061_new.sql";
+  write(colliding, "CREATE TABLE example_new (id int);");
+  assert.match(checkMigrations(root, "HEAD").join("\n"), /0061_new\.sql: the number 0061 is already used by modules\/example\/migrations\/0061_existing\.sql/);
+  rmSync(path.join(root, colliding));
+
+  const first = "database/migrations/0062_one.sql";
+  const second = "modules/example/migrations/0062_two.sql";
+  write(first, "CREATE TABLE example_one (id int);");
+  write(second, "CREATE TABLE example_two (id int);");
+  const problems = checkMigrations(root, "HEAD").join("\n");
+  assert.match(problems, /0062_one\.sql: the number 0062 is already used by modules\/example\/migrations\/0062_two\.sql/);
+  assert.match(problems, /0062_two\.sql: the number 0062 is already used by database\/migrations\/0062_one\.sql/);
+  rmSync(path.join(root, first));
+  rmSync(path.join(root, second));
+  assert.deepEqual(checkMigrations(root, "HEAD"), []);
+});

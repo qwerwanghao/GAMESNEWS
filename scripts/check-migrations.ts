@@ -7,6 +7,10 @@ import { FIRST_ONLINE_MIGRATION, migrationPlan } from "./migration-safety.ts";
 
 const isMigration = (file: string) => /^(database\/migrations|modules\/[^/]+\/migrations)\/[^/]+\.sql$/.test(file);
 
+// Files apply in full-name order, so a second migration with the same number runs in an order nobody
+// chose. These three numbers already shipped that way; no new file may reuse a number.
+const HISTORICAL_DUPLICATE_PREFIXES = new Set(["0056", "0057", "0086"]);
+
 export function checkMigrations(root: string, base: string): string[] {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
   const before = new Set(git("ls-tree", "-r", "--name-only", base).split("\n").filter(isMigration));
@@ -14,6 +18,11 @@ export function checkMigrations(root: string, base: string): string[] {
   const problems: string[] = [];
   for (const file of before) {
     if (!existsSync(path.join(root, file)) || readFileSync(path.join(root, file), "utf8") !== git("show", `${base}:${file}`)) problems.push(`${file}: deployed migrations are immutable; add a new migration`);
+  }
+  const numbers = new Map<string, string[]>();
+  for (const file of current) {
+    const number = path.basename(file).slice(0, 4);
+    numbers.set(number, [...(numbers.get(number) ?? []), file]);
   }
   const names = new Set<string>();
   for (const file of current) {
@@ -24,6 +33,11 @@ export function checkMigrations(root: string, base: string): string[] {
     if (!/^\d{4}_[a-z0-9_]+\.sql$/.test(name) || Number(name.slice(0, 4)) < FIRST_ONLINE_MIGRATION) {
       problems.push(`${file}: new migrations start at ${String(FIRST_ONLINE_MIGRATION).padStart(4, "0")} and use NNNN_name.sql`);
       continue;
+    }
+    const prefix = name.slice(0, 4);
+    const siblings = (numbers.get(prefix) ?? []).filter((other) => other !== file);
+    if (siblings.length && !HISTORICAL_DUPLICATE_PREFIXES.has(prefix)) {
+      problems.push(`${file}: the number ${prefix} is already used by ${siblings.join(", ")}; use a new number`);
     }
     try { migrationPlan(readFileSync(path.join(root, file), "utf8")); }
     catch (error) { problems.push(`${file}: ${(error as Error).message}`); }
