@@ -89,12 +89,16 @@ def retain(snapshot: Path, checkout: Path, now: int | None = None) -> None:
     if not history_path.is_file() and git_checkout and HISTORY in head_tree:
         checkout_paths(checkout, [HISTORY], head_tree)
     had_history = history_path.is_file()
-    try:
-        old = json.loads(history_path.read_text()) if had_history else {"current": [], "retired": {}}
-        if not isinstance(old, dict) or not isinstance(old.get("current"), list) or not isinstance(old.get("retired"), dict):
-            raise ValueError("invalid asset history")
-    except (OSError, ValueError, json.JSONDecodeError) as error:
-        raise RuntimeError("Cannot read the previous Pages asset history") from error
+    old = {"current": [], "retired": {}}
+    if had_history:
+        try:
+            loaded = json.loads(history_path.read_text())
+            if not isinstance(loaded, dict) or not isinstance(loaded.get("current"), list) or not isinstance(loaded.get("retired"), dict):
+                raise ValueError("invalid asset history")
+            old = loaded
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            print(f"Warning: resetting unreadable Pages asset history ({error})", file=sys.stderr)
+            old = {"current": [], "retired": {}}
 
     current = set(files(snapshot))
     retired: dict[str, int] = {}
@@ -104,7 +108,7 @@ def retain(snapshot: Path, checkout: Path, now: int | None = None) -> None:
         if name in current or not safe_asset(name):
             continue
         last_seen = old["retired"].get(name, now)
-        if not isinstance(last_seen, int) or last_seen > now:
+        if not (isinstance(last_seen, int) and not isinstance(last_seen, bool)) or last_seen > now:
             last_seen = now
         if now - last_seen > LIFETIME:
             continue

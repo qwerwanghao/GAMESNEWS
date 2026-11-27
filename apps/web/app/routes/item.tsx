@@ -429,6 +429,7 @@ function ItemView({ item, followups }: Loaded) {
       href={item.links.original}
       target="_blank"
       rel="noopener noreferrer"
+      data-original-link=""
       className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-line-strong bg-surface px-3.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-ink-4 hover:text-ink ${className}`}
     >
       {originalLabel} <IconExternal size={13} />

@@ -4,6 +4,7 @@
 @source "../../../site/brand";
 @source "../../../site/changelog";
 @source "../../../modules/*/{web.tsx,web/**}";
+@source "../../../deploy/pages/static.js";
 
 /* ---------------------------------------------------------------------------
    Design tokens: warm off-white paper, ink text, one teal accent (cyan in

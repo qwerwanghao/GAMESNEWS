@@ -10,15 +10,46 @@
   const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Reading remains available without storage. */ } };
   const savedKey = "gamehot.saved.v1";
   const readKey = "gamehot.read.v1";
+  const MAX_READ = 5000;
+  const MAX_SAVED = 500;
   const modes = { "深色": "dark", "跟随系统": "system", "浅色": "light" };
+  const platformFilterOptions = [
+    ["PC", "pc"], ["Steam", "steam"], ["Epic", "epic"], ["Ubisoft", "ubisoft"], ["GOG", "gog"], ["EA App", "ea-app"], ["Battle.net", "battlenet"], ["其他 PC", "pc-other"],
+    ["主机", "console"], ["PlayStation", "playstation"], ["Xbox", "xbox"], ["其他主机", "console-other"],
+    ["手游", "mobile"], ["Google Play", "google-play"], ["Apple Store", "apple-store"], ["其他手游", "mobile-other"],
+    ["掌机", "handheld"], ["Switch", "switch"], ["Switch 2", "switch2"], ["Steam Deck", "steam-deck"], ["PS Vita", "ps-vita"], ["其他掌机", "handheld-other"],
+    ["VR", "vr"], ["Meta Quest", "meta-quest"], ["PS VR2", "ps-vr2"], ["SteamVR", "steamvr"], ["PICO", "pico"], ["其他 VR", "vr-other"],
+  ];
+  const safeHttpUrl = (raw) => {
+    if (typeof raw !== "string" || !raw.trim()) return "";
+    try {
+      const parsed = new URL(raw);
+      return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : "";
+    } catch { return ""; }
+  };
+  const scrollBehavior = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+  const sameOriginReferrer = () => {
+    try { return !!document.referrer && new URL(document.referrer).origin === location.origin; }
+    catch { return false; }
+  };
   let indexPromise;
   const index = () => indexPromise ??= fetch(url("search-index.json"), { credentials: "omit" }).then((r) => {
     if (!r.ok) throw new Error("搜索数据暂时不可用");
     return r.json();
   });
   const itemId = (element) => element.closest("[data-item-id]")?.dataset.itemId || document.body.dataset.snapshotItem || "";
-  const saved = () => read(savedKey, {});
-  const readItems = () => new Set(read(readKey, []));
+  const saved = () => {
+    const data = read(savedKey, {});
+    return data && typeof data === "object" && !Array.isArray(data) ? data : {};
+  };
+  const readItems = () => {
+    const list = read(readKey, []);
+    return new Set(Array.isArray(list) ? list : []);
+  };
+  const writeSaved = (current) => {
+    const entries = Object.entries(current);
+    write(savedKey, entries.length > MAX_SAVED ? Object.fromEntries(entries.slice(-MAX_SAVED)) : current);
+  };
   function theme(mode) {
     const dark = mode === "dark" || (mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -130,8 +161,9 @@
     const title = node("h2", "snapshot-result-title");
     const link = node("a", "", item.title || "查看资讯");
     const local = available.has(item.id);
-    link.href = local ? url(`items/${encodeURIComponent(item.id)}/`) : (item.original || url());
-    if (!local && item.original) { link.target = "_blank"; link.rel = "noopener noreferrer"; }
+    const external = safeHttpUrl(item.original);
+    link.href = local ? url(`items/${encodeURIComponent(item.id)}/`) : (external || url());
+    if (!local && external) { link.target = "_blank"; link.rel = "noopener noreferrer"; }
     title.append(link); article.append(header, title);
     if (item.summary) article.append(node("p", "snapshot-result-summary", item.summary));
     if (item.reason) article.append(node("p", "snapshot-result-reason", `推荐理由：${item.reason}`));
@@ -240,12 +272,18 @@
         if (!key) continue;
         const active = key === platform;
         const group = link.dataset.platformGroup;
+        const isChild = !!link.closest("[data-platform-children]");
         const highlighted = active || (!!group && group === selectedPlatformGroup);
         if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
         link.classList.toggle("bg-accent-soft", !!highlighted);
         link.classList.toggle("text-accent", !!highlighted);
-        link.classList.toggle("bg-well", !highlighted);
-        link.classList.toggle("text-ink-2", !highlighted);
+        if (isChild) {
+          link.classList.toggle("text-ink-3", !highlighted);
+          link.classList.remove("bg-well", "text-ink-2");
+        } else {
+          link.classList.toggle("bg-well", !highlighted);
+          link.classList.toggle("text-ink-2", !highlighted);
+        }
       }
       page.querySelectorAll("[data-platform-children]").forEach((row) => {
         const groupKey = row.getAttribute("data-platform-children") || "";
@@ -326,11 +364,31 @@
     for (const form of [desktop.form, mobileForm]) form?.addEventListener("submit", (event) => event.preventDefault());
     draw();
   }
+  let collectionRender = 0;
   async function collection(view) {
     const main = document.querySelector("#main");
     if (!main) return;
-    main.replaceChildren();
-    const content = node("div", "snapshot-page");
+    const token = ++collectionRender;
+    const phoneBar = main.querySelector("header[data-phone-bar]");
+    let content = main.querySelector("[data-snapshot-collection]");
+    if (phoneBar) {
+      const container = phoneBar.parentElement;
+      if (!content) {
+        for (const child of [...container.children]) {
+          if (child !== phoneBar) child.remove();
+        }
+        content = node("div", "snapshot-page");
+        content.dataset.snapshotCollection = "";
+        container.append(content);
+      } else {
+        content.replaceChildren();
+      }
+    } else {
+      main.replaceChildren();
+      content = node("div", "snapshot-page");
+      content.dataset.snapshotCollection = "";
+      main.append(content);
+    }
     const heading = node("h1", "snapshot-title", view === "search" ? "搜索" : "收藏");
     const description = node("p", "snapshot-caption", view === "search" ? "搜索已收录的游戏资讯" : "收藏保存在当前浏览器中");
     content.append(heading, description);
@@ -345,9 +403,10 @@
     }
     const status = node("p", "snapshot-caption snapshot-status", "正在加载…");
     const list = node("div", "snapshot-results");
-    content.append(status, list); main.append(content);
+    content.append(status, list);
     let entries = [];
-    try { entries = await index(); } catch { status.textContent = "资讯暂时无法加载，请稍后刷新。"; return; }
+    try { entries = await index(); } catch { if (token === collectionRender) status.textContent = "资讯暂时无法加载，请稍后刷新。"; return; }
+    if (token !== collectionRender) return;
     const available = new Set(entries.filter((entry) => entry.available).map((entry) => entry.id));
     const draw = () => {
       let displayed;
@@ -370,14 +429,27 @@
     if (input) input.addEventListener("input", draw);
     draw();
   }
-  function modal(kind, detail = "") {
-    document.querySelector(".snapshot-modal")?.remove();
+  let closeActiveModal = null;
+  let modalSeq = 0;
+  function modal(kind, detail = "", trigger = null) {
+    if (closeActiveModal) closeActiveModal(true);
+    const opener = trigger instanceof HTMLElement ? trigger : (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     const overlay = node("div", "snapshot-modal");
     const panel = node("div", "snapshot-modal-panel");
-    panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true");
-    const title = node("h2", "snapshot-modal-title", kind === "search" ? "搜索资讯" : kind === "filter" ? "选择分类" : kind === "participants" ? "参与报道的来源" : kind === "outline" ? detail : kind === "share" ? "分享链接" : "热度怎么算");
+    panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true"); panel.tabIndex = -1;
+    const title = node("h2", "snapshot-modal-title", kind === "search" ? "搜索资讯" : kind === "filter" ? "筛选" : kind === "participants" ? "参与报道的来源" : kind === "outline" ? detail : kind === "share" ? "分享链接" : "热度怎么算");
+    title.id = `snapshot-modal-title-${++modalSeq}`;
+    panel.setAttribute("aria-labelledby", title.id);
     const close = node("button", "snapshot-modal-close", "关闭"); close.type = "button";
     const top = node("div", "snapshot-modal-top"); top.append(title, close); panel.append(top);
+    const closeModal = (restoreFocus = true) => {
+      if (!overlay.isConnected) return;
+      overlay.remove();
+      if (closeActiveModal === closeModal) closeActiveModal = null;
+      if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+    closeActiveModal = closeModal;
+    let initialFocus = null;
     if (kind === "search") {
       const form = node("form", "snapshot-search-form"); form.method = "get"; form.action = url("search/");
       const { params, scope } = feedLocation(new URL(location.href));
@@ -388,13 +460,13 @@
       }
       const input = node("input", "snapshot-search-input"); input.type = "search"; input.name = "q"; input.placeholder = "搜索标题、摘要或来源"; input.setAttribute("aria-label", "搜索标题和摘要");
       const submit = node("button", "snapshot-submit", "搜索"); submit.type = "submit";
-      form.append(input, submit); panel.append(form); setTimeout(() => input.focus(), 0);
+      form.append(input, submit); panel.append(form); initialFocus = input;
     } else if (kind === "share") {
       panel.append(node("p", "snapshot-caption", "复制下面的链接即可分享："));
       const input = node("input", "snapshot-search-input");
       input.type = "text"; input.readOnly = true; input.value = location.href; input.setAttribute("aria-label", "页面链接");
       input.addEventListener("focus", () => input.select());
-      panel.append(input); setTimeout(() => { input.focus(); input.select(); }, 0);
+      panel.append(input); initialFocus = input;
     } else if (kind === "outline") {
       overlay.classList.add("snapshot-outline-sheet");
       const list = node("ol", "snapshot-outline-list");
@@ -407,28 +479,57 @@
         const row = node("li");
         const link = node("a", "snapshot-outline-link", text);
         link.href = `#${encodeURIComponent(id)}`;
-        link.addEventListener("click", () => overlay.remove());
+        link.addEventListener("click", () => closeModal(false));
         row.append(link); list.append(row);
       }
       if (list.children.length) panel.append(list); else panel.append(node("p", "snapshot-caption", "暂无目录。"));
     } else if (kind === "filter") {
       const group = node("div", "snapshot-filter-list");
       const { params, scope } = feedLocation(new URL(location.href));
+      const activeFilter = params.get("channel") === "firstParty" ? "first-party" : params.get("section") ? `s-${params.get("section")}` : params.get("category") || "";
+      const activePlatform = params.get("platform") || "";
       for (const [label, key] of [
-        ["全部", ""],
+        ["不限", ""],
         ["新作发售", "s-releases"], ["版本更新", "s-updates"], ["平台与硬件", "s-platform"],
         ["行业与赛事", "s-industry"], ["评测与深度", "s-reviews"],
         ["官方公告", "first-party"],
       ]) {
-        const link = node("a", "snapshot-filter-link", label);
+        const on = key === activeFilter;
+        const link = node("a", `snapshot-filter-link${on ? " bg-accent-soft font-semibold text-accent" : ""}`, label);
         link.href = tabHref(scope, params, key);
+        if (on) link.setAttribute("aria-current", "true");
         group.append(link);
       }
       panel.append(group);
+      panel.append(node("p", "snapshot-filter-heading", "按平台"));
+      const platforms = node("div", "snapshot-filter-platforms");
+      if (activePlatform) {
+        const clearParams = new URLSearchParams(params);
+        clearParams.delete("platform");
+        const clear = node("a", "inline-flex min-h-9 items-center rounded-full bg-well px-3 text-[13px] font-medium text-ink-3", "全部平台");
+        clear.href = feedHref(scope, clearParams);
+        platforms.append(clear);
+      }
+      for (const [label, key] of platformFilterOptions) {
+        const on = key === activePlatform;
+        const next = new URLSearchParams(params);
+        next.set("platform", key);
+        const link = node("a", `inline-flex min-h-9 items-center rounded-full px-3 text-[13px] font-medium ${on ? "bg-accent-soft text-accent" : "bg-well text-ink-2"}`, label);
+        link.href = feedHref("all", next);
+        if (on) link.setAttribute("aria-current", "page");
+        platforms.append(link);
+      }
+      panel.append(platforms);
     } else panel.append(node("p", "snapshot-caption", kind === "participants" ? (detail || "暂无来源名单") : "热度按近期不同来源对同一事件的报道计算，较新的报道权重更高。"));
-    close.addEventListener("click", () => overlay.remove());
-    overlay.addEventListener("click", (event) => { if (event.target === overlay) overlay.remove(); });
+    close.addEventListener("click", () => closeModal());
+    overlay.addEventListener("click", (event) => { if (event.target === overlay) closeModal(); });
     overlay.append(panel); document.body.append(overlay);
+    if (initialFocus) {
+      initialFocus.focus({ preventScroll: true });
+      if (kind === "share") initialFocus.select();
+    } else {
+      panel.focus({ preventScroll: true });
+    }
   }
   const groupCache = new Map();
   async function toggleGroup(button) {
@@ -463,8 +564,9 @@
         const row = node("div", "snapshot-group-row"); row.dataset.itemId = report.id;
         const source = node("span", "snapshot-group-source", report.source);
         const title = node("a", "snapshot-group-title", report.title);
-        title.href = report.available ? url(`items/${encodeURIComponent(report.id)}/`) : report.original;
-        if (!report.available) { title.target = "_blank"; title.rel = "noopener noreferrer"; }
+        const external = safeHttpUrl(report.original);
+        if (report.available) title.href = url(`items/${encodeURIComponent(report.id)}/`);
+        else if (external) { title.href = external; title.target = "_blank"; title.rel = "noopener noreferrer"; }
         row.append(source, title); panel.append(row);
       }
     } catch {
@@ -594,8 +696,23 @@
     for (const select of selects) select.addEventListener("change", () => { order = select.value === "asc" ? "asc" : "desc"; draw(); });
     document.querySelector("[data-story-show-official]")?.addEventListener("click", () => {
       tabs.find((button) => button.dataset.storyFilter === "official")?.click();
-      root.scrollIntoView({ behavior: "smooth", block: "start" });
+      root.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
     });
+  }
+  function setupBackToTop() {
+    const button = document.querySelector('button[aria-label="回到顶部"]');
+    if (!button) return;
+    const update = () => {
+      const shown = window.scrollY > window.innerHeight * 1.2;
+      button.classList.toggle("opacity-100", shown);
+      button.classList.toggle("translate-y-0", shown);
+      button.classList.toggle("pointer-events-none", !shown);
+      button.classList.toggle("translate-y-2", !shown);
+      button.classList.toggle("opacity-0", !shown);
+    };
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update, { passive: true });
   }
   function toast(message) {
     document.querySelector(".snapshot-toast")?.remove();
@@ -603,7 +720,7 @@
     status.setAttribute("role", "status"); document.body.append(status);
     setTimeout(() => status.remove(), 2500);
   }
-  async function share() {
+  async function share(trigger) {
     if (navigator.share) {
       try { await navigator.share({ title: document.title, url: location.href }); return; }
       catch (error) { if (error?.name === "AbortError") return; }
@@ -611,21 +728,27 @@
     try {
       if (!navigator.clipboard) throw new Error("Clipboard unavailable");
       await navigator.clipboard.writeText(location.href); toast("链接已复制");
-    } catch { modal("share"); }
+    } catch { modal("share", "", trigger); }
   }
   document.addEventListener("click", async (event) => {
     const link = event.target.closest("a[href]");
     if (link) {
       const article = link.closest("[data-item-id]");
       if (article && link.href.includes("/items/")) {
-        const seen = readItems(); seen.add(article.dataset.itemId); write(readKey, [...seen]);
+        const id = article.dataset.itemId;
+        if (id) {
+          const seen = readItems(); seen.delete(id); seen.add(id);
+          const list = [...seen];
+          write(readKey, list.length > MAX_READ ? list.slice(-MAX_READ) : list);
+        }
       }
     }
     const button = event.target.closest("button");
     if (!button) return;
     if (button.dataset.snapshotGroup) { event.preventDefault(); event.stopPropagation(); await toggleGroup(button); return; }
     if (button.hasAttribute("data-snapshot-back")) {
-      const previous = document.referrer ? new URL(document.referrer) : null;
+      let previous = null;
+      try { previous = document.referrer ? new URL(document.referrer) : null; } catch { previous = null; }
       const siteRoot = new URL(root);
       if (previous && previous.origin === siteRoot.origin && previous.pathname.startsWith(siteRoot.pathname)) history.back();
       else location.href = url(button.dataset.snapshotBack);
@@ -633,7 +756,7 @@
     }
     if (button.dataset.storyNav) {
       const target = document.getElementById(button.dataset.storyNav);
-      if (target) { chooseTab(button); target.scrollIntoView({ behavior: "smooth", block: "start" }); }
+      if (target) { chooseTab(button); target.scrollIntoView({ behavior: scrollBehavior(), block: "start" }); }
       return;
     }
     if (button.getAttribute("role") === "radio" && modes[button.title]) { theme(modes[button.title]); return; }
@@ -648,21 +771,22 @@
         try { item = (await index()).find((entry) => entry.id === id); } catch { /* Fall back to the visible card. */ }
         const article = button.closest("article");
         item ||= { id, title: article?.querySelector("h2, h3")?.textContent?.trim() || document.querySelector("h1")?.textContent?.trim() || "游戏资讯", summary: article?.querySelector("p")?.textContent?.trim() || "", source: "游戏资讯" };
+        delete current[id];
         current[id] = item;
       }
-      write(savedKey, current); syncStars();
+      writeSaved(current); syncStars();
       if (document.body.dataset.snapshotView === "starred") collection("starred");
       return;
     }
-    if (label === "搜索" && button.type !== "submit") { modal("search"); return; }
-    if (label === "本期目录" || label === "目录") { modal("outline", label); return; }
-    if (label === "筛选" || label === "筛选（已选）") { modal("filter"); return; }
-    if (label === "怎么算") { modal("heat"); return; }
-    if (/位参与者，查看名单/.test(label)) { event.preventDefault(); event.stopPropagation(); modal("participants", button.title); return; }
-    if (label === "回到顶部") { window.scrollTo({ top: 0, behavior: "smooth" }); return; }
-    if (label === "返回") { if (document.referrer.startsWith(location.origin)) history.back(); else location.href = root; return; }
+    if (label === "搜索" && button.type !== "submit") { modal("search", "", button); return; }
+    if (label === "本期目录" || label === "目录") { modal("outline", label, button); return; }
+    if (label === "筛选" || label === "筛选（已选）") { modal("filter", "", button); return; }
+    if (label === "怎么算") { modal("heat", "", button); return; }
+    if (/位参与者，查看名单/.test(label)) { event.preventDefault(); event.stopPropagation(); modal("participants", button.title, button); return; }
+    if (label === "回到顶部") { window.scrollTo({ top: 0, behavior: scrollBehavior() }); return; }
+    if (label === "返回") { if (sameOriginReferrer()) history.back(); else location.href = root; return; }
     if (label === "我的") { location.href = url("more/"); return; }
-    if (label === "分享") { await share(); return; }
+    if (label === "分享") { await share(button); return; }
     if (button.textContent.includes("只看未读")) {
       unread = !unread; document.querySelectorAll("button").forEach((candidate) => {
         if (!candidate.textContent.includes("只看未读")) return;
@@ -685,7 +809,7 @@
     }
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") document.querySelector(".snapshot-modal")?.remove();
+    if (event.key === "Escape" && closeActiveModal) { event.preventDefault(); closeActiveModal(); return; }
     if (event.key === "/" && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || "")) {
       event.preventDefault(); const field = document.querySelector("#site-search"); if (field && field.offsetParent) field.focus(); else modal("search");
     }
@@ -694,6 +818,7 @@
   setupTimeline();
   setupChangelog();
   setupStory();
+  setupBackToTop();
   if (document.body.dataset.snapshotView === "search") searchCollection();
   else if (document.body.dataset.snapshotView) collection(document.body.dataset.snapshotView);
   if ("serviceWorker" in navigator) {

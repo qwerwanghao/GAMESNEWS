@@ -756,7 +756,12 @@ const index = [...poolItems.values()].map((item) => {
   let sourceLink = v1?.links.original ?? "";
   if (!sourceLink && detail) {
     const $ = load(detail);
-    sourceLink = $("main a[href]").filter((_i, el) => $(el).text().trim() === "打开原文").first().attr("href") ?? "";
+    sourceLink = $("main a[data-original-link][href]").first().attr("href")?.trim()
+      || $("main a[href]").filter((_i, el) => {
+        const text = $(el).text().trim();
+        return text === "打开原文" || text === "在 X 查看原推";
+      }).first().attr("href")?.trim()
+      || "";
   }
   const tags = isHardwareReport(item.title, item.tags) && !item.tags.includes("游戏硬件") ? [...item.tags, "游戏硬件"] : item.tags;
   const image = mediaImage(item.image);

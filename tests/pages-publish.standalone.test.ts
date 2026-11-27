@@ -490,7 +490,7 @@ test("Pages search and saved cards show current snapshot images, never stale pri
     page.setDefaultTimeout(3000);
     const imageUrl = `${published}media/12345678901234567890.png`;
     const item = { id: "item1", title: "搜索测试", available: true, image: { url: imageUrl, alt: "封面" } };
-    const html = `<meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6"><input id="site-search"><p data-search-status></p><div data-search-results></div></div></div></main></body>`;
+    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6"><input id="site-search"><p data-search-status></p><div data-search-results></div></div></div></main></body>`;
     const image = await sharp({ create: { width: 90, height: 60, channels: 3, background: "red" } }).png().toBuffer();
     await page.route("https://example.invalid/**", async (route) => {
       if (route.request().url().endsWith("search-index.json")) await route.fulfill({ json: [item] });
@@ -670,6 +670,245 @@ test("Pages blobless clone retains recently retired assets and removes expired o
     const history = JSON.parse(await readFile(path.join(verify, ".pages-asset-history.json"), "utf8")) as { current: string[]; retired: Record<string, number> };
     assert.deepEqual(history.current, ["media/fresh.webp", "media/kept.webp"]);
     assert.deepEqual(Object.keys(history.retired).sort(), ["media/recent-2.webp", "media/recent.webp"]);
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test("Pages retains X post original URL via data-original-link when absent from /api/v1/items", async () => {
+  const date = "2026-11-20T10:00:00Z";
+  const fixture = await exportFixture({
+    pool: [
+      { id: "xpost1", title: "Steam 新作官宣", summary: "", reason: null, category: "game-releases", source: { name: "Valve" }, score: 5, selected: false, publishedAt: date, timelineAt: date, tags: [], channel: "x" },
+      { id: "xpost2", title: "X 原推文本链接", summary: "", reason: null, category: "game-releases", source: { name: "PlayStation" }, score: 5, selected: false, publishedAt: date, timelineAt: date, tags: [], channel: "x" },
+    ],
+    htmlByPath: {
+      "/items/xpost1": '<a href="https://news.example/other">无关链接</a><a href="https://store.steampowered.com/news/app/12345" data-original-link="">查看原推文</a>',
+      "/items/xpost2": '<a href="https://x.com/PlayStation/status/999">在 X 查看原推</a>',
+    },
+  });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const searchIndex = JSON.parse(await readFile(path.join(fixture.output, "search-index.json"), "utf8")) as Array<{ id: string; original: string | null; platforms: string[] }>;
+    const byId = new Map(searchIndex.map((entry) => [entry.id, entry]));
+    assert.equal(byId.get("xpost1")?.original, "https://store.steampowered.com/news/app/12345");
+    assert.ok(byId.get("xpost1")?.platforms.includes("steam"));
+    assert.ok(byId.get("xpost1")?.platforms.includes("pc"));
+    assert.equal(byId.get("xpost2")?.original, "https://x.com/PlayStation/status/999");
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages rejects dangerous URL protocols in static search and starred cards", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3000);
+    const entries = [
+      { id: "badjs", title: "测试 JS", available: false, original: "javascript:alert(1)" },
+      { id: "baddata", title: "测试 Data", available: false, original: "data:text/html,hi" },
+      { id: "badvbs", title: "测试 VBS", available: false, original: "vbscript:msgbox(1)" },
+      { id: "goodhttps", title: "测试 HTTPS", available: false, original: "https://news.example/ok" },
+    ];
+    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6"><input id="site-search"><p data-search-status></p><div data-search-results></div></div></div></main></body>`;
+    await page.route("https://example.invalid/**", async (route) => {
+      if (route.request().url().endsWith("search-index.json")) await route.fulfill({ json: entries });
+      else if (route.request().url().endsWith("search-feed.json")) await route.fulfill({ json: { cards: {}, days: {} } });
+      else await route.fulfill({ contentType: "text/html", body: html });
+    });
+    await page.goto(`${published}search/?q=测试`);
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    await page.locator('article[data-item-id="goodhttps"]').waitFor();
+    for (const id of ["badjs", "baddata", "badvbs"]) {
+      const link = page.locator(`article[data-item-id="${id}"] h2 a`);
+      assert.equal(await link.getAttribute("href"), published);
+      assert.equal(await link.getAttribute("target"), null);
+    }
+    const goodLink = page.locator('article[data-item-id="goodhttps"] h2 a');
+    assert.equal(await goodLink.getAttribute("href"), "https://news.example/ok");
+    assert.equal(await goodLink.getAttribute("target"), "_blank");
+
+    await page.evaluate(() => {
+      localStorage.setItem("gamehot.saved.v1", JSON.stringify({
+        badjs: { id: "badjs", title: "JS 收藏", original: "javascript:alert(2)" },
+        good: { id: "good", title: "正常收藏", original: "https://news.example/saved" },
+      }));
+    });
+    await page.goto(`${published}starred/`);
+    await page.evaluate(() => { document.body.dataset.snapshotView = "starred"; });
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    await page.locator('article[data-item-id="good"]').waitFor();
+    assert.equal(await page.locator('article[data-item-id="badjs"] h2 a').getAttribute("href"), published);
+    assert.equal(await page.locator('article[data-item-id="badjs"] h2 a').getAttribute("target"), null);
+    assert.equal(await page.locator('article[data-item-id="good"] h2 a').getAttribute("href"), "https://news.example/saved");
+  } finally { await browser.close(); }
+});
+
+test("Pages preserves PhoneBar on /starred/ across render and unstar, and caps localStorage growth", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3000);
+    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><body><main id="main"><div><div class="pb-12"><header data-phone-bar=""><div><div><button type="button" data-snapshot-back="more/">我的</button></div><div><span>收藏</span></div><div></div></div></header><header><h1>收藏</h1></header><p>占位</p></div></div></main></body>`;
+    await page.route("https://example.invalid/**", async (route) => {
+      if (route.request().url().endsWith("search-index.json")) await route.fulfill({ json: [] });
+      else await route.fulfill({ contentType: "text/html", body: html });
+    });
+    await page.goto(`${published}starred/`);
+    await page.evaluate(() => {
+      document.body.dataset.snapshotView = "starred";
+      localStorage.setItem("gamehot.saved.v1", JSON.stringify({
+        s1: { id: "s1", title: "第一条收藏", original: "https://news.example/1" },
+        s2: { id: "s2", title: "第二条收藏", original: "https://news.example/2" },
+      }));
+    });
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    await page.locator('article[data-item-id="s1"]').waitFor();
+    assert.equal(await page.locator('header[data-phone-bar] button[data-snapshot-back="more/"]').count(), 1);
+
+    await page.locator('article[data-item-id="s1"] button[aria-label="取消收藏"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("article[data-item-id]").length === 1);
+    assert.equal(await page.locator('header[data-phone-bar] button[data-snapshot-back="more/"]').count(), 1);
+    assert.equal(await page.locator('article[data-item-id="s2"]').count(), 1);
+
+    await page.evaluate((base) => {
+      localStorage.setItem("gamehot.read.v1", JSON.stringify(Array.from({ length: 5000 }, (_, i) => `r${i}`)));
+      const savedSeed: Record<string, { id: string; title: string }> = {};
+      for (let i = 0; i < 500; i++) savedSeed[`k${i}`] = { id: `k${i}`, title: `收藏 ${i}` };
+      localStorage.setItem("gamehot.saved.v1", JSON.stringify(savedSeed));
+
+      const readBox = document.createElement("article");
+      readBox.dataset.itemId = "new-read";
+      const readLink = document.createElement("a");
+      readLink.href = `${base}items/new-read/`;
+      readLink.textContent = "已读链接";
+      readLink.addEventListener("click", (e) => e.preventDefault());
+      readBox.append(readLink);
+
+      const starBox = document.createElement("article");
+      starBox.dataset.itemId = "new-star";
+      const starBtn = document.createElement("button");
+      starBtn.type = "button";
+      starBtn.setAttribute("aria-label", "收藏");
+      starBtn.textContent = "收藏";
+      starBox.append(starBtn);
+      document.body.append(readBox, starBox);
+    }, published);
+    await page.locator('article[data-item-id="new-read"] a').click();
+    await page.locator('article[data-item-id="new-star"] button').click();
+    await page.waitForFunction(() => {
+      const saved = JSON.parse(localStorage.getItem("gamehot.saved.v1") || "{}");
+      return Boolean(saved["new-star"]);
+    });
+    const caps = await page.evaluate(() => ({
+      read: JSON.parse(localStorage.getItem("gamehot.read.v1") || "[]") as string[],
+      savedKeys: Object.keys(JSON.parse(localStorage.getItem("gamehot.saved.v1") || "{}")),
+    }));
+    assert.equal(caps.read.length, 5000);
+    assert.equal(caps.read[0], "r1");
+    assert.equal(caps.read.at(-1), "new-read");
+    assert.equal(caps.savedKeys.length, 500);
+    assert.ok(!caps.savedKeys.includes("k0"));
+    assert.ok(caps.savedKeys.includes("new-star"));
+  } finally { await browser.close(); }
+});
+
+test("Pages toggles BackToTop, restores modal focus with aria-labelledby, and aligns mobile filter parity", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.setDefaultTimeout(3000);
+    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
+      <nav aria-label="筛选"><a href="${published}all/">全部</a><a href="${published}filtered/all/s-releases/">新作发售</a></nav>
+      <nav aria-label="按平台找全部动态">
+        <a href="${published}filtered/all/p-pc/" data-platform-group="pc">PC</a>
+        <div data-platform-children="pc" hidden>
+          <a href="${published}filtered/all/p-steam/" class="text-ink-3">Steam</a>
+          <a href="${published}filtered/all/p-epic/" class="text-ink-3">Epic</a>
+        </div>
+      </nav>
+      <input id="site-search"><p data-search-status></p><div data-search-results></div>
+      <button type="button" aria-label="筛选（已选）">筛选</button>
+      <div style="height: 3000px"></div>
+    </div></div></main><button type="button" aria-label="回到顶部" class="pointer-events-none translate-y-2 opacity-0">顶</button></body>`;
+    await page.route("https://example.invalid/**", async (route) => {
+      if (route.request().url().endsWith("search-index.json")) await route.fulfill({ json: [] });
+      else if (route.request().url().endsWith("search-feed.json")) await route.fulfill({ json: { cards: {}, days: {} } });
+      else await route.fulfill({ contentType: "text/html", body: html });
+    });
+    await page.goto(`${published}search/?section=releases&platform=steam`);
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+
+    const topButton = page.getByRole("button", { name: "回到顶部" });
+    assert.ok((await topButton.getAttribute("class"))?.includes("opacity-0"));
+    await page.evaluate(() => window.scrollTo(0, 1200));
+    await page.waitForFunction(() => document.querySelector('button[aria-label="回到顶部"]')?.classList.contains("opacity-100"));
+    const shownClass = (await topButton.getAttribute("class")) ?? "";
+    assert.ok(shownClass.includes("translate-y-0") && !shownClass.includes("pointer-events-none") && !shownClass.includes("opacity-0"));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForFunction(() => document.querySelector('button[aria-label="回到顶部"]')?.classList.contains("opacity-0"));
+
+    const epicClass = (await page.locator('[data-platform-children="pc"] a', { hasText: "Epic" }).getAttribute("class")) ?? "";
+    assert.ok(epicClass.includes("text-ink-3") && !epicClass.includes("bg-well") && !epicClass.includes("text-ink-2"));
+
+    const filterTrigger = page.getByRole("button", { name: "筛选（已选）" });
+    await filterTrigger.focus();
+    await filterTrigger.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    const labelledBy = await dialog.getAttribute("aria-labelledby");
+    assert.ok(labelledBy);
+    assert.equal(await page.locator(`#${labelledBy}`).textContent(), "筛选");
+    assert.ok(await dialog.evaluate((el) => el.contains(document.activeElement)));
+    assert.equal(await dialog.getByRole("link", { name: "新作发售" }).getAttribute("aria-current"), "true");
+    assert.equal(await dialog.getByRole("link", { name: "不限" }).count(), 1);
+    for (const label of ["PC", "主机", "PlayStation", "Xbox", "手游", "掌机", "Switch", "VR"]) {
+      assert.equal(await dialog.getByRole("link", { name: label, exact: true }).count(), 1);
+    }
+    assert.equal(await dialog.getByRole("link", { name: "Steam", exact: true }).getAttribute("aria-current"), "page");
+
+    await page.keyboard.press("Escape");
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await filterTrigger.evaluate((el) => el === document.activeElement), true);
+
+    await filterTrigger.click();
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await filterTrigger.evaluate((el) => el === document.activeElement), true);
+  } finally { await browser.close(); }
+});
+
+test("retain-assets.py recovers from corrupt history and rejects boolean timestamps", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-retain-recover-"));
+  try {
+    const corruptCheckout = path.join(fixture, "corrupt-checkout");
+    const corruptSnapshot = path.join(fixture, "corrupt-snapshot");
+    await mkdir(path.join(corruptCheckout, "media"), { recursive: true });
+    await mkdir(path.join(corruptSnapshot, "media"), { recursive: true });
+    await writeFile(path.join(corruptCheckout, "media/kept.webp"), "kept-bytes");
+    await writeFile(path.join(corruptCheckout, ".pages-asset-history.json"), "{broken");
+    const corruptRun = spawnSync("python3", ["deploy/pages/retain-assets.py", corruptSnapshot, corruptCheckout], { encoding: "utf8" });
+    assert.equal(corruptRun.status, 0, corruptRun.stderr);
+    assert.match(corruptRun.stderr, /Warning:/);
+    assert.equal(await readFile(path.join(corruptSnapshot, "media/kept.webp"), "utf8"), "kept-bytes");
+    const corruptHistory = JSON.parse(await readFile(path.join(corruptSnapshot, ".pages-asset-history.json"), "utf8")) as { current: string[]; retired: Record<string, number> };
+    assert.deepEqual(Object.keys(corruptHistory.retired), ["media/kept.webp"]);
+
+    const boolCheckout = path.join(fixture, "bool-checkout");
+    const boolSnapshot = path.join(fixture, "bool-snapshot");
+    await mkdir(path.join(boolCheckout, "media"), { recursive: true });
+    await mkdir(path.join(boolSnapshot, "media"), { recursive: true });
+    await writeFile(path.join(boolCheckout, "media/t.webp"), "true-bytes");
+    await writeFile(path.join(boolCheckout, "media/f.webp"), "false-bytes");
+    await writeFile(path.join(boolCheckout, ".pages-asset-history.json"), JSON.stringify({ current: [], retired: { "media/t.webp": true, "media/f.webp": false } }));
+    const boolRun = spawnSync("python3", ["deploy/pages/retain-assets.py", boolSnapshot, boolCheckout], { encoding: "utf8" });
+    assert.equal(boolRun.status, 0, boolRun.stderr);
+    assert.equal(await readFile(path.join(boolSnapshot, "media/t.webp"), "utf8"), "true-bytes");
+    assert.equal(await readFile(path.join(boolSnapshot, "media/f.webp"), "utf8"), "false-bytes");
+    const boolHistory = JSON.parse(await readFile(path.join(boolSnapshot, ".pages-asset-history.json"), "utf8")) as { retired: Record<string, unknown> };
+    assert.equal(typeof boolHistory.retired["media/t.webp"], "number");
+    assert.equal(typeof boolHistory.retired["media/f.webp"], "number");
+    assert.ok((boolHistory.retired["media/t.webp"] as number) > 1_000_000_000);
   } finally {
     await rm(fixture, { recursive: true, force: true });
   }
