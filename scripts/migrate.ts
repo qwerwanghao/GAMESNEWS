@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type postgres from "postgres";
-import { FIRST_ONLINE_MIGRATION, migrationPlan, type MigrationPlan } from "./migration-safety.ts";
+import { FIRST_ONLINE_MIGRATION, indexCatalogName, indexProbeStatement, migrationPlan, type MigrationPlan } from "./migration-safety.ts";
 
 /**
  * The daily backup's pg_dump holds ACCESS SHARE on every table and one snapshot for minutes, so DDL hits
@@ -25,8 +25,44 @@ async function waitForBackupDump(session: postgres.ReservedSql, waitMs: number, 
   }
 }
 
-/** The catalog name of an index token: an unquoted identifier is folded to lower case. */
-const indexCatalogName = (token: string) => token.startsWith('"') ? token.slice(1, -1).replaceAll('""', '"') : token.toLowerCase();
+async function readIndex(session: postgres.ReservedSql, indexName: string, table: string) {
+  const [index] = await session<{ indisvalid: boolean; indisunique: boolean; same_table: boolean; definition: string; schema: string; table: string }[]>`
+    SELECT i.indisvalid, i.indisunique, i.indrelid = to_regclass(${table}) AS same_table,
+      pg_get_indexdef(i.indexrelid) AS definition, n.nspname AS schema, t.relname AS "table"
+    FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE c.relname = ${indexName}
+      AND c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass(${table}))`;
+  return index;
+}
+
+function indexSignature(definition: string) {
+  const identifier = '(?:"(?:[^"]|"")*"|[^\\s."]+)';
+  const prefix = new RegExp(`^CREATE (?:UNIQUE )?INDEX ${identifier} ON ${identifier}(?:\\.${identifier})? (?=USING )`);
+  return definition.replace(prefix, "");
+}
+
+async function verifyIndex(session: postgres.ReservedSql, text: string, plan: Extract<MigrationPlan, { kind: "index" }>) {
+  const actual = await readIndex(session, indexCatalogName(plan.index), plan.table);
+  if (!actual?.indisvalid) throw new Error(`index ${plan.index} is missing or invalid; inspect it and DROP INDEX CONCURRENTLY before retrying`);
+  if (!actual.same_table) throw new Error(`index ${plan.index} belongs to a different table`);
+
+  // Let PostgreSQL resolve defaults, casts and operator classes on an empty table, without a
+  // second index build on real data. The transaction leaves no probe objects behind.
+  const identifier = (value: string) => `"${value.replaceAll('"', '""')}"`;
+  const table = identifier(actual.table);
+  await session`BEGIN`;
+  try {
+    await session.unsafe(`CREATE TEMP TABLE ${table} (LIKE ${identifier(actual.schema)}.${table})`);
+    await session.unsafe(indexProbeStatement(text, plan.index, actual.schema, actual.table));
+    const expected = await readIndex(session, indexCatalogName(plan.index), `pg_temp.${table}`);
+    if (!expected || actual.indisunique !== expected.indisunique || indexSignature(actual.definition) !== indexSignature(expected.definition)) {
+      throw new Error(`index ${plan.index} has a different definition: found ${actual.definition}; expected ${expected?.definition}`);
+    }
+  } finally {
+    await session`ROLLBACK`;
+  }
+}
 
 /** `backupWaitMs`: how long to wait for a running backup dump before each migration (none by default). */
 export async function runMigrations(sql: postgres.Sql, root: string, { backupWaitMs = 0 } = {}): Promise<number> {
@@ -43,7 +79,7 @@ export async function runMigrations(sql: postgres.Sql, root: string, { backupWai
   const prepared = migrations.map((migration) => {
     const text = readFileSync(migration.file, "utf8");
     let plan: MigrationPlan = { kind: "transaction" };
-    try { if (Number(migration.name.slice(0, 4)) >= FIRST_ONLINE_MIGRATION) plan = migrationPlan(text); }
+    try { if (Number(migration.name.slice(0, 4)) >= FIRST_ONLINE_MIGRATION) plan = migrationPlan(text, { requireDropColumnApproval: true }); }
     catch (error) { throw new Error(`${migration.name}: ${(error as Error).message}`, { cause: error }); }
     return { ...migration, text, plan };
   });
@@ -71,15 +107,8 @@ export async function runMigrations(sql: postgres.Sql, root: string, { backupWai
         if (plan.kind === "index") {
           // A concurrent build's internal transactions cannot be wrapped in our transaction. Its
           // retry must not trust IF NOT EXISTS: an interrupted build leaves an invalid index of that name.
-          const indexName = indexCatalogName(plan.index);
           await session.unsafe(text);
-          const [index] = await session<{ indisvalid: boolean; same_table: boolean }[]>`
-            SELECT i.indisvalid, i.indrelid = to_regclass(${plan.table}) AS same_table
-            FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-            WHERE c.relname = ${indexName}
-              AND c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass(${plan.table}))`;
-          if (!index?.indisvalid) throw new Error(`index ${plan.index} is missing or invalid; inspect it and DROP INDEX CONCURRENTLY before retrying`);
-          if (!index.same_table) throw new Error(`index ${plan.index} belongs to a different table`);
+          await verifyIndex(session, text, plan);
           await session`INSERT INTO schema_migrations (name) VALUES (${name})`;
         } else if (plan.kind === "indexDrop") {
           // Also outside a transaction. IF EXISTS makes the retry after interrupted bookkeeping a no-op,

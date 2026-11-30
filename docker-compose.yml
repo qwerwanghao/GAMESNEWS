@@ -2,7 +2,16 @@
 # docker compose --profile https up -d --build   → HTTPS for SITE_DOMAIN through Caddy
 name: gamehot
 
+x-limits: &limits
+  pids_limit: 256
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "3"
+
 x-app: &app
+  <<: *limits
   build:
     context: .
     args:
@@ -11,19 +20,43 @@ x-app: &app
       NPM_REGISTRY: ${NPM_REGISTRY:-}
   image: gamehot-app
   restart: unless-stopped
+  init: true
+
+# Create the optional roles and grant them access before configuring their URLs. All three
+# default to the original database/role/password, and should point to the same database.
+x-runtime-url: &runtime-url "${RUNTIME_DATABASE_URL:-postgres://aihot:${POSTGRES_PASSWORD}@db:5432/aihot}"
 
 x-backend: &backend
   <<: *app
-  env_file: .env
   environment: &backend-env
     NODE_ENV: production
-    DATABASE_URL: "postgres://aihot:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is empty: run node scripts/init-env.ts or fill it into .env (docs/deploy.md)}@db:5432/aihot"
+    DATABASE_URL: *runtime-url
     AIHOT_DATA_DIR: /data
     SITE_URL: ${SITE_URL:-http://localhost:3000}
-    TRUST_PROXY: ${TRUST_PROXY:-false}
-    API_BASE_URL: http://api:3001
-    # No proxy in front limits pushes to /api/ingest/items: the api does (per client and minute; 0 turns it off).
-    INGEST_RATE_LIMIT: ${INGEST_RATE_LIMIT:-10}
+    AIHOT_CREDENTIALS_DIR:
+    AIHOT_ENVIRONMENT:
+    DATABASE_POOL_MAX:
+    LOG_LEVEL:
+    IMG_PROXY_SIGN_SECRET:
+    IMGPROXY_UPSTREAM_MB_PER_MINUTE:
+    IMGPROXY_UPSTREAM_GB_PER_DAY:
+    EGRESS_PROXY_URL:
+    ALLOW_PRIVATE_NETWORK_FETCH:
+    PRIVATE_FEED_HOSTS:
+    SOCIALDATA_BASE_URL:
+    SOCIALDATA_API_KEY:
+    JINA_BASE_URL:
+    JINA_API_KEY:
+    # API source previews use the collectors above and its worker watchdog sends these alerts.
+    FEISHU_INTERNAL_ENABLED:
+    FEISHU_APP_ID:
+    FEISHU_APP_SECRET:
+    FEISHU_INTERNAL_CHAT_ID:
+    FEISHU_ALERT_CHAT_ID:
+    FEISHU_ALERT_WEBHOOK_URL:
+    WEBHOOK_HUB_URL:
+    WEBHOOK_HUB_KEY:
+    INDEXNOW_KEY:
   volumes:
     - data:/data
   depends_on:
@@ -32,8 +65,10 @@ x-backend: &backend
 
 services:
   db:
+    <<: *limits
     image: postgres:17-alpine
     restart: unless-stopped
+    mem_limit: 1536m
     environment:
       POSTGRES_USER: aihot
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is empty: run node scripts/init-env.ts or fill it into .env (docs/deploy.md)}"
@@ -48,17 +83,49 @@ services:
 
   # Applies the database migrations and seeds the demo sources, then exits.
   setup:
-    <<: *backend
+    <<: *app
+    mem_limit: 512m
     restart: "no"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "${MIGRATION_DATABASE_URL:-postgres://aihot:${POSTGRES_PASSWORD}@db:5432/aihot}"
+    depends_on:
+      db:
+        condition: service_healthy
     command: ["sh", "-c", "node scripts/migrate.ts && node scripts/seed.ts"]
+
+  # On-demand release backup client. The scheduled worker's pg_dump uses the same optional role.
+  backup:
+    <<: *limits
+    image: ${GAMEHOT_BACKUP_IMAGE:-gamehot-app}
+    profiles: ["maintenance"]
+    mem_limit: 512m
+    environment:
+      DATABASE_URL: "${BACKUP_DATABASE_URL:-postgres://aihot:${POSTGRES_PASSWORD}@db:5432/aihot}"
+    volumes:
+      - data:/data:ro
 
   api:
     <<: *backend
+    mem_limit: 768m
     command: ["node", "apps/api/src/main.ts"]
     environment:
       <<: *backend-env
       API_HOST: 0.0.0.0
       API_PORT: "3001"
+      API_BASE_URL: http://api:3001
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      INGEST_RATE_LIMIT: ${INGEST_RATE_LIMIT:-10}
+      MCP_ALLOWED_HOSTS:
+      ADMIN_PASSWORD:
+      ADMIN_FEISHU_UNION_IDS:
+      ADMIN_EMAILS:
+      SESSION_SECRET:
+      INGEST_TOKEN:
+      FEISHU_LOGIN_APP_ID:
+      FEISHU_LOGIN_APP_SECRET:
+      DEV_AUTH_ROLE:
+      DEV_AUTH_DISPLAY_NAME:
     depends_on:
       setup:
         condition: service_completed_successfully
@@ -72,6 +139,7 @@ services:
 
   worker:
     <<: *backend
+    mem_limit: 1152m
     command: ["node", "apps/worker/src/main.ts"]
     # Let the worker drain backups and paid calls (STOP_TIMEOUT_MS, 470 s), then close its database.
     # Docker sends SIGTERM to the worker first; after this window it kills the remaining processes.
@@ -79,9 +147,85 @@ services:
     depends_on:
       setup:
         condition: service_completed_successfully
+    environment:
+      <<: *backend-env
+      BACKUP_DATABASE_URL:
+      COLLECT_ENABLED:
+      MODEL_CALLS_ENABLED:
+      ARTICLE_ANALYSIS_CONCURRENCY:
+      LLM_BASE_URL:
+      LLM_API_KEY:
+      LLM_MODEL:
+      LLM_EXTRA_JSON:
+      LLM_VISION:
+      LLM_JSON_MODE:
+      LLM_REASONING_TOKENS:
+      PREFILTER_MODEL:
+      SCORE_MODEL:
+      UNDERSTAND_MODEL:
+      SUMMARIZE_MODEL:
+      WORDING_MODEL:
+      STRUCTURE_MODEL:
+      GROUP_MODEL:
+      GROUP_REVIEW_MODEL:
+      DIGEST_MODEL:
+      REPORT_MODEL:
+      TRANSLATE_MODEL:
+      FEEDBACK_MODEL:
+      EMBEDDING_BASE_URL:
+      EMBEDDING_API_KEY:
+      EMBEDDING_MODEL:
+      EMBEDDING_DIMS:
+      DASHSCOPE_BASE_URL:
+      DASHSCOPE_API_KEY:
+      DEEPSEEK_BASE_URL:
+      DEEPSEEK_API_KEY:
+      ZHIPU_BASE_URL:
+      ZHIPU_API_KEY:
+      XIAOMI_MIMO_BASE_URL:
+      XIAOMI_MIMO_API_KEY:
+      DAJIALA_BASE_URL:
+      DAJIALA_KEY:
+      GITHUB_TOKEN:
+      ITAD_API_KEY:
+      FEISHU_CONTENT_PUSH_ENABLED:
+      FEISHU_PUSH_WEBHOOK_URL:
+      FEISHU_PUSH_MIRROR_WEBHOOK_URL:
+      DINGTALK_CONTENT_PUSH_ENABLED:
+      DINGTALK_PUSH_WEBHOOK_URL:
+      DINGTALK_PUSH_SECRET:
+      ALERT_QUIET_MINUTES:
+      INDEXNOW_SUBMIT_ENABLED:
+      BAIDU_PUSH_ENABLED:
+      BAIDU_PUSH_TOKEN:
+      DB_BACKUP_STORE_SECRET_ID:
+      DB_BACKUP_STORE_SECRET_KEY:
+      DB_BACKUP_STORE_BUCKET:
+      DB_BACKUP_STORE_REGION:
+      DB_BACKUP_STORE_DOMAIN:
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - --input-type=module
+        - -e
+        - |
+          import { hostname } from 'node:os';
+          import { closeDb, sql } from '@aihot/backend/db';
+          try {
+            const [row] = await sql`SELECT value FROM settings WHERE key = 'heartbeat.worker'`;
+            const beat = row?.value;
+            process.exitCode = beat?.host === hostname() && beat.release === process.env.AIHOT_RELEASE
+              && Date.now() - Date.parse(beat.at) < 180_000 ? 0 : 1;
+          } finally { await closeDb(); }
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
 
   web:
     <<: *app
+    mem_limit: 512m
     command: ["node", "apps/web/server.ts"]
     # SSR reads the API over HTTP; backend credentials and stored files stay in api/worker.
     environment:
@@ -92,7 +236,8 @@ services:
       WEB_HOST: 0.0.0.0
       WEB_PORT: "3000"
     ports:
-      - "${PORT:-3000}:3000"
+      # PORT remains an explicit binding override for existing deployments.
+      - "${PORT:-127.0.0.1:${WEB_PORT:-3000}}:3000"
     depends_on:
       api:
         condition: service_healthy
@@ -105,9 +250,11 @@ services:
       start_period: 30s
 
   caddy:
+    <<: *limits
     image: caddy:2-alpine
     profiles: ["https"]
     restart: unless-stopped
+    mem_limit: 256m
     ports:
       - "80:80"
       - "443:443"

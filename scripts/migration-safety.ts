@@ -1,6 +1,9 @@
 // A deliberately small online-migration vocabulary. Unknown SQL needs an explicit safety design, not an opt-out.
 // Production, 2026-10-02: a strong lock, a whole-table backfill and a plain index build inside one migration
 // transaction blocked public reads and writes for two minutes.
+import { globSync, readFileSync } from "node:fs";
+import path from "node:path";
+
 export const FIRST_ONLINE_MIGRATION = 55;
 export type MigrationPlan = { kind: "transaction" | "validation" | "statistics" }
   | { kind: "index"; index: string; table: string }
@@ -8,7 +11,7 @@ export type MigrationPlan = { kind: "transaction" | "validation" | "statistics" 
 
 // Keep quoted values opaque, including their semicolons and comment markers. SQL bodies are not in
 // the accepted vocabulary; rejecting them also prevents hiding writes in DO or function definitions.
-function statements(text: string): string[][] {
+function statements(text: string, onToken?: (offset: number) => void): string[][] {
   const result: string[][] = [];
   let tokens: string[] = [];
   for (let i = 0; i < text.length;) {
@@ -28,6 +31,7 @@ function statements(text: string): string[][] {
       continue;
     }
     const quote = text[i];
+    if (quote !== ";") onToken?.(i);
     if (quote === "'" || quote === '"') {
       const start = i++;
       let closed = false;
@@ -61,6 +65,11 @@ const indexStart = new RegExp(`^create (unique )?index concurrently if not exist
 // Like CREATE INDEX CONCURRENTLY: it does not lock the table for writes, and it cannot run inside a
 // transaction. Nothing may depend on the index name, so it names one index and never takes CASCADE.
 const indexDrop = new RegExp(`^drop index concurrently if exists (${IDENT})$`, "i");
+const indexTableToken = (tokens: string[]) => tokens[1].toLowerCase() === "unique" ? 9 : 8;
+const afterIndexTable = (tokens: string[], tableToken: number) => tableToken + (tokens[tableToken + 1] === "." ? 3 : 1);
+
+/** The catalog spelling of an index or table token. */
+export const indexCatalogName = (token: string) => token.startsWith('"') ? token.slice(1, -1).replaceAll('""', '"') : token.toLowerCase();
 
 function singleAction(tokens: string[]) {
   let depth = 0;
@@ -72,7 +81,7 @@ function singleAction(tokens: string[]) {
   return depth === 0;
 }
 
-export function migrationPlan(text: string): MigrationPlan {
+export function migrationPlan(text: string, { requireDropColumnApproval = false } = {}): MigrationPlan {
   const all = statements(text);
   if (all.length !== 1) throw new Error("use one statement per online migration so strong table locks cannot accumulate");
   const tokens = all[0];
@@ -81,7 +90,8 @@ export function migrationPlan(text: string): MigrationPlan {
   if (/^create (?:unique )?index\b/i.test(sql)) {
     const match = indexStart.exec(sql);
     if (!match) throw new Error("indexes require CREATE INDEX CONCURRENTLY IF NOT EXISTS");
-    return { kind: "index", index: match[2], table: match[3].replace(/ \. /g, ".") };
+    const tableToken = indexTableToken(tokens);
+    return { kind: "index", index: match[2], table: tokens.slice(tableToken, afterIndexTable(tokens, tableToken)).join("") };
   }
   if (/^drop index\b/i.test(sql)) {
     const match = indexDrop.exec(sql);
@@ -93,8 +103,10 @@ export function migrationPlan(text: string): MigrationPlan {
   // scoped to named columns of one table; SKIP_LOCKED could silently leave its statistics unbuilt.
   if (new RegExp(`^create statistics ${RELATION} \\( mcv \\) on ${IDENT}(?: , ${IDENT}){1,7} from ${RELATION}$`, "i").test(sql)
     || new RegExp(`^analyze ${RELATION} \\( ${IDENT}(?: , ${IDENT})* \\)$`, "i").test(sql)) return { kind: "statistics" };
-  if (new RegExp(`^create table (?:if not exists )?${RELATION} \\(.*\\)$`, "i").test(sql)
-    && !/\b(as|like|inherits|partition)\b/i.test(words)) return { kind: "transaction" };
+  if (new RegExp(`^create table (?:if not exists )?${RELATION} \\(.*\\)$`, "i").test(sql)) {
+    if (/\breferences\b/i.test(words)) throw new Error("split inline REFERENCES into ADD CONSTRAINT ... NOT VALID and a separate VALIDATE CONSTRAINT");
+    if (!/\b(as|like|inherits|partition)\b/i.test(words)) return { kind: "transaction" };
+  }
   // Dropping a table, column or constraint that no code uses changes the catalog only: no scan or rewrite,
   // and the runner bounds the wait for its lock. One object and no CASCADE, so an object that still depends
   // on it fails the migration instead of disappearing with it. Whether its data may go is settled before
@@ -109,7 +121,15 @@ export function migrationPlan(text: string): MigrationPlan {
     if (parameters.every((parameter) => parameter && Number(parameter[2]) > 0 && Number(parameter[2]) <= 1)
       && new Set(parameters.map((parameter) => parameter![1].toLowerCase())).size === parameters.length) return { kind: "transaction" };
   }
-  if (new RegExp(`^alter table ${RELATION} drop (?:column|constraint) if exists ${IDENT}$`, "i").test(sql)) return { kind: "transaction" };
+  if (new RegExp(`^alter table ${RELATION} drop (?:column|constraint) if exists ${IDENT}$`, "i").test(sql)) {
+    if (requireDropColumnApproval && /\bdrop column\b/i.test(words)) {
+      const leadingComments = /^\s*(?:--[^\n]*(?:\n|$)\s*)*/.exec(text)![0];
+      if (!/^\s*--\s*(?=\S)[^\n]+[.;]\s*deletion approved \(\d{4}-\d{2}-\d{2}\)\.?\s*$/im.test(leadingComments)) {
+        throw new Error("DROP COLUMN requires a leading comment in the form '-- reason; deletion approved (YYYY-MM-DD).' and a recovery plan in docs/deploy.md");
+      }
+    }
+    return { kind: "transaction" };
+  }
   if (addColumn.test(sql)) {
     if (/\bnot null\b/i.test(words) && (!/\bdefault\b/i.test(words) || /\bdefault null\b/i.test(words))) throw new Error("NOT NULL on a new column requires a non-null constant default");
     return { kind: "transaction" };
@@ -117,4 +137,70 @@ export function migrationPlan(text: string): MigrationPlan {
   if (alterDefault.test(sql)) return { kind: "transaction" };
   if (new RegExp(`^alter table ${RELATION} add constraint ${IDENT} (?:check \\(.*\\)|foreign key \\(.*\\) references .*) not valid$`, "i").test(sql)) return { kind: "transaction" };
   throw new Error(`not safe for an online migration: ${sql.slice(0, 180)}. Use constant-default columns, NOT VALID then separate validation, concurrent index creation and drops, column MCV statistics with separate column ANALYZE, bounded per-table vacuum scale factors, or DROP TABLE IF EXISTS / DROP COLUMN IF EXISTS / DROP CONSTRAINT IF EXISTS for one object nothing uses; backfill data in bounded batches outside release migrations.`);
+}
+
+/** Reuse the original index tail (operators, literals and comments) on an empty probe table. */
+export function indexProbeStatement(text: string, index: string, schema: string, table: string): string {
+  const offsets: number[] = [];
+  const [tokens] = statements(text, (offset) => offsets.push(offset));
+  const unique = tokens[1].toLowerCase() === "unique";
+  const tailToken = afterIndexTable(tokens, indexTableToken(tokens));
+  let cursor = offsets[tailToken];
+  let tail = "";
+  for (let i = tailToken; i < tokens.length - 4; i++) {
+    if (tokens[i + 1] === "." && tokens[i + 3] === "." && tokens[i + 5] !== "("
+      && indexCatalogName(tokens[i]) === schema && indexCatalogName(tokens[i + 2]) === table) {
+      // A schema-qualified column refers to the original relation. Give it the probe schema.
+      tail += text.slice(cursor, offsets[i]) + "pg_temp";
+      cursor = offsets[i] + tokens[i].length;
+    }
+  }
+  return `CREATE ${unique ? "UNIQUE " : ""}INDEX ${index} ON pg_temp."${table.replaceAll('"', '""')}" ${tail + text.slice(cursor)}`;
+}
+
+/** Only SQL with a known additive effect may be used with the previous code during rollback. */
+export function rollbackCompatibleMigration(text: string): boolean {
+  const plan = migrationPlan(text);
+  const [tokens] = statements(text);
+  const statement = tokens.join(" ");
+  const words = tokens.filter((token) => /^[a-z_]/i.test(token)).join(" ");
+  if (plan.kind === "index") return tokens[1].toLowerCase() !== "unique";
+  return plan.kind === "statistics" || /^create table /i.test(statement)
+    || (addColumn.test(statement) && !/\bnot null\b/i.test(words));
+}
+
+if (import.meta.main) {
+  const [root, beforeFile, afterFile] = process.argv.slice(2);
+  const snapshot = (file: string) => readFileSync(file, "utf8").trimEnd().split("\n");
+  const [beforeDb, ...beforeNames] = snapshot(beforeFile);
+  const [afterDb, ...afterNames] = snapshot(afterFile);
+  if (!beforeDb || beforeDb !== afterDb || beforeNames.some((name) => !afterNames.includes(name))) {
+    throw new Error("the database identity or existing migration ledger changed; rollback compatibility is unknown");
+  }
+  const before = new Set(beforeNames);
+  const after = new Set(afterNames);
+  const committed = afterNames.filter((name) => !before.has(name));
+  const files = globSync(["database/migrations/*.sql", "modules/*/migrations/*.sql"], { cwd: root });
+  const migrations = new Map(files.map((file) => [path.basename(file), path.join(root, file)]));
+  const unsafe = committed.filter((name) => {
+    const file = migrations.get(name);
+    if (!file || Number(name.slice(0, 4)) < FIRST_ONLINE_MIGRATION) return true;
+    try { return !rollbackCompatibleMigration(readFileSync(file, "utf8")); }
+    catch { return true; }
+  });
+  // Concurrent DDL commits independently of the ledger. A failed build/drop can have
+  // taken effect before the runner got far enough to write its ledger entry.
+  const unrecorded = files.filter((file) => {
+    const name = path.basename(file);
+    if (after.has(name) || Number(name.slice(0, 4)) < FIRST_ONLINE_MIGRATION) return false;
+    const text = readFileSync(path.join(root, file), "utf8");
+    try {
+      const plan = migrationPlan(text);
+      return plan.kind === "indexDrop" || (plan.kind === "index" && !rollbackCompatibleMigration(text));
+    } catch { return false; } // invalid plans are rejected before any migration runs
+  });
+  console.log(`New committed migrations: ${committed.join(", ") || "none"}`);
+  if (unsafe.length) console.error(`Migrations with possible rollback incompatibility: ${unsafe.join(", ")}`);
+  if (unrecorded.length) console.error(`Unrecorded concurrent DDL may have committed: ${unrecorded.join(", ")}`);
+  process.exitCode = unsafe.length || unrecorded.length ? 1 : 0;
 }

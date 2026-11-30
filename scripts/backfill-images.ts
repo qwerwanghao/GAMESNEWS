@@ -6,10 +6,12 @@
 // cursor) in batches, leaves an article alone once it has an image, and reports every item: a real
 // failure fails the run, an article without a usable picture is reported as missing, not as done.
 //   node scripts/backfill-images.ts [--apply] [--limit 200] [--batch 50] [--after <articleId>]
+import { parseArgs } from "node:util";
 import { closeDb, sql } from "@aihot/backend/db";
 import { cardCandidates, ensureCardImage, type EnsureCardImageResult } from "@aihot/backend/content/card-image";
 import type { Cover } from "@aihot/backend/content/cover";
 import type { MediaItem } from "@aihot/backend/content/materials";
+import { storyReportCondition } from "@aihot/backend/publication/scope";
 
 export interface BackfillManifestEntry {
   id: string;
@@ -42,9 +44,34 @@ export interface BackfillSummary {
   cursor: string;
 }
 
+export function parseBackfillArgs(args: string[]): BackfillOptions {
+  const { values, tokens } = parseArgs({
+    args,
+    options: { apply: { type: "boolean" }, limit: { type: "string" }, batch: { type: "string" }, after: { type: "string" } },
+    strict: true,
+    allowPositionals: false,
+    tokens: true,
+  });
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    if (token.kind !== "option") continue;
+    if (seen.has(token.name)) throw new Error(`--${token.name} may only be specified once`);
+    seen.add(token.name);
+  }
+  for (const name of ["limit", "batch"] as const) {
+    const value = values[name];
+    if (value !== undefined && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1)) {
+      throw new Error(`--${name} must be a positive integer`);
+    }
+  }
+  if (values.after !== undefined && !values.after.trim()) throw new Error("--after must be a non-empty article id");
+  return { apply: values.apply ?? false, limit: Number(values.limit ?? 200), batch: Number(values.batch ?? 50), after: values.after };
+}
+
 export async function backfillCardImages(opts: BackfillOptions): Promise<{ manifest: BackfillManifestEntry[]; summary: BackfillSummary }> {
   const limit = opts.limit ?? 200;
   const batch = Math.min(opts.batch ?? 50, limit);
+  const now = new Date();
   const manifest: BackfillManifestEntry[] = [];
   let after = opts.after ?? "";
   let processed = 0;
@@ -56,8 +83,7 @@ export async function backfillCardImages(opts: BackfillOptions): Promise<{ manif
       SELECT a.id, a.url, a.cover, a.media, a.body_html FROM articles a
       JOIN publications p ON p.article_id = a.id
       JOIN sources s ON s.id = a.source_id
-      WHERE a.card_image IS NULL AND a.id > ${after} AND p.channel = 'news' AND p.visibility <> 'withdrawn'
-        AND s.participation_mode = 'editorial'
+      WHERE a.card_image IS NULL AND a.id > ${after} AND p.channel = 'news' AND ${storyReportCondition(now)}
       ORDER BY a.id LIMIT ${Math.min(batch, limit - processed)}`;
     if (rows.length === 0) break;
     for (const row of rows) {
@@ -93,20 +119,14 @@ export async function backfillCardImages(opts: BackfillOptions): Promise<{ manif
 }
 
 if (import.meta.main) {
-  if (process.env.NODE_ENV === "production" && process.argv.includes("--apply")) {
-    console.error("refusing --apply with NODE_ENV=production: run the backfill on an isolated copy of the database (docs/deploy.md)");
-    process.exit(2);
-  }
-  const flag = (name: string) => process.argv.indexOf(name);
-  const value = (name: string) => { const at = flag(name); return at > 0 ? process.argv[at + 1] : undefined; };
-  const target = new URL(process.env.DATABASE_URL ?? "postgres://unset/unset");
   try {
-    const { manifest, summary } = await backfillCardImages({
-      apply: flag("--apply") > 0,
-      limit: Number(value("--limit") ?? 200) || 200,
-      batch: Number(value("--batch") ?? 50) || 50,
-      after: value("--after"),
-    });
+    const options = parseBackfillArgs(process.argv.slice(2));
+    if (process.env.NODE_ENV === "production" && options.apply) {
+      console.error("refusing --apply with NODE_ENV=production: run the backfill on an isolated copy of the database (docs/deploy.md)");
+      process.exit(2);
+    }
+    const target = new URL(process.env.DATABASE_URL ?? "postgres://unset/unset");
+    const { manifest, summary } = await backfillCardImages(options);
     for (const entry of manifest) console.log(JSON.stringify(entry));
     console.log(JSON.stringify({ summary, database: `${target.hostname}${target.pathname}` }));
     await closeDb();

@@ -538,7 +538,11 @@ test("the backfill command is dry-run unless --apply, walks a stable cursor and 
   const withImage = await news("fill-a", `<p>Text</p><img src="${base}/page.png" alt="Scene">`);
   const without = await news("fill-b", null);
   const hidden = await news("fill-c", `<p>Text</p><img src="${base}/page.png" alt="Scene">`);
+  const summaryOnly = await news("fill-d", `<p>Text</p><img src="${base}/page.png" alt="Scene">`);
+  const scheduled = await news("fill-e", `<p>Text</p><img src="${base}/page.png" alt="Scene">`);
   await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${hidden}`;
+  await sql`UPDATE publications SET visibility = 'summary-only' WHERE article_id = ${summaryOnly}`;
+  await sql`UPDATE publications SET selected = true, visible_after = now() + interval '1 day' WHERE article_id = ${scheduled}`;
 
   const auditsBefore = (await sql`SELECT count(*)::int AS n FROM audit_log WHERE action = 'article.card-image'`)[0]!.n;
   const beforeDryRun = new Map(hits);
@@ -548,6 +552,8 @@ test("the backfill command is dry-run unless --apply, walks a stable cursor and 
   assert.equal(dry.manifest.find((m) => m.id === without)?.status, "unverified");
   assert.deepEqual(hits, beforeDryRun, "the default dry run does not fetch or change upstream budget state");
   assert.equal(dry.manifest.find((m) => m.id === hidden), undefined, "withdrawn material is not public news");
+  assert.equal(dry.manifest.find((m) => m.id === summaryOnly), undefined);
+  assert.equal(dry.manifest.find((m) => m.id === scheduled), undefined);
   assert.deepEqual(dry.manifest.map((m) => m.id), [...dry.manifest.map((m) => m.id)].sort(), "stable id order");
   assert.equal(await card(withImage), null, "a dry run writes nothing");
   assert.equal((await sql`SELECT count(*)::int AS n FROM audit_log WHERE action = 'article.card-image'`)[0]!.n, auditsBefore, "a dry run audits nothing");
@@ -562,9 +568,22 @@ test("the backfill command is dry-run unless --apply, walks a stable cursor and 
   assert.deepEqual(await semantic(withImage), beforeApply, "backfill does not revise or retime historical material");
   assert.equal((await sql`SELECT 1 FROM pgboss.job WHERE name = ${QUEUES.notifySelected} AND data->>'articleId' = ${withImage}`).length, 0);
   assert.equal((await card(withImage))!.url, `${base}/page.png`);
+  assert.equal(await card(summaryOnly), null);
+  assert.equal(await card(scheduled), null);
   const again = await backfillCardImages({ apply: true });
   assert.equal(again.manifest.find((m) => m.id === withImage), undefined, "a filled image is not revisited");
   assert.equal((await sql`SELECT count(*)::int AS n FROM audit_log WHERE action = 'article.card-image' AND subject = ${`content:${without}`}`)[0]!.n, 1);
+});
+
+test("backfill arguments reject unknown options, positionals and invalid bounds", async () => {
+  const { parseBackfillArgs } = await import("../scripts/backfill-images.ts");
+  assert.deepEqual(parseBackfillArgs(["--apply", "--limit=3", "--batch", "2", "--after", "abc"]), {
+    apply: true, limit: 3, batch: 2, after: "abc",
+  });
+  for (const args of [["--unknown"], ["3"], ["--limit"], ["--limit=0"], ["--limit=-1"], ["--limit=1.5"],
+    ["--limit=1e2"], ["--limit=9007199254740992"], ["--limit=bad", "--limit=1"], ["--batch=0"], ["--after="]]) {
+    assert.throws(() => parseBackfillArgs(args), args.join(" "));
+  }
 });
 
 test("publishing a daily report queues media preparation and warms only rendered report images", async () => {

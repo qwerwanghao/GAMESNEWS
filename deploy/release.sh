@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 # Verifiable single-command release pipeline:
 #   CI check -> worktree candidate build (baked AIHOT_RELEASE) -> drain & backup ->
@@ -17,6 +18,9 @@ Environment overrides:
   HEALTH_URL     Health endpoint to verify (default: http://127.0.0.1:3000/api/health)
   SITE_BASE_URL  Base URL for smoke and MCP checks (default: http://127.0.0.1:3000)
   NPM_REGISTRY   npm registry for the candidate image build (default: npm's own; a mirror in mainland China)
+
+Backups are checked for archive readability, including data streams. A restore
+into an isolated database and verification of its contents are separate steps.
 EOF
 }
 
@@ -58,8 +62,9 @@ BACKUP_ROOT="${BACKUP_ROOT:-$HOME/apps/gamehot-backups}"
 GITHUB_REPO="${GITHUB_REPO:-qwerwanghao/GAMEHOT}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3000/api/health}"
 SITE_BASE_URL="${SITE_BASE_URL:-http://127.0.0.1:3000}"
+RELEASE_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-for cmd in git docker python3 curl; do
+for cmd in git docker python3 curl flock gzip tar; do
   command -v "$cmd" >/dev/null || { printf 'Missing required command: %s\n' "$cmd" >&2; exit 1; }
 done
 if (( SKIP_CI_CHECK == 0 )); then
@@ -70,6 +75,14 @@ git -C "$LIVE_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
   printf 'LIVE_DIR is not a git checkout: %s\n' "$LIVE_DIR" >&2
   exit 1
 }
+LIVE_DIR=$(cd -- "$LIVE_DIR" && pwd -P)
+# The script, Compose project, image tags and Pages unit target the same GAMEHOT instance
+# even when an operator invokes it with a different checkout path.
+STATE_DIR="$HOME/.local/state/gamehot"
+install -d -m 700 "$STATE_DIR"
+exec 8>"$STATE_DIR/release.lock"
+flock -n 8 || { printf 'Another GAMEHOT release is in progress\n' >&2; exit 1; }
+
 [[ -f "$LIVE_DIR/.env" ]] || {
   printf 'Missing live .env file: %s/.env\n' "$LIVE_DIR" >&2
   exit 1
@@ -146,51 +159,149 @@ BUILDER_TAG="gamehot-builder:$SHA"
 CANDIDATE_TAG="gamehot-candidate:$SHA"
 ROLLBACK_TAG="gamehot-app:rollback-pre-$SHA"
 PAGES_TIMER_PAUSED=0
+PUBLISH_LOCK_HELD=0
 PAGES_TIMER_WAS_ENABLED=0
 PAGES_TIMER_WAS_ACTIVE=0
 CUTOVER_STARTED=0
 RELEASE_VERIFIED=0
 ROLLBACK_OK=0
+MIGRATION_STARTED=0
+PAUSED_MARKER="$STATE_DIR/pages-paused"
+PAGES_PREVIOUSLY_PAUSED=0
+[[ ! -e "$PAUSED_MARKER" ]] || PAGES_PREVIOUSLY_PAUSED=1
+ENV_TMP=""
 PREV_HEAD=""
 BACKUP_DIR=""
 compose_profile_args=()
-# A cutover that fails before verification must not leave the site on a half-released image: put the
-# previous checkout, .env and image back and start the services again. Every step reports its own failure
-# instead of aborting the trap, so the exit status of the failed release is what the caller sees.
+compose_services=(api worker web)
+
+compose() { docker compose -p gamehot "$@"; }
+
+backup_client() {
+  GAMEHOT_BACKUP_IMAGE="$CANDIDATE_TAG" docker compose -p gamehot --project-directory "$LIVE_DIR" \
+    --env-file "$LIVE_DIR/.env" -f "$BACKUP_DIR/release-compose.yml" run --rm --no-deps -T "$@"
+}
+
+database_snapshot() {
+  local client=$1 service=$2 include_ledger=$3
+  {
+    printf '%s\n' "SELECT concat_ws('|', current_database(), (SELECT oid FROM pg_database WHERE datname = current_database()), extract(epoch FROM pg_postmaster_start_time()));"
+    if (( include_ledger )); then
+      printf '%s\n' "SELECT 'SELECT name FROM schema_migrations ORDER BY name' WHERE to_regclass('schema_migrations') IS NOT NULL" '\gexec'
+    fi
+  } | "$client" --entrypoint sh "$service" -ec 'exec psql -XAtq -v ON_ERROR_STOP=1 --dbname="$DATABASE_URL"'
+}
+
+setup_client() { compose run --rm --no-deps -T "$@"; }
+
+verify_services() {
+  local expected_sha=$1 expected_image=$2 health
+  for i in $(seq 1 60); do
+    if health=$(curl --max-time 3 -fsS "$HEALTH_URL" 2>/dev/null) &&
+      python3 - "$expected_sha" "$health" "$expected_image" <<'PY'
+import json, subprocess, sys
+sha, health_json, image = sys.argv[1:]
+health = json.loads(health_json)
+if health.get("ok") is not True or health.get("db") != "ok" or health.get("release") != sha:
+    raise SystemExit(f"Health does not match {sha}: {health}")
+containers = ("gamehot-api-1", "gamehot-worker-1", "gamehot-web-1")
+states = json.loads(subprocess.check_output(["docker", "inspect", *containers], text=True))
+for container in states:
+    state = container["State"]
+    health_status = state.get("Health", {}).get("Status", "healthy")
+    if container["Image"] != image or not state["Running"] or health_status != "healthy":
+        raise SystemExit(f"{container['Name']}: image={container['Image']}, running={state['Running']}, health={health_status}")
+print(f"Health and container images verified for {sha}: {image}")
+PY
+    then
+      return 0
+    fi
+    sleep 2
+  done
+  printf 'Timed out verifying release %s at %s\n' "$expected_sha" "$HEALTH_URL" >&2
+  return 1
+}
+
+compare_migrations() {
+  docker run --rm --network none --user "$(id -u):$(id -g)" --entrypoint node \
+    -v "$BACKUP_DIR:/backup:ro" "$CANDIDATE_TAG" \
+    /backup/migration-safety.ts /app /backup/migrations.before /backup/migrations.after 2>&1 |
+    tee "$BACKUP_DIR/migrations.rollback-check"
+}
+
+check_migration_state() {
+  database_snapshot backup_client backup 1 > "$BACKUP_DIR/migrations.after" || return 1
+  compare_migrations
+}
+
+report_manual_restore() {
+  printf 'Automatic rollback paused. Pages stays disabled. Backup: %s\n' "$BACKUP_DIR" >&2
+  printf '%s\n' \
+    '1. Keep api, worker and web stopped. Consult migrations.before and migrations.after in the backup.' \
+    '2. Restore database.dump into an isolated empty database with pg_restore and check the data and schema.' \
+    '3. If restoring to production, repoint the configured database roles to the verified restore (or restore the original database during maintenance); restore files.tar.gz to the data volume if needed.' \
+    "4. Restore the checkout at $PREV_HEAD, the saved .env/override and the $ROLLBACK_TAG image. Start the prior services and verify /api/health release and smoke." \
+    "5. After verifying the recovered site, remove $PAUSED_MARKER and restore gamehot-pages.timer (docs/deploy.md)." >&2
+}
+
 rollback_release() {
   if [[ -z "$BACKUP_DIR" || ! -d "$BACKUP_DIR" ]]; then
     printf 'Rollback needs the release backup, which was not taken yet; repair the site by hand\n' >&2
     return 0
   fi
-  printf 'Rolling back to %s from %s\n' "$PREV_HEAD" "$BACKUP_DIR" >&2
+  # Stop candidate processes before deciding whether the old code may use this database.
+  if ! compose stop worker || ! compose stop api web; then
+    printf 'Could not stop all services; inspect docker compose ps\n' >&2
+    report_manual_restore
+    return
+  fi
+  if (( MIGRATION_STARTED == 1 )) && ! check_migration_state; then
+    report_manual_restore
+    return
+  fi
+  printf 'Rolling back to %s using the database and saved release configuration\n' "$PREV_HEAD" >&2
   if ! git -C "$LIVE_DIR" checkout --detach --force --quiet "$PREV_HEAD"; then
     printf 'Rollback could not check out %s\n' "$PREV_HEAD" >&2
     return 0
   fi
-  if [[ -f "$BACKUP_DIR/.env" ]]; then
-    cp -p "$BACKUP_DIR/.env" "$LIVE_DIR/.env"
+  if ! ENV_TMP=$(mktemp "$LIVE_DIR/.env.release.XXXXXX") ||
+    ! cp -p "$BACKUP_DIR/.env" "$ENV_TMP" || ! mv -fT -- "$ENV_TMP" "$LIVE_DIR/.env"; then
+    printf 'Rollback could not restore .env\n' >&2
+    return
   fi
+  ENV_TMP=""
   if [[ -f "$BACKUP_DIR/docker-compose.override.yml" ]]; then
-    cp -p "$BACKUP_DIR/docker-compose.override.yml" "$LIVE_DIR/docker-compose.override.yml"
+    cp -p "$BACKUP_DIR/docker-compose.override.yml" "$LIVE_DIR/docker-compose.override.yml" || return
   fi
-  if docker image inspect "$ROLLBACK_TAG" >/dev/null 2>&1; then
-    docker tag "$ROLLBACK_TAG" gamehot-app:latest
-  fi
-  if docker compose up -d --remove-orphans ${compose_profile_args[@]+"${compose_profile_args[@]}"}; then
+  if [[ -n "$PREV_IMAGE" ]] &&
+    docker tag "$ROLLBACK_TAG" gamehot-app:latest &&
+    compose "${compose_profile_args[@]}" up -d --no-deps --no-build "${compose_services[@]}" &&
+    [[ "$(git -C "$LIVE_DIR" rev-parse HEAD)" == "$PREV_HEAD" ]] &&
+    verify_services "$PREV_HEAD" "$PREV_IMAGE"; then
     ROLLBACK_OK=1
     printf 'Rolled back to %s; check %s before releasing again\n' "$PREV_HEAD" "$HEALTH_URL" >&2
   else
-    printf 'Rollback started the previous image but the services did not come up; check docker compose ps\n' >&2
+    printf 'Previous services could not be verified; Pages stays disabled. Check docker compose ps\n' >&2
   fi
 }
 cleanup() {
+  local status=$?
+  set +e
+  if [[ -n "$ENV_TMP" ]]; then
+    rm -f -- "$ENV_TMP"
+    ENV_TMP=""
+  fi
   if (( CUTOVER_STARTED == 1 && RELEASE_VERIFIED == 0 )); then
     rollback_release
   fi
+  if (( RELEASE_VERIFIED == 1 || (ROLLBACK_OK == 1 && PAGES_PREVIOUSLY_PAUSED == 0) )); then
+    rm -f -- "$PAUSED_MARKER"
+  fi
+  if (( PUBLISH_LOCK_HELD == 1 )); then flock -u 9; fi
   if (( PAGES_TIMER_PAUSED == 1 )); then
     if (( RELEASE_VERIFIED == 1 )); then
       systemctl --user enable --now gamehot-pages.timer >/dev/null 2>&1 || true
-    elif (( CUTOVER_STARTED == 0 || ROLLBACK_OK == 1 )); then
+    elif (( PAGES_PREVIOUSLY_PAUSED == 0 && (CUTOVER_STARTED == 0 || ROLLBACK_OK == 1) )); then
       if (( PAGES_TIMER_WAS_ENABLED == 1 )); then
         systemctl --user enable gamehot-pages.timer >/dev/null 2>&1 || true
       fi
@@ -199,12 +310,16 @@ cleanup() {
       fi
     fi
   fi
+  if [[ -n "$ENV_TMP" ]]; then rm -f -- "$ENV_TMP"; fi
   git -C "$LIVE_DIR" worktree remove --force "$WT_DIR" >/dev/null 2>&1 || true
   git -C "$LIVE_DIR" worktree prune >/dev/null 2>&1 || true
   rm -rf -- "$WT_DIR"
   docker image rm -f "$BUILDER_TAG" >/dev/null 2>&1 || true
+  return "$status"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 printf '==> [3/8] Building candidate image %s from clean detached worktree\n' "$CANDIDATE_TAG"
 git -C "$LIVE_DIR" worktree add --detach --quiet "$WT_DIR" "$SHA"
@@ -243,7 +358,7 @@ if (( PAGES_TIMER_INSTALLED == 1 )); then
   done
 fi
 
-printf '==> [5/8] Tagging rollback image, draining services, and taking verified backup\n'
+printf '==> [5/8] Tagging rollback image, draining services, and checking backup archive readability\n'
 cd "$LIVE_DIR"
 PREV_HEAD=$(git -C "$LIVE_DIR" rev-parse HEAD)
 PREV_IMAGE=$(docker inspect gamehot-api-1 --format '{{.Image}}' 2>/dev/null || true)
@@ -251,70 +366,101 @@ if [[ -n "$PREV_IMAGE" ]]; then
   docker tag "$PREV_IMAGE" "$ROLLBACK_TAG"
 fi
 
-BACKUP_DIR="$BACKUP_ROOT/$(date -u +%Y-%m-%d)-${SHA:0:7}-$(date -u +%H%M%SZ)"
-install -d -m 700 "$BACKUP_DIR"
+install -d -m 700 "$BACKUP_ROOT"
+BACKUP_ROOT=$(cd -- "$BACKUP_ROOT" && pwd -P)
+BACKUP_DIR=$(mktemp -d "$BACKUP_ROOT/$(date -u +%Y-%m-%d)-${SHA:0:7}-$(date -u +%H%M%SZ)-XXXXXX")
 printf '%s\n' "$PREV_HEAD" > "$BACKUP_DIR/previous-head.txt"
 docker inspect gamehot-api-1 gamehot-worker-1 gamehot-web-1 --format '{{.Name}} {{.Image}}' > "$BACKUP_DIR/previous-images.txt" 2>/dev/null || true
 cp -p "$LIVE_DIR/.env" "$BACKUP_DIR/.env"
+cp "$RELEASE_ROOT/docker-compose.yml" "$BACKUP_DIR/release-compose.yml"
+cp "$RELEASE_ROOT/scripts/migration-safety.ts" "$BACKUP_DIR/migration-safety.ts"
 if [[ -f "$LIVE_DIR/docker-compose.override.yml" ]]; then
   cp -p "$LIVE_DIR/docker-compose.override.yml" "$BACKUP_DIR/docker-compose.override.yml"
 fi
 
-docker compose up -d db
+compose up -d --no-recreate db
 for i in $(seq 1 30); do
-  if docker compose exec -T db pg_isready -U aihot -d aihot >/dev/null 2>&1; then
+  if compose exec -T db pg_isready -U aihot -d aihot >/dev/null 2>&1; then
     break
   fi
   (( i < 30 )) || { printf 'Database did not become ready\n' >&2; exit 1; }
   sleep 2
 done
 
-# `up --remove-orphans` removes a container of a disabled profile, which would take the HTTPS proxy
-# down with the old release. The profile is parsed from the operator's environment or from Caddy itself.
+# Retain HTTPS when the operator enabled the profile or the proxy is already running.
 if docker inspect gamehot-caddy-1 --format '{{.State.Running}}' 2>/dev/null | grep -qx true ||
   [[ ",${COMPOSE_PROFILES:-}," == *",https,"* ]]; then
   compose_profile_args=(--profile https)
+  compose_services+=(caddy)
 fi
 
+exec 9>"$STATE_DIR/pages-publish.lock"
+flock -w 900 9
+PUBLISH_LOCK_HELD=1
+: > "$PAUSED_MARKER"
 CUTOVER_STARTED=1
-docker compose stop worker
-docker compose stop api web
+compose stop worker
+compose stop api web
 
-docker compose exec -T db pg_dump -U aihot -d aihot -Fc > "$BACKUP_DIR/database.dump"
+database_snapshot backup_client backup 1 > "$BACKUP_DIR/migrations.before"
+test -s "$BACKUP_DIR/migrations.before"
+if [[ -n "$PREV_IMAGE" ]]; then
+  database_snapshot setup_client api 0 > "$BACKUP_DIR/database.previous-runtime"
+  if [[ "$(head -n 1 "$BACKUP_DIR/migrations.before")" != "$(cat "$BACKUP_DIR/database.previous-runtime")" ]]; then
+    printf 'The previous runtime connection does not match the backup database\n' >&2
+    exit 1
+  fi
+fi
+backup_client --entrypoint sh backup -ec 'exec pg_dump -Fc --dbname="$DATABASE_URL"' > "$BACKUP_DIR/database.dump"
 test -s "$BACKUP_DIR/database.dump"
-# The backup directory belongs to the operator's user, and the image runs as node (1000): read and write
-# it as the host user so a server whose operator is not uid 1000 does not hit Permission denied.
-docker compose run --rm --no-deps -T --user "$(id -u):$(id -g)" --entrypoint pg_restore -v "$BACKUP_DIR:/backup:ro" setup --list /backup/database.dump > "$BACKUP_DIR/database.list"
+restore_args=(--user "$(id -u):$(id -g)" --volume "$BACKUP_DIR:/backup:ro" --entrypoint pg_restore backup)
+backup_client "${restore_args[@]}" --list /backup/database.dump > "$BACKUP_DIR/database.list"
 test -s "$BACKUP_DIR/database.list"
+backup_client "${restore_args[@]}" --file=/dev/null /backup/database.dump
 
-docker run --rm --network none --user "$(id -u):$(id -g)" --entrypoint sh -v gamehot_data:/data:ro -v "$BACKUP_DIR:/backup" "$CANDIDATE_TAG" -c '
-  dirs=""
+# Stream attachments from the read-only volume. ls failures abort instead of declaring a
+# directory empty, and tar failures propagate even when it produced some output.
+backup_client --user 0:0 --entrypoint sh backup -ec '
+  ls -A /data >/dev/null
+  set --
   for d in uploads feedback-screenshots; do
-    if [ -d "/data/$d" ] && [ -n "$(ls -A "/data/$d" 2>/dev/null)" ]; then
-      dirs="$dirs $d"
+    if [ -e "/data/$d" ] || [ -L "/data/$d" ]; then
+      if [ ! -d "/data/$d" ] || [ -L "/data/$d" ]; then
+        printf "Unexpected attachment path: /data/%s\n" "$d" >&2
+        exit 1
+      fi
+      entries=$(ls -Ab "/data/$d")
+      if [ -n "$entries" ]; then set -- "$@" "$d"; fi
     fi
   done
-  if [ -n "$dirs" ]; then
-    tar -czf /backup/files.tar.gz -C /data $dirs
+  if [ "$#" -gt 0 ]; then
+    exec tar -czf - -C /data "$@"
   fi
-'
-printf 'Backup verified at %s\n' "$BACKUP_DIR"
+' > "$BACKUP_DIR/files.tar.gz"
+if [[ -s "$BACKUP_DIR/files.tar.gz" ]]; then
+  gzip -t "$BACKUP_DIR/files.tar.gz"
+  tar -tzf "$BACKUP_DIR/files.tar.gz" > "$BACKUP_DIR/files.list"
+else
+  rm -f -- "$BACKUP_DIR/files.tar.gz"
+fi
+printf 'Backup archives passed readability checks at %s. An isolated restore is a separate exercise.\n' "$BACKUP_DIR"
 
 printf '==> [6/8] Checking out %s, stamping AIHOT_RELEASE, running setup and cutting over\n' "$SHA"
 git -C "$LIVE_DIR" checkout --detach --force --quiet "$SHA"
 [[ "$(git -C "$LIVE_DIR" rev-parse HEAD)" == "$SHA" ]]
 [[ -z "$(git -C "$LIVE_DIR" status --porcelain)" ]]
 
-python3 - "$LIVE_DIR/.env" "$SHA" <<'PY'
-import os, pathlib, re, stat, sys
-env_path = pathlib.Path(sys.argv[1])
-sha = sys.argv[2]
+ENV_TMP=$(mktemp "$LIVE_DIR/.env.release.XXXXXX")
+python3 - "$LIVE_DIR/.env" "$ENV_TMP" "$SHA" <<'PY'
+import pathlib, re, stat, sys
+env_path, tmp_path = map(pathlib.Path, sys.argv[1:3])
+sha = sys.argv[3]
 text = env_path.read_text(encoding="utf-8")
 lines = text.splitlines(keepends=True)
 replaced = False
 out = []
 for line in lines:
-    if re.match(r"^\s*#?\s*AIHOT_RELEASE=", line):
+    if re.match(r"^\s*#?\s*(?:export\s+)?AIHOT_RELEASE\s*=", line):
         if not replaced:
             newline = "\n" if line.endswith("\n") else ""
             out.append(f"AIHOT_RELEASE={sha}{newline}")
@@ -325,43 +471,38 @@ if not replaced:
     if out and not out[-1].endswith("\n"):
         out[-1] += "\n"
     out.append(f"AIHOT_RELEASE={sha}\n")
-tmp_path = env_path.with_name(".env.release.tmp")
-fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-with os.fdopen(fd, "w", encoding="utf-8") as fh:
-    fh.writelines(out)
-os.chmod(tmp_path, stat.S_IMODE(env_path.stat().st_mode))
-os.replace(tmp_path, env_path)
+tmp_path.write_text("".join(out), encoding="utf-8")
+tmp_path.chmod(stat.S_IMODE(env_path.stat().st_mode))
 PY
+mv -fT -- "$ENV_TMP" "$LIVE_DIR/.env"
+ENV_TMP=""
 
 docker tag "$CANDIDATE_TAG" gamehot-app:latest
-docker compose run --rm setup
-docker compose up -d --remove-orphans ${compose_profile_args[@]+"${compose_profile_args[@]}"}
+database_snapshot setup_client setup 1 > "$BACKUP_DIR/migrations.setup-target"
+if ! cmp -s "$BACKUP_DIR/migrations.before" "$BACKUP_DIR/migrations.setup-target"; then
+  printf 'Migration connection does not see the backed-up database and migration ledger\n' >&2
+  # A mismatch can also mean that another session changed the live ledger since backup.
+  MIGRATION_STARTED=1
+  exit 1
+fi
+database_snapshot setup_client api 0 > "$BACKUP_DIR/database.runtime-target"
+if [[ "$(head -n 1 "$BACKUP_DIR/migrations.before")" != "$(cat "$BACKUP_DIR/database.runtime-target")" ]]; then
+  printf 'The candidate runtime connection does not match the backup database\n' >&2
+  exit 1
+fi
+MIGRATION_STARTED=1
+setup_client setup
+database_snapshot backup_client backup 1 > "$BACKUP_DIR/migrations.after"
+test -s "$BACKUP_DIR/migrations.after"
+if compare_migrations; then
+  printf 'Schema is compatible with the previous release\n'
+else
+  printf 'Schema rollback requires operator review if the release fails\n' >&2
+fi
+compose "${compose_profile_args[@]}" up -d --no-deps --no-build "${compose_services[@]}"
 
 printf '==> [7/8] Verifying /api/health release, container images, smoke and MCP checks\n'
-HEALTH_JSON=""
-for i in $(seq 1 60); do
-  if HEALTH_JSON=$(curl -fsS "$HEALTH_URL" 2>/dev/null); then
-    break
-  fi
-  (( i < 60 )) || { printf 'Health check timed out at %s\n' "$HEALTH_URL" >&2; exit 1; }
-  sleep 2
-done
-
-python3 - "$SHA" "$HEALTH_JSON" "$CANDIDATE_ID" <<'PY'
-import json, subprocess, sys
-sha, health_raw, expected_id = sys.argv[1], sys.argv[2], sys.argv[3]
-health = json.loads(health_raw)
-print("Health:", json.dumps(health))
-assert health.get("ok") is True, health
-assert health.get("db") == "ok", health
-assert health.get("release") == sha, (health.get("release"), sha)
-for container in ("gamehot-api-1", "gamehot-worker-1", "gamehot-web-1"):
-    actual = subprocess.check_output(["docker", "inspect", container, "--format", "{{.Image}}"], text=True).strip()
-    assert actual == expected_id, (container, actual, expected_id)
-    running = subprocess.check_output(["docker", "inspect", container, "--format", "{{.State.Running}}"], text=True).strip()
-    assert running == "true", (container, running)
-print("Container images and running states match candidate:", expected_id)
-PY
+verify_services "$SHA" "$CANDIDATE_ID"
 
 docker run --rm --network host --entrypoint node "$CANDIDATE_TAG" scripts/smoke.ts --base "$SITE_BASE_URL"
 docker run --rm --network host --entrypoint node "$BUILDER_TAG" scripts/mcp-check.ts "$SITE_BASE_URL/api/mcp"
@@ -371,7 +512,21 @@ RELEASE_VERIFIED=1
 # script from a checkout that was rolled back.
 if [[ -d "$HOME/.config/systemd/user" || "$PAGES_TIMER_INSTALLED" -eq 1 ]]; then
   install -d "$HOME/.config/systemd/user"
-  install -m 644 "$LIVE_DIR/deploy/pages/gamehot-pages.service" "$LIVE_DIR/deploy/pages/gamehot-pages.timer" "$HOME/.config/systemd/user/"
+  python3 - "$LIVE_DIR" "$HOME/.config/systemd/user" <<'PY'
+import pathlib, re, sys
+live, units = map(pathlib.Path, sys.argv[1:])
+unit = "gamehot-pages.service"
+runner = str(live / "deploy/pages/publish.sh")
+runner = (runner.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+          .replace("\r", "\\r").replace("\t", "\\t").replace("%", "%%").replace("$", "$$"))
+template = (live / "deploy/pages" / unit).read_text()
+rendered, count = re.subn(r"^ExecStart=.*$", lambda _: f'ExecStart=/usr/bin/bash "{runner}"', template, flags=re.M)
+if count != 1:
+    raise SystemExit(f"Expected one ExecStart in {unit}")
+(units / unit).write_text(rendered)
+(units / unit).chmod(0o644)
+PY
+  install -m 644 "$LIVE_DIR/deploy/pages/gamehot-pages.timer" "$HOME/.config/systemd/user/"
   systemctl --user daemon-reload
 fi
 
@@ -385,6 +540,9 @@ for pattern in 'gamehot-candidate:*' 'gamehot-app:rollback-pre-*'; do
 done
 
 printf '==> [8/8] Publishing Pages snapshot and restoring timer\n'
+rm -f -- "$PAUSED_MARKER"
+flock -u 9
+PUBLISH_LOCK_HELD=0
 if (( SKIP_PAGES == 0 )); then
   if systemctl --user list-unit-files gamehot-pages.service --no-legend 2>/dev/null | grep -q "gamehot-pages.service"; then
     systemctl --user start gamehot-pages.service

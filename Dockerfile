@@ -28,6 +28,30 @@ RUN npm prune --omit=dev --no-audit --no-fund
 FROM base
 ENV NODE_ENV=production
 COPY --from=prune --chown=node:node /app /app
+# The scheduled backup invokes pg_dump with the worker connection. Where the operator supplies
+# a backup connection, replace that argument before exec, keeping credentials out of argv.
+COPY --chmod=755 <<'PG_DUMP' /usr/local/bin/pg_dump
+#!/usr/local/bin/node
+const args = process.argv.slice(2);
+const env = { ...process.env };
+if (env.BACKUP_DATABASE_URL && /^postgres(?:ql)?:\/\//.test(args.at(-1) ?? "")) {
+  const url = new URL(env.BACKUP_DATABASE_URL);
+  const credentials = [...url.searchParams].filter(([key]) => key === "user" || key === "password");
+  for (const [envName, key, value] of [["PGUSER", "user", url.username], ["PGPASSWORD", "password", url.password]]) {
+    delete env[envName];
+    if (value) env[envName] = decodeURIComponent(value);
+    for (const [option, setting] of credentials) if (option === key) env[envName] = setting;
+  }
+  url.username = url.password = "";
+  url.search = url.search.slice(1).split("&").filter((option) => {
+    const key = decodeURIComponent(option.split("=", 1)[0]);
+    return key !== "user" && key !== "password";
+  }).join("&");
+  args[args.length - 1] = url.href;
+}
+const pgDump = "/usr/bin/pg_dump";
+process.execve(pgDump, [pgDump, ...args], env);
+PG_DUMP
 RUN mkdir -p /data && chown node:node /data
 ARG AIHOT_RELEASE=dev
 ENV AIHOT_RELEASE=$AIHOT_RELEASE

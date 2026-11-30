@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 : "${GAMEHOT_PAGES_REPO:?Set the Pages output repository as OWNER/NAME}"
 : "${GAMEHOT_PAGES_URL:?Set the project Pages URL}"
@@ -16,10 +17,16 @@ project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 # The timer and a manual run must never publish at the same time: both would clone, replace and push the
 # same branch. The second run leaves the work to the first one.
 command -v flock >/dev/null || { printf '%s\n' 'flock from util-linux is required to serialise Pages publishes' >&2; exit 1; }
-exec 9>"${XDG_RUNTIME_DIR:-/tmp}/gamehot-pages-publish.lock"
+state_dir="$HOME/.local/state/gamehot"
+install -d -m 700 "$state_dir"
+exec 9>"$state_dir/pages-publish.lock"
 if ! flock -n 9; then
   printf '%s\n' 'Another Pages publish is already running; leaving the snapshot to it.' >&2
   exit 0
+fi
+if [[ -e "$state_dir/pages-paused" ]]; then
+  printf '%s\n' 'Pages publication is paused until the GAMEHOT release or recovery is verified.' >&2
+  exit 1
 fi
 
 scratch=$(mktemp -d)

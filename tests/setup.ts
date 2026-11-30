@@ -4,7 +4,10 @@
 // by the tests that need them, and the push valves stay off. npm test gives each database test file its own copy of
 // the database (databases.ts).
 import { createHash } from "node:crypto";
+import dns from "node:dns";
 import http from "node:http";
+import { syncBuiltinESMExports } from "node:module";
+import net from "node:net";
 import { beijingAt } from "@aihot/contracts/time";
 import { EDITION_TIMES } from "@aihot/site";
 import { DEFAULTS, PRESETS } from "@aihot/site/models";
@@ -13,6 +16,78 @@ const database = new URL(process.env.DATABASE_URL ?? "postgres://unset/unset").p
 if (!/_(test|ci)$/.test(database)) {
   throw new Error(`Invariant tests write rows: point DATABASE_URL at a throwaway database named *_test or *_ci (got "${database}")`);
 }
+// Sanitize before config.ts or a model provider can cache the host's configuration. The preload
+// also runs in Node subprocesses, which may inherit explicitly configured local stubs from a test.
+if (process.env.AIHOT_TEST_NETWORK_PRELOAD !== import.meta.url) {
+  for (const key of Object.keys(process.env)) {
+    if (/(?:^|_)proxy(?:_url)?$|^NODE_USE_ENV_PROXY$|^(?:LLM|EMBEDDING|FEISHU|DINGTALK|INDEXNOW|BAIDU|WEBHOOK_HUB|DB_BACKUP_STORE|SOCIALDATA|DAJIALA|JINA|ITAD)_|_(?:API_KEY|BASE_URL|MODEL)$|^GITHUB_TOKEN$/i.test(key)) {
+      delete process.env[key];
+    }
+  }
+  for (const { apiKeyEnv, baseUrlEnv } of Object.values(PRESETS)) {
+    delete process.env[apiKeyEnv];
+    delete process.env[baseUrlEnv];
+  }
+  process.env.AIHOT_TEST_NETWORK_PRELOAD = import.meta.url;
+  process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, `--import=${import.meta.url}`].filter(Boolean).join(" ");
+}
+
+const loopback = new net.BlockList();
+loopback.addSubnet("127.0.0.0", 8);
+loopback.addAddress("::1", "ipv6");
+const isLoopback = (host: string) => {
+  switch (net.isIP(host)) {
+    case 4: return loopback.check(host);
+    case 6: return loopback.check(host, "ipv6");
+    default: return /^localhost\.?$/i.test(host);
+  }
+};
+
+const blocked = (host: string) => new Error(`Test network blocked a non-loopback request to ${host}`);
+const lookup = dns.lookup;
+dns.lookup = function (host: string, ...args: unknown[]) {
+  // Avoid DNS for arbitrary names, including a lookup done before a guarded fetch opens a socket.
+  if (!isLoopback(host)) {
+    const callback = args.at(-1) as (error: Error) => void;
+    queueMicrotask(() => callback(blocked(host)));
+    return;
+  }
+  return Reflect.apply(lookup, dns, [host, ...args]);
+} as typeof lookup;
+const lookupPromise = dns.promises.lookup;
+dns.promises.lookup = function (host: string, ...args: unknown[]) {
+  if (!isLoopback(host)) return Promise.reject(blocked(host));
+  return Reflect.apply(lookupPromise, dns.promises, [host, ...args]);
+} as typeof lookupPromise;
+syncBuiltinESMExports();
+
+const connect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (this: net.Socket, ...args: unknown[]) {
+  // net and tls can pass the normalized [options, callback] tuple internally.
+  const [first, second] = Array.isArray(args[0]) ? args[0] : args;
+  if (first && typeof first === "object") {
+    const options = first as net.TcpNetConnectOpts & net.IpcNetConnectOpts;
+    const { host = "localhost", path, lookup: customLookup } = options;
+    if (!path && (net.isIP(host) || !customLookup)) {
+      if (!isLoopback(host)) throw blocked(host);
+    } else if (!path && customLookup) {
+      // Tests can substitute a local address to exercise the production DNS guard. Node
+      // connects directly to the callback's answer, so check every address in that answer.
+      const localLookup: NonNullable<net.TcpNetConnectOpts["lookup"]> = (name, opts, callback) => {
+        customLookup(name, opts, (error, address, family) => {
+          const addresses = Array.isArray(address) ? address.map((entry) => entry.address) : [address];
+          const external = !error && addresses.find((value) => !net.isIP(value) || !isLoopback(value));
+          callback(external ? blocked(external) : error, address, family);
+        });
+      };
+      return Reflect.apply(connect, this, [{ ...options, lookup: localLookup }, second]);
+    }
+  } else if (typeof first === "number" || (typeof first === "string" && /^\d+$/.test(first))) {
+    if (typeof second === "string" && !isLoopback(second)) throw blocked(second);
+  }
+  return Reflect.apply(connect, this, args);
+};
+
 process.env.AIHOT_CREDENTIALS_DIR = "/nonexistent-test-credentials";
 process.env.SESSION_SECRET ??= "test-session-secret-0123456789";
 process.env.IMG_PROXY_SIGN_SECRET ??= "test-img-secret-0123456789";
