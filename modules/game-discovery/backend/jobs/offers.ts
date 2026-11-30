@@ -11,7 +11,7 @@ import { credential } from "@aihot/backend/config";
 import { logError } from "@aihot/backend/lib/log-error";
 import { shutdownSignal } from "@aihot/backend/lib/shutdown";
 import { isNonArticleImage } from "@aihot/backend/lib/image-url";
-import { isCurrentFreeOffer, loadOffersSnapshot, updateOffers, type OffersSnapshot } from "../publication/offers.ts";
+import { importLegacyOffers, isCurrentFreeOffer, loadOffersSnapshot, updateOffers, type OffersSnapshot, type PriceWatchStatus } from "../publication/offers.ts";
 
 const timeout = 20_000;
 const DAY = 86_400_000;
@@ -413,21 +413,27 @@ export async function refreshSteamPrices(signal?: AbortSignal): Promise<OffersSn
   const now = new Date();
   const since = previous.priceSince ?? beijingDate(now);
   const games: SteamPriceWatch[] = [];
+  // Three different outcomes, kept apart: a game the store no longer offers is gone, a game without a
+  // China price is not a deal, and a read that failed keeps the entry it had instead of losing it.
+  let delisted = 0;
+  const failed: Array<{ appid: number; error: string }> = [];
   for (const appid of appids) {
     try {
       const details = await getJson<Record<string, SteamAppDetails>>(`${OFFERS.steamAppDetails}?appids=${appid}&cc=cn&l=schinese`, { signal });
       const data = details[String(appid)];
       const price = data?.data?.price_overview;
       const title = data?.data?.name?.trim();
-      // Free-to-play games have no price overview; they are not a discount.
-      if (!data?.success || !title || !price || price.currency !== "CNY" || typeof price.final !== "number" || typeof price.initial !== "number" || price.initial <= 0) continue;
+      if (!data?.success || !title) { delisted += 1; continue; }
+      // Free-to-play games have no price overview, and a region-restricted answer has no CNY price:
+      // neither is a discount, and neither is a failure that should keep an old row alive.
+      if (!price || price.currency !== "CNY" || typeof price.final !== "number" || typeof price.initial !== "number" || price.initial <= 0) continue;
       const old = before.get(appid);
       const isNewLow = !!old && price.final < old.trackedLow;
       games.push({
         appid, title,
         url: `https://store.steampowered.com/app/${appid}/`,
         image: validImageUrl(data.data?.header_image) ? { url: data.data.header_image, width: null, height: null, alt: title, sourceUrl: `https://store.steampowered.com/app/${appid}/`, type: "game-cover" } : null,
-        currency: price.currency ?? "CNY",
+        currency: price.currency,
         normalPrice: price.initial,
         finalPrice: price.final,
         discountPercent: typeof price.discount_percent === "number" ? price.discount_percent : Math.max(0, Math.round((1 - price.final / price.initial) * 100)),
@@ -435,9 +441,12 @@ export async function refreshSteamPrices(signal?: AbortSignal): Promise<OffersSn
         trackedLowAt: isNewLow ? now.toISOString() : old?.trackedLowAt ?? now.toISOString(),
         isNewLow,
       });
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
-      // One app failing (removed, region-locked) must not lose the rest.
+      const message = error instanceof Error ? error.message : String(error);
+      // The store says the app is gone: that is a definitive answer, not a transient failure.
+      if (/\bHTTP 404\b/.test(message)) delisted += 1;
+      else failed.push({ appid, error: message.slice(0, 200) });
     }
     await sleep(OFFERS.steamPauseMs, undefined, { signal });
   }
@@ -445,10 +454,20 @@ export async function refreshSteamPrices(signal?: AbortSignal): Promise<OffersSn
   // Biggest discount first; the price watch is for spotting a deal, not a ranking.
   games.sort((a, b) => b.discountPercent - a.discountPercent || a.finalPrice - b.finalPrice);
   signal?.throwIfAborted();
+  // Entries a transient failure could not read keep their previous snapshot row and its own timestamp.
+  const kept = failed.flatMap(({ appid }) => (before.has(appid) ? [before.get(appid)!] : []));
+  const status: PriceWatchStatus = {
+    at: now.toISOString(),
+    status: failed.length ? "partial" : "ok",
+    read: games.length,
+    delisted,
+    kept: kept.length,
+    failed,
+  };
   const snapshot = await updateOffers((current) => {
     signal?.throwIfAborted();
     const history = new Map([...(current.steamHistory ?? []), ...current.steam].filter((game) => game.currency === "CNY").map((game) => [game.appid, game]));
-    const merged = games.map((game) => {
+    const merged: SteamPriceWatch[] = games.map((game) => {
       const old = history.get(game.appid);
       const isNewLow = !!old && game.finalPrice < old.trackedLow;
       const next = { ...game, historicalLow: old?.historicalLow, trackedLow: isNewLow ? game.finalPrice : old?.trackedLow ?? game.finalPrice,
@@ -456,7 +475,11 @@ export async function refreshSteamPrices(signal?: AbortSignal): Promise<OffersSn
       history.set(game.appid, next);
       return next;
     });
-    return { ...current, steam: merged, steamHistory: [...history.values()], priceSince: current.priceSince ?? since, pricesFetchedAt: new Date().toISOString() };
+    // A separate success must not overwrite the list with one row: entries that could not be read stay.
+    for (const game of kept) merged.push(history.get(game.appid) ?? game);
+    merged.sort((a, b) => b.discountPercent - a.discountPercent || a.finalPrice - b.finalPrice);
+    return { ...current, steam: merged, steamHistory: [...history.values()], priceSince: current.priceSince ?? since,
+      pricesFetchedAt: new Date().toISOString(), pricesStatus: status };
   });
   const key = credential("collectors", "ITAD_API_KEY");
   return key ? refreshSteamHistoricalLows(snapshot.steam, key, signal) : snapshot;
@@ -676,8 +699,14 @@ export async function refreshSteamStoreLows(signal?: AbortSignal): Promise<Offer
   });
 }
 
-/** On startup: fill a missing snapshot without waiting for the next schedule. */
+/** On startup: the legacy JSON file (if any) is imported here, once, and never on a page read. */
 export async function primeOffers(signal = shutdownSignal.signal): Promise<void> {
+  signal.throwIfAborted();
+  await importLegacyOffers().catch((error) => {
+    console.error(JSON.stringify({ level: "warn", msg: "legacy offers import failed", err: logError(error) }));
+  }).then((imported) => {
+    if (imported) console.log(JSON.stringify({ level: "info", msg: "legacy offers snapshot imported" }));
+  });
   signal.throwIfAborted();
   const current = await loadOffersSnapshot();
   const primeFailure = (step: string) => (error: unknown) => {

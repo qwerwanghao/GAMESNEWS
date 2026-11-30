@@ -7,7 +7,8 @@
 import type { PgBoss } from "pg-boss";
 import { config } from "../config.ts";
 import { sql, type Db } from "../db.ts";
-import { extractArticleBody, pageFetchable } from "../content/extract.ts";
+import { extractArticleBody } from "../content/article-body.ts";
+import { pageFetchable } from "../content/extract.ts";
 import { analyzeArticle } from "../editorial/analyze.ts";
 import { isHistorical } from "../content/materials.ts";
 import { publishArticle } from "../publication/publish.ts";
@@ -23,6 +24,12 @@ const MAX_OUTPUT_FAILURES = 3;
 const MAX_EXTRACT_FAILURES = 3;
 /** An article queued this long ago is queued again, in case its job was lost. */
 const QUEUED_STALE = "30 minutes";
+/**
+ * With MODEL_CALLS_ENABLED=false (or no model configured) analysis waits instead of failing: the article
+ * keeps its place and the sweep looks again this much later, so a switch turned back on resumes the
+ * backlog by itself. Stopping for a deploy or a cost pause is not the article's failure.
+ */
+const MODEL_OFF_RETRY_MINUTES = 10;
 
 type Step = "extract" | "analyze";
 
@@ -78,6 +85,9 @@ export async function queueProcessing(articleId: string, opts: { step?: Step; at
   const r = await route(articleId, db);
   if (!r) return null;
   const step = opts.step ?? r.step;
+  // Body extraction is not a model call and keeps running; an editorial analysis waits for the switch.
+  // Writing nothing leaves the article as new, so the sweep queues it once model calls are back on.
+  if (step === "analyze" && !r.signal && !config.modelCallsEnabled) return null;
   const [queued] = await db<{ processing_attempt_tag: string | null }[]>`
     UPDATE articles SET processing_queued_at = now(), processing_attempt_tag = coalesce(${opts.attemptTag ?? null}, processing_attempt_tag)
     WHERE id = ${articleId} RETURNING processing_attempt_tag`;
@@ -144,6 +154,8 @@ async function processRevision(articleId: string, row: NonNullable<Awaited<Retur
     if (group) await enqueue(QUEUES.group, { articleId, signalOnly: true }, { singletonKey: articleId, priority: groupingPriority({ signal: true, historical: row.historical }) });
     return { state: "skipped" };
   }
+  // A job queued before the switch was turned off does not fail the article either.
+  if (!config.modelCallsEnabled) return pauseForModels(articleId, row.revision, "模型调用已暂停（MODEL_CALLS_ENABLED=false）");
   try {
     const result = await analyzeArticle(articleId, { attemptTag: opts.attemptTag });
     if (!result) return { state: "missing" };
@@ -170,6 +182,14 @@ async function processRevision(articleId: string, row: NonNullable<Awaited<Retur
   }
 }
 
+/** Model calls are off: the article waits (state new) without spending an attempt, and the sweep returns. */
+async function pauseForModels(articleId: string, revision: number, message: string): Promise<{ state: string; retryAt: Date }> {
+  const retryAt = new Date(Date.now() + MODEL_OFF_RETRY_MINUTES * 60_000);
+  await sql`UPDATE articles SET processing_state = 'new', processing_error = ${message.slice(0, 500)}, processing_retry_at = ${retryAt}, processing_queued_at = NULL
+            WHERE id = ${articleId} AND revision = ${revision}`;
+  return { state: "paused", retryAt };
+}
+
 /** Waits and retries for passing trouble; marks "failed" for refusals and exhausted retries. */
 async function afterFailure(articleId: string, revision: number, error: unknown): Promise<{ state: string; retryAt?: Date }> {
   // Let pg-boss retry this job after restart, reusing settled receipts. A deploy is not an article
@@ -177,6 +197,9 @@ async function afterFailure(articleId: string, revision: number, error: unknown)
   if (shutdownSignal.signal.aborted) throw error;
   const message = String(error instanceof Error ? error.message : error).slice(0, 500);
   const kind = failureKind(error);
+  // The switch, a model that is not configured or a service without a budget: nothing was sent and no
+  // retry budget is spent. Only an operator action makes these pass, so the article keeps waiting.
+  if (kind === "off") return pauseForModels(articleId, revision, message);
   if (kind === "busy" || kind === "budget") {
     // Not the article's fault: the same request is in flight, or the budget window is full.
     const seconds = error instanceof BudgetExceededError ? error.retryAfterSeconds : 60;

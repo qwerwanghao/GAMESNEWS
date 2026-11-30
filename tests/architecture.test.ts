@@ -60,7 +60,7 @@ test("packages never import the apps, and nothing below the admin imports it", (
 // the image proxy. Admin and ingest routes may call any backend use case.
 const PRIVATE_ROUTES = new Set(["admin.ts", "admin-auth.ts", "ingest.ts"]);
 const PUBLIC_READS = [
-  /^publication\//, /^site\//, /^lib\//, /^config\.ts$/, /^operations\/feedback\.ts$/, /^media\//, /^jobs\/queue\.ts$/, /^modules\.ts$/,
+  /^publication\//, /^site\//, /^lib\//, /^http\//, /^config\.ts$/, /^operations\/feedback\.ts$/, /^media\//, /^jobs\/queue\.ts$/, /^modules\.ts$/,
 ];
 
 test("public routes read content only through the public read layer", () => {
@@ -188,6 +188,76 @@ test("Beijing time is converted only in contracts/time.ts", () => {
   // client or a module drops its allowance with it.
   const stale = Object.keys(CONVERTS_BEIJING_TIME).filter((file) => !existsSync(path.join(ROOT, file)) || !lines(file).some(({ line }) => convertsBeijingTime(line)));
   assert.deepEqual(stale, [], "converts nothing any more or no longer exists: take it off CONVERTS_BEIJING_TIME");
+});
+
+// Workspace packages depend on each other by name: "@aihot/backend" is packages/backend, and a module
+// that imports "@aihot/api" would pull the API's request layer into the worker's start-up. The names are
+// read from package.json, not from the folder layout, so an alias is followed wherever it points.
+interface WorkspacePackage {
+  dir: string;
+  deps: string[];
+}
+
+function workspacePackages(): Map<string, WorkspacePackage> {
+  const out = new Map<string, WorkspacePackage>();
+  const add = (dir: string) => {
+    const file = path.join(ROOT, dir, "package.json");
+    if (!existsSync(file)) return;
+    const json = JSON.parse(readFileSync(file, "utf8")) as { name?: string; dependencies?: Record<string, string> };
+    if (!json.name) return;
+    out.set(json.name, { dir, deps: Object.keys(json.dependencies ?? {}) });
+  };
+  for (const group of ["packages", "apps", "modules"]) {
+    for (const entry of readdirSync(path.join(ROOT, group), { withFileTypes: true })) if (entry.isDirectory()) add(`${group}/${entry.name}`);
+  }
+  add("site");
+  add("industry");
+  return out;
+}
+
+// The worker starts by installing the site's server list (site/modules/server.ts), which points at each
+// module's server.ts. Following the declared dependencies from there must never reach an app: a module
+// that imports "@aihot/api" to reuse a request helper pulled the whole API into the worker's start-up and
+// closed the cycle apps/api → site → modules/<x> → apps/api.
+test("no package the engine or a module loads depends on an app that runs a server", async () => {
+  const packages = workspacePackages();
+  const apps = new Set([...packages].filter(([, p]) => p.dir.startsWith("apps/")).map(([name]) => name));
+  const reached = (start: string) => {
+    const seen = new Set<string>();
+    const queue = [start];
+    while (queue.length) {
+      for (const dep of packages.get(queue.shift()!)?.deps ?? []) {
+        if (!packages.has(dep) || seen.has(dep)) continue;
+        seen.add(dep);
+        queue.push(dep);
+      }
+    }
+    return seen;
+  };
+  const found = [...packages]
+    .filter(([, p]) => p.dir.startsWith("packages/") || p.dir.startsWith("modules/"))
+    .flatMap(([name]) => [...reached(name)].filter((dep) => apps.has(dep) && dep !== "@aihot/web").map((dep) => `${name} → … → ${dep}`));
+  assert.deepEqual(found, [], "move what it needs into packages/: a package below the apps must not load an app's server");
+});
+
+// A workspace package imported without being declared resolves only because npm hoists it: a stricter
+// install, a different workspace layout, or a dependency's version bump breaks it without a code change.
+// The site and the industry pack are this deployment's composition root (they name the engine's types and
+// every module), so their own manifest is checked here only for what they declare, not for what they name.
+test("a package declares every workspace package it imports", () => {
+  const packages = workspacePackages();
+  const found: string[] = [];
+  for (const [name, pkg] of packages) {
+    if (pkg.dir === "site" || pkg.dir === "industry") continue;
+    const declared = new Set(pkg.deps);
+    for (const { file, text } of sources(pkg.dir)) {
+      for (const spec of specifiers(text).filter((spec) => spec.startsWith("@aihot/"))) {
+        const target = `@aihot/${spec.slice("@aihot/".length).split("/")[0]!}`;
+        if (packages.has(target) && target !== name && !declared.has(target)) found.push(`${file} imports ${target}`);
+      }
+    }
+  }
+  assert.deepEqual(found, [], "declare the workspace dependency in package.json: an undeclared one resolves only by hoisting");
 });
 
 // A module can use the engine, but it does not reach into another module; the site composes capabilities.

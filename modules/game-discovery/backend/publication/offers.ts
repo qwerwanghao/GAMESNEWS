@@ -1,17 +1,27 @@
-// Offers are read from a single transactional snapshot in PostgreSQL. The old JSON file is
-// imported once; page reads never contact stores or invoke models.
+// Offers are read from a single transactional snapshot in PostgreSQL. Page reads never contact stores,
+// invoke models or write: a snapshot written before this version's format is migrated in memory, and a
+// legacy JSON file is imported once by the worker (workerStart), never by a request.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { FreeOffer, OffersResponse, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch } from "../../contracts.ts";
 import { OFFERS } from "../../offers.ts";
 import { config } from "@aihot/backend/config";
 import { sql } from "@aihot/backend/db";
+import { logError } from "@aihot/backend/lib/log-error";
 import { imageView } from "@aihot/backend/publication/images";
 
 const snapshotPath = () => path.join(config.dataDir, "offers.json");
 
+/**
+ * Version of the stored snapshot's shape. A snapshot says which one it is; an older one goes through
+ * normalizeSnapshot, which keeps only what the current version defines, and a newer one is refused
+ * rather than read as if it were this one. Bump when a stored field's meaning changes.
+ */
+export const SNAPSHOT_VERSION = 2;
+
 /** Previous observations are kept separately from the current top-list deals. */
 export interface OffersSnapshot extends Omit<OffersResponse, "lowsFetchedAt" | "steamLowTotal" | "steamLows"> {
+  version?: number;
   steamHistory?: SteamPriceWatch[];
   /** Missing on snapshots written before the current Steam-low list existed. */
   lowsFetchedAt?: string | null;
@@ -19,24 +29,77 @@ export interface OffersSnapshot extends Omit<OffersResponse, "lowsFetchedAt" | "
   steamLows?: SteamHistoricalLowDeal[];
   /** Older snapshots were sorted by discount and cannot be presented as top sellers. */
   steamLowOrder?: "topsellers";
+  /** How the last price reading went, so a partial one is visible to the operator beside the kept entries. */
+  pricesStatus?: PriceWatchStatus;
+}
+
+/**
+ * A price reading that could not read every tracked game. The entries it could not read keep their
+ * previous values (and their own timestamps); failures name the app and the reason, never a key.
+ */
+export interface PriceWatchStatus {
+  at: string;
+  status: "ok" | "partial";
+  /** Games freshly read and published this run. */
+  read: number;
+  /** Tracked entries the store no longer offers, or no longer prices in China: dropped. */
+  delisted: number;
+  /** Tracked entries a transient failure could not read: kept from the previous snapshot. */
+  kept: number;
+  failed: Array<{ appid: number; error: string }>;
 }
 
 /** Sources retired from the free-claim page; their rows must not reappear from old snapshots. */
 const RETIRED_FREE_SOURCES = new Set(["freetogame", "gamerpower", "playstation-plus"]);
 
-export function emptyOffers(): OffersResponse {
-  return {
-    freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, lowsFetchedAt: null,
-    steamLowTotal: 0, free: [], steam: [], steamLows: [],
-  };
+/** The stores whose links a stored row may carry. */
+const STORE_HOSTS: Record<string, string> = { epic: "store.epicgames.com", steam: "store.steampowered.com" };
+
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+const isPositiveInt = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+const isNonNegativeInt = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+const isDateTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
+
+/** A stored store link: http(s), the store's own host, no credentials and no fragment. */
+function storeUrl(raw: unknown, store: string): URL | null {
+  if (!isText(raw)) return null;
+  const url = URL.parse(raw);
+  const host = STORE_HOSTS[store];
+  if (!url || !host || !["https:", "http:"].includes(url.protocol) || url.hostname !== host || url.username || url.password) return null;
+  return url;
 }
 
-function valid(data: unknown): data is OffersSnapshot {
-  if (!data || typeof data !== "object") return false;
-  const d = data as Partial<OffersSnapshot>;
-  return Array.isArray(d.free) && Array.isArray(d.steam)
-    && (d.steamHistory === undefined || Array.isArray(d.steamHistory))
-    && (d.steamLows === undefined || Array.isArray(d.steamLows));
+function validImage(value: unknown): boolean {
+  return value === undefined || value === null || (isRecord(value) && isText(value.url));
+}
+
+function validFreeOffer(value: unknown): value is FreeOffer {
+  if (!isRecord(value)) return false;
+  const store = String(value.store);
+  if (!(store in STORE_HOSTS) || !isText(value.title) || !isText(value.storeName)) return false;
+  if (!storeUrl(value.url, store)) return false;
+  if (!(value.originalPrice === null || isPositiveInt(value.originalPrice))) return false;
+  if (typeof value.currency !== "string" || !value.currency) return false;
+  if (!(value.startsAt === null || value.startsAt === undefined || isDateTime(value.startsAt))) return false;
+  if (!(value.endsAt === null || value.endsAt === undefined || isDateTime(value.endsAt))) return false;
+  if (value.sourceId !== undefined && value.sourceId !== store) return false;
+  return validImage(value.image);
+}
+
+function validPriceWatch(value: unknown): value is SteamPriceWatch {
+  if (!isRecord(value)) return false;
+  if (!isPositiveInt(value.appid) || !isText(value.title)) return false;
+  const url = storeUrl(value.url, "steam");
+  if (!url || !url.pathname.startsWith(`/app/${value.appid}`)) return false;
+  // The price watch is China-region only: a row in another currency is not one this site shows.
+  if (value.currency !== "CNY") return false;
+  if (!isPositiveInt(value.normalPrice) || !isPositiveInt(value.finalPrice) || value.finalPrice > value.normalPrice) return false;
+  if (!isNonNegativeInt(value.discountPercent) || value.discountPercent > 100) return false;
+  if (!isPositiveInt(value.trackedLow) || !isDateTime(value.trackedLowAt)) return false;
+  if (value.isNewLow !== undefined && typeof value.isNewLow !== "boolean") return false;
+  if (value.historicalLow != null && !verifiedHistoricalLow(value.historicalLow as SteamPriceWatch["historicalLow"])) return false;
+  return validImage(value.image);
 }
 
 function verifiedHistoricalLow(low: SteamPriceWatch["historicalLow"]): low is SteamHistoricalLow {
@@ -83,6 +146,95 @@ export function verifiedSteamFreeOffer(offer: FreeOffer): boolean {
     && typeof offer.endsAt === "string" && Number.isFinite(Date.parse(offer.endsAt));
 }
 
+export function emptyOffers(): OffersResponse {
+  return {
+    freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, lowsFetchedAt: null,
+    steamLowTotal: 0, free: [], steam: [], steamLows: [],
+  };
+}
+
+/** The snapshot before anything was read: a shape the public projection answers with an empty page. */
+function emptySnapshot(): OffersSnapshot {
+  return { ...emptyOffers(), version: SNAPSHOT_VERSION };
+}
+
+/** Explicit copies: what a row holds beyond these fields never reaches a public answer. */
+function publicFreeOffer(offer: FreeOffer): FreeOffer {
+  return {
+    store: offer.store,
+    storeName: offer.storeName,
+    title: offer.title,
+    url: offer.url,
+    originalPrice: offer.originalPrice,
+    currency: offer.currency,
+    startsAt: offer.startsAt,
+    endsAt: offer.endsAt,
+    sourceId: offer.sourceId,
+    image: imageView(offer.image, offer.url),
+  };
+}
+
+function publicPriceWatch(game: SteamPriceWatch): SteamPriceWatch {
+  const low = verifiedHistoricalLow(game.historicalLow) ? game.historicalLow : undefined;
+  return {
+    appid: game.appid,
+    title: game.title,
+    url: game.url,
+    currency: game.currency,
+    normalPrice: game.normalPrice,
+    finalPrice: game.finalPrice,
+    discountPercent: game.discountPercent,
+    trackedLow: game.trackedLow,
+    trackedLowAt: game.trackedLowAt,
+    ...(game.isNewLow === undefined ? {} : { isNewLow: game.isNewLow }),
+    ...(low ? { historicalLow: low } : {}),
+    image: imageView(game.image, game.url),
+  };
+}
+
+function publicSteamLow(deal: SteamHistoricalLowDeal): SteamHistoricalLowDeal {
+  return {
+    appid: deal.appid,
+    title: deal.title,
+    url: deal.url,
+    currency: deal.currency,
+    normalPrice: deal.normalPrice,
+    finalPrice: deal.finalPrice,
+    discountPercent: deal.discountPercent,
+    lowPrice: deal.lowPrice,
+    lowAt: deal.lowAt,
+    checkedAt: deal.checkedAt,
+    itadId: deal.itadId,
+    itadUrl: deal.itadUrl,
+    image: imageView(deal.image, deal.url),
+  };
+}
+
+function validFreeSource(value: unknown): boolean {
+  if (!isRecord(value) || (value.id !== "epic" && value.id !== "steam")) return false;
+  return isText(value.name) && !!storeUrl(value.url, value.id) && isDateTime(value.checkedAt)
+    && (value.fetchedAt === null || isDateTime(value.fetchedAt))
+    && (value.status === "ok" || value.status === "error") && isNonNegativeInt(value.count);
+}
+
+function validPriceStatus(value: unknown): value is PriceWatchStatus {
+  return isRecord(value) && isDateTime(value.at) && (value.status === "ok" || value.status === "partial")
+    && isNonNegativeInt(value.read) && isNonNegativeInt(value.delisted) && isNonNegativeInt(value.kept)
+    && Array.isArray(value.failed) && value.failed.every((entry) => isRecord(entry) && isPositiveInt(entry.appid) && typeof entry.error === "string");
+}
+
+/** The stored value as a snapshot of this version, invalid entries left out; null when it is not a snapshot at all. */
+function parseSnapshot(value: unknown): OffersSnapshot | null {
+  if (!isRecord(value) || !Array.isArray(value.free) || !Array.isArray(value.steam)) return null;
+  const version = typeof value.version === "number" ? value.version : 0;
+  if (!Number.isSafeInteger(version) || version < 0 || version > SNAPSHOT_VERSION) return null;
+  // A field that is present with the wrong type is a snapshot this version cannot read: dropping it
+  // would silently lose the history it holds. Individual rows are filtered by normalizeSnapshot.
+  const lists = [value.steamHistory, value.steamLows, value.freeSources];
+  if (lists.some((list) => list !== undefined && list !== null && !Array.isArray(list))) return null;
+  return normalizeSnapshot(value as unknown as OffersSnapshot);
+}
+
 /**
  * Remove retired free-claim sources and their old fields. Only Epic's current store promotion format
  * and verified Steam -100% giveaways remain; old free-license guesses and aggregator rows never
@@ -90,10 +242,10 @@ export function verifiedSteamFreeOffer(offer: FreeOffer): boolean {
  */
 export function withoutRetiredFreeSources(snapshot: OffersSnapshot): OffersSnapshot {
   const free: FreeOffer[] = snapshot.free.flatMap((offer): FreeOffer[] => {
-    if (RETIRED_FREE_SOURCES.has(String(offer.sourceId))) return [];
+    if (!validFreeOffer(offer) || RETIRED_FREE_SOURCES.has(String(offer.sourceId))) return [];
     if (offer.store === "epic") {
       return [{
-        store: offer.store,
+        store: "epic",
         storeName: offer.storeName,
         title: offer.title,
         url: offer.url,
@@ -101,13 +253,13 @@ export function withoutRetiredFreeSources(snapshot: OffersSnapshot): OffersSnaps
         currency: offer.currency,
         startsAt: offer.startsAt ?? null,
         endsAt: offer.endsAt ?? null,
-        sourceId: "epic" as const,
+        sourceId: "epic",
         ...(offer.image ? { image: offer.image } : {}),
       }];
     }
     if (verifiedSteamFreeOffer(offer)) {
       return [{
-        store: "steam" as const,
+        store: "steam",
         storeName: offer.storeName,
         title: offer.title,
         url: offer.url,
@@ -115,64 +267,86 @@ export function withoutRetiredFreeSources(snapshot: OffersSnapshot): OffersSnaps
         currency: offer.currency,
         startsAt: offer.startsAt ?? null,
         endsAt: offer.endsAt,
-        sourceId: "steam" as const,
+        sourceId: "steam",
         ...(offer.image ? { image: offer.image } : {}),
       }];
     }
     return [];
   });
-  const freeSources = snapshot.freeSources?.filter((source) => !RETIRED_FREE_SOURCES.has(String(source.id))
-    && (String(source.id) === "epic" || String(source.id) === "steam"));
-  return { ...snapshot, free, ...(freeSources ? { freeSources } : {}) };
+  const freeSources = Array.isArray(snapshot.freeSources)
+    ? snapshot.freeSources.filter((source) => validFreeSource(source) && !RETIRED_FREE_SOURCES.has(String(source.id)))
+    : undefined;
+  return { ...snapshot, free, ...(freeSources ? { freeSources } : { freeSources: undefined }) };
 }
 
+/** One version's shape: older snapshots lose fields this version does not define, and bad entries go. */
 function normalizeSnapshot(snapshot: OffersSnapshot): OffersSnapshot {
-  snapshot = withoutRetiredFreeSources(snapshot);
-  const clean = (games: SteamPriceWatch[]) => games.filter((game) => game.currency === "CNY").map((entry) => {
-    const { usdAllTimeLow: _discarded, ...game } = entry as SteamPriceWatch & { usdAllTimeLow?: unknown };
-    return { ...game, historicalLow: verifiedHistoricalLow(game.historicalLow) ? game.historicalLow : undefined };
-  });
-  const steam = clean(snapshot.steam);
-  const steamHistory = snapshot.steamHistory ? clean(snapshot.steamHistory) : undefined;
-  const removedAllPrices = snapshot.steam.length + (snapshot.steamHistory?.length ?? 0) > 0
+  const cleaned = withoutRetiredFreeSources(snapshot);
+  const clean = (games: unknown) => (Array.isArray(games) ? games : []).filter(validPriceWatch);
+  const steam = clean(cleaned.steam);
+  const steamHistory = cleaned.steamHistory === undefined ? undefined : clean(cleaned.steamHistory);
+  const removedAllPrices = clean(cleaned.steam).length + (Array.isArray(cleaned.steamHistory) ? cleaned.steamHistory.length : 0) > 0
     && steam.length + (steamHistory?.length ?? 0) === 0;
-  const steamLows = (snapshot.steamLows ?? []).filter(verifiedSteamLowDeal);
-  const storedTotal = snapshot.steamLowTotal ?? 0;
+  const steamLows = (Array.isArray(cleaned.steamLows) ? cleaned.steamLows : []).filter(verifiedSteamLowDeal);
+  const storedTotal = cleaned.steamLowTotal ?? 0;
   const steamLowTotal = Number.isSafeInteger(storedTotal) && storedTotal >= steamLows.length ? storedTotal : steamLows.length;
-  const lowsFetchedAt = typeof snapshot.lowsFetchedAt === "string" && Number.isFinite(Date.parse(snapshot.lowsFetchedAt))
-    ? snapshot.lowsFetchedAt : null;
+  const lowsFetchedAt = isDateTime(cleaned.lowsFetchedAt) ? cleaned.lowsFetchedAt : null;
   return {
-    ...snapshot,
+    version: SNAPSHOT_VERSION,
+    free: cleaned.free,
+    ...(cleaned.freeSources ? { freeSources: cleaned.freeSources } : {}),
     steam,
     ...(steamHistory ? { steamHistory } : {}),
     steamLows,
     steamLowTotal,
     lowsFetchedAt,
-    priceSince: removedAllPrices ? null : snapshot.priceSince,
+    ...(cleaned.steamLowOrder === "topsellers" ? { steamLowOrder: "topsellers" as const } : {}),
+    freeFetchedAt: isDateTime(cleaned.freeFetchedAt) ? cleaned.freeFetchedAt : null,
+    pricesFetchedAt: isDateTime(cleaned.pricesFetchedAt) ? cleaned.pricesFetchedAt : null,
+    priceSince: removedAllPrices || !isDateTime(cleaned.priceSince) ? null : cleaned.priceSince,
+    ...(cleaned.pricesStatus !== undefined && validPriceStatus(cleaned.pricesStatus) ? { pricesStatus: cleaned.pricesStatus } : {}),
   };
 }
 
-/** The worker needs the complete snapshot, including undiscounted prices. */
-export async function loadOffersSnapshot(): Promise<OffersSnapshot> {
-  const [row] = await sql<{ value: unknown }[]>`SELECT value FROM settings WHERE key = 'offers.snapshot'`;
-  if (row) {
-    if (!valid(row.value)) throw new Error("Invalid offers snapshot in database");
-    return normalizeSnapshot(row.value);
-  }
-  return updateOffers((current) => current);
+function storedSnapshot(value: unknown): OffersSnapshot {
+  if (value === null || value === undefined) return emptySnapshot();
+  const snapshot = parseSnapshot(value);
+  if (!snapshot) throw new Error("Invalid offers snapshot in database");
+  return snapshot;
 }
 
-async function legacySnapshot(): Promise<OffersSnapshot> {
+/** The worker needs the complete snapshot, including undiscounted prices. Read-only. */
+export async function loadOffersSnapshot(): Promise<OffersSnapshot> {
+  const [row] = await sql<{ value: unknown }[]>`SELECT value FROM settings WHERE key = 'offers.snapshot'`;
+  return row ? storedSnapshot(row.value) : emptySnapshot();
+}
+
+/** The JSON a deployment wrote before snapshots lived in settings; null when there is none. */
+async function readLegacySnapshot(): Promise<OffersSnapshot | null> {
   let text: string;
   try {
     text = await readFile(snapshotPath(), "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyOffers();
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
   const parsed: unknown = JSON.parse(text);
-  if (!valid(parsed)) throw new Error("Invalid legacy offers snapshot");
-  return normalizeSnapshot(parsed);
+  const snapshot = parseSnapshot(parsed);
+  if (!snapshot) throw new Error("Invalid legacy offers snapshot");
+  return snapshot;
+}
+
+/**
+ * Imports the legacy JSON snapshot once, in the worker's startup (never on a page read). A file that
+ * cannot be read or parsed is left where it is and the error is reported to the caller.
+ */
+export async function importLegacyOffers(): Promise<boolean> {
+  const [existing] = await sql<{ key: string }[]>`SELECT key FROM settings WHERE key = 'offers.snapshot'`;
+  if (existing) return false;
+  const legacy = await readLegacySnapshot();
+  if (!legacy) return false;
+  const inserted = await sql`INSERT INTO settings (key, value) VALUES ('offers.snapshot', ${sql.json(legacy as never)}) ON CONFLICT (key) DO NOTHING RETURNING key`;
+  return inserted.length > 0;
 }
 
 export function isCurrentFreeOffer(offer: FreeOffer, now = Date.now()): boolean {
@@ -182,21 +356,32 @@ export function isCurrentFreeOffer(offer: FreeOffer, now = Date.now()): boolean 
 }
 
 export async function loadOffers(): Promise<OffersResponse> {
-  const snapshot = await loadOffersSnapshot();
-  const { steamHistory: _history, steamLowOrder, ...publicSnapshot } = snapshot;
-  const free = snapshot.free.filter((game) => isCurrentFreeOffer(game))
-    .map((game) => ({ ...game, image: imageView(game.image, game.url) }));
-  const steamLows = (steamLowOrder === "topsellers" ? snapshot.steamLows ?? [] : []).filter(verifiedSteamLowDeal)
+  let snapshot: OffersSnapshot;
+  try {
+    snapshot = await loadOffersSnapshot();
+  } catch (error) {
+    // A snapshot this version cannot read is a bug or a half-written row, not a reason to fail the page:
+    // answer an empty snapshot and leave the error for the worker's log to report.
+    console.error(JSON.stringify({ level: "warn", msg: "offers snapshot unreadable; serving an empty page", err: logError(error) }));
+    return emptyOffers();
+  }
+  const free = snapshot.free.filter((game) => isCurrentFreeOffer(game)).map(publicFreeOffer);
+  const steamLows = (snapshot.steamLowOrder === "topsellers" ? snapshot.steamLows ?? [] : []).filter(verifiedSteamLowDeal)
     .slice(0, OFFERS.steamLowLimit)
-    .map((deal) => ({ ...deal, image: imageView(deal.image, deal.url) }));
+    .map(publicSteamLow);
   // The public page shows deals, not full-price games.
   return {
-    ...publicSnapshot,
+    freeFetchedAt: snapshot.freeFetchedAt,
+    ...(snapshot.freeSources ? { freeSources: snapshot.freeSources.map(source => ({
+      id: source.id, name: source.name, url: source.url, checkedAt: source.checkedAt, fetchedAt: source.fetchedAt,
+      status: source.status, count: free.filter(offer => offer.sourceId === source.id).length,
+    })) } : {}),
+    pricesFetchedAt: snapshot.pricesFetchedAt,
+    priceSince: snapshot.priceSince,
+    lowsFetchedAt: snapshot.steamLowOrder === "topsellers" ? snapshot.lowsFetchedAt ?? null : null,
+    steamLowTotal: snapshot.steamLowOrder === "topsellers" ? snapshot.steamLowTotal ?? steamLows.length : 0,
     free,
-    lowsFetchedAt: steamLowOrder === "topsellers" ? snapshot.lowsFetchedAt ?? null : null,
-    steamLowTotal: steamLowOrder === "topsellers" ? snapshot.steamLowTotal ?? steamLows.length : 0,
-    ...(snapshot.freeSources ? { freeSources: snapshot.freeSources.map(source => ({ ...source, count: free.filter(offer => offer.sourceId === source.id).length })) } : {}),
-    steam: snapshot.steam.filter((game) => game.discountPercent > 0).map((game) => ({ ...game, image: imageView(game.image, game.url) })),
+    steam: snapshot.steam.filter((game) => game.discountPercent > 0).map(publicPriceWatch),
     steamLows,
   };
 }
@@ -204,15 +389,11 @@ export async function loadOffers(): Promise<OffersResponse> {
 /** Lock and update the snapshot in the same transaction as its durable write. */
 export async function updateOffers(update: (current: OffersSnapshot) => OffersSnapshot): Promise<OffersSnapshot> {
   return sql.begin(async (tx) => {
-    let [row] = await tx<{ value: unknown }[]>`SELECT value FROM settings WHERE key = 'offers.snapshot' FOR UPDATE`;
-    if (!row) {
-      const legacy = await legacySnapshot();
-      await tx`INSERT INTO settings (key, value) VALUES ('offers.snapshot', ${tx.json(legacy as never)}) ON CONFLICT (key) DO NOTHING`;
-      [row] = await tx<{ value: unknown }[]>`SELECT value FROM settings WHERE key = 'offers.snapshot' FOR UPDATE`;
-    }
-    if (!row || !valid(row.value)) throw new Error("Invalid offers snapshot in database");
-    const next = normalizeSnapshot(update(normalizeSnapshot(row.value)));
-    await tx`UPDATE settings SET value = ${tx.json(next as never)}, updated_at = now() WHERE key = 'offers.snapshot'`;
+    const [row] = await tx<{ value: unknown }[]>`SELECT value FROM settings WHERE key = 'offers.snapshot' FOR UPDATE`;
+    const current = row ? storedSnapshot(row.value) : emptySnapshot();
+    const next = normalizeSnapshot(update(current));
+    await tx`INSERT INTO settings (key, value) VALUES ('offers.snapshot', ${tx.json(next as never)})
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
     return next;
   }) as Promise<OffersSnapshot>;
 }

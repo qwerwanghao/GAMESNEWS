@@ -10,7 +10,7 @@ import { resolveStory, v1HotTopics, v1Story } from "@aihot/backend/publication/s
 import { isPeriodKey, v1Dailies, v1Daily, v1Period, v1Periods } from "@aihot/backend/publication/reports";
 import { isValidDate } from "@aihot/contracts/time";
 import { requestNotice } from "@aihot/backend/modules";
-import { applyPublicHeaders, QueryError, sendJsonWithNotice, sendJsonWithEtag, sendProblem, strictQuery } from "../http/respond.ts";
+import { applyPublicHeaders, QueryError, sendJsonWithNotice, sendJsonWithEtag, sendProblem, strictQuery } from "@aihot/backend/http/respond";
 
 type Handler = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 

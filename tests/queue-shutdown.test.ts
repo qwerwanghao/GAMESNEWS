@@ -6,6 +6,7 @@ import { closeDb, sql } from "@aihot/backend/db";
 import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
 import { primeOffers } from "../modules/game-discovery/backend/jobs/offers.ts";
 import { primeRankings } from "../modules/game-discovery/backend/jobs/rankings.ts";
+import { saveOffers } from "../modules/game-discovery/backend/publication/offers.ts";
 
 after(closeDb);
 
@@ -20,6 +21,8 @@ test("cancelling discovery startup stops the active requests before publishing s
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     });
   });
+  // Startup fills the snapshot it finds; a page read would never create one, so the writer does.
+  await saveOffers({ freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [], steam: [] });
   const results = Promise.allSettled([primeOffers(controller.signal), primeRankings(controller.signal)]);
   try {
     await Promise.race([entered.promise, results]);

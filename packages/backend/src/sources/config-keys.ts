@@ -45,6 +45,22 @@ const preserveRules = (value: unknown) => Array.isArray(value) && value.every((r
   return parts !== null && selector("selector") && Object.keys(rule).every((key) => key === "selector" || key === "as" || parts.includes(key) && selector(key));
 });
 
+/** A count that a collector multiplies work by: finite, whole and above zero, never NaN or a string. */
+const positiveInt = (value: unknown) => typeof value === "number" && Number.isFinite(value) && Number.isSafeInteger(value) && value > 0;
+const nonNegativeInt = (value: unknown) => typeof value === "number" && Number.isFinite(value) && Number.isSafeInteger(value) && value >= 0;
+
+/**
+ * Numbers a collector reads as limits: `Number(detail.maxFetches ?? 0)` turns a string, a fractional or a
+ * NaN into a budget that no longer caps anything. Each must be a finite whole number of the right sign.
+ */
+const NUMBERS: Record<string, (value: unknown) => boolean> = {
+  "detail.maxFetches": positiveInt,
+  "_aihot.initialBackfillLimit": positiveInt,
+  "_aihot.initialBackfillMonths": positiveInt,
+  cacheToleranceSeconds: nonNegativeInt,
+  "minNumeric.min": (value) => typeof value === "number" && Number.isFinite(value),
+};
+
 const VALUES: Record<string, string[]> = {
   publisherRole: ["organization", "person"],
   adapter: ["mimo_home"],
@@ -78,10 +94,18 @@ export function unsupportedConfig(kind: SourceRow["kind"], config: Record<string
       try { const u = new URL(v); return /^https?:$/.test(u.protocol) && !u.username && !u.password && !u.search && !u.hash; } catch { return false; }
     }))) out.push(key);
     else if (VALUES[key] && !VALUES[key]!.includes(String(value))) out.push(`${key}=${String(value)}`);
-    else if (NESTED[key] && value && typeof value === "object") {
-      for (const sub of Object.keys(value)) if (!NESTED[key]!.includes(sub)) out.push(`${key}.${sub}`);
-      if (key === "detail" && "preserve" in value && !preserveRules((value as { preserve: unknown }).preserve)) out.push("detail.preserve");
+    else if (NESTED[key]) {
+      // An object with fixed keys: a string or array here is a configuration the collector cannot read.
+      if (!value || typeof value !== "object" || Array.isArray(value)) out.push(key);
+      else {
+        for (const sub of Object.keys(value)) {
+          if (!NESTED[key]!.includes(sub)) out.push(`${key}.${String(sub)}`);
+          else if (NUMBERS[`${key}.${sub}`] && !NUMBERS[`${key}.${sub}`]!((value as Record<string, unknown>)[sub])) out.push(`${key}.${sub}`);
+        }
+        if (key === "detail" && "preserve" in value && !preserveRules((value as { preserve: unknown }).preserve)) out.push("detail.preserve");
+      }
     }
+    else if (!NESTED[key] && NUMBERS[key] && !NUMBERS[key]!(value)) out.push(key);
   }
   return out;
 }

@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@aihot/backend": "*",
-    "@aihot/site": "*"
+    "@aihot/site": "*",
+    "pg-boss": "12.34.0"
   }
 }

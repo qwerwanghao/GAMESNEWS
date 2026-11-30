@@ -9,6 +9,7 @@
 //    unknown for billing and is not automatically released or sent again.
 import { sql, type Db } from "../db.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
+import { redactSecrets } from "../lib/log-error.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 
 /** The text of a spent budget's error; with `%` for both parts it is the LIKE pattern that finds every saved one. */
@@ -21,6 +22,18 @@ export class BudgetExceededError extends Error {
     super(budgetMessage(service, window));
     this.service = service;
     this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+/**
+ * A paid service with no budget row. Nothing is sent: an operator adds the row (admin settings) before
+ * the service is called. A removed row is a decision to stop spending, not a licence to spend freely.
+ */
+export class BudgetNotConfiguredError extends Error {
+  readonly service: string;
+  constructor(service: string) {
+    super(`No budget is configured for ${service}; add one in the admin settings before paid requests can be sent`);
+    this.service = service;
   }
 }
 
@@ -75,7 +88,7 @@ export type FailureKind = "off" | "budget" | "busy" | "outage" | "unknown" | "re
 
 export function failureKind(error: unknown): FailureKind {
   if (error instanceof ModelUnavailableError) return "off";
-  if (error instanceof BudgetExceededError) return "budget";
+  if (error instanceof BudgetExceededError || error instanceof BudgetNotConfiguredError) return "budget";
   if (error instanceof ReceiptBusyError) return "busy";
   if (error instanceof ProviderRejectedError) return error.retryable ? "outage" : "refused";
   if (error instanceof ReceiptUnknownError) return "unknown";
@@ -142,10 +155,29 @@ export function assertAccepted(service: string, status: number, body: string): v
   if (status >= 200 && status < 300) return;
   const { code, message } = rejectionDetail(body);
   // Keep the structured code before truncating verbose text, so saved evidence classifies the same way.
-  const detail = code ? JSON.stringify({ code, message: message.slice(0, 500) }) : body.slice(0, 500);
+  // The provider echoes the request (and sometimes the key) in its error body: keep the shape, not the secrets.
+  const detail = redactSecrets(code ? JSON.stringify({ code, message: message.slice(0, 500) }) : body.slice(0, 500));
   const error = `${service} HTTP ${status}: ${detail}`;
   const accessRefused = providerAccessRefused(service, error);
   throw new ProviderRejectedError(error, status, status >= 500 || (status === 429 && !accessRefused), accessRefused);
+}
+
+/** The HTTP status a provider answered with, when it answered. */
+function providerStatus(error: unknown): number | null {
+  return error instanceof ProviderRejectedError ? error.status : null;
+}
+
+/** The vendor error code of a refusal, read from the preserved JSON detail. */
+function providerCode(error: unknown): string | null {
+  if (!(error instanceof ProviderRejectedError)) return null;
+  const detail = /^\S+ HTTP \d{3}: (\{.*\})$/.exec(error.message)?.[1];
+  if (!detail) return null;
+  try {
+    const parsed = JSON.parse(detail) as { code?: unknown };
+    return typeof parsed.code === "string" && parsed.code ? parsed.code.slice(0, 120) : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface CallOutcome {
@@ -230,7 +262,9 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
   if (stopped !== null) throw new BudgetExceededError(service, "provider", Math.ceil((stopped - Date.now()) / 1000));
   const [budget] = await tx<{ per_minute: number; per_hour: number; per_day: number }[]>`
     SELECT per_minute, per_hour, per_day FROM budgets WHERE service = ${service}`;
-  if (!budget) return; // default rows come with the migrations; a service an operator removed is unlimited
+  // Fail closed: the migrations seed a row for every paid service, so a missing one means an operator
+  // removed it (or the service was never configured). Sending without a limit is never the fallback.
+  if (!budget) throw new BudgetNotConfiguredError(service);
   // Every request sent counts, retries of the same logical request included.
   const [counts] = await tx<{ minute: number; hour: number; day: number }[]>`
     SELECT
@@ -311,7 +345,11 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
     const spendingRefused = error instanceof ProviderRejectedError && providerSpendingRefused(req.service, error.message);
     const status = error instanceof ProviderRejectedError ? "failed" : "unknown";
     // "unknown": the request may have reached the provider (timeout, reset): do not re-send automatically.
-    const message = (error instanceof ProviderRejectedError ? error.message : String(error)).slice(0, 2000);
+    // Stored as the receipt's evidence and shown to the owner: mask what the provider echoed back.
+    const message = redactSecrets(error instanceof ProviderRejectedError ? error.message : String(error)).slice(0, 2000);
+    // The status and vendor code stay structured beside the readable message; a failed call has no answer id.
+    console.error(JSON.stringify({ level: "warn", msg: "paid request failed", service: req.service, purpose: req.purpose,
+      status: providerStatus(error), code: providerCode(error), receiptId: failedReceiptId(error), error: message }));
     await sql.begin(async (tx) => {
       await tx`UPDATE receipts SET status = ${status}, error = ${message}, updated_at = now() WHERE id = ${receiptId}`;
       await tx`UPDATE receipt_attempts SET status = ${status}, error = ${message}, latency_ms = ${Math.round(performance.now() - started)}, finished_at = now() WHERE id = ${attemptId}`;

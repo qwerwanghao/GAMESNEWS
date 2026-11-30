@@ -8,7 +8,7 @@ import { enqueue, QUEUES } from "@aihot/backend/jobs/queue";
 import { failureSeconds, ImageBudgetExceeded, produceAvif, produceImage } from "@aihot/backend/media/images";
 import { AVIF_MODE_SUFFIX } from "@aihot/contracts/site";
 import { LONGEST_CACHE_SECONDS, X_VIDEO_MODE, verifyProxyRequest } from "@aihot/backend/media/imgproxy";
-import { etagMatches, looseQuery, QueryError } from "../http/respond.ts";
+import { etagMatches, looseQuery, QueryError } from "@aihot/backend/http/respond";
 
 function imageCacheControl(exp: string, limit: number): string {
   const remaining = Math.min(limit, Number(exp) - Math.floor(Date.now() / 1000));

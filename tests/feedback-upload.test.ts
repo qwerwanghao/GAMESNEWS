@@ -69,6 +69,19 @@ test("malformed multipart and screenshots above the existing backend limit are r
   assert.equal(await files(), before, "nothing is stored");
 });
 
+// The attempt quota is spent before the whole picture is decoded: a probe cannot buy a full decode, and
+// the last attempt is refused even when it carries a valid image.
+test("undecodable screenshots spend the attempt quota before any decode", async () => {
+  const ip = "203.0.113.219";
+  for (let attempt = 1; attempt <= 20; attempt++) {
+    const result = await upload(fakePng(1024), ip);
+    assert.equal(result.statusCode, 400, `attempt ${attempt}: ${result.body}`);
+  }
+  const blocked = await upload(await png(2048), ip);
+  assert.equal(blocked.statusCode, 429, "the quota is checked before the picture is read");
+  assert.match(blocked.json().detail, /频繁/);
+});
+
 test("a picture sent without a type (some phones do) is taken by its bytes", async () => {
   const file = await png(2048);
   const result = await upload(file, "203.0.113.215", "");

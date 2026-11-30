@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { after, beforeEach, test } from "node:test";
 import { config } from "@aihot/backend/config";
 import { refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@aihot/game-discovery/backend/jobs/offers";
-import { loadOffers, loadOffersSnapshot, saveOffers } from "@aihot/game-discovery/backend/publication/offers";
+import { importLegacyOffers, loadOffers, loadOffersSnapshot, saveOffers } from "@aihot/game-discovery/backend/publication/offers";
 
 after(closeDb);
 beforeEach(async () => { await sql`DELETE FROM settings WHERE key = 'offers.snapshot'`; });
@@ -233,12 +233,15 @@ test("legacy snapshot is imported only once and a broken file is never replaced"
   try {
     const file = path.join(dir, "offers.json");
     await writeFile(file, "{");
-    await assert.rejects(loadOffersSnapshot(), SyntaxError);
+    await assert.rejects(importLegacyOffers(), SyntaxError);
     assert.equal((await sql`SELECT 1 FROM settings WHERE key = 'offers.snapshot'`).length, 0);
-    await writeFile(file, JSON.stringify({ freeFetchedAt: "legacy", pricesFetchedAt: null, priceSince: null, free: [], steam: [] }));
-    assert.equal((await loadOffersSnapshot()).freeFetchedAt, "legacy");
+    // A page read is read-only: with no snapshot stored it answers an empty page and imports nothing.
+    await writeFile(file, JSON.stringify({ freeFetchedAt: "2020-01-01T00:00:00.000Z", pricesFetchedAt: null, priceSince: null, free: [], steam: [] }));
+    assert.equal((await loadOffersSnapshot()).freeFetchedAt, null);
+    assert.equal(await importLegacyOffers(), true);
+    assert.equal((await loadOffersSnapshot()).freeFetchedAt, "2020-01-01T00:00:00.000Z");
     await writeFile(file, "{");
-    assert.equal((await loadOffersSnapshot()).freeFetchedAt, "legacy");
+    assert.equal((await loadOffersSnapshot()).freeFetchedAt, "2020-01-01T00:00:00.000Z");
   } finally { config.dataDir = originalDir; await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -248,7 +251,7 @@ test("legacy snapshot filesystem errors are propagated", async () => {
   config.dataDir = dir;
   try {
     await mkdir(path.join(dir, "offers.json"));
-    await assert.rejects(loadOffersSnapshot());
+    await assert.rejects(importLegacyOffers());
     assert.equal((await sql`SELECT 1 FROM settings WHERE key = 'offers.snapshot'`).length, 0);
   } finally { config.dataDir = originalDir; await rm(dir, { recursive: true, force: true }); }
 });
@@ -259,7 +262,7 @@ test("invalid legacy history fails without saving an empty snapshot", async () =
   config.dataDir = dir;
   try {
     await writeFile(path.join(dir, "offers.json"), JSON.stringify({ free: [], steam: [], steamHistory: "corrupt" }));
-    await assert.rejects(loadOffersSnapshot(), /Invalid/);
+    await assert.rejects(importLegacyOffers(), /Invalid/);
     assert.equal((await sql`SELECT 1 FROM settings WHERE key = 'offers.snapshot'`).length, 0);
   } finally { config.dataDir = originalDir; await rm(dir, { recursive: true, force: true }); }
 });
@@ -272,6 +275,7 @@ test("legacy unverified Steam giveaways are not published", async () => {
     await writeFile(path.join(dir, "offers.json"), JSON.stringify({ freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steam: [], free: [
       { store: "steam", storeName: "Steam", title: "Unverified", url: "https://store.steampowered.com/app/1/", originalPrice: null, currency: "CNY", startsAt: null, endsAt: null },
     ] }));
+    await importLegacyOffers();
     assert.deepEqual((await loadOffers()).free, []);
   } finally { config.dataDir = originalDir; await rm(dir, { recursive: true, force: true }); }
 });
@@ -301,6 +305,7 @@ test("legacy prices of an unknown region are never published as China-region pri
   try {
     const game = { appid: 1, title: "Game", url: "https://store.steampowered.com/app/1/", currency: "USD", normalPrice: 100, finalPrice: 50, discountPercent: 50, trackedLow: 50, trackedLowAt: "2020-01-01" };
     await writeFile(path.join(dir, "offers.json"), JSON.stringify({ freeFetchedAt: null, pricesFetchedAt: null, priceSince: "2020-01-01", free: [], steam: [game], steamHistory: [game] }));
+    await importLegacyOffers();
     const snapshot = await loadOffersSnapshot();
     assert.deepEqual(snapshot.steam, []);
     assert.deepEqual(snapshot.steamHistory, []);
@@ -317,6 +322,7 @@ test("legacy unverified aggregator entries stay hidden when collection fails", a
     await writeFile(path.join(dir, "offers.json"), JSON.stringify({ freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steam: [], free: [
       { store: "other", storeName: "社区聚合", title: "Unverified giveaway", url: "https://www.gamerpower.com/open/unverified", originalPrice: null, currency: "USD", startsAt: null, endsAt: null },
     ] }));
+    await importLegacyOffers();
     assert.deepEqual((await loadOffers()).free, []);
   } finally { config.dataDir = originalDir; await rm(dir, { recursive: true, force: true }); }
 });
@@ -354,9 +360,9 @@ for (const failure of ["none", "process", "connection"] as const) test(`cross-pr
       if (process.env.OFFERS_HOLDER === '1') {
         process.stdout.write('locked\\n');
         while (!existsSync(process.env.OFFERS_RELEASE)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-        return { ...current, freeFetchedAt: 'holder' };
+        return { ...current, freeFetchedAt: '2026-01-01T00:00:00.000Z' };
       }
-      return { ...current, pricesFetchedAt: 'waiter' };
+      return { ...current, pricesFetchedAt: '2026-01-02T00:00:00.000Z' };
     });
     await closeDb();
   `;
@@ -401,8 +407,8 @@ for (const failure of ["none", "process", "connection"] as const) test(`cross-pr
     const [waiterCode] = await waiter.exited;
     assert.equal(waiterCode, 0, waiter.errors());
     const result = await loadOffersSnapshot();
-    assert.equal(result.freeFetchedAt, failure === "none" ? "holder" : null);
-    assert.equal(result.pricesFetchedAt, "waiter");
+    assert.equal(result.freeFetchedAt, failure === "none" ? "2026-01-01T00:00:00.000Z" : null);
+    assert.equal(result.pricesFetchedAt, "2026-01-02T00:00:00.000Z");
   } finally {
     holder.process_.kill();
     waiter?.process_.kill();
@@ -643,6 +649,7 @@ test("legacy USD lows are removed on snapshot read and write, including history"
   const snapshot = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [], steam: [game], steamHistory: [game] };
   try {
     await writeFile(path.join(dir, "offers.json"), JSON.stringify(snapshot));
+    await importLegacyOffers();
     const loaded = await loadOffersSnapshot();
     assert.equal("usdAllTimeLow" in loaded.steam[0], false);
     assert.equal("usdAllTimeLow" in loaded.steamHistory![0], false);
@@ -664,6 +671,7 @@ test("old snapshots without images remain readable without store requests", asyn
     await writeFile(path.join(dir, "offers.json"), JSON.stringify({ freeFetchedAt: null, pricesFetchedAt: null, priceSince: null,
       free: [{ store: "epic", storeName: "Epic", title: "Old", url: "https://store.epicgames.com/p/old", originalPrice: null, currency: "CNY", startsAt: null, endsAt: null }],
       steam: [{ appid: 1, title: "Old Steam", url: "https://store.steampowered.com/app/1/", currency: "CNY", normalPrice: 100, finalPrice: 80, discountPercent: 20, trackedLow: 80, trackedLowAt: "2020-01-01", isNewLow: false }] }));
+    await importLegacyOffers();
     const offers = await loadOffers();
     assert.equal(offers.free[0]?.image, null);
     assert.equal(offers.steam[0]?.image, null);
@@ -686,6 +694,7 @@ test("public offers omit expired activities from an old snapshot without contact
       { ...offer, title: "Expired", endsAt: new Date(Date.now() - 1000).toISOString() },
       { ...offer, title: "Active", endsAt: new Date(Date.now() + 86400_000).toISOString() },
     ] }));
+    await importLegacyOffers();
     assert.deepEqual((await loadOffers()).free.map((game) => game.title), ["Active"]);
   } finally {
     globalThis.fetch = originalFetch;
@@ -974,5 +983,66 @@ test("Steam -100% giveaway collector verifies base games, CNY prices, non-trial 
     globalThis.fetch = originalFetch;
     if (originalSecret === undefined) delete process.env.IMG_PROXY_SIGN_SECRET;
     else process.env.IMG_PROXY_SIGN_SECRET = originalSecret;
+  }
+});
+
+// A stored row is read against this version's shape: the store's own address, whole prices, a valid low.
+// One bad row is left out; a page still answers with the rows that are valid.
+test("stored offers are checked against their store's address and shape, one bad row isolated", async () => {
+  const game = { appid: 620, title: "Portal 2", url: "https://store.steampowered.com/app/620/", currency: "CNY", normalPrice: 3500,
+    finalPrice: 1750, discountPercent: 50, trackedLow: 1750, trackedLowAt: "2026-11-17T12:00:00Z" };
+  const offer = { store: "epic", storeName: "Epic Games Store", title: "Free", url: "https://store.epicgames.com/zh-CN/p/free",
+    originalPrice: 100, currency: "CNY", startsAt: null, endsAt: new Date(Date.now() + 86_400_000).toISOString(), sourceId: "epic" };
+  await sql`INSERT INTO settings (key, value) VALUES ('offers.snapshot', ${sql.json({
+    version: 2, freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steamLowTotal: 0, lowsFetchedAt: null, steamLows: [],
+    steam: [game, { ...game, appid: 621, url: "https://evil.example/app/621/" }, { ...game, appid: 622, url: "ftp://store.steampowered.com/app/622/" },
+      { ...game, appid: 623, currency: "USD" }, { ...game, appid: 624, finalPrice: 9999 }],
+    free: [offer, { ...offer, title: "Elsewhere", url: "https://example.com/p/free" }, { ...offer, title: "No title", title2: "" }],
+  } as never)}) ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
+  const offers = await loadOffers();
+  assert.deepEqual(offers.steam.map((entry) => entry.appid), [620], "only the row on the store's own https address survives");
+  assert.deepEqual(offers.free.map((entry) => entry.title), ["Free"]);
+});
+
+test("a snapshot this version cannot read answers an empty page and is never replaced by a read", async () => {
+  const store = (value: unknown) => sql`INSERT INTO settings (key, value) VALUES ('offers.snapshot', ${sql.json(value as never)})
+    ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
+  // A field present with the wrong type, and a version from the future: both are refused, not guessed at.
+  for (const value of [{ free: [], steam: [], freeSources: "epic" }, { version: 999, free: [], steam: [] }]) {
+    await store(value);
+    await assert.rejects(loadOffersSnapshot(), /Invalid/);
+    assert.deepEqual(await loadOffers(), { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, lowsFetchedAt: null, steamLowTotal: 0, free: [], steam: [], steamLows: [] });
+    const [row] = await sql<{ value: unknown }[]>`SELECT value FROM settings WHERE key = 'offers.snapshot'`;
+    assert.deepEqual(row!.value, value, "a read never rewrites the snapshot");
+  }
+});
+
+test("a transient price failure keeps the tracked game and records a partial reading", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.ITAD_API_KEY;
+  delete process.env.ITAD_API_KEY;
+  const kept = { appid: 2, title: "Tracked", url: "https://store.steampowered.com/app/2/", currency: "CNY", normalPrice: 1000,
+    finalPrice: 900, discountPercent: 10, trackedLow: 800, trackedLowAt: "2026-01-01T00:00:00Z" };
+  await saveOffers({ freeFetchedAt: null, pricesFetchedAt: "2026-01-01T00:00:00Z", priceSince: "2026-01-01", free: [], steam: [], steamHistory: [kept] });
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("GetMostPlayedGames")) return Response.json({ response: { ranks: [{ appid: 1 }, { appid: 2 }] } });
+    if (url.searchParams.get("appids") === "1") return Response.json({ 1: { success: true, data: { name: "Fresh", price_overview: { currency: "CNY", initial: 2000, final: 1000, discount_percent: 50 } } } });
+    return new Response("upstream down", { status: 503 });
+  };
+  try {
+    const snapshot = await refreshSteamPrices();
+    const tracked = snapshot.steam.find((entry) => entry.appid === 2)!;
+    assert.equal(tracked.trackedLow, 800, "the unread game keeps its observation");
+    assert.equal(tracked.trackedLowAt, "2026-01-01T00:00:00Z");
+    assert.deepEqual(snapshot.steam.map((entry) => entry.appid).sort(), [1, 2], "one success does not replace the list");
+    assert.equal(snapshot.pricesStatus?.status, "partial");
+    assert.deepEqual([snapshot.pricesStatus?.read, snapshot.pricesStatus?.kept, snapshot.pricesStatus?.delisted], [1, 1, 0]);
+    assert.deepEqual(snapshot.pricesStatus?.failed.map((entry) => entry.appid), [2]);
+    assert.match(snapshot.pricesStatus?.failed[0]!.error ?? "", /HTTP 503/);
+    assert.ok(Number.isFinite(Date.parse(snapshot.pricesStatus!.at)));
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.ITAD_API_KEY; else process.env.ITAD_API_KEY = originalKey;
   }
 });

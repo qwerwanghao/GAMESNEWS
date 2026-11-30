@@ -85,10 +85,25 @@ export async function sourceDetail(id: string): Promise<BeforeJson<AdminSourceDe
 /** A stored source fetched now without storing anything; null when there is no such source. */
 export async function previewStoredSource(id: string): Promise<BeforeJson<AdminSourcePreview> | null> {
   const [source] = await sql<SourceRow[]>`SELECT * FROM sources WHERE id = ${id}`;
-  return source ? previewSource(source) : null;
+  return source ? previewDraft(source) : null;
 }
 
-export async function previewSource(draft: Pick<SourceRow, "id" | "kind" | "config"> & Partial<SourceRow>): Promise<BeforeJson<AdminSourcePreview>> {
+/** A draft the admin sends for a preview: the same runtime shape a create is checked against. */
+const PreviewSchema = z
+  .object({
+    id: z.string().min(1).max(120),
+    kind: z.enum(["rss", "web_list", "json_list", "x_search", "mp_account", "external"]),
+    config: z.record(z.string(), z.unknown()),
+    participation_mode: z.enum(["editorial", "hot_signal", "isolated"]).optional(),
+  })
+  .strict();
+
+/** A draft fetched now without storing anything. Its config goes through the same check as a create. */
+export async function previewSource(input: unknown): Promise<BeforeJson<AdminSourcePreview>> {
+  return previewDraft(PreviewSchema.parse(input));
+}
+
+async function previewDraft(draft: Pick<SourceRow, "id" | "kind" | "config"> & Partial<SourceRow>): Promise<BeforeJson<AdminSourcePreview>> {
   const source = { name: draft.id, enabled: true, cursor: null, tier: "T2", participation_mode: "editorial", ...draft } as SourceRow;
   assertSupportedConfig(source.kind, source.config);
   const started = performance.now();

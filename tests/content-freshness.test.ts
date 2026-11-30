@@ -9,7 +9,7 @@ import { after, before, test } from 'node:test';
 import { config } from '@aihot/backend/config';
 import { sql, closeDb } from '@aihot/backend/db';
 import { upsertMaterial } from '@aihot/backend/content/materials';
-import { extractArticleBody } from '@aihot/backend/content/extract';
+import { extractArticleBody } from '@aihot/backend/content/article-body';
 import { buildScoreInput, loadAnalyzeInput } from '@aihot/backend/editorial/analyze';
 import { collectSource } from '@aihot/backend/sources/collect';
 import { groupArticle } from '@aihot/backend/events/group';

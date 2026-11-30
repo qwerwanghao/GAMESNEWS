@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 import type { InjectOptions } from "fastify";
 import { config } from "@aihot/backend/config";
 import { buildApp } from "../apps/api/src/app.ts";
-import { clientIp } from "../apps/api/src/http/respond.ts";
+import { clientIp } from "@aihot/backend/http/respond";
 
 const app = await buildApp();
 app.get("/test/headers", async (_req, reply) => reply

@@ -1,4 +1,11 @@
 // Configuration fields the engine reads from each edition's own site package.
+
+/**
+ * The engine's own paid services. Each one is called only under a budget row (providers/receipts.ts);
+ * a request whose service has no row is refused instead of sent unlimited. A named model preset names
+ * its own service in the site's models.ts, and a module names its paid services in its server.ts.
+ */
+export const PAID_SERVICES = ["llm", "embedding", "jina", "socialdata", "dajiala"] as const;
 export interface ModelPreset {
   service: string;
   model: string;
