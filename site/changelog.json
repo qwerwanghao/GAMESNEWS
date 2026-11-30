@@ -1,6 +1,16 @@
 {
-  "latestVersion": "2026-11-30T20:36",
+  "latestVersion": "2026-11-30T22:04",
   "releases": [
+    {
+      "date": "2026-11-30",
+      "time": "22:04",
+      "kind": "优化",
+      "title": "规范备份数据库连接配置并收紧商店链接协议校验",
+      "body": [
+        "后端与部署：移除容器内的 /usr/local/bin/pg_dump 覆盖脚本，在后端配置与定时备份逻辑中显式支持 BACKUP_DATABASE_URL（Docker 与非 Docker 行为一致），子进程统一清除继承凭据并将认证信息仅通过 PGUSER/PGPASSWORD 传入，报错信息同步脱敏；同步在 .env.example 与 docs/deploy.md 补全运行、迁移、备份分权连接说明。",
+        "游戏优惠快照：将 Steam 与 Epic 存储链接校验统一收紧为仅允许 HTTPS，并与其余公开优惠契约保持一致。"
+      ]
+    },
     {
       "date": "2026-11-30",
       "time": "20:36",

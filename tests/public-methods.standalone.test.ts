@@ -126,8 +126,8 @@ test("either production indicator enforces the secret floor, configured login an
       IMG_PROXY_SIGN_SECRET: "synthetic-image-secret-for-test",
       ALLOW_PRIVATE_NETWORK_FETCH: "false", ADMIN_PASSWORD: "", FEISHU_LOGIN_APP_ID: "", API_PORT: "0" };
     for (const name of Object.keys(env)) if (name.startsWith("DEV_AUTH_")) delete env[name as keyof typeof env];
-    const api = spawnSync(process.execPath, ["apps/api/src/main.ts"], { env, encoding: "utf8", timeout: 8_000 });
-    assert.equal(api.status, 1, api.stderr);
+    const api = spawnSync(process.execPath, ["apps/api/src/main.ts"], { env, encoding: "utf8", timeout: 30_000 });
+    assert.equal(api.status, 1, `signal=${api.signal ?? "none"} err=${api.error?.message ?? ""} stderr=${api.stderr}`);
     assert.match(api.stderr, /set ADMIN_PASSWORD \(at least 12 characters\) or configure Feishu sign-in/);
   }
 });

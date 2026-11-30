@@ -61,12 +61,12 @@ const isPositiveInt = (value: unknown): value is number => Number.isSafeInteger(
 const isNonNegativeInt = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isDateTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
 
-/** A stored store link: http(s), the store's own host, no credentials and no fragment. */
+/** A stored store link must use HTTPS and the store's own host, without credentials. */
 function storeUrl(raw: unknown, store: string): URL | null {
   if (!isText(raw)) return null;
   const url = URL.parse(raw);
   const host = STORE_HOSTS[store];
-  if (!url || !host || !["https:", "http:"].includes(url.protocol) || url.hostname !== host || url.username || url.password) return null;
+  if (!url || !host || url.protocol !== "https:" || url.hostname !== host || url.username || url.password) return null;
   return url;
 }
 
