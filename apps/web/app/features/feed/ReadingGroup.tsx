@@ -64,6 +64,7 @@ function Toggle({ open, onToggle, children }: { open: boolean; onToggle: () => v
   return (
     <button
       type="button"
+      data-group-toggle=""
       aria-expanded={open}
       onClick={(e) => {
         e.preventDefault();
@@ -156,6 +157,7 @@ export function GroupButton({ group, filters, parentId }: { group: GroupInfo; fi
     <>
       <button
         type="button"
+        data-group-toggle=""
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();

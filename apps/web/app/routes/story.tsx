@@ -289,7 +289,7 @@ export default function StoryPage() {
                 <option value="asc">最早在前</option>
               </Select>
             }>
-              <ol className="relative space-y-4 pl-5 before:absolute before:bottom-2 before:left-[3px] before:top-2 before:w-px before:bg-line">
+              <ol data-story-developments="" className="relative space-y-4 pl-5 before:absolute before:bottom-2 before:left-[3px] before:top-2 before:w-px before:bg-line">
                 {developments.map((d) => (
                   <li key={d.factId} className="relative">
                     <span className={`absolute -left-5 top-[7px] size-[7px] rounded-full ring-4 ring-surface ${d.factId === story.developments[0]?.factId ? "bg-accent" : "bg-line-strong"}`} aria-hidden="true" />
@@ -360,7 +360,9 @@ export default function StoryPage() {
 
           {observed && (
             <Panel id={SECTIONS.heat} title="本事件热度走势" className="order-5">
-              <HeatChart points={story.heat} />
+              <div data-story-heat-chart="">
+                <HeatChart points={story.heat} />
+              </div>
             </Panel>
           )}
 
@@ -417,7 +419,7 @@ export default function StoryPage() {
                 ))}
               </ul>
               {counts.official > 0 && (
-                <button type="button" onClick={showOfficial} className="text-[12px] text-ink-4 transition-colors hover:text-accent">
+                <button type="button" data-story-show-official="" onClick={showOfficial} className="text-[12px] text-ink-4 transition-colors hover:text-accent">
                   在时间线筛选全部官方报道
                 </button>
               )}

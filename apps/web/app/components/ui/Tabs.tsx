@@ -80,6 +80,21 @@ export function PillTabs({
 }) {
   const links = items.some((t) => t.to);
   const Track = links ? "nav" : "div";
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const activeIndex = items.findIndex((t) => t.key === active);
+  const focusableIndex = activeIndex >= 0 ? activeIndex : 0;
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!items.length) return;
+    let next = -1;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % items.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + items.length) % items.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = items.length - 1;
+    if (next < 0) return;
+    event.preventDefault();
+    tabRefs.current[next]?.focus();
+    onSelect?.(items[next]!.key);
+  };
   return (
     <div className={`scrollbar-none max-w-full ${wrap ? "" : "overflow-x-auto"} ${fill ? "w-full" : ""} ${className}`}>
       <Track
@@ -89,7 +104,7 @@ export function PillTabs({
         className={`${fill ? "grid w-full" : wrap ? "flex w-fit max-w-full flex-wrap" : "inline-flex w-max"} gap-0.5 ${wrap ? "rounded-card" : "rounded-full"} bg-well p-0.5 lg:p-[3px] ring-1 ring-inset ring-line-soft`}
         style={fill ? { gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` } : undefined}
       >
-        {items.map((t) => {
+        {items.map((t, index) => {
           const on = t.key === active;
           const inner = (
             <>
@@ -103,11 +118,22 @@ export function PillTabs({
           const cls = `relative inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-full font-medium outline-offset-1 transition-colors duration-150 active:scale-[0.98] ${SIZES[size]} ${on ? "text-ink" : "text-ink-3 hover:text-ink"}`;
           const TabLink = t.prefetchOnPress ? IntentLink : Link;
           return t.to ? (
-            <TabLink key={t.key} to={t.to} replace={t.replace} preventScrollReset={!t.resetScroll} aria-current={on ? "page" : undefined} className={cls}>
+            <TabLink key={t.key} to={t.to} data-tab-key={t.key} replace={t.replace} preventScrollReset={!t.resetScroll} aria-current={on ? "page" : undefined} className={cls}>
               {inner}
             </TabLink>
           ) : (
-            <button key={t.key} type="button" role="tab" aria-selected={on} onClick={() => onSelect?.(t.key)} className={cls}>
+            <button
+              key={t.key}
+              ref={(el) => { tabRefs.current[index] = el; }}
+              type="button"
+              role="tab"
+              data-tab-key={t.key}
+              aria-selected={on}
+              tabIndex={index === focusableIndex ? 0 : -1}
+              onClick={() => onSelect?.(t.key)}
+              onKeyDown={(event) => onTabKeyDown(event, index)}
+              className={cls}
+            >
               {inner}
             </button>
           );

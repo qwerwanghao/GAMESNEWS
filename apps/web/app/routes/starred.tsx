@@ -113,11 +113,11 @@ export default function StarredPage() {
               {i.label}
             </button>
           ))}
-          <button type="button" onClick={() => fileRef.current?.click()} className={action}>
+          <button type="button" data-starred-io="" onClick={() => fileRef.current?.click()} className={action}>
             导入文件
           </button>
           {mounted && starred.length > 0 && (
-            <button type="button" onClick={doExport} className={`${action} inline-flex items-center gap-1`}>
+            <button type="button" data-starred-io="" onClick={doExport} className={`${action} inline-flex items-center gap-1`}>
               <IconDownload size={13} /> 导出
             </button>
           )}

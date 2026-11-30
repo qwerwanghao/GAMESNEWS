@@ -795,7 +795,7 @@ const PLATFORM_GROUPS = [
 	{
 		key: "mobile",
 		label: "手游",
-		blurb: "Google Play 与 Apple Store",
+		blurb: "Google Play 与 App Store",
 		platforms: [
 			{
 				key: "google-play",
@@ -806,7 +806,7 @@ const PLATFORM_GROUPS = [
 			},
 			{
 				key: "apple-store",
-				label: "Apple Store",
+				label: "App Store",
 				tags: ["Apple Store", "App Store"],
 				title: "Apple Store|App Store|Apple Arcade|苹果商店|(?<![A-Za-z])iOS(?![A-Za-z])|iPhone",
 				hosts: ["apps.apple.com", "itunes.apple.com"]
@@ -1049,10 +1049,7 @@ const SITE = {
 	/** 源码的 GitHub 仓库地址（选填），填了就在侧栏底部和“我的”页底部显示“GitHub 开源”。 */
 	github: null,
 	/** 页脚的“由 X 驱动”（选填）：填了就在侧栏底部和“我的”页底部显示，链到它的网址。默认链回上游 AIHOT，不想要就写 null。 */
-	poweredBy: {
-		name: "AIHOT",
-		url: "https://github.com/KKKKhazix/AIHOT"
-	},
+	poweredBy: null,
 	/** 结构化数据里的网站运营者（搜索引擎用）。 */
 	organization: {
 		name: "GAMEHOT",
@@ -1810,6 +1807,7 @@ function MediaThumbs({ media, className = "" }) {
 			return /* @__PURE__ */ jsxs(Wrapper, {
 				...m.kind === "image" ? {
 					type: "button",
+					"data-media-zoom": "thumb",
 					"aria-label": `查看图片${m.alt ? `：${m.alt}` : ""}`,
 					onClick: (e) => {
 						e.preventDefault();
@@ -2298,6 +2296,7 @@ function useReports(url, saved = null) {
 function Toggle({ open, onToggle, children }) {
 	return /* @__PURE__ */ jsxs("button", {
 		type: "button",
+		"data-group-toggle": "",
 		"aria-expanded": open,
 		onClick: (e) => {
 			e.preventDefault();
@@ -2415,6 +2414,7 @@ function GroupButton({ group, filters, parentId }) {
 	const [mounted, setMounted] = useState(false);
 	return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsxs("button", {
 		type: "button",
+		"data-group-toggle": "",
 		onClick: (e) => {
 			e.preventDefault();
 			e.stopPropagation();

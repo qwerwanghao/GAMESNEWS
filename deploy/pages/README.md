@@ -44,4 +44,4 @@ systemctl --user start gamehot-pages.service
 systemctl --user enable --now gamehot-pages.timer
 ```
 
-Ubuntu 启用了用户 linger 时，定时器可在退出登录后运行。用 `journalctl --user -u gamehot-pages.service` 检查结果。相同资讯快照复用已有提交。接口请求或推送失败时，GitHub Pages 保留之前已发布的内容。
+Ubuntu 启用了用户 linger 时，定时器可在退出登录后运行。用 `journalctl --user -u gamehot-pages.service` 检查结果。相同资讯快照复用已有提交。导出详情页时区分正常的下架/站内合并跳转（HTTP 404/410 与有效的站内 3xx 重定向会安全跳过或跟随合并目标）与非预期上游故障（HTTP 5xx、超时、网络错误或异常响应会立即中止导出并打印失败 URL 与原因）；接口请求或推送失败时，GitHub Pages 保留之前已发布的内容。

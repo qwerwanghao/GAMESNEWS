@@ -57,4 +57,4 @@ main > div .snapshot-page { padding-inline: 0; }
 .snapshot-outline-link:hover { background: var(--bg-sunk); color: var(--accent); }
 @media (max-width: 699px) { .snapshot-outline-sheet { align-items: end; padding: 0; } .snapshot-outline-sheet .snapshot-modal-panel { width: 100%; border-radius: var(--radius-sheet, 16px) var(--radius-sheet, 16px) 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); } }
 @media (max-width: 699px) { .snapshot-page { padding-top: 20px; } .snapshot-result-card { padding: 14px 0; border-width: 0 0 1px; border-radius: 0; background: transparent; } }
-@media (max-width: 1023px) { .snapshot-mobile-search { display: block; margin: 12px 0; } }
+@media (max-width: 699px) { .snapshot-mobile-search { display: block; margin: 12px 0; } }

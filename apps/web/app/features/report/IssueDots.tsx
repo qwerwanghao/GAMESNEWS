@@ -149,7 +149,7 @@ export function IssueDots({ kind, reportKey, issueNumber, index, className = "" 
   }, [grid, rows, kind, navigate]);
 
   return (
-    <div className={className}>
+    <div data-report-dots="" className={className}>
       <div className="flex items-baseline justify-between text-[11px] text-ink-4">
         <span className="font-semibold tracking-[0.2em] text-ink-2">{grid.title}</span>
         <span className="num">{grid.note}</span>

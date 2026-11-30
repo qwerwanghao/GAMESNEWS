@@ -214,6 +214,21 @@ const SIZES = {
 function PillTabs({ items, active, onSelect, layoutId, size = "md", label, fill = false, wrap = false, className = "" }) {
 	const links = items.some((t) => t.to);
 	const Track = links ? "nav" : "div";
+	const tabRefs = useRef([]);
+	const activeIndex = items.findIndex((t) => t.key === active);
+	const focusableIndex = activeIndex >= 0 ? activeIndex : 0;
+	const onTabKeyDown = (event, index) => {
+		if (!items.length) return;
+		let next = -1;
+		if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % items.length;
+		else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + items.length) % items.length;
+		else if (event.key === "Home") next = 0;
+		else if (event.key === "End") next = items.length - 1;
+		if (next < 0) return;
+		event.preventDefault();
+		tabRefs.current[next]?.focus();
+		onSelect?.(items[next].key);
+	};
 	return /* @__PURE__ */ jsx("div", {
 		className: `scrollbar-none max-w-full ${wrap ? "" : "overflow-x-auto"} ${fill ? "w-full" : ""} ${className}`,
 		children: /* @__PURE__ */ jsx(Track, {
@@ -222,7 +237,7 @@ function PillTabs({ items, active, onSelect, layoutId, size = "md", label, fill 
 			role: links ? void 0 : "tablist",
 			className: `${fill ? "grid w-full" : wrap ? "flex w-fit max-w-full flex-wrap" : "inline-flex w-max"} gap-0.5 ${wrap ? "rounded-card" : "rounded-full"} bg-well p-0.5 lg:p-[3px] ring-1 ring-inset ring-line-soft`,
 			style: fill ? { gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` } : void 0,
-			children: items.map((t) => {
+			children: items.map((t, index) => {
 				const on = t.key === active;
 				const inner = /* @__PURE__ */ jsxs(Fragment, { children: [on && /* @__PURE__ */ jsx(Thumb, { id: layoutId }), /* @__PURE__ */ jsxs("span", {
 					className: "relative inline-flex items-center gap-1",
@@ -235,16 +250,23 @@ function PillTabs({ items, active, onSelect, layoutId, size = "md", label, fill 
 				const TabLink = t.prefetchOnPress ? IntentLink : Link;
 				return t.to ? /* @__PURE__ */ jsx(TabLink, {
 					to: t.to,
+					"data-tab-key": t.key,
 					replace: t.replace,
 					preventScrollReset: !t.resetScroll,
 					"aria-current": on ? "page" : void 0,
 					className: cls,
 					children: inner
 				}, t.key) : /* @__PURE__ */ jsx("button", {
+					ref: (el) => {
+						tabRefs.current[index] = el;
+					},
 					type: "button",
 					role: "tab",
+					"data-tab-key": t.key,
 					"aria-selected": on,
+					tabIndex: index === focusableIndex ? 0 : -1,
 					onClick: () => onSelect?.(t.key),
+					onKeyDown: (event) => onTabKeyDown(event, index),
 					className: cls,
 					children: inner
 				}, t.key);
@@ -370,10 +392,7 @@ const SITE = {
 	/** 源码的 GitHub 仓库地址（选填），填了就在侧栏底部和“我的”页底部显示“GitHub 开源”。 */
 	github: null,
 	/** 页脚的“由 X 驱动”（选填）：填了就在侧栏底部和“我的”页底部显示，链到它的网址。默认链回上游 AIHOT，不想要就写 null。 */
-	poweredBy: {
-		name: "AIHOT",
-		url: "https://github.com/KKKKhazix/AIHOT"
-	},
+	poweredBy: null,
 	/** 结构化数据里的网站运营者（搜索引擎用）。 */
 	organization: {
 		name: "GAMEHOT",
