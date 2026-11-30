@@ -997,8 +997,10 @@ test("stored offers are checked against their store's address and shape, one bad
   await sql`INSERT INTO settings (key, value) VALUES ('offers.snapshot', ${sql.json({
     version: 2, freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steamLowTotal: 0, lowsFetchedAt: null, steamLows: [],
     steam: [game, { ...game, appid: 621, url: "https://evil.example/app/621/" }, { ...game, appid: 622, url: "ftp://store.steampowered.com/app/622/" },
-      { ...game, appid: 623, currency: "USD" }, { ...game, appid: 624, finalPrice: 9999 }],
-    free: [offer, { ...offer, title: "Elsewhere", url: "https://example.com/p/free" }, { ...offer, title: "" }],
+      { ...game, appid: 623, currency: "USD" }, { ...game, appid: 624, finalPrice: 9999 },
+      { ...game, appid: 625, url: "http://store.steampowered.com/app/625/" }],
+    free: [offer, { ...offer, title: "Elsewhere", url: "https://example.com/p/free" }, { ...offer, title: "" },
+      { ...offer, title: "Unencrypted", url: "http://store.epicgames.com/zh-CN/p/free" }],
   } as never)}) ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
   const offers = await loadOffers();
   assert.deepEqual(offers.steam.map((entry) => entry.appid), [620], "only the row on the store's own https address survives");

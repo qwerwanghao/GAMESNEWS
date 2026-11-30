@@ -28,10 +28,6 @@ RUN npm prune --omit=dev --no-audit --no-fund
 FROM base
 ENV NODE_ENV=production
 COPY --from=prune --chown=node:node /app /app
-# The scheduled backup invokes pg_dump with the worker connection. Where the operator supplies
-# a backup connection, replace that argument before exec, keeping credentials out of argv.
-COPY deploy/pg-dump-wrapper.mjs /usr/local/bin/pg_dump
-RUN chmod 755 /usr/local/bin/pg_dump
 RUN mkdir -p /data && chown node:node /data
 ARG AIHOT_RELEASE=dev
 ENV AIHOT_RELEASE=$AIHOT_RELEASE

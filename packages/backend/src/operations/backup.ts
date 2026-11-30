@@ -86,22 +86,35 @@ export async function runBackup(now = new Date()) {
   const dump = path.join(dir, `${name}-${stamp}.dump`);
   // execFile includes argv in failures. Give libpq credentials through its environment so neither
   // process listings nor a failed job's stored error contain them; keep other connection options.
-  const connection = new URL(config.databaseUrl);
-  const env = { ...process.env,
-    ...(connection.username ? { PGUSER: decodeURIComponent(connection.username) } : {}),
-    ...(connection.password ? { PGPASSWORD: decodeURIComponent(connection.password) } : {}),
-  };
+  const connection = URL.parse(process.env.BACKUP_DATABASE_URL || config.backupDatabaseUrl || config.databaseUrl);
+  if (!connection) throw new Error("Invalid PostgreSQL backup connection URL");
+  const dumpEnv = { ...process.env };
+  delete dumpEnv.PGUSER;
+  delete dumpEnv.PGPASSWORD;
+  delete dumpEnv.DATABASE_URL;
+  delete dumpEnv.BACKUP_DATABASE_URL;
+  if (connection.username) dumpEnv.PGUSER = decodeURIComponent(connection.username);
+  if (connection.password) dumpEnv.PGPASSWORD = decodeURIComponent(connection.password);
   connection.username = connection.password = "";
   // libpq decodes percent escapes but not form-style '+'. Keep non-credential options byte-for-byte.
   connection.search = connection.search.slice(1).split("&").filter(option => {
     const separator = option.indexOf("=");
+    if (separator === -1) return true;
     const key = decodeURIComponent(option.slice(0, separator));
     if (key !== "user" && key !== "password") return true;
-    env[key === "user" ? "PGUSER" : "PGPASSWORD"] = decodeURIComponent(option.slice(separator + 1));
+    dumpEnv[key === "user" ? "PGUSER" : "PGPASSWORD"] = decodeURIComponent(option.slice(separator + 1));
     return false;
   }).join("&");
   // Allow in-flight backups to drain on SIGTERM, with an explicit limit for each child.
-  await run("pg_dump", ["--format=custom", "--compress=6", "--no-owner", "--file", dump, connection.href], { env, timeout: STOP_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
+  try {
+    await run("pg_dump", ["--format=custom", "--compress=6", "--no-owner", "--file", dump, connection.href], { env: dumpEnv, timeout: STOP_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
+  } catch (error) {
+    // libpq can quote the username on an authentication failure.
+    const credentials = [dumpEnv.PGUSER, dumpEnv.PGPASSWORD].filter((value): value is string => !!value).sort((a, b) => b.length - a.length);
+    if (!credentials.length || !(error instanceof Error)) throw error;
+    const sensitive = new RegExp(credentials.map(value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
+    throw new Error(error.message.replace(sensitive, "[redacted]"));
+  }
   // Verify before shipping: the archive must list cleanly.
   await run("pg_restore", ["--list", dump], { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
   const files = path.join(dir, `${name}-files-${stamp}.tar.gz`);

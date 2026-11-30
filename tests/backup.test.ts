@@ -236,45 +236,59 @@ test("local retention keeps three dump/archive pairs without deleting source att
   assert.deepEqual(await readFile(path.join(config.dataDir, "feedback-screenshots/retained.png")), PNG);
 });
 
-test("a failed database dump keeps connection credentials out of argv and the reported error", async () => {
+test("pg_dump uses the backup connection when set and keeps credentials out of argv and errors", async () => {
   const bin = path.join(config.dataDir, "dump-bin");
   await mkdir(bin);
-  const captured = path.join(bin, "invocation.json");
-  await writeFile(path.join(bin, "pg_dump"), `#!${process.execPath}
-import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ args: process.argv.slice(2), user: process.env.PGUSER, password: process.env.PGPASSWORD }));
-console.error("fictional dump refusal");
-process.exit(2);
+  const fakeDump = path.join(bin, "pg_dump");
+  const captured = `${fakeDump}.invocation`;
+  await writeFile(fakeDump, `#!/bin/sh
+printf '%s\\0' "$@" "\${PGUSER-unset}" "\${PGPASSWORD-unset}" "\${DATABASE_URL+set}" "\${BACKUP_DATABASE_URL+set}" > "$0.invocation"
+printf 'fictional dump refusal %s %s\\n' "$PGUSER" "$PGPASSWORD" >&2
+exit 2
 `, { mode: 0o755 });
   const originalUrl = config.databaseUrl;
-  const originalPath = process.env.PATH;
-  const connection = new URL(originalUrl);
-  connection.username = "fictional-backup-user";
-  connection.password = "fictional-p@ss:word";
-  config.databaseUrl = connection.href;
-  process.env.PATH = `${bin}:${originalPath}`;
+  const originalBackupUrl = config.backupDatabaseUrl;
+  const previousEnv = Object.fromEntries(["PATH", "PGUSER", "PGPASSWORD", "BACKUP_DATABASE_URL"].map(key => [key, process.env[key]]));
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  process.env.PGUSER = "stale-user";
+  process.env.PGPASSWORD = "stale-password";
+  config.databaseUrl = "postgres://fallback-user:fallback-p%40ss%3Aword@runtime.invalid/gamehot";
+  const cases = [
+    { name: "runtime backup URL overrides configured backup URL", override:
+      "postgres://userinfo-user:userinfo-password@backup.invalid:6432/backup?sslmode=require&flag&%75ser=query-user&password=query+p%40ss%3Aword%26%3D&options=-c%20search_path%3Dpublic",
+      configured: "postgres://configured-user@configured.invalid/gamehot",
+      expected: { url: "postgres://backup.invalid:6432/backup?sslmode=require&flag&options=-c%20search_path%3Dpublic",
+        user: "query-user", password: "query+p@ss:word&=" } },
+    { name: "loaded backup configuration", configured: "postgres://configured-user:configured-p%40ss%3Aword@configured.invalid/gamehot",
+      expected: { url: "postgres://configured.invalid/gamehot", user: "configured-user", password: "configured-p@ss:word" } },
+    { name: "fallback to DATABASE_URL", configured: null,
+      expected: { url: "postgres://runtime.invalid/gamehot", user: "fallback-user", password: "fallback-p@ss:word" } },
+    { name: "stale credentials are cleared for a URL without credentials", configured: null,
+      override: "postgres://backup.invalid/gamehot", expected: { url: "postgres://backup.invalid/gamehot" } },
+  ];
   try {
-    for (const queryCredentials of [false, true]) {
-      if (queryCredentials) {
-        connection.username = connection.password = "";
-        connection.searchParams.set("user", "fictional-backup-user");
-        connection.searchParams.set("password", "fictional-p@ss:word");
-        config.databaseUrl = connection.href;
-      }
+    for (const { name, override, configured, expected } of cases) {
+      config.backupDatabaseUrl = configured;
+      if (override === undefined) delete process.env.BACKUP_DATABASE_URL;
+      else process.env.BACKUP_DATABASE_URL = override;
       await assert.rejects(runBackup(NOW), (error: Error) => {
         assert.match(error.message, /fictional dump refusal/);
-        assert.doesNotMatch(error.message, /fictional-backup-user|fictional-p|p%40ss|word@/);
+        assert.doesNotMatch(error.message, /(?:userinfo|configured|fallback|query|stale)-(?:user|p)|query\+p/);
         return true;
-      });
-      const invocation = JSON.parse(await readFile(captured, "utf8"));
-      assert.doesNotMatch(JSON.stringify(invocation.args), /fictional-backup-user|fictional-p|p%40ss|word@/);
-      assert.equal(invocation.user, "fictional-backup-user");
-      assert.equal(invocation.password, "fictional-p@ss:word");
+      }, name);
+      const dump = path.join(config.dataDir, "backups", `${stem}-202611010400.dump`);
+      assert.deepEqual((await readFile(captured, "utf8")).split("\0"), [
+        "--format=custom", "--compress=6", "--no-owner", "--file", dump, expected.url,
+        expected.user ?? "unset", expected.password ?? "unset", "", "", "",
+      ], name);
     }
     assert.equal(objects.size, 0);
   } finally {
     config.databaseUrl = originalUrl;
-    process.env.PATH = originalPath;
+    config.backupDatabaseUrl = originalBackupUrl;
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
   }
 });
 
