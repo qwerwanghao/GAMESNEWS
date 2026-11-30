@@ -4,5 +4,10 @@ Description=Publish the GAMEHOT news snapshot to GitHub Pages
 [Service]
 Type=oneshot
 EnvironmentFile=%h/.config/gamehot-pages/publisher.env
-ExecStart=/usr/bin/bash %h/apps/gamehot/deploy/pages/publish.sh
+# release.sh renders this command with the absolute checkout path during install.
+ExecStart=/usr/bin/bash -c 'exec /usr/bin/bash "$${GAMEHOT_LIVE_DIR:-$$HOME/apps/gamehot}/deploy/pages/publish.sh"'
 TimeoutStartSec=15min
+UMask=0077
+NoNewPrivileges=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

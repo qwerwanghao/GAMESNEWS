@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { checkMigrations } from "../scripts/check-migrations.ts";
 
 const root = mkdtempSync(path.join(tmpdir(), "migration-git-"));
@@ -63,4 +64,67 @@ test("a new migration may not reuse the number of an existing migration", () => 
   rmSync(path.join(root, first));
   rmSync(path.join(root, second));
   assert.deepEqual(checkMigrations(root, "HEAD"), []);
+});
+
+test("deployed duplicate numbers remain valid history and new migrations cannot reuse them or backdate", () => {
+  const ddl = "CREATE TABLE example_history (id int);";
+  for (const number of ["0056", "0086"]) {
+    write(`database/migrations/${number}_engine.sql`, ddl);
+    write(`modules/example/migrations/${number}_module.sql`, ddl);
+  }
+  git("add", ".");
+  git("commit", "-qm", "published duplicate numbers");
+  assert.deepEqual(checkMigrations(root, "HEAD"), []);
+  for (const number of ["0056", "0086", "0084"]) write(`database/migrations/${number}_new.sql`, ddl);
+  const problems = checkMigrations(root, "HEAD").join("\n");
+  for (const number of ["0056", "0086"]) assert.match(problems, new RegExp(`${number}_new.*number ${number} is already used`));
+  assert.match(problems, /0084_new.*must follow the latest deployed number 0086/);
+  for (const number of ["0056", "0086", "0084"]) rmSync(path.join(root, `database/migrations/${number}_new.sql`));
+});
+
+test("new columns cannot be dropped without an explanation and approval, and inline foreign keys must be split", () => {
+  const file = "database/migrations/0087_safe.sql";
+  const drop = "ALTER TABLE articles DROP COLUMN IF EXISTS retired;";
+  for (const text of [drop, `-- deletion approved (2026-11-30).\n${drop}`, `${drop} -- Retired; deletion approved (2026-11-30).`]) {
+    write(file, text);
+    assert.match(checkMigrations(root, "HEAD").join("\n"), /DROP COLUMN requires a leading comment/);
+  }
+  write(file, `-- Retired field has no readers; deletion approved (2026-11-30).\n${drop}`);
+  assert.deepEqual(checkMigrations(root, "HEAD"), []);
+  write(file, "CREATE TABLE example (article_id text REFERENCES articles(id));");
+  assert.match(checkMigrations(root, "HEAD").join("\n"), /split inline REFERENCES/);
+  write(file, "CREATE TABLE example (id int, FOREIGN KEY (id) REFERENCES articles(id));");
+  assert.match(checkMigrations(root, "HEAD").join("\n"), /split inline REFERENCES/);
+  write(file, "CREATE TABLE example (id int, note text DEFAULT 'references');");
+  assert.deepEqual(checkMigrations(root, "HEAD"), []);
+  rmSync(path.join(root, file));
+});
+
+test("rollback checks committed history and fails closed on an unrecorded concurrent drop", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "migration-rollback-"));
+  const migrations = path.join(dir, "database/migrations");
+  mkdirSync(migrations, { recursive: true });
+  const before = path.join(dir, "before");
+  const after = path.join(dir, "after");
+  const compare = () => execFileSync(process.execPath, [fileURLToPath(new URL("../scripts/migration-safety.ts", import.meta.url)), dir, before, after], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  try {
+    const history = "aihot|42|123.000\n0080_history.sql\n";
+    writeFileSync(before, history);
+    writeFileSync(after, history);
+    assert.match(compare(), /New committed migrations: none/);
+    writeFileSync(path.join(migrations, "0081_added.sql"), "ALTER TABLE articles ADD COLUMN extra text;");
+    writeFileSync(after, `${history}0081_added.sql\n`);
+    assert.match(compare(), /New committed migrations: 0081_added.sql/);
+
+    writeFileSync(path.join(migrations, "0082_drop.sql"), "ALTER TABLE articles DROP COLUMN IF EXISTS old;");
+    writeFileSync(after, `${history}0081_added.sql\n0082_drop.sql\n`);
+    assert.throws(compare, /possible rollback incompatibility: 0082_drop.sql/);
+    writeFileSync(after, history);
+    writeFileSync(path.join(migrations, "0083_drop_index.sql"), "DROP INDEX CONCURRENTLY IF EXISTS example_idx;");
+    assert.throws(compare, /Unrecorded concurrent DDL may have committed:.*0083_drop_index.sql/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

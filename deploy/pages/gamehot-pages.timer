@@ -4,6 +4,7 @@ Description=Publish GAMEHOT every 30 minutes
 [Timer]
 OnCalendar=*-*-* *:00,30:00
 Persistent=true
+Unit=gamehot-pages.service
 
 [Install]
 WantedBy=timers.target

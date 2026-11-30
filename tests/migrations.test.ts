@@ -138,6 +138,27 @@ test("IF NOT EXISTS must not turn an invalid or wrong-table index into a success
   assert.equal((await db`SELECT 1 FROM schema_migrations WHERE name IN ('9006_invalid.sql', '9007_wrong_table.sql')`).length, 0);
 });
 
+test("a same-table index must match the migration's columns, expressions, predicate and uniqueness", async () => {
+  await db`CREATE TABLE migration_index_definition (id int, label text)`;
+  await db`CREATE INDEX CONCURRENTLY migration_definition_idx ON migration_index_definition (lower(label), id DESC) WHERE id > 0`;
+  const file = "9012_index_definition.sql";
+  const tail = "ON public.migration_index_definition (lower(label), id DESC) WHERE id > 0";
+  for (const definition of [
+    `CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS migration_definition_idx ${tail};`,
+    `CREATE INDEX CONCURRENTLY IF NOT EXISTS migration_definition_idx ${tail.replace("lower", "upper")};`,
+    `CREATE INDEX CONCURRENTLY IF NOT EXISTS migration_definition_idx ${tail.replace("DESC", "ASC")};`,
+    `CREATE INDEX CONCURRENTLY IF NOT EXISTS migration_definition_idx ${tail.replace("> 0", "> 1")};`,
+  ]) {
+    await assert.rejects(runMigrations(db, fixture({ [`database/migrations/${file}`]: definition })), /different definition/);
+    assert.equal((await db`SELECT 1 FROM schema_migrations WHERE name = ${file}`).length, 0);
+  }
+  assert.equal(await runMigrations(db, fixture({
+    [`database/migrations/${file}`]: `CREATE INDEX CONCURRENTLY IF NOT EXISTS migration_definition_idx ON public.migration_index_definition
+      (lower(public.migration_index_definition.label), (migration_index_definition.id) DESC)
+      WHERE public.migration_index_definition.id > 0;`,
+  })), 1);
+});
+
 // An index nothing uses is dropped concurrently: PostgreSQL refuses that inside a transaction, so the
 // migration succeeding proves it ran outside one, and IF EXISTS keeps a retry after interrupted
 // bookkeeping harmless.

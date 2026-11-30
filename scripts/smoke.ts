@@ -34,15 +34,15 @@ for (const module of SERVER_MODULES) {
 }
 
 let failed = 0;
-async function check(path: string, expect: (res: Response, body: string) => string | null) {
+async function check(path: string, expect: (res: Response, body: string) => string | null, init?: RequestInit, label = path) {
   try {
-    const res = await fetch(base + path, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
+    const res = await fetch(base + path, { ...init, redirect: "manual", signal: AbortSignal.timeout(30_000) });
     const body = res.headers.get("content-type")?.startsWith("image/") ? "" : await res.text();
     const problem = res.status !== 200 ? `HTTP ${res.status}` : expect(res, body);
-    console.log(`${problem ? "✗" : "✓"} ${path}${problem ? `  ${problem}` : ""}`);
+    console.log(`${problem ? "✗" : "✓"} ${label}${problem ? `  ${problem}` : ""}`);
     if (problem) failed += 1;
   } catch (error) {
-    console.log(`✗ ${path}  ${String(error)}`);
+    console.log(`✗ ${label}  ${String(error)}`);
     failed += 1;
   }
 }
@@ -52,14 +52,11 @@ const htmlName = SITE.name.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(
 for (const path of PAGES) await check(path, (_res, body) => (body.includes(SITE.name) || body.includes(htmlName) ? null : `the page does not name ${SITE.name}`));
 for (const [path, type] of MACHINE) await check(path, (res) => (type.test(res.headers.get("content-type") ?? "") ? null : `content-type ${res.headers.get("content-type")}`));
 // MCP: the handshake answers with the site's server name.
-const mcp = await fetch(`${base}/api/mcp`, {
+await check("/api/mcp", (_res, body) => body.includes(`"name":"${SITE.mcpPrefix}"`) ? null : `unexpected handshake: ${body.slice(0, 200)}`, {
   method: "POST",
   headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } } }),
-}).then((r) => r.text()).catch((e) => String(e));
-const mcpOk = mcp.includes(`"name":"${SITE.mcpPrefix}"`);
-console.log(`${mcpOk ? "✓" : "✗"} /api/mcp initialize${mcpOk ? "" : `  ${mcp.slice(0, 200)}`}`);
-if (!mcpOk) failed += 1;
+}, "/api/mcp initialize");
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");
 process.exit(failed ? 1 : 0);
