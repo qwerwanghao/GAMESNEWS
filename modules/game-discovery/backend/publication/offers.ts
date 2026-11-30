@@ -98,7 +98,6 @@ function validPriceWatch(value: unknown): value is SteamPriceWatch {
   if (!isNonNegativeInt(value.discountPercent) || value.discountPercent > 100) return false;
   if (!isPositiveInt(value.trackedLow) || !isDateTime(value.trackedLowAt)) return false;
   if (value.isNewLow !== undefined && typeof value.isNewLow !== "boolean") return false;
-  if (value.historicalLow != null && !verifiedHistoricalLow(value.historicalLow as SteamPriceWatch["historicalLow"])) return false;
   return validImage(value.image);
 }
 
@@ -280,13 +279,32 @@ export function withoutRetiredFreeSources(snapshot: OffersSnapshot): OffersSnaps
 }
 
 /** One version's shape: older snapshots lose fields this version does not define, and bad entries go. */
+function cleanPriceWatchRow(entry: SteamPriceWatch): SteamPriceWatch {
+  const low = verifiedHistoricalLow(entry.historicalLow) ? entry.historicalLow : undefined;
+  return {
+    appid: entry.appid,
+    title: entry.title,
+    url: entry.url,
+    currency: entry.currency,
+    normalPrice: entry.normalPrice,
+    finalPrice: entry.finalPrice,
+    discountPercent: entry.discountPercent,
+    trackedLow: entry.trackedLow,
+    trackedLowAt: entry.trackedLowAt,
+    ...(entry.isNewLow === undefined ? {} : { isNewLow: entry.isNewLow }),
+    ...(low ? { historicalLow: low } : {}),
+    ...(entry.image !== undefined ? { image: entry.image } : {}),
+  };
+}
+
 function normalizeSnapshot(snapshot: OffersSnapshot): OffersSnapshot {
   const cleaned = withoutRetiredFreeSources(snapshot);
-  const clean = (games: unknown) => (Array.isArray(games) ? games : []).filter(validPriceWatch);
+  const clean = (games: unknown) => (Array.isArray(games) ? games : []).filter(validPriceWatch).map(cleanPriceWatchRow);
+  const rawPriceCount = (Array.isArray(cleaned.steam) ? cleaned.steam.length : 0)
+    + (Array.isArray(cleaned.steamHistory) ? cleaned.steamHistory.length : 0);
   const steam = clean(cleaned.steam);
   const steamHistory = cleaned.steamHistory === undefined ? undefined : clean(cleaned.steamHistory);
-  const removedAllPrices = clean(cleaned.steam).length + (Array.isArray(cleaned.steamHistory) ? cleaned.steamHistory.length : 0) > 0
-    && steam.length + (steamHistory?.length ?? 0) === 0;
+  const removedAllPrices = rawPriceCount > 0 && steam.length + (steamHistory?.length ?? 0) === 0;
   const steamLows = (Array.isArray(cleaned.steamLows) ? cleaned.steamLows : []).filter(verifiedSteamLowDeal);
   const storedTotal = cleaned.steamLowTotal ?? 0;
   const steamLowTotal = Number.isSafeInteger(storedTotal) && storedTotal >= steamLows.length ? storedTotal : steamLows.length;
@@ -389,7 +407,12 @@ export async function loadOffers(): Promise<OffersResponse> {
 /** Lock and update the snapshot in the same transaction as its durable write. */
 export async function updateOffers(update: (current: OffersSnapshot) => OffersSnapshot): Promise<OffersSnapshot> {
   return sql.begin(async (tx) => {
-    const [row] = await tx<{ value: unknown }[]>`SELECT value FROM settings WHERE key = 'offers.snapshot' FOR UPDATE`;
+    let [row] = await tx<{ value: unknown }[]>`SELECT value FROM settings WHERE key = 'offers.snapshot' FOR UPDATE`;
+    if (!row) {
+      // Ensure the lock row exists before reading/modifying so concurrent writers serialize even on cold start.
+      await tx`INSERT INTO settings (key, value) VALUES ('offers.snapshot', ${tx.json(emptySnapshot() as never)}) ON CONFLICT (key) DO NOTHING`;
+      [row] = await tx<{ value: unknown }[]>`SELECT value FROM settings WHERE key = 'offers.snapshot' FOR UPDATE`;
+    }
     const current = row ? storedSnapshot(row.value) : emptySnapshot();
     const next = normalizeSnapshot(update(current));
     await tx`INSERT INTO settings (key, value) VALUES ('offers.snapshot', ${tx.json(next as never)})

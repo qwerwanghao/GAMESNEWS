@@ -695,9 +695,9 @@ test("surface media warmers respect COLLECT_ENABLED and warm only each surface's
     steamLowTotal: 1,
     steamLowOrder: "topsellers",
     free: [{
-      store: "epic", storeName: "Epic", title: "Free Game", url: "https://store.example/free",
+      store: "epic", storeName: "Epic", title: "Free Game", url: "https://store.epicgames.com/p/free",
       originalPrice: 1000, currency: "CNY", startsAt: null, endsAt: null, sourceId: "epic",
-      image: { url: epicUrl, width: 1200, height: 675, alt: "Free", sourceUrl: "https://store.example/free" },
+      image: { url: epicUrl, width: 1200, height: 675, alt: "Free", sourceUrl: "https://store.epicgames.com/p/free" },
     }],
     steam: [],
     steamLows: [{

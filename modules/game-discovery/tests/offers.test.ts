@@ -331,11 +331,12 @@ test("committed snapshot remains readable when the legacy file disappears", asyn
   const dir = await mkdtemp(path.join(tmpdir(), "offers-db-"));
   const originalDir = config.dataDir;
   config.dataDir = dir;
+  const committedAt = "2026-01-01T00:00:00.000Z";
   try {
     await sql`DELETE FROM settings WHERE key = 'offers.snapshot'`;
-    await saveOffers({ freeFetchedAt: "committed", pricesFetchedAt: null, priceSince: null, free: [], steam: [] });
+    await saveOffers({ freeFetchedAt: committedAt, pricesFetchedAt: null, priceSince: null, free: [], steam: [] });
     await rm(path.join(dir, "offers.json"), { force: true });
-    assert.equal((await loadOffersSnapshot()).freeFetchedAt, "committed");
+    assert.equal((await loadOffersSnapshot()).freeFetchedAt, committedAt);
   } finally {
     await sql`DELETE FROM settings WHERE key = 'offers.snapshot'`;
     config.dataDir = originalDir;
@@ -437,7 +438,7 @@ test("invalid Epic feed does not erase the previous snapshot or mark success", a
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   config.dataDir = dir;
-  await saveOffers({ freeFetchedAt: "2020-01-01", pricesFetchedAt: null, priceSince: null, steam: [], free: [{ store: "epic", storeName: "Epic", title: "Existing", url: "https://example.com", originalPrice: null, currency: "CNY", startsAt: null, endsAt: null }] });
+  await saveOffers({ freeFetchedAt: "2020-01-01", pricesFetchedAt: null, priceSince: null, steam: [], free: [{ store: "epic", storeName: "Epic", title: "Existing", url: "https://store.epicgames.com/p/existing", originalPrice: null, currency: "CNY", startsAt: null, endsAt: null }] });
   globalThis.fetch = async () => Response.json({ error: "unavailable" });
   try {
     await assert.rejects(refreshFreeOffers(), /Epic/);
@@ -997,7 +998,7 @@ test("stored offers are checked against their store's address and shape, one bad
     version: 2, freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steamLowTotal: 0, lowsFetchedAt: null, steamLows: [],
     steam: [game, { ...game, appid: 621, url: "https://evil.example/app/621/" }, { ...game, appid: 622, url: "ftp://store.steampowered.com/app/622/" },
       { ...game, appid: 623, currency: "USD" }, { ...game, appid: 624, finalPrice: 9999 }],
-    free: [offer, { ...offer, title: "Elsewhere", url: "https://example.com/p/free" }, { ...offer, title: "No title", title2: "" }],
+    free: [offer, { ...offer, title: "Elsewhere", url: "https://example.com/p/free" }, { ...offer, title: "" }],
   } as never)}) ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
   const offers = await loadOffers();
   assert.deepEqual(offers.steam.map((entry) => entry.appid), [620], "only the row on the store's own https address survives");

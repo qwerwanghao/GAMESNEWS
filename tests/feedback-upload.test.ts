@@ -111,7 +111,7 @@ test("multipart retries reuse one screenshot and ID across both Host headers", a
   const request = new Request("http://local/api/site/feedback", { method: "POST", body: form });
   const payload = Buffer.from(await request.arrayBuffer());
   const before = (await readdir(path.join(config.dataDir, "feedback-screenshots"))).length;
-  const post = (host: string) => app.inject({ method: "POST", url: "/api/site/feedback", remoteAddress: "203.0.113.219", headers: {
+  const post = (host: string) => app.inject({ method: "POST", url: "/api/site/feedback", remoteAddress: "203.0.113.220", headers: {
     host, "content-type": request.headers.get("content-type")!, "user-agent": "Firefox",
   }, payload });
   const first = await post("primary.example");

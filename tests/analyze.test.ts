@@ -328,8 +328,9 @@ test("with model calls off an article waits instead of consuming its retries", a
     runtimeConfig.modelCallsEnabled = true;
   }
   // The switch returns: the same article is analyzed with every retry it had.
-  const res = await analyzeArticle(id);
-  assert.equal(res?.output?.relevance, "pass");
-  const [after] = await sql<{ processing_state: string }[]>`SELECT processing_state FROM articles WHERE id = ${id}`;
-  assert.equal(after!.processing_state, "new");
+  const res = await processArticle(id);
+  assert.equal(res.state, "pass");
+  const [after] = await sql<{ processing_state: string; processing_attempts: number }[]>`
+    SELECT processing_state, processing_attempts FROM articles WHERE id = ${id}`;
+  assert.deepEqual([after!.processing_state, after!.processing_attempts], ["analyzed", 0]);
 });
