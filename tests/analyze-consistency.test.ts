@@ -21,7 +21,7 @@ const provider = await stub(async (_hit, request) => {
   const content = step === "prefilter" ? { label: "PASS", reason: "local fixture" }
     : step === "score" ? { attentionScore: SELECTING_SCORE }
     : step === "structure" ? { category: "game-releases", tags: [], subjects: [], scope: "single", fact: null }
-    : { itemType: "game_release", authorRole: "principal", tags: ["模型发布"], editorialJudgment: "模型能力提升", titleZh: "实验室发布新模型", summaryZh: "实验室发布新模型，并公布了评测结果与价格。" };
+    : { itemType: "game_release", authorRole: "principal", tags: ["新作公布"], editorialJudgment: "实机画面有升级", titleZh: "工作室公布新游戏发售", summaryZh: "工作室公布新游戏发售，并公布了评测结果与价格。" };
   return { choices: [{ message: { content: JSON.stringify(content) } }] };
 });
 pointModels(provider.url);
@@ -31,8 +31,8 @@ before(async () => {
 });
 after(async () => { await stopBoss(); await provider.close(); await closeDb(); });
 
-const material = (name: string) => ({ sourceId, url: `https://example.org/${sourceId}/${name}`, title: `A lab releases a model ${name}`,
-  bodyText: `A lab released a model ${name}. ` + "The release includes benchmark results and pricing details. ".repeat(12),
+const material = (name: string) => ({ sourceId, url: `https://example.org/${sourceId}/${name}`, title: `A studio announces a game ${name}`,
+  bodyText: `A studio announced a game ${name}. ` + "The announcement includes gameplay footage and pricing details. ".repeat(12),
   bodyStatus: "ok" as const, via: "fetch" as const, publishedAt: new Date() });
 
 test("a late successful analysis preserves newer input awaiting processing", async () => {
@@ -43,7 +43,7 @@ test("a late successful analysis preserves newer input awaiting processing", asy
   const pending = processArticle(articleId);
   await waiting.entered.promise;
   try {
-    const revised = await upsertMaterial({ ...input, title: "The lab corrects the release", bodyText: "Corrected benchmark and pricing details. ".repeat(12) });
+    const revised = await upsertMaterial({ ...input, title: "The studio corrects the announcement", bodyText: "Corrected gameplay and pricing details. ".repeat(12) });
     assert.equal(revised.revised, true);
   } finally {
     hold = null;

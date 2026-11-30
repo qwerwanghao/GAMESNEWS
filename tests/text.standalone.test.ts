@@ -40,26 +40,26 @@ test("stripTags keeps existing handling of incomplete tags and unclosed attribut
   assert.equal(stripTags('<a ="unfinished>y">tail'), 'y">tail');
 });
 
-// Feeds escape text twice, so a title arrives as "AI&#8217;s leaders" and code as "mtime:&amp;lt;7d":
+// Feeds escape text twice, so a title arrives as "Ubisoft&#8217;s leaders" and code as "mtime:&amp;lt;7d":
 // character references are text too, and the text meant is what a reader expects.
 test("stripTags decodes character references, also when a feed escaped them twice", () => {
-  assert.equal(stripTags("AI&#8217;s leaders, AT&#038;T &#x2014; done&#8230;"), "AI’s leaders, AT&T — done…");
-  assert.equal(stripTags("AI&amp;#8217;s &amp;lt;7d&gt;"), "AI’s <7d>");
-  assert.equal(stripTags("Gemini &mdash; &ldquo;fast&rdquo; &amp;hellip; caf&eacute; 5&times;"), "Gemini — “fast” … café 5×");
+  assert.equal(stripTags("Ubisoft&#8217;s leaders, AT&#038;T &#x2014; done&#8230;"), "Ubisoft’s leaders, AT&T — done…");
+  assert.equal(stripTags("Ubisoft&amp;#8217;s &amp;lt;7d&gt;"), "Ubisoft’s <7d>");
+  assert.equal(stripTags("Switch &mdash; &ldquo;fast&rdquo; &amp;hellip; caf&eacute; 5&times;"), "Switch — “fast” … café 5×");
   // Only references that end in a semicolon: an address keeps "&copy=" and an unknown name stays as written.
   assert.equal(stripTags("?a=1&copy=2 &unknown; AT&T"), "?a=1&copy=2 &unknown; AT&T");
 });
 
 test("writing and public reading agree about Chinese, including Japanese with kanji", () => {
-  for (const body_text of ["新しい人工知能モデルを公開しました。", "人工知能 모델을 공개했습니다."]) {
+  for (const body_text of ["新作ゲームを公開しました。", "新作 게임을 공개했습니다."]) {
     assert.equal(looksZh(body_text), false);
     for (const language of [null, "ja", "ko"]) {
       assert.equal(isChineseBody({ language, body_text }), false);
-      assert.equal(exportTranslation({ language, body_text, tr_html: "<p>发布了新模型。</p>", tr_complete: true }), "<p>发布了新模型。</p>");
+      assert.equal(exportTranslation({ language, body_text, tr_html: "<p>发售了新游戏。</p>", tr_complete: true }), "<p>发售了新游戏。</p>");
     }
   }
-  assert.equal(isChineseBody({ language: "ja", body_text: "人工知能研究開発" }), false);
-  assert.equal(isChineseBody({ language: null, body_text: "新的人工智能模型发布了。" }), true);
+  assert.equal(isChineseBody({ language: "ja", body_text: "新作発表開発進捗" }), false);
+  assert.equal(isChineseBody({ language: null, body_text: "新的游戏版本发布了。" }), true);
   assert.equal(isChineseBody({ language: "zh-Hans", body_text: "API" }), true);
-  assert.equal(isChineseBody({ language: "en", body_text: "An English article quoting 人工智能." }), false);
+  assert.equal(isChineseBody({ language: "en", body_text: "An English article quoting 主机游戏." }), false);
 });

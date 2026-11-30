@@ -5,15 +5,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        部署与使用问题可以先到 [问答区](https://github.com/KKKKhazix/AIHOT/discussions/categories/q-a) 交流。
-        安全漏洞请通过 [私密漏洞报告](https://github.com/KKKKhazix/AIHOT/security/advisories/new) 提交。
+        GAMEHOT 本站的问题（站点配置、行业配置、模块和部署）在这里反馈；框架本身的问题可以先到上游的 [问答区](https://github.com/KKKKhazix/AIHOT/discussions/categories/q-a) 交流。
+        安全漏洞不要发 Issue。属于 GAMEHOT 本站的，走 [本站私密漏洞报告](https://github.com/qwerwanghao/GAMEHOT/security/advisories/new) 或邮件 qwerwanghao@gmail.com；属于上游 AIHOT 框架的，走 [上游私密漏洞报告](https://github.com/KKKKhazix/AIHOT/security/advisories/new)。两类的划分见仓库的 SECURITY.md。
         请勿上传完整 .env、API Key、管理员密码、Cookie 或生产数据库。
   - type: input
     id: revision
     attributes:
       label: 代码版本
-      description: 在仓库目录执行 git rev-parse --short HEAD；不确定时说明下载或更新日期。用 Use this template 生成的仓库，提交号和本仓库对不上，请写生成日期或最近一次同步本仓库的日期。
-      placeholder: 提交号，或下载、生成、同步的日期
+      description: 线上问题写 /api/health 返回的 release（提交号）或更新日志页的版本号；在仓库目录排查时执行 git rev-parse --short HEAD。不确定时说明出现问题的日期。
+      placeholder: 提交号、线上版本号，或出现问题的日期
     validations:
       required: true
   - type: textarea

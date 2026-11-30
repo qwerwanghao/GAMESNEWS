@@ -219,23 +219,23 @@ test("history waits behind live work and founds no event; a new source's post fr
 });
 
 test("a discussion post that quotes a post not yet collected joins its story when the original arrives", async () => {
-  // Dan Shipper's "SONNET 5.5 IS OUT!" quoted Anthropic's post a minute before it was collected; the
+  // A fan account's "EMBERFALL 5.5 IS OUT!" quoted the studio's post a minute before it was collected; the
   // original then joined the fact a report had already founded (same-fact: no new fact, no rematch).
   const tweetId = `9${Date.now()}`;
   const { articleId: postId } = await upsertMaterial({
-    sourceId: SIGNAL, url: `https://x.com/danshipper/status/1${Date.now()}`, title: `SONNET IS OUT! ${ALONE}`, via: "fetch", publishedAt: new Date(),
-    xPost: { tweetId: `1${Date.now()}`, authorName: "Dan", handle: "danshipper", text: "SONNET IS OUT!", quoted: { authorName: "Anthropic", handle: "AnthropicAI", text: "Introducing", url: `https://x.com/AnthropicAI/status/${tweetId}` } },
+    sourceId: SIGNAL, url: `https://x.com/emberfan/status/1${Date.now()}`, title: `EMBERFALL IS OUT! ${ALONE}`, via: "fetch", publishedAt: new Date(),
+    xPost: { tweetId: `1${Date.now()}`, authorName: "Fan", handle: "emberfan", text: "EMBERFALL IS OUT!", quoted: { authorName: "Lantern Studio", handle: "LanternGames", text: "Introducing", url: `https://x.com/LanternGames/status/${tweetId}` } },
   });
   assert.deepEqual(await settleNonEditorial(postId), { group: true });
   assert.equal((await groupArticle(postId, { signalOnly: true })).verdict, "signal-unmatched");
 
-  const first = await groupArticle(await report("quoted-first", { title: `Anthropic 发布 ${TOPIC} Sonnet` }));
+  const first = await groupArticle(await report("quoted-first", { title: `Lantern Studio 发布 ${TOPIC} Emberfall` }));
   const { articleId: originalId } = await upsertMaterial({
-    sourceId: EDITORIAL, url: `https://x.com/AnthropicAI/status/${tweetId}`, title: `Introducing ${TOPIC} Sonnet`, bodyText: "Introducing.", bodyStatus: "ok",
-    via: "fetch", publishedAt: new Date(), xPost: { tweetId, authorName: "Anthropic", handle: "AnthropicAI", text: `Introducing ${TOPIC} Sonnet` },
+    sourceId: EDITORIAL, url: `https://x.com/LanternGames/status/${tweetId}`, title: `Introducing ${TOPIC} Emberfall`, bodyText: "Introducing.", bodyStatus: "ok",
+    via: "fetch", publishedAt: new Date(), xPost: { tweetId, authorName: "Lantern Studio", handle: "LanternGames", text: `Introducing ${TOPIC} Emberfall` },
   });
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected, output)
-            VALUES (${originalId}, 1, 'rule', 'pass', 'game-releases', ${`Anthropic 发布 ${TOPIC} Sonnet`}, '摘要', 80, false, ${sql.json({ fact: { title: "Sonnet" } })})`;
+            VALUES (${originalId}, 1, 'rule', 'pass', 'game-releases', ${`Lantern Studio 发布 ${TOPIC} Emberfall`}, '摘要', 80, false, ${sql.json({ fact: { title: "Emberfall" } })})`;
   const joined = await groupArticle(originalId);
   assert.equal(joined.verdict, "same-fact");
   assert.equal(joined.storyId, first.storyId);
@@ -279,7 +279,7 @@ test("a report that joins a fact wakes the earlier posts close to it", async () 
 
 test("a post that joins a fact recalls it for posts close to it, earlier ones too; the judge still decides", async () => {
   // PHP2Shell: posts about the warning, the patches and sites going offline were far from the reports
-  // about AI finding the flaws, and close to each other.
+  // about researchers finding the flaws, and close to each other.
   const [found, patch, warning, again] = [`PR${T}`, `PP${T}`, `PW${T}`, `PA${T}`];
   VECTORS.set(found, direction(30, [1, 0]));
   VECTORS.set(patch, direction(30, [0.8, 0.6]));
@@ -287,7 +287,7 @@ test("a post that joins a fact recalls it for posts close to it, earlier ones to
   VECTORS.set(again, direction(30, [0.4, 0.9165]));
   const warningId = await post("peer-warning", `Admins warned of two critical flaws ${warning}`, 3);
   assert.equal((await groupArticle(warningId, { signalOnly: true })).verdict, "signal-unmatched");
-  const founded = await groupArticle(await report("peer", { title: `AI helped find the flaws ${found}` }));
+  const founded = await groupArticle(await report("peer", { title: `Researchers helped find the flaws ${found}` }));
   assert.deepEqual([founded.verdict, founded.rematched], ["new-story", 0]);
 
   const patchId = await post("peer-patch", `Emergency patches for the flaws ${patch}`, 1);
