@@ -320,7 +320,7 @@ export function Halftone({ seed, className = "", children }: { seed: string; cla
   }, [seed]);
 
   return (
-    <span ref={hostRef} className={`relative inline-block ${className}`}>
+    <span ref={hostRef} data-report-halftone="" className={`relative inline-block ${className}`}>
       <span ref={textRef} className={`transition-opacity duration-300 ${drawn ? "opacity-0" : ""}`}>
         {children}
       </span>

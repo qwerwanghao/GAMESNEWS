@@ -101,7 +101,7 @@ export default function AllPage() {
   }, []);
 
   return (
-    <div className="pb-6">
+    <div data-feed-page="" className="pb-6">
       {/* Phones: the feed bar, or for a search the query (tap to change it) and back to 全部. */}
       {f.q ? (
         <PhoneBar
@@ -144,7 +144,7 @@ export default function AllPage() {
         </div>
       )}
 
-      <div className={`transition-opacity duration-200 ${busy ? "opacity-50" : ""}`}>
+      <div data-feed-list="" className={`transition-opacity duration-200 ${busy ? "opacity-50" : ""}`}>
         {data.items.length === 0 ? (
           <div className="mt-2 lg:card">
             <EmptyState

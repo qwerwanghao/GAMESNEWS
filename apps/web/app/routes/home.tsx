@@ -41,7 +41,7 @@ export default function Home() {
   const { data, filters } = useLoaderData<typeof loader>();
   const title = filters.tag ? `#${filters.tag}` : filters.section ? sectionRule(filters.section).title : filters.channel === "firstParty" ? FIRST_PARTY_LABEL : "精选";
   return (
-    <div className="pb-6">
+    <div data-feed-page="" className="pb-6">
       {/* Phones: the bar (精选 | 全部, filter, search), the filter in use, today's hot topics, the feed. */}
       <FeedBar base="/" section={filters.section ?? null} channel={filters.channel} />
       <ActiveFilters base="/" category={filters.category} channel={filters.channel} section={filters.section ?? null} platform={filters.platform ?? null} tag={filters.tag} />

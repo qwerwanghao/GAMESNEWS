@@ -93,7 +93,7 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
       const platforms=page.getByRole('navigation',{name:'按平台找全部动态'});
       for(const label of ['PC','主机','手游','掌机','VR'])
         await expect(platforms.getByRole('link',{name:label,exact:true})).toBeVisible();
-      for(const hiddenChild of ['Steam','PlayStation','Apple Store','Meta Quest'])
+      for(const hiddenChild of ['Steam','PlayStation','App Store','Meta Quest'])
         await expect(platforms.getByRole('link',{name:hiddenChild,exact:true})).toBeHidden();
       if(viewport.width>=1024){
         const sections=page.getByRole('navigation',{name:'筛选'});
@@ -119,9 +119,9 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
       await expect(platforms.getByRole('link',{name:'Steam',exact:true})).toHaveAttribute('aria-current','page');
       await platforms.getByRole('link',{name:'手游',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('mobile');
-      await platforms.getByRole('link',{name:'Apple Store',exact:true}).click();
+      await platforms.getByRole('link',{name:'App Store',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('apple-store');
-      await expect(platforms.getByRole('link',{name:'Apple Store',exact:true})).toHaveAttribute('aria-current','page');
+      await expect(platforms.getByRole('link',{name:'App Store',exact:true})).toHaveAttribute('aria-current','page');
       await platforms.getByRole('link',{name:'VR',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('vr');
       await expect(platforms.getByRole('link',{name:'VR',exact:true})).toHaveAttribute('aria-current','page');
@@ -170,14 +170,14 @@ test('static tag browsing keeps exact tags while combining categories and search
   <body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
     <header data-phone-bar><button type="button" aria-label="筛选">筛选</button><button type="button" aria-label="搜索">搜索</button></header>
     <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/s-platform/">平台与硬件</a></nav>
-    <nav aria-label="按平台找全部动态"><a href="/search/?platform=steam">Steam</a><a href="/search/?platform=pc">PC</a><a href="/search/?platform=apple-store">Apple Store</a><a href="/search/?platform=vr">VR</a></nav>
+    <nav aria-label="按平台找全部动态"><a href="/search/?platform=steam">Steam</a><a href="/search/?platform=pc">PC</a><a href="/search/?platform=apple-store">App Store</a><a href="/search/?platform=vr">VR</a></nav>
     <form role="search"><input id="site-search"></form><p data-search-status></p><div data-search-results></div>
   </div></div></main><script charset="utf-8" src="/static.js"></script></body></html>`;
   const rows=[
     {id:'hardware',title:'显卡驱动更新',summary:'更新',category:'platform-offers',tags:['游戏硬件'],section:'platform',platforms:['pc'],day:'2026-10-04',available:true},
     {id:'offer',title:'游戏限免',summary:'限时免费',category:'game-releases',tags:['限时免费'],section:'releases',platforms:['steam','pc'],day:'2026-10-04',available:true},
     {id:'not-tagged',title:'限时免费试玩',summary:'仅标题提及',category:'game-releases',tags:[],section:'releases',platforms:['epic','pc'],day:'2026-10-04',available:true},
-    {id:'ios',title:'Apple Store 周末精选',summary:'iOS 游戏特惠',category:'platform-offers',tags:['Apple Store'],section:null,platforms:['apple-store','mobile'],day:'2026-10-04',available:true},
+    {id:'ios',title:'App Store 周末精选',summary:'iOS 游戏特惠',category:'platform-offers',tags:['App Store'],section:null,platforms:['apple-store','mobile'],day:'2026-10-04',available:true},
     {id:'vr-game',title:'Meta Quest 3 新作上线',summary:'VR 更新',category:'game-releases',tags:['VR'],section:null,platforms:['meta-quest','vr'],day:'2026-10-04',available:true},
   ];
   for(const [browser,viewport] of [[chrome,{width:1440,height:900}],[safari,{width:390,height:844}]] as const){
@@ -230,8 +230,8 @@ test('static tag browsing keeps exact tags while combining categories and search
       await expect(page.getByRole('link',{name:'PC',exact:true})).toHaveAttribute('aria-current','page');
       await page.goto('http://snapshot.invalid/search/?platform=apple-store');
       await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
-      await expect(results.getByRole('link',{name:'Apple Store 周末精选'})).toBeVisible();
-      await expect(page.getByRole('link',{name:'Apple Store',exact:true})).toHaveAttribute('aria-current','page');
+      await expect(results.getByRole('link',{name:'App Store 周末精选'})).toBeVisible();
+      await expect(page.getByRole('link',{name:'App Store',exact:true})).toHaveAttribute('aria-current','page');
       await page.goto('http://snapshot.invalid/search/?platform=vr');
       await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
       await expect(results.getByRole('link',{name:'Meta Quest 3 新作上线'})).toBeVisible();
@@ -284,7 +284,9 @@ test('hover downloads nothing, a press fetches article data once for its click, 
     const start=hits.length;
     // In one task, as a scroll moves within the hold that makes a still touch a press; two calls can be further apart.
     await link.evaluate(a=>{for(const type of ['touchstart','touchmove'])a.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,composed:true}));});
-    await link.hover();await page.waitForTimeout(300);
+    await link.hover();
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await expect(page.locator('link[rel="prefetch"]')).toHaveCount(0);
     await page.getByRole('heading',{name:'精选',exact:true}).click();
     assert.equal(hits.slice(start).filter(x=>x.startsWith('/api/site/items/')).length,0);
     await link.click();await expect(page.getByText('固定正文',{exact:true})).toBeVisible();
@@ -327,11 +329,13 @@ test('a press on a selected link preserves visited data and the next revisit sta
     await page.getByRole('link',{name:'新作发售',exact:true}).click();
     await expect(page.getByRole('link',{name:'分类 releases',exact:true})).toBeVisible();
     await page.getByRole('link',{name:'新作发售',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
-    await page.waitForTimeout(150);
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await expect(page.locator('link[rel="prefetch"]')).toHaveCount(0);
     await page.getByRole('link',{name:'版本更新',exact:true}).click();
     await expect(page.getByRole('link',{name:'分类 updates',exact:true})).toBeVisible();
     await page.getByRole('link',{name:'版本更新',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
-    await page.waitForTimeout(150);
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await expect(page.locator('link[rel="prefetch"]')).toHaveCount(0);
     const before=requests.length;
     await page.getByRole('link',{name:'新作发售',exact:true}).click();
     await expect(page.getByRole('link',{name:'分类 releases',exact:true})).toBeVisible();
@@ -388,6 +392,30 @@ test('Agent tabs finish offline with matching canonical; invalid direct tabs and
     await expect(page.locator('#agent-panel')).not.toBeEmpty();
     await visit(page,origin+'/agent#agent-api-recovery');
     await expect(page.locator('#agent-api-recovery')).toBeVisible();
+    // Non-link PillTabs (客户端) supports roving tabindex and Arrow/Home/End keyboard navigation.
+    await visit(page,origin+'/agent?tab=mcp');
+    const clientTabs=page.getByRole('tablist',{name:'客户端'}).getByRole('tab');
+    const tabCount=await clientTabs.count();
+    assert.ok(tabCount>=2,'expected multiple client tabs');
+    const firstTab=clientTabs.first();
+    const secondTab=clientTabs.nth(1);
+    const lastTab=clientTabs.last();
+    await expect(firstTab).toHaveAttribute('tabindex','0');
+    await expect(secondTab).toHaveAttribute('tabindex','-1');
+    await firstTab.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(secondTab).toBeFocused();
+    await expect(secondTab).toHaveAttribute('aria-selected','true');
+    await expect(secondTab).toHaveAttribute('tabindex','0');
+    await expect(firstTab).toHaveAttribute('tabindex','-1');
+    await page.keyboard.press('End');
+    await expect(lastTab).toBeFocused();
+    await expect(lastTab).toHaveAttribute('aria-selected','true');
+    await page.keyboard.press('Home');
+    await expect(firstTab).toBeFocused();
+    await expect(firstTab).toHaveAttribute('aria-selected','true');
+    await page.keyboard.press('ArrowLeft');
+    await expect(lastTab).toBeFocused();
   }finally{await context.close();}
 });
 

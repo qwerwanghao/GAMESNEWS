@@ -13,7 +13,7 @@ import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { isChannelKey } from "../packages/contracts/src/taxonomy.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
 import { isHardwareReport } from "../industry/discovery.ts";
-import { PLATFORM_KEYS, platformKeysOf } from "../industry/platforms.ts";
+import { PLATFORM_GROUPS, PLATFORM_KEYS, platformKeysOf } from "../industry/platforms.ts";
 import { SECTION_KEYS, sectionOf } from "../industry/sections.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
@@ -31,8 +31,16 @@ const { values } = parseArgs({ options: {
   source: { type: "string", default: "http://127.0.0.1:3000" },
   url: { type: "string" },
   output: { type: "string" },
+  "max-snapshot-bytes": { type: "string" },
+  "max-media-bytes": { type: "string" },
 } });
 if (!values.url || !values.output) throw new Error("Use --url <published HTTPS URL> --output <empty directory> [--source <local site URL>]");
+const parseByteLimit = (raw: string | undefined, fallback: number, name: string) => {
+  if (raw === undefined) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new Error(`Invalid ${name}: ${raw}`);
+  return parsed;
+};
 const source = new URL(values.source);
 const site = new URL(values.url);
 if (source.protocol !== "http:" || source.username || source.password || source.search || source.hash) throw new Error("Expected a local HTTP source");
@@ -42,9 +50,9 @@ const output = path.resolve(values.output);
 await mkdir(output, { recursive: true });
 if ((await readdir(output)).length > 0) throw new Error("The output directory must be empty");
 // Leave room for recently retired assets below GitHub Pages' 1 GB site limit.
-const maxSnapshotBytes = 800 * 1024 * 1024;
+const maxSnapshotBytes = parseByteLimit(values["max-snapshot-bytes"], 800 * 1024 * 1024, "--max-snapshot-bytes");
 // Leave the rest of the snapshot budget for reader pages, search and scripts.
-const maxMediaBytes = 512 * 1024 * 1024;
+const maxMediaBytes = parseByteLimit(values["max-media-bytes"], 512 * 1024 * 1024, "--max-media-bytes");
 const outputSizes = new Map<string, number>();
 let outputBytes = 0;
 
@@ -77,6 +85,13 @@ function original(raw: string): string | null {
   } catch { /* Missing source URLs remain unlinked. */ }
   return null;
 }
+class DetailUnavailableError extends Error {
+  readonly redirectTo: string | null;
+  constructor(message: string, redirectTo: string | null = null) {
+    super(message);
+    this.redirectTo = redirectTo;
+  }
+}
 async function get(route: string): Promise<Response> {
   const target = routeUrl(route);
   if (target.origin !== origin) throw new Error(`Invalid local route: ${route}`);
@@ -86,6 +101,26 @@ async function get(route: string): Promise<Response> {
 }
 async function html(route: string): Promise<string> {
   const response = await get(route);
+  if (!response.headers.get("content-type")?.includes("text/html")) throw new Error(`${route}: expected HTML`);
+  const content = await response.text();
+  if (!content.includes('id="main"')) throw new Error(`${route}: no reader page`);
+  return content;
+}
+async function detailHtml(route: string): Promise<string> {
+  const target = routeUrl(route);
+  if (target.origin !== origin) throw new Error(`Invalid local route: ${route}`);
+  const response = await fetch(target, { redirect: "manual", signal: AbortSignal.timeout(20_000) });
+  if (response.status === 404 || response.status === 410) {
+    throw new DetailUnavailableError(`${target.pathname}: HTTP ${response.status}`);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    const location = response.headers.get("location");
+    const redirected = location ? asLocal(new URL(location, target).href) : null;
+    const dest = redirected ? destination(redirected) : null;
+    if (dest !== null) throw new DetailUnavailableError(`${target.pathname}: HTTP ${response.status} -> ${dest}`, dest);
+    throw new Error(`${target.pathname}: unexpected HTTP ${response.status} redirect${location ? ` to ${location}` : ""}`);
+  }
+  if (!response.ok) throw new Error(`${target.pathname}: HTTP ${response.status}`);
   if (!response.headers.get("content-type")?.includes("text/html")) throw new Error(`${route}: expected HTML`);
   const content = await response.text();
   if (!content.includes('id="main"')) throw new Error(`${route}: no reader page`);
@@ -147,6 +182,8 @@ function destination(url: URL): string | null {
     const page = Number(topicPage[2]);
     if (Number.isSafeInteger(page) && page >= 1) return `topics/${topicPage[1]}/${page > 1 ? `page/${page}/` : ""}`;
   }
+  const itemOriginal = pathname.match(/^\/items\/([a-zA-Z0-9_-]+)\/original$/);
+  if (itemOriginal && idPattern.test(itemOriginal[1]!)) return `items/${itemOriginal[1]!}/original/`;
   const detail = pathname.match(/^\/(items|story|topics|daily|weekly|monthly)\/([a-zA-Z0-9_-]+)$/);
   if (!detail || !topicPattern.test(detail[2]!)) return null;
   if (detail[1] === "items" && !idPattern.test(detail[2]!)) return null;
@@ -314,7 +351,9 @@ for (const [route, currentTimeline] of timelines) {
           const target = `/api/site/groups/${encodeURIComponent(card.group.factId)}/reports${query.size ? `?${query}` : ""}`;
           const groupKey = createHash("sha256").update(target).digest("hex").slice(0, 20);
           groupRequests.set(groupKey, target);
-          slot.find("button[aria-expanded]").filter((_i, el) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test(rendered(el).text().trim())).attr("data-snapshot-group", groupKey).removeAttr("aria-haspopup");
+          const groupButtons = slot.find("button[data-group-toggle]");
+          (groupButtons.length ? groupButtons : slot.find("button[aria-expanded]").filter((_i, el) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test(rendered(el).text().trim())))
+            .attr("data-snapshot-group", groupKey).removeAttr("aria-haspopup");
         }
         if (slot.length) section.find("ol").first().append(rendered.html(slot));
       }
@@ -380,7 +419,7 @@ const isFeedPath = (pathname: string) => /^\/feed(?:\.xml$|\/)/.test(pathname);
 // Export linked public detail pages. Feed entries can outlast the HTML lists that originally linked to them.
 const pending = new Set<string>();
 const addDetail = (dest: string | null) => {
-  if (dest && /^(?:(?:items|story|daily|weekly|monthly)\/[^/?]+|topics\/[^/?]+(?:\/page\/\d+)?)\/$/.test(dest) && !pages.has(dest)) pending.add(dest);
+  if (dest && /^(?:items\/[^/?]+(?:\/original)?|(?:story|daily|weekly|monthly)\/[^/?]+|topics\/[^/?]+(?:\/page\/\d+)?)\/$/.test(dest) && !pages.has(dest)) pending.add(dest);
 };
 for (const $ of feedDocuments.values()) {
   $("item > link").each((_i, el) => {
@@ -404,19 +443,43 @@ for (const item of poolItems.values()) pending.add(`items/${item.id}/`);
 for (const item of stats?.latest ?? []) if (idPattern.test(item.id)) pending.add(`items/${item.id}/`);
 for (const group of groupReports.values()) for (const report of group.reports) if (idPattern.test(report.id)) pending.add(`items/${report.id}/`);
 const failed = new Set<string>();
+const detailRedirects = new Map<string, string>();
 while (pending.size) {
   const batch = [...pending].sort().filter((route) => !pages.has(route) && !failed.has(route));
   pending.clear();
   if (!batch.length) break;
+  const detailFailures: string[] = [];
   await batches(batch, async (route) => {
+    const inputRoute = inputFor(route);
     try {
-      const markup = await html(inputFor(route));
+      const markup = await detailHtml(inputRoute);
       pages.set(route, markup);
       addLinks(markup);
-    } catch {
-      failed.add(route);
+    } catch (error) {
+      if (error instanceof DetailUnavailableError) {
+        failed.add(route);
+        if (error.redirectTo) {
+          detailRedirects.set(route, error.redirectTo);
+          addDetail(error.redirectTo);
+        }
+      } else {
+        const reason = error instanceof Error ? error.message : String(error);
+        detailFailures.push(`${inputRoute} (${reason})`);
+      }
     }
   });
+  if (detailFailures.length) {
+    throw new Error(`Aborting snapshot export after upstream detail failure(s):\n  ${detailFailures.join("\n  ")}`);
+  }
+}
+function resolveExportedDest(dest: string): string {
+  let current = dest;
+  const seen = new Set<string>();
+  while (detailRedirects.has(current) && !seen.has(current)) {
+    seen.add(current);
+    current = detailRedirects.get(current)!;
+  }
+  return current;
 }
 
 for (const [feedPath, $] of feedDocuments) {
@@ -711,7 +774,14 @@ function mediaImage(source: unknown): { url: string; width?: number; height?: nu
     ...(typeof view.alt === "string" && view.alt.trim() ? { alt: view.alt.trim() } : {}),
   };
 }
-const clientSource = await readFile(new URL("../deploy/pages/static.js", import.meta.url), "utf8");
+const platformFilterOptions: Array<[string, string]> = PLATFORM_GROUPS.flatMap((group) => [
+  [group.label, group.key],
+  ...group.platforms.map((platform): [string, string] => [platform.label, platform.key]),
+]);
+const rawClientSource = await readFile(new URL("../deploy/pages/static.js", import.meta.url), "utf8");
+const platformPlaceholder = "/* __SNAPSHOT_PLATFORMS__ */ []";
+if (!rawClientSource.includes(platformPlaceholder)) throw new Error("deploy/pages/static.js is missing platform filter placeholder");
+const clientSource = rawClientSource.replace(platformPlaceholder, () => JSON.stringify(platformFilterOptions));
 const clientHash = createHash("sha256").update(clientSource).digest("hex").slice(0, 12);
 const clientPath = `assets/snapshot-${clientHash}.js`;
 await emit(clientPath, clientSource);
@@ -805,24 +875,31 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   $("head").prepend(`<script>${themeInit}</script>`);
   $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script><script type="speculationrules">${speculationRules}</script>`);
   if (route === "about/") {
-    const canvas = $('section[aria-labelledby="how"] canvas').first();
+    const canvas = $("canvas[data-about-river]").first().length ? $("canvas[data-about-river]").first() : $('section[aria-labelledby="how"] canvas').first();
     const river = canvas.parent();
     if (canvas.length && river.length) {
       canvas.next("div").remove();
       canvas.replaceWith('<div data-snapshot-river="" class="absolute inset-0"></div>');
-      $('section[aria-labelledby="how"] a').filter((_i, el) => $(el).find("span").first().text().trim() === "最近精选").attr("data-snapshot-latest", "");
+      const latestLinks = $("a[data-about-latest]");
+      (latestLinks.length ? latestLinks : $('section[aria-labelledby="how"] a').filter((_i, el) => $(el).find("span").first().text().trim() === "最近精选")).attr("data-snapshot-latest", "");
       $("head").append(`<script defer src="${publicUrl(riverPath)}"></script>`);
     }
-    const subscriptions = $("p").filter((_i, el) => $(el).text().trim() === "也可以用 RSS、API、MCP 订阅");
+    const subscriptions = $("[data-about-subscriptions]").length ? $("[data-about-subscriptions]") : $("p").filter((_i, el) => $(el).text().trim() === "也可以用 RSS、API、MCP 订阅");
     if (feedDocuments.size) subscriptions.text("也可以用 RSS 订阅");
     else subscriptions.remove();
-    $("p").filter((_i, el) => $(el).text().includes("原文版权归各来源所有") && $(el).find('a[href="/feedback"]').length > 0)
-      .text(`${SITE.name} 是聚合摘要和阅读索引，原文版权归各来源所有。`);
+    const copyright = $("[data-about-copyright]").length
+      ? $("[data-about-copyright]")
+      : $("p").filter((_i, el) => $(el).text().includes("原文版权归各来源所有") && $(el).find('a[href="/feedback"]').length > 0);
+    copyright.text(`${SITE.name} 是聚合摘要和阅读索引，原文版权归各来源所有。`);
   }
   const reportVisual = reportVisuals.get(route);
   if (reportVisual) {
-    const halftone = $("header canvas").filter((_i, el) => $(el).parent().is("span")).first().parent();
-    const dots = $("header canvas").filter((_i, el) => $(el).parent().is("div")).first().parent();
+    const halftone = $("[data-report-halftone]").first().length
+      ? $("[data-report-halftone]").first()
+      : $("header canvas").filter((_i, el) => $(el).parent().is("span")).first().parent();
+    const dots = $("[data-report-dots]").first().length
+      ? $("[data-report-dots]").first()
+      : $("header canvas").filter((_i, el) => $(el).parent().is("div")).first().parent();
     if (halftone.length) halftone.attr("data-snapshot-halftone", "");
     if (dots.length) dots.attr("data-snapshot-dots", "");
     if (halftone.length || dots.length) {
@@ -852,11 +929,37 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   const ogPageName = ogPageCardName($('meta[property="og:image"]').attr("content"));
   const pageOgImage = ogPageName && exportedOgPages.has(ogPageName) ? publicUrl(`og/pages/${ogPageName}.png`) : publicUrl("og/site.png");
   $('meta[property="og:image"], meta[name="twitter:image"]').attr("content", pageOgImage);
-  const itemId = route.match(/^items\/([a-zA-Z0-9_-]+)\/$/)?.[1];
+  const itemId = route.match(/^items\/([a-zA-Z0-9_-]+)(?:\/original)?\/$/)?.[1];
   if (itemId) $("body").attr("data-snapshot-item", itemId);
+  const itemSourceLink = itemId
+    ? (original($("main a[data-original-link][href]").first().attr("href") ?? "")
+      ?? original(items.get(itemId)?.links.original ?? ""))
+    : null;
+  if (itemId && route === `items/${itemId}/` && !pages.has(`items/${itemId}/original/`)) {
+    const langNav = $('nav[aria-label="正文语言"]');
+    const originalTab = langNav.find("a[href]").filter((_i, el) => asLocal($(el).attr("href") ?? "")?.pathname === `/items/${itemId}/original`);
+    if (originalTab.length) {
+      const notice = $("[data-item-incomplete-translation]").length
+        ? $("[data-item-incomplete-translation]")
+        : $("p").filter((_i, el) => $(el).text().trim() === "译文尚不完整，完整内容请切换到原文。");
+      if (itemSourceLink) {
+        originalTab.attr({ href: itemSourceLink, target: "_blank", rel: "noopener noreferrer" });
+        if (notice.length) {
+          notice.empty().append("译文尚不完整，完整内容请前往")
+            .append($("<a></a>").attr({ href: itemSourceLink, target: "_blank", rel: "noopener noreferrer", class: "underline" }).text("原文链接"))
+            .append("查看。");
+        }
+      } else {
+        langNav.remove();
+        if (notice.length) notice.text("译文尚不完整。");
+      }
+    }
+  }
   // PhoneBar's original back control is a button, so record its destination
   // before the live application's event handlers are removed.
-  const phoneBack = $("header[data-phone-bar] > div > div").first().children("button").first();
+  const phoneBack = $("header[data-phone-bar] button[data-phone-back]").first().length
+    ? $("header[data-phone-bar] button[data-phone-back]").first()
+    : $("header[data-phone-bar] > div > div").first().children("button").first();
   const backLabel = phoneBack.text().trim();
   if (Object.hasOwn(backRoutes, backLabel)) phoneBack.attr("data-snapshot-back", backRoutes[backLabel]!);
   if (route.startsWith("story/")) {
@@ -864,7 +967,9 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     const navTargets: Record<string, string> = { "事件概览": "event-overview", "报道时间线": "event-reports", "热度走势": "event-heat" };
     $('[aria-label="事件内容导航"] [role="tab"]').each((_i, el) => {
       const button = $(el);
-      const target = Object.entries(navTargets).find(([label]) => button.text().trim().startsWith(label))?.[1];
+      const tabKey = button.attr("data-tab-key");
+      const target = (tabKey && Object.values(navTargets).includes(tabKey) ? tabKey : null)
+        ?? Object.entries(navTargets).find(([label]) => button.text().trim().startsWith(label))?.[1];
       if (target) button.attr("data-story-nav", target);
     });
     if (story) {
@@ -880,22 +985,30 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
         row.attr({ "data-story-report": report.id, "data-story-official": String(report.source.firstParty), "data-story-selected": String(report.selected), "data-story-at": report.publishedAt });
         row.parent("ol").parent("div").attr("data-story-day", beijingDate(report.publishedAt));
       });
+      const showOfficialBtn = $("button[data-story-show-official]").length
+        ? $("button[data-story-show-official]")
+        : $("button").filter((_i, el) => $(el).text().trim() === "在时间线筛选全部官方报道");
       if (mapped === story.timeline.length) {
         const filters: Record<string, string> = { "全部报道": "all", "官方一手": "official", "精选报道": "selected" };
         $('[aria-label="报道筛选"] [role="tab"]').each((_i, el) => {
           const button = $(el);
-          const filter = Object.entries(filters).find(([label]) => button.text().trim().startsWith(label))?.[1];
+          const tabKey = button.attr("data-tab-key");
+          const filter = (tabKey && Object.values(filters).includes(tabKey) ? tabKey : null)
+            ?? Object.entries(filters).find(([label]) => button.text().trim().startsWith(label))?.[1];
           if (filter) button.attr("data-story-filter", filter);
         });
-        $("button").filter((_i, el) => $(el).text().trim() === "在时间线筛选全部官方报道").attr("data-story-show-official", "");
+        showOfficialBtn.attr("data-story-show-official", "");
       } else {
         $('[aria-label="报道筛选"], select[aria-label="报道时间线排序"]').remove();
-        $("button").filter((_i, el) => $(el).text().trim() === "在时间线筛选全部官方报道").remove();
+        showOfficialBtn.remove();
       }
       const developments = new Map(story.developments.map((entry) => [entry.representative.id, entry]));
-      const developmentSection = $('select[aria-label="事件进展排序"]').closest("section");
+      const developmentList = $("ol[data-story-developments]").first();
+      const developmentSection = developmentList.length
+        ? developmentList.closest("section")
+        : $('select[aria-label="事件进展排序"]').closest("section");
       let mappedDevelopments = 0;
-      developmentSection.find("ol > li").each((_i, el) => {
+      (developmentList.length ? developmentList.children("li") : developmentSection.find("ol > li")).each((_i, el) => {
         const row = $(el);
         const href = asLocal(row.find("a[href]").first().attr("href") ?? "");
         const id = href?.pathname.match(/^\/items\/([a-zA-Z0-9_-]+)\/?$/)?.[1];
@@ -903,30 +1016,39 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
         if (entry) { row.attr("data-story-development-at", entry.firstReportAt); mappedDevelopments++; }
       });
       if (developmentSection.length && mappedDevelopments !== story.developments.length) developmentSection.find('select[aria-label="事件进展排序"]').remove();
-      const heat = $("#event-heat > div").last();
+      const heat = $("[data-story-heat-chart]").first().length ? $("[data-story-heat-chart]").first() : $("#event-heat > div").last();
       if (heat.length) {
         heat.attr("data-snapshot-story-heat", JSON.stringify(story.heat));
         $("head").append(`<script defer src="${publicUrl(storyPath)}"></script>`);
       }
     } else {
       $('[aria-label="报道筛选"], select[aria-label="报道时间线排序"], select[aria-label="事件进展排序"]').remove();
-      $("button").filter((_i, el) => $(el).text().trim() === "在时间线筛选全部官方报道").remove();
+      ($("button[data-story-show-official]").length
+        ? $("button[data-story-show-official]")
+        : $("button").filter((_i, el) => $(el).text().trim() === "在时间线筛选全部官方报道")).remove();
     }
   }
   if (route === "starred/") $("body").attr("data-snapshot-view", "starred");
   if (route === "changelog/") {
     $("body").attr("data-snapshot-changelog", "");
-    $("main section[id^='d-'] > ol > li").each((_i, el) => {
-      const row = $(el);
-      const kind = row.children("div").first().children("span").eq(1).text().trim();
-      if (["更新", "优化", "公告", "下线"].includes(kind)) row.attr("data-changelog-kind", kind);
-    });
-    $("main h2").filter((_i, el) => $(el).text().trim() === "按类型看").closest("section").find("button[aria-pressed]").each((_i, el) => {
-      const button = $(el);
-      button.attr("data-changelog-filter", button.find("span.flex-1").first().text().trim());
-    });
+    if (!$("[data-changelog-kind]").length) {
+      $("main section[id^='d-'] > ol > li").each((_i, el) => {
+        const row = $(el);
+        const kind = row.children("div").first().children("span").eq(1).text().trim();
+        if (["更新", "优化", "公告", "下线"].includes(kind)) row.attr("data-changelog-kind", kind);
+      });
+    }
+    if (!$("[data-changelog-filter]").length) {
+      $("main h2").filter((_i, el) => $(el).text().trim() === "按类型看").closest("section").find("button[aria-pressed]").each((_i, el) => {
+        const button = $(el);
+        button.attr("data-changelog-filter", button.find("span.flex-1").first().text().trim());
+      });
+    }
     // Feedback is not offered on the static site; remove its whole card.
-    $("main h2").filter((_i, el) => $(el).text().trim() === "有想法或遇到问题").closest("section").remove();
+    const feedbackCard = $("[data-changelog-feedback]").length
+      ? $("[data-changelog-feedback]")
+      : $("main h2").filter((_i, el) => $(el).text().trim() === "有想法或遇到问题").closest("section");
+    feedbackCard.remove();
   }
   $("a[href]").each((_i, el) => {
     const link = $(el);
@@ -946,7 +1068,8 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
       else link.removeAttr("href");
       return;
     }
-    const dest = destination(local);
+    const rawDest = destination(local);
+    const dest = rawDest !== null ? resolveExportedDest(rawDest) : null;
     if (dest !== null && (dest.startsWith("search/") || pages.has(dest))) {
       link.attr("href", publicUrl(dest) + (local.hash || ""));
       return;
@@ -955,6 +1078,10 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     const fallback = missingId ? original(items.get(missingId)?.links.original ?? "") : null;
     if (fallback) link.attr({ href: fallback, target: "_blank", rel: "noopener noreferrer" });
     else if (/^\/(?:feedback|agent|admin)/.test(local.pathname)) {
+      if ((route === "privacy/" || route === "terms/") && link.closest(".prose").length > 0) {
+        link.replaceWith(link.text());
+        return;
+      }
       const row = link.closest("li");
       if (row.length && row.text().trim() === link.text().trim()) row.remove();
       else link.remove();
@@ -962,10 +1089,13 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     else link.removeAttr("href");
   });
   $("form[role=search]").attr({ action: publicUrl("search/"), method: "get" });
-  $("button[title='更多操作'], button[aria-label='更多操作'], button[aria-label='导入文件']").remove();
+  $("button[title='更多操作'], button[aria-label='更多操作'], button[aria-label='导入文件'], button[data-starred-io]").remove();
   $("button").filter((_i, el) => ["导入文件", "导出"].includes($(el).text().trim())).remove();
   // Keep a real expansion control only when its public group was captured successfully.
-  $("button[aria-expanded]").filter((_i, el) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test($(el).text().trim())).each((_i, el) => {
+  const groupToggles = $("button[data-group-toggle]").length
+    ? $("button[data-group-toggle]")
+    : $("button[aria-expanded]").filter((_i, el) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test($(el).text().trim()));
+  groupToggles.each((_i, el) => {
     const button = $(el);
     if (groupReports.has(button.attr("data-snapshot-group") ?? "")) return;
     const label = $("<span></span>").attr("class", button.attr("class") ?? "").html(button.html() ?? "");
@@ -989,6 +1119,29 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     const node = $(el);
     const rewritten = rewriteSrcset(node.attr("srcset") ?? "");
     if (rewritten) node.attr("srcset", rewritten); else node.removeAttr("srcset");
+  });
+  // Without React event handlers, image lightbox buttons would be inert; replace them with
+  // links to the exported image (or non-interactive thumbnails when the image was not saved).
+  $("button[data-media-zoom], button[aria-label^='查看大图'], button[aria-label^='查看图片']").each((_i, el) => {
+    const button = $(el);
+    const img = button.find("img").first();
+    const href = img.length && img.attr("hidden") === undefined ? (img.attr("src") ?? "") : "";
+    const classes = (button.attr("class") ?? "").replace(/\bcursor-zoom-in\b/g, "").replace(/\s+/g, " ").trim();
+    if (href) {
+      const anchor = $("<a></a>").attr({
+        href,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        ...(button.attr("aria-label") ? { "aria-label": button.attr("aria-label")! } : {}),
+        ...(classes ? { class: classes } : {}),
+      }).html(button.html() ?? "");
+      button.replaceWith(anchor);
+    } else {
+      const span = $("<span></span>").attr({
+        ...(classes ? { class: classes } : {}),
+      }).html(button.html() ?? "");
+      button.replaceWith(span);
+    }
   });
   $("picture").each((_i, el) => {
     const picture = $(el);
@@ -1042,7 +1195,10 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     // The live page says the ranking is real time; the snapshot can only claim the window it was
     // computed over, which the hot response states (or, without it, no window at all).
     const heatLabel = hot?.windowHours ? `近 ${hot.windowHours} 小时热度` : "近期热度";
-    $("header").find("div").filter((_i, el) => $(el).children().length > 0 && $(el).text().trim() === "实时热度").contents().each((_i, el) => {
+    const hotStatusLabel = $("[data-hot-status-label]").length
+      ? $("[data-hot-status-label]")
+      : $("header").find("div").filter((_i, el) => $(el).children().length > 0 && $(el).text().trim() === "实时热度");
+    hotStatusLabel.contents().each((_i, el) => {
       if (el.type === "text") el.data = el.data.replace("实时热度", heatLabel);
     });
     const recent = pool.items.filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`) && Number.isFinite(Date.parse(item.publishedAt ?? item.timelineAt)))
@@ -1139,7 +1295,10 @@ for (const route of ["", ...selectedFilters]) {
   wrapper.append(sourcePage.html(day));
   const first = $("main section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).first();
   if (first.length) first.before(wrapper);
-  else $("main > div > div.pb-6").first().append(wrapper);
+  else {
+    const feedPage = $("[data-feed-page]").first();
+    (feedPage.length ? feedPage : $("main > div > div.pb-6").first()).append(wrapper);
+  }
   await emit(`${route}index.html`, $.html());
 }
 // Reuse the already-sanitized, original list rows and day headers in local search.
@@ -1168,13 +1327,33 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
 // The search page shares the original list shell and is populated locally from public snapshot data.
 {
   const $ = load(await readFile(path.join(output, "all/index.html"), "utf8"));
+  const searchTitle = `搜索 · ${SITE.name}`;
+  const searchDescription = `搜索 ${SITE.name} 静态快照已收录的游戏资讯、标签与平台筛选结果。`;
+  const searchUrl = publicUrl("search/");
+  const searchImage = publicUrl("og/site.png");
+  const upsertHead = (selector: string, tag: string, attrs: Record<string, string>) => {
+    const existing = $(selector);
+    if (existing.length) existing.attr(attrs);
+    else $("head").append($(`<${tag}>`).attr(attrs));
+  };
   $("body").attr("data-snapshot-view", "search");
-  $("title").text(`搜索 · ${SITE.name}`);
-  $('link[rel="canonical"]').attr("href", publicUrl("search/"));
-  const list = $("main > div > div.pb-6 > div.transition-opacity").first();
+  if ($("title").length) $("title").text(searchTitle);
+  else $("head").append($("<title></title>").text(searchTitle));
+  upsertHead('link[rel="canonical"]', "link", { rel: "canonical", href: searchUrl });
+  upsertHead('meta[name="description"]', "meta", { name: "description", content: searchDescription });
+  upsertHead('meta[name="robots"]', "meta", { name: "robots", content: "noindex" });
+  upsertHead('meta[property="og:title"]', "meta", { property: "og:title", content: searchTitle });
+  upsertHead('meta[property="og:description"]', "meta", { property: "og:description", content: searchDescription });
+  upsertHead('meta[property="og:url"]', "meta", { property: "og:url", content: searchUrl });
+  upsertHead('meta[property="og:image"]', "meta", { property: "og:image", content: searchImage });
+  upsertHead('meta[name="twitter:title"]', "meta", { name: "twitter:title", content: searchTitle });
+  upsertHead('meta[name="twitter:description"]', "meta", { name: "twitter:description", content: searchDescription });
+  upsertHead('meta[name="twitter:image"]', "meta", { name: "twitter:image", content: searchImage });
+  const list = $("[data-feed-list]").first().length ? $("[data-feed-list]").first() : $("main > div > div.pb-6 > div.transition-opacity").first();
   list.empty().attr("data-search-results", "");
   list.before('<p data-search-status="" role="status" class="snapshot-search-status">正在加载…</p>');
-  $("main > div > div.pb-6 > nav[aria-label='分页']").remove();
+  const feedPage = $("[data-feed-page]").first();
+  (feedPage.length ? feedPage.children("nav[aria-label='分页']") : $("main > div > div.pb-6 > nav[aria-label='分页']")).remove();
   await emit("search/index.html", $.html());
 }
 await emit(".nojekyll", "");

@@ -37,7 +37,8 @@ def head_blobs(checkout: Path, ref: str, *paths: str) -> dict[str, str]:
         capture_output=True, check=False,
     )
     if result.returncode != 0:
-        return {}
+        detail = result.stderr.decode("utf-8", errors="replace").strip() or f"exit {result.returncode}"
+        raise RuntimeError(f"Failed to read git tree for {ref}: {detail}")
     blobs: dict[str, str] = {}
     for entry in result.stdout.split(b"\0"):
         if not entry:
@@ -47,6 +48,20 @@ def head_blobs(checkout: Path, ref: str, *paths: str) -> dict[str, str]:
         if len(parts) >= 3 and parts[1] == b"blob":
             blobs[raw_path.decode("utf-8")] = parts[2].decode("ascii")
     return blobs
+
+
+def has_parent_commit(checkout: Path) -> bool:
+    result = subprocess.run(
+        ["git", "-C", str(checkout), "rev-list", "--parents", "-n", "1", "HEAD"],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"exit {result.returncode}"
+        raise RuntimeError(f"Failed to inspect git HEAD parents: {detail}")
+    commits = result.stdout.strip().split()
+    if not commits:
+        raise RuntimeError("Failed to inspect git HEAD parents: empty rev-list output")
+    return len(commits) > 1
 
 
 def prefetch_blobs(checkout: Path, oids: list[str]) -> None:
@@ -130,7 +145,7 @@ def retain(snapshot: Path, checkout: Path, now: int | None = None) -> None:
     if not had_history:
         # The first rollout may already have cached pages from the parent commit.
         # Bootstrap its assets once; subsequent runs age them using the manifest.
-        parent_tree = head_blobs(checkout, "HEAD^", "assets", "media") if git_checkout else {}
+        parent_tree = head_blobs(checkout, "HEAD^", "assets", "media") if (git_checkout and has_parent_commit(checkout)) else {}
         parent_candidates = [
             name for name in parent_tree
             if safe_asset(name) and name not in current and name not in retired

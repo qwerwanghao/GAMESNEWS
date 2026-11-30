@@ -177,7 +177,7 @@ function hostOf(url: string): string {
   }
 }
 
-/** The byline, unless the source's name already says it (公众号：卡尔的AI沃茨 by AI沃茨, Claude：YouTube by Claude). */
+/** The byline, unless the source's name already says it (游研社 by 游研社, PlayStation Blog by PlayStation). */
 function bylineOf(author: string | null, source: string): string | null {
   const key = (s: string) => s.toLowerCase().replace(/[\s\p{P}]/gu, "");
   const a = author ? key(author) : "";
@@ -185,7 +185,7 @@ function bylineOf(author: string | null, source: string): string | null {
   return a && !s.includes(a) && !a.includes(s) ? author : null;
 }
 
-/** "11月7日 AI 日报 · 头条": the daily that carries the article, named as the site names its issues. */
+/** "11月7日 游戏日报 · 头条": the daily that carries the article, named as the site names its issues. */
 function dailyName(daily: NonNullable<SiteItemDetail["daily"]>): string {
   return `${reportDateLabel("daily", daily.key)} ${withSubject(REPORT_NAMES.daily)}${daily.lead ? " · 头条" : ""}`;
 }
@@ -638,7 +638,7 @@ function ItemView({ item, followups }: Loaded) {
                 )}
               </div>
               {hasTranslation && lang === "zh" && !item.body.complete && (
-                <p className="mb-5 rounded-control bg-bg-sunk px-3 py-2 text-[13px] text-ink-3">译文尚不完整，完整内容请切换到原文。</p>
+                <p data-item-incomplete-translation="" className="mb-5 rounded-control bg-bg-sunk px-3 py-2 text-[13px] text-ink-3">译文尚不完整，完整内容请切换到原文。</p>
               )}
               <ArticleBody html={bodyHtml} />
             </section>

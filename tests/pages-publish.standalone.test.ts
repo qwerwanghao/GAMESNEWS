@@ -1,21 +1,22 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import vm from "node:vm";
 import sharp from "sharp";
 import { load } from "cheerio";
 import { chromium } from "@playwright/test";
 import { SITE_ROOT_META } from "../deploy/pages/site-root.ts";
+import { PLATFORM_GROUPS } from "../industry/platforms.ts";
 
 const published = "https://example.invalid/gamehot/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
-const documentHtml = (body = "") => `<html><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div class="pb-6">${body}<div class="transition-opacity"></div></div></div></main></body></html>`;
+const documentHtml = (body = "") => `<html><head><meta charset="utf-8"><title>GAMEHOT</title><meta name="description" content="默认描述"><meta property="og:title" content="默认OG"><meta property="og:description" content="默认OG描述"><meta name="twitter:title" content="默认TW"><meta name="twitter:description" content="默认TW描述"><link rel="canonical" href="http://127.0.0.1:3000/"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`;
 
-async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; firstParty?: unknown[]; feeds?: Record<string, string>; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; mediaBudget?: number; padding?: number } = {}) {
+async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; statusByPath?: Record<string, number>; redirects?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; firstParty?: unknown[]; feeds?: Record<string, string>; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; mediaBudget?: number; padding?: number } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "gamehot-pages-media-"));
   const output = path.join(directory, "snapshot");
   const requested: string[] = [];
@@ -61,6 +62,16 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
         else response.writeHead(404).end();
         return;
       }
+      const redirectLocation = options.redirects?.[url.pathname + url.search] ?? options.redirects?.[url.pathname];
+      if (redirectLocation) {
+        response.writeHead(301, { location: redirectLocation }).end();
+        return;
+      }
+      const forcedStatus = options.statusByPath?.[url.pathname + url.search] ?? options.statusByPath?.[url.pathname];
+      if (forcedStatus !== undefined) {
+        response.writeHead(forcedStatus, { "content-type": "text/plain" }).end(`HTTP ${forcedStatus}`);
+        return;
+      }
       const routeBody = options.htmlByPath?.[url.pathname + url.search] ?? options.htmlByPath?.[url.pathname]
         ?? (url.pathname === "/" && !url.search ? options.home ?? "" : url.pathname === "/daily" ? options.reportPage ?? "" : "");
       response.writeHead(200, { "content-type": "text/html" }).end(documentHtml(routeBody));
@@ -68,23 +79,10 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const source = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const args: string[] = [];
-  const budgets = { maxSnapshotBytes: options.budget, maxMediaBytes: options.mediaBudget };
-  if (Object.values(budgets).some((value) => value !== undefined)) {
-    // Exercise the real exporter against small media and snapshot limits.
-    const hook = path.join(directory, "budget-hook.mjs");
-    await writeFile(hook, `import { registerHooks } from 'node:module';
-const budgets = ${JSON.stringify(budgets)};
-registerHooks({ load(url, context, nextLoad) {
-  const result = nextLoad(url, context);
-  if (!url.endsWith('/scripts/export-pages.ts')) return result;
-  const source = String(result.source).replace(/const (maxSnapshotBytes|maxMediaBytes) = [^;]+;/g,
-    (line, name) => budgets[name] === undefined ? line : 'const ' + name + ' = ' + budgets[name] + ';');
-  return { ...result, source };
-} });`);
-    args.push("--import", pathToFileURL(hook).href);
-  }
-  const child = spawn(process.execPath, [...args, "scripts/export-pages.ts", "--source", source, "--url", published, "--output", output], { stdio: ["ignore", "pipe", "pipe"] });
+  const cliArgs = ["scripts/export-pages.ts", "--source", source, "--url", published, "--output", output];
+  if (options.budget !== undefined) cliArgs.push("--max-snapshot-bytes", String(options.budget));
+  if (options.mediaBudget !== undefined) cliArgs.push("--max-media-bytes", String(options.mediaBudget));
+  const child = spawn(process.execPath, cliArgs, { stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "", stderr = "";
   child.stdout.on("data", (chunk) => { stdout += chunk; }); child.stderr.on("data", (chunk) => { stderr += chunk; });
   const status = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
@@ -453,7 +451,43 @@ test("Pages emits sw.js, injects LCP preload links, and strips redundant AVIF so
   try {
     assert.equal(fixture.status, 0, fixture.stderr);
     const sw = await readFile(path.join(fixture.output, "sw.js"), "utf8");
-    assert.match(sw, /gamehot-immutable-v1/);
+    const runSwActivate = async (scope: string, initialCaches: string[]) => {
+      const store = new Set(initialCaches);
+      const listeners = new Map<string, (event: unknown) => void>();
+      const sandbox = {
+        URL,
+        caches: {
+          keys: async () => [...store],
+          delete: async (name: string) => store.delete(name),
+          open: async () => null,
+        },
+        self: {
+          location: { origin: "https://example.invalid" },
+          registration: { scope },
+          clients: { claim: async () => {} },
+          skipWaiting: async () => {},
+          addEventListener: (type: string, fn: (event: unknown) => void) => listeners.set(type, fn),
+        },
+      };
+      vm.runInNewContext(sw, sandbox);
+      let pending: Promise<unknown> = Promise.resolve();
+      listeners.get("activate")?.({ waitUntil: (p: Promise<unknown>) => { pending = p; } });
+      await pending;
+      return [...store];
+    };
+    const scopeA = encodeURIComponent("/gamehot/");
+    const scopeB = encodeURIComponent("/other-site/");
+    const remaining = await runSwActivate("https://example.invalid/gamehot/", [
+      `gamehot-immutable-${scopeA}-v0`,
+      `gamehot-immutable-${scopeA}-v1`,
+      `gamehot-immutable-${scopeB}-v0`,
+      `gamehot-immutable-${scopeB}-v1`,
+    ]);
+    assert.deepEqual(remaining.sort(), [
+      `gamehot-immutable-${scopeA}-v1`,
+      `gamehot-immutable-${scopeB}-v0`,
+      `gamehot-immutable-${scopeB}-v1`,
+    ], "SW activation only deletes stale caches belonging to its own scope");
     const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
     const rulesEl = $('head script[type="speculationrules"]');
     assert.equal(rulesEl.length, 1);
@@ -636,12 +670,15 @@ test("Pages blobless clone retains recently retired assets and removes expired o
 
     execFileSync("git", ["clone", "--quiet", "--depth=2", "--filter=blob:none", "--no-checkout", "--single-branch", "--branch", "main", `file://${remote}`, clone]);
     assert.equal(execFileSync("git", ["-C", clone, "ls-files"], { encoding: "utf8" }).trim(), "");
-    const retainRun = spawnSync("python3", ["deploy/pages/retain-assets.py", snapshot, clone], {
-      encoding: "utf8",
-      env: { ...process.env, GIT_TRACE: "1" },
-    });
+    const uploadPackLog = path.join(fixture, "upload-pack.log");
+    const uploadPackWrapper = path.join(fixture, "count-upload-pack.sh");
+    await writeFile(uploadPackWrapper, `#!/usr/bin/env bash\nprintf 'fetch\\n' >> ${JSON.stringify(uploadPackLog)}\nexec git-upload-pack "$@"\n`);
+    await chmod(uploadPackWrapper, 0o755);
+    execFileSync("git", ["-C", clone, "config", "remote.origin.uploadpack", uploadPackWrapper]);
+    const countFetches = async () => (await readFile(uploadPackLog, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).length;
+    const retainRun = spawnSync("python3", ["deploy/pages/retain-assets.py", snapshot, clone], { encoding: "utf8" });
     assert.equal(retainRun.status, 0, retainRun.stderr);
-    const fetchCount = retainRun.stderr.split("\n").filter((line) => line.includes("built-in: git fetch")).length;
+    const fetchCount = await countFetches();
     assert.equal(fetchCount, 2, `Expected batched promisor fetches (1 history + 1 batch for retired blobs), got ${fetchCount}`);
     execFileSync("git", ["-C", clone, "rm", "-qr", "--cached", "--ignore-unmatch", "--", "."]);
     for (const entry of await readdir(clone)) {
@@ -650,13 +687,10 @@ test("Pages blobless clone retains recently retired assets and removes expired o
     execFileSync("cp", ["-a", `${snapshot}/.`, `${clone}/`]);
     execFileSync("git", ["-C", clone, "add", "--all"]);
     execFileSync("git", ["-C", clone, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Update snapshot"]);
-    const pushRun = spawnSync("git", ["-C", clone, "push", "--no-thin", "--quiet", "origin", "HEAD:refs/heads/main"], {
-      encoding: "utf8",
-      env: { ...process.env, GIT_TRACE: "1" },
-    });
+    const fetchesBeforePush = await countFetches();
+    const pushRun = spawnSync("git", ["-C", clone, "push", "--no-thin", "--quiet", "origin", "HEAD:refs/heads/main"], { encoding: "utf8" });
     assert.equal(pushRun.status, 0, pushRun.stderr);
-    const pushFetchCount = pushRun.stderr.split("\n").filter((line) => line.includes("built-in: git fetch")).length;
-    assert.equal(pushFetchCount, 0, `Expected git push --no-thin to fetch 0 promisor blobs, got ${pushFetchCount}`);
+    assert.equal((await countFetches()) - fetchesBeforePush, 0, "Expected git push --no-thin to fetch 0 promisor blobs");
 
     const verify = path.join(fixture, "verify");
     execFileSync("git", ["clone", "--quiet", `file://${remote}`, verify]);
@@ -812,12 +846,13 @@ test("Pages preserves PhoneBar on /starred/ across render and unstar, and caps l
   } finally { await browser.close(); }
 });
 
-test("Pages toggles BackToTop, restores modal focus with aria-labelledby, and aligns mobile filter parity", async () => {
+test("Pages toggles BackToTop, traps and restores modal focus with aria-labelledby, and aligns mobile filter parity", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(3000);
-    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
+    const platformMeta = JSON.stringify(PLATFORM_GROUPS.flatMap((g) => [[g.label, g.key], ...g.platforms.map((p) => [p.label, p.key])])).replaceAll('"', "&quot;");
+    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><meta name="snapshot-platforms" content="${platformMeta}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
       <nav aria-label="筛选"><a href="${published}all/">全部</a><a href="${published}filtered/all/s-releases/">新作发售</a></nav>
       <nav aria-label="按平台找全部动态">
         <a href="${published}filtered/all/p-pc/" data-platform-group="pc">PC</a>
@@ -828,6 +863,7 @@ test("Pages toggles BackToTop, restores modal focus with aria-labelledby, and al
       </nav>
       <input id="site-search"><p data-search-status></p><div data-search-results></div>
       <button type="button" aria-label="筛选（已选）">筛选</button>
+      <button type="button" id="outside-btn">背景按钮</button>
       <div style="height: 3000px"></div>
     </div></div></main><button type="button" aria-label="回到顶部" class="pointer-events-none translate-y-2 opacity-0">顶</button></body>`;
     await page.route("https://example.invalid/**", async (route) => {
@@ -861,10 +897,20 @@ test("Pages toggles BackToTop, restores modal focus with aria-labelledby, and al
     assert.ok(await dialog.evaluate((el) => el.contains(document.activeElement)));
     assert.equal(await dialog.getByRole("link", { name: "新作发售" }).getAttribute("aria-current"), "true");
     assert.equal(await dialog.getByRole("link", { name: "不限" }).count(), 1);
-    for (const label of ["PC", "主机", "PlayStation", "Xbox", "手游", "掌机", "Switch", "VR"]) {
+    for (const label of ["PC", "主机", "PlayStation", "Xbox", "手游", "App Store", "掌机", "Switch", "VR"]) {
       assert.equal(await dialog.getByRole("link", { name: label, exact: true }).count(), 1);
     }
+    assert.equal(await dialog.getByRole("link", { name: "Apple Store", exact: true }).count(), 0);
     assert.equal(await dialog.getByRole("link", { name: "Steam", exact: true }).getAttribute("aria-current"), "page");
+
+    // Keyboard Tab and Shift+Tab must stay trapped inside the modal and wrap cleanly.
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await dialog.evaluate((el) => el.contains(document.activeElement)), "Shift+Tab wraps to last element inside dialog");
+    const lastText = await page.evaluate(() => document.activeElement?.textContent?.trim());
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "关闭", "Tab wraps from last element back to close button");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), lastText, "Shift+Tab from first element wraps to last element");
 
     await page.keyboard.press("Escape");
     assert.equal(await dialog.count(), 0);
@@ -909,6 +955,213 @@ test("retain-assets.py recovers from corrupt history and rejects boolean timesta
     assert.equal(typeof boolHistory.retired["media/t.webp"], "number");
     assert.equal(typeof boolHistory.retired["media/f.webp"], "number");
     assert.ok((boolHistory.retired["media/t.webp"] as number) > 1_000_000_000);
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test("Pages exports translated /items/:id/original pages and degrades unavailable originals without dead links", async () => {
+  const fixture = await exportFixture({
+    home: '<a href="/items/trans1">有原文</a><a href="/items/trans2">原文下架</a><a href="/items/trans3">无外链</a>',
+    htmlByPath: {
+      "/items/trans1": '<a data-original-link="" href="https://news.example/trans1">打开原文</a><nav aria-label="正文语言"><a href="/items/trans1">中文</a><a href="/items/trans1/original">原文</a></nav>',
+      "/items/trans1/original": '<a data-original-link="" href="https://news.example/trans1">打开原文</a><nav aria-label="正文语言"><a href="/items/trans1">中文</a><a href="/items/trans1/original">原文</a></nav><p>Original English body</p>',
+      "/items/trans2": '<a data-original-link="" href="https://news.example/trans2">打开原文</a><nav aria-label="正文语言"><a href="/items/trans2">中文</a><a href="/items/trans2/original">原文</a></nav><p data-item-incomplete-translation="">译文尚不完整，完整内容请切换到原文。</p>',
+      "/items/trans3": '<nav aria-label="正文语言"><a href="/items/trans3">中文</a><a href="/items/trans3/original">原文</a></nav><p data-item-incomplete-translation="">译文尚不完整，完整内容请切换到原文。</p>',
+    },
+    statusByPath: {
+      "/items/trans2/original": 404,
+      "/items/trans3/original": 404,
+    },
+  });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const $t1 = load(await readFile(path.join(fixture.output, "items/trans1/index.html"), "utf8"));
+    assert.equal($t1('nav[aria-label="正文语言"] a').eq(1).attr("href"), `${published}items/trans1/original/`);
+    const $t1Orig = load(await readFile(path.join(fixture.output, "items/trans1/original/index.html"), "utf8"));
+    assert.equal($t1Orig('nav[aria-label="正文语言"] a').eq(0).attr("href"), `${published}items/trans1/`);
+    assert.equal($t1Orig("body").attr("data-snapshot-item"), "trans1");
+    assert.equal($t1Orig('link[rel="canonical"]').attr("href"), `${published}items/trans1/original/`);
+
+    const $t2 = load(await readFile(path.join(fixture.output, "items/trans2/index.html"), "utf8"));
+    const t2OrigLink = $t2('nav[aria-label="正文语言"] a').eq(1);
+    assert.equal(t2OrigLink.attr("href"), "https://news.example/trans2");
+    assert.equal(t2OrigLink.attr("target"), "_blank");
+    assert.equal($t2("[data-item-incomplete-translation] a").attr("href"), "https://news.example/trans2");
+    assert.equal($t2("nav[aria-label='正文语言'] a:not([href])").length, 0);
+
+    const $t3 = load(await readFile(path.join(fixture.output, "items/trans3/index.html"), "utf8"));
+    assert.equal($t3('nav[aria-label="正文语言"]').length, 0, "removes language switcher when neither original page nor verified external URL exists");
+    assert.equal($t3("[data-item-incomplete-translation]").text(), "译文尚不完整。");
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages skips 404 and follows 3xx in-site detail merges while aborting on 5xx upstream failures", async () => {
+  const okFixture = await exportFixture({
+    home: '<a href="/items/gone">已下架</a><a href="/story/old-story">旧事件</a>',
+    htmlByPath: { "/story/new-story": "<h1>合并后事件</h1>" },
+    statusByPath: { "/items/gone": 404 },
+    redirects: { "/story/old-story": "/story/new-story" },
+  });
+  try {
+    assert.equal(okFixture.status, 0, okFixture.stderr);
+    const $home = load(await readFile(path.join(okFixture.output, "index.html"), "utf8"));
+    assert.equal($home("a").filter((_, el) => $home(el).text() === "旧事件").attr("href"), `${published}story/new-story/`);
+    assert.match(await readFile(path.join(okFixture.output, "story/new-story/index.html"), "utf8"), /合并后事件/);
+  } finally { await okFixture.cleanup(); }
+
+  const errFixture = await exportFixture({
+    home: '<a href="/items/broken503">故障详情</a>',
+    statusByPath: { "/items/broken503": 503 },
+  });
+  try {
+    assert.notEqual(errFixture.status, 0, "5xx on detail page must abort export so previous snapshot is preserved");
+    assert.match(errFixture.stderr, /\/items\/broken503/);
+    assert.match(errFixture.stderr, /503/);
+  } finally { await errFixture.cleanup(); }
+});
+
+test("Pages replaces media zoom buttons, isolates search SEO metadata, injects platform options, and preserves policy contact links", async () => {
+  const fixture = await exportFixture({
+    home: [
+      `<button type="button" data-media-zoom="gallery" aria-label="查看大图：截图" class="group cursor-zoom-in"><picture><img src="${proxy("101")}" alt="截图"></picture></button>`,
+      `<button type="button" data-media-zoom="thumb" aria-label="查看图片" class="relative z-10 cursor-zoom-in"><picture><img src="${proxy("102")}" alt="缩略图"></picture></button>`,
+    ].join(""),
+    fail: ["102"],
+    htmlByPath: {
+      "/privacy": '<div class="prose"><p>动态站点可通过<a href="/feedback">反馈页</a>提交，任何情况下均可直接通过 <a href="https://github.com/qwerwanghao/gamehot-pages/issues">GitHub Issues</a> 联系我们。</p></div><footer><a href="/feedback">反馈页</a></footer>',
+    },
+  });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const $home = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    assert.equal($home("button[data-media-zoom], button[aria-label^='查看大图'], button[aria-label^='查看图片']").length, 0);
+    const galleryLink = $home('a[aria-label="查看大图：截图"]');
+    assert.match(galleryLink.attr("href") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\//);
+    assert.equal(galleryLink.attr("target"), "_blank");
+    assert.ok(!(galleryLink.attr("class") ?? "").includes("cursor-zoom-in"));
+    assert.equal($home("span img[hidden]").length, 1, "missing image degrades to non-interactive span");
+
+    const $search = load(await readFile(path.join(fixture.output, "search/index.html"), "utf8"));
+    assert.equal($search("title").text(), "搜索 · GAMEHOT");
+    assert.equal($search('meta[name="robots"]').attr("content"), "noindex");
+    assert.equal($search('link[rel="canonical"]').attr("href"), `${published}search/`);
+    assert.equal($search('meta[property="og:title"]').attr("content"), "搜索 · GAMEHOT");
+    assert.equal($search('meta[property="og:url"]').attr("content"), `${published}search/`);
+    assert.equal($search('meta[name="twitter:title"]').attr("content"), "搜索 · GAMEHOT");
+    assert.match($search('meta[name="description"]').attr("content") ?? "", /搜索/);
+    assert.equal($search('meta[property="og:description"]').attr("content"), $search('meta[name="description"]').attr("content"));
+    assert.equal($search('meta[name="twitter:description"]').attr("content"), $search('meta[name="description"]').attr("content"));
+
+    const clientFile = new URL($home("script[src*='assets/snapshot-'][src$='.js']").attr("src")!).pathname.replace("/gamehot/", "");
+    const clientCode = await readFile(path.join(fixture.output, clientFile), "utf8");
+    assert.ok(clientCode.includes('["App Store","apple-store"]'), "exported static.js injects platform options from industry/platforms.ts");
+    assert.ok(!clientCode.includes("/* __SNAPSHOT_PLATFORMS__ */ []"));
+
+    const cssFile = new URL($home("link[href*='assets/snapshot-'][href$='.css']").attr("href")!).pathname.replace("/gamehot/", "");
+    const cssCode = await readFile(path.join(fixture.output, cssFile), "utf8");
+    assert.match(cssCode, /@media \(max-width: 699px\) \{ \.snapshot-mobile-search/);
+    assert.doesNotMatch(cssCode, /max-width: 1023px/);
+
+    const $privacy = load(await readFile(path.join(fixture.output, "privacy/index.html"), "utf8"));
+    assert.match($privacy(".prose p").text(), /动态站点可通过反馈页提交/);
+    assert.equal($privacy('.prose a[href="https://github.com/qwerwanghao/gamehot-pages/issues"]').length, 1);
+    assert.equal($privacy("footer a[href='/feedback']").length, 0);
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages degrades cleanly when search-feed.json fails, renders local starred items immediately, and clears failed index promise for retry", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3000);
+    const imageUrl = `${published}media/abcdef12345678901234.png`;
+    const entries = [{ id: "retry1", title: "降级搜索条目", summary: "索引降级摘要", available: true, day: "2026-11-20", image: { url: imageUrl, alt: "封面" } }];
+    let failIndex = false;
+    let indexHits = 0;
+    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div data-feed-page="" class="pb-6"><input id="site-search"><p data-search-status></p><div data-search-results></div></div></div></main></body>`;
+    await page.route("https://example.invalid/**", async (route) => {
+      const target = route.request().url();
+      if (target.endsWith("search-feed.json")) { await route.fulfill({ status: 503, body: "unavailable" }); return; }
+      if (target.endsWith("search-index.json")) {
+        indexHits++;
+        if (failIndex) { await route.fulfill({ status: 503, body: "down" }); return; }
+        await route.fulfill({ json: entries });
+        return;
+      }
+      await route.fulfill({ contentType: "text/html", body: html });
+    });
+
+    // 1) search-feed.json 503 still renders results from search-index.json.
+    await page.goto(`${published}search/?q=降级`);
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    await page.locator('article[data-item-id="retry1"]').waitFor();
+    assert.match(await page.locator("[data-search-status]").textContent() ?? "", /找到 1 条/);
+
+    // 2) Starred page renders local bookmarks immediately even when search-index.json fails,
+    //    and clears the rejected index promise so a subsequent star action retries cleanly.
+    failIndex = true;
+    indexHits = 0;
+    await page.goto(`${published}starred/`);
+    await page.evaluate(() => {
+      document.body.dataset.snapshotView = "starred";
+      localStorage.setItem("gamehot.saved.v1", JSON.stringify({
+        local1: { id: "local1", title: "本地收藏标题", original: "https://news.example/local1" },
+      }));
+    });
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    await page.locator('article[data-item-id="local1"]').waitFor();
+    assert.equal(await page.locator('article[data-item-id="local1"] h2 a').getAttribute("href"), "https://news.example/local1");
+    await page.waitForFunction(() => document.querySelector(".snapshot-status")?.textContent === "1 条收藏");
+    assert.equal(indexHits, 1, "initial starred enhancement attempted index once");
+
+    // Now bring search-index.json back online and star a new card; cleared promise must allow retry.
+    failIndex = false;
+    await page.evaluate(() => {
+      const box = document.createElement("article");
+      box.dataset.itemId = "retry1";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("aria-label", "收藏");
+      btn.textContent = "收藏";
+      box.append(btn);
+      document.body.append(box);
+    });
+    await page.locator('article[data-item-id="retry1"] button').click();
+    await page.locator('article[data-item-id="retry1"] img').waitFor();
+    assert.equal(await page.locator('article[data-item-id="retry1"] img').getAttribute("src"), imageUrl);
+    assert.ok(indexHits >= 2, "rejected index promise was cleared so retry fetched search-index.json again");
+  } finally { await browser.close(); }
+});
+
+test("retain-assets.py fails non-zero when reading git HEAD fails and skips bootstrap only on root commit", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-retain-head-"));
+  try {
+    // 1) Broken/unborn git repo where HEAD tree cannot be read must fail non-zero.
+    const brokenRepo = path.join(fixture, "broken-repo");
+    const brokenSnapshot = path.join(fixture, "broken-snapshot");
+    await mkdir(brokenRepo, { recursive: true });
+    await mkdir(brokenSnapshot, { recursive: true });
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", brokenRepo]);
+    const brokenRun = spawnSync("python3", ["deploy/pages/retain-assets.py", brokenSnapshot, brokenRepo], { encoding: "utf8" });
+    assert.notEqual(brokenRun.status, 0, "unreadable git HEAD must exit non-zero instead of degrading to empty manifest");
+    assert.match(brokenRun.stderr, /Failed to read git tree/);
+
+    // 2) Initial root commit without parent skips HEAD^ bootstrap cleanly.
+    const rootRepo = path.join(fixture, "root-repo");
+    const rootSnapshot = path.join(fixture, "root-snapshot");
+    await mkdir(path.join(rootRepo, "media"), { recursive: true });
+    await mkdir(path.join(rootSnapshot, "media"), { recursive: true });
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", rootRepo]);
+    execFileSync("git", ["-C", rootRepo, "config", "user.name", "Test"]);
+    execFileSync("git", ["-C", rootRepo, "config", "user.email", "test@example.invalid"]);
+    await writeFile(path.join(rootRepo, "media/first.webp"), "first-bytes");
+    execFileSync("git", ["-C", rootRepo, "add", "--all"]);
+    execFileSync("git", ["-C", rootRepo, "commit", "--quiet", "-m", "Root commit"]);
+    await writeFile(path.join(rootSnapshot, "media/second.webp"), "second-bytes");
+    const rootRun = spawnSync("python3", ["deploy/pages/retain-assets.py", rootSnapshot, rootRepo], { encoding: "utf8" });
+    assert.equal(rootRun.status, 0, rootRun.stderr);
+    assert.equal(await readFile(path.join(rootSnapshot, "media/first.webp"), "utf8"), "first-bytes");
   } finally {
     await rm(fixture, { recursive: true, force: true });
   }

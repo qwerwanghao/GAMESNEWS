@@ -41,10 +41,10 @@ export const PLATFORM_GROUPS = [
     ],
   },
   {
-    key: "mobile", label: "手游", blurb: "Google Play 与 Apple Store",
+    key: "mobile", label: "手游", blurb: "Google Play 与 App Store",
     platforms: [
       { key: "google-play", label: "Google Play", tags: ["Google Play"], title: "Google Play|谷歌商店|安卓|Android", hosts: ["play.google.com"] },
-      { key: "apple-store", label: "Apple Store", tags: ["Apple Store", "App Store"], title: "Apple Store|App Store|Apple Arcade|苹果商店|(?<![A-Za-z])iOS(?![A-Za-z])|iPhone", hosts: ["apps.apple.com", "itunes.apple.com"] },
+      { key: "apple-store", label: "App Store", tags: ["Apple Store", "App Store"], title: "Apple Store|App Store|Apple Arcade|苹果商店|(?<![A-Za-z])iOS(?![A-Za-z])|iPhone", hosts: ["apps.apple.com", "itunes.apple.com"] },
       { key: "mobile-other", label: "其他手游", tags: ["手游"], title: "手游|手机游戏|移动端", hosts: [] },
     ],
   },

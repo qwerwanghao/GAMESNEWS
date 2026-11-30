@@ -80,6 +80,7 @@ function Day({ date, releases, id }: { date: string; releases: Release[]; id?: s
         {releases.map((r) => (
           <li
             key={`${r.date}-${r.time}-${r.title}`}
+            data-changelog-kind={r.kind}
             className={`grid gap-x-8 gap-y-2 border-b border-line-soft py-5 last:border-b-0 sm:grid-cols-[88px_minmax(0,1fr)] ${r.urgent ? "-mx-5 border-l-4 border-l-hot bg-hot-soft pl-4 pr-5 lg:-mx-7 lg:pl-6 lg:pr-7" : ""}`}
           >
             <div className="flex items-center gap-3 sm:block">
@@ -147,6 +148,7 @@ export default function ChangelogPage() {
             <button
               key={k ?? "all"}
               type="button"
+              data-changelog-filter={k ?? "全部"}
               onClick={() => setKind(k)}
               aria-pressed={kind === k}
               className={`flex w-full items-center gap-2.5 rounded-control px-2 py-2 text-left text-[13.5px] transition-colors ${kind === k ? "bg-well font-medium text-ink" : "text-ink-2 hover:bg-bg-sunk hover:text-ink"}`}
@@ -170,12 +172,14 @@ export default function ChangelogPage() {
           })}
         </nav>
       </AsideCard>
-      <AsideCard title="有想法或遇到问题">
-        <p className="text-[13px] leading-[1.75] text-ink-3">想要的功能、用着不顺的地方，都可以在反馈页告诉我们。</p>
-        <IntentLink viewTransition to="/feedback" className="mt-3 inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline">
-          去反馈 <IconChevronRight size={14} />
-        </IntentLink>
-      </AsideCard>
+      <div data-changelog-feedback="">
+        <AsideCard title="有想法或遇到问题">
+          <p className="text-[13px] leading-[1.75] text-ink-3">想要的功能、用着不顺的地方，都可以在反馈页告诉我们。</p>
+          <IntentLink viewTransition to="/feedback" className="mt-3 inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline">
+            去反馈 <IconChevronRight size={14} />
+          </IntentLink>
+        </AsideCard>
+      </div>
     </>
   );
 
