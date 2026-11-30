@@ -122,8 +122,8 @@ test('withdrawing a named lead preserves the replacement headline and its own fr
 
 test('a historical written daily lead follows withdrawal of the citation it describes', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 1_200_002 });
-  const removed = await citation('历史模型发布与能力升级');
-  const replacement = await citation('新的安全工具发布');
+  const removed = await citation('历史版本更新与画面升级');
+  const replacement = await citation('新的硬件驱动发布');
   const key = '2096-01-02';
   await issue('daily', key, { lead: { title: removed.title, leadParagraph: removed.summary }, highlights: [replacement.itemId], sections: [{ label: 'News', items: [removed, replacement] }] });
   const before = await v1Daily(key);
@@ -231,8 +231,8 @@ for (const [kind, key] of [['daily', '2096-01-06'], ['weekly', '2096-W30'], ['mo
 
 for (const [kind, key] of [['weekly', '2096-W40'], ['monthly', '2096-11']] as const) {
   test(`a historical written ${kind} headline follows withdrawal of its matched citation`, async () => {
-    const removed = await citation(`旧版${kind}模型正式发布`);
-    const replacement = await citation(`替补${kind}安全系统更新`);
+    const removed = await citation(`旧版${kind}新游正式发售`);
+    const replacement = await citation(`替补${kind}平台优惠更新`);
     await issue(kind, key, { ...(kind === 'monthly' ? { title: removed.title } : { headline: removed.title }), overview: `总述：${removed.title}`, highlights: [replacement.itemId],
       themes: [{ heading: 'News', storyRefs: [removed, replacement] }] });
     assert.equal((await v1Period(kind, key))!.report.headline, removed.title);
@@ -252,7 +252,7 @@ for (const [kind, key] of [['weekly', '2096-W40'], ['monthly', '2096-11']] as co
 for (const [kind, key] of [['weekly', '2096-W41'], ['monthly', '2096-12']] as const) {
   test(`an unmatched written ${kind} headline cannot restore an unavailable overview`, async () => {
     const removed = await citation('应当撤回的单条证据');
-    const title = '本期技术行业综述';
+    const title = '本期游戏行业综述';
     await issue(kind, key, { headline: title, overview: `不该复述：${removed.title}`,
       themes: [{ heading: 'News', storyRefs: [removed] }] });
     await sql`UPDATE publications SET visibility='withdrawn' WHERE article_id=${removed.itemId}`;
@@ -306,8 +306,8 @@ test('an article page leads an issue without a named lead item exactly when that
   // Issues composed before leads were named: a written lead matched to its citation by title, highlights
   // without a lead, or neither.
   for (const [key, shape] of [['2097-02-03', 'written'], ['2097-02-04', 'none'], ['2097-02-05', 'highlights']] as const) {
-    const opening = await citation(`${key} 开篇模型发布`);
-    const described = await citation(`${key} 安全工具正式上线`);
+    const opening = await citation(`${key} 开篇新作发售`);
+    const described = await citation(`${key} 平台优惠正式上线`);
     await issue('daily', key, { lead: shape === 'written' ? { title: described.title, leadParagraph: '旧版导语' } : null,
       ...(shape === 'highlights' ? { highlights: [described.itemId] } : {}), sections: [{ label: 'News', items: [opening, described] }] });
     const page = (await loadReport('daily', key))!;

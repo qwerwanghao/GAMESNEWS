@@ -6,6 +6,18 @@ apps/web/.react-router
 .env
 .env.*
 !.env.example
+# Split credential files (models.env, collectors.env, integrations.env, auth.env) and a credentials/
+# directory never reach the build context, neither at the root nor in a subdirectory.
+models.env
+**/models.env
+collectors.env
+**/collectors.env
+integrations.env
+**/integrations.env
+auth.env
+**/auth.env
+credentials
+**/credentials
 docker-compose.override.yml
 .git
 .github

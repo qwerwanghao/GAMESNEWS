@@ -29,7 +29,7 @@ Pages 发布器会用快照替换输出仓库的 `main` 文件，不要直接在
 
 ## 本机试用
 
-需要 Node.js **24.22.1 或更高的 24.x**、Docker 和 Compose。克隆本私有仓库需要 GitHub 访问权限。
+需要 Node.js **`>=24.22.1`**（以 `package.json` 的 `engines` 为准）、Docker 和 Compose。克隆本私有仓库需要 GitHub 访问权限。
 
 ```bash
 git clone git@github.com:qwerwanghao/GAMEHOT.git
@@ -38,7 +38,7 @@ npm ci
 node scripts/init-env.ts
 ```
 
-初始化会生成独立的 `.env` 和管理员密码；已有 `.env` 时不会覆盖。模板默认开启采集和模型调用，**启动前**如果只做本地页面开发，在 `.env` 中设置：
+初始化会生成独立的 `.env` 和管理员密码（排它创建；已有 `.env` 时不会覆盖）。模板默认**关闭**采集和模型调用，启动后不会访问信源，也不产生模型费用；只做本地页面开发时保持默认即可，建议再把端口限到本机：
 
 ```dotenv
 COLLECT_ENABLED=false
@@ -46,7 +46,7 @@ MODEL_CALLS_ENABLED=false
 PORT=127.0.0.1:3000
 ```
 
-然后运行 `docker compose up -d --build`，访问 <http://localhost:3000>；管理入口为 `/admin`。若需要采集和模型处理，先配置 OpenAI 兼容的模型服务并了解相关费用。不要把 `.env`、密码或密钥提交到仓库。
+然后运行 `docker compose up -d --build`，访问 <http://localhost:3000>；管理入口为 `/admin`。需要采集和模型处理时，先配置 OpenAI 兼容的模型服务并了解相关费用，再把 `COLLECT_ENABLED` 和 `MODEL_CALLS_ENABLED` 显式改成 `true`；不改的话站点不采集、不处理。不要把 `.env`、密码或密钥提交到仓库：除 `.env` 外，分拆的 `models.env`、`collectors.env`、`integrations.env`、`auth.env` 和 `credentials/` 目录也被 Git 和镜像构建忽略，密钥目录仍建议放在仓库之外或 `.data/` 里。
 
 新设备会创建新的本地数据库，不包含生产环境的新闻、后台设置或信源状态；关闭采集后也不会自动产生新闻。Compose 的 Web 是生产构建；热更新和数据库配置见 [部署文档](docs/deploy.md)。
 
@@ -69,19 +69,22 @@ PORT=127.0.0.1:3000
 npm run typecheck
 npm run build -w @aihot/web
 npm run test:web
+npm run test:standalone
 ```
 
-后端 `npm test` 需要独立的 PostgreSQL 测试数据库：`DATABASE_URL` 指向的数据库名必须以 `_test` 或 `_ci` 结尾，账号需具备建库权限。服务启动后还可运行 `node scripts/smoke.ts --base http://localhost:3000`。完整约束和检查见 [AGENTS.md](AGENTS.md)。
+测试分两层。`npm run test:standalone` 只跑不接数据库的 `*.standalone.test.ts`，不需要 PostgreSQL，CI 里单独作为一道门禁运行；其中几项页面测试会启动构建后的站点，运行前先 `npm run build -w @aihot/web`。`npm test` 跑全部后端测试（也包含这些文件），需要独立的 PostgreSQL 测试数据库：`DATABASE_URL` 指向的数据库名必须以 `_test` 或 `_ci` 结尾，账号需具备建库权限，每个接数据库的测试文件各用一个副本。两层里的模型、付费接口和推送都只连本地假服务。服务启动后还可运行 `node scripts/smoke.ts --base http://localhost:3000`。完整约束和检查见 [AGENTS.md](AGENTS.md)。
+
+`package.json` 的 `overrides` 把 `fflate` 统一锁定在 `0.7.5`：生成分享图的 `satori` 把它精确钉在 `0.7.3`，而 `0.7.5` 修复了解析 ZIP64 扩展字段时的缓冲区越界读取（见 `node_modules/fflate/CHANGELOG.md`），`satori` 和它依赖的 `@shuding/opentype.js` 因此共用这一个版本。升级 `satori` 或 `fflate` 时复核这一项：`satori` 自己的依赖范围已经覆盖 `0.7.5` 或更新的版本后，就可以删掉这条覆盖并重新生成 `package-lock.json`，确认 `npm ls fflate` 只剩一个不低于 `0.7.5` 的版本。
 
 ## 运维注意事项
 
-- 生产部署目录 `~/apps/gamehot` 为只读分离头 Git 检出，**向源码仓库推送不会自动部署**。发布统一通过 [`deploy/release.sh`](deploy/release.sh) 执行（校验 CI → 从干净 worktree 构建并写入 `AIHOT_RELEASE` → 排空并备份 → 迁移 → 切换镜像 → 核对 `/api/health` release 与 smoke/MCP → 触发 Pages 发布）；详情见 [部署文档](docs/deploy.md)。
+- 生产部署目录 `~/apps/gamehot` 为只读分离头 Git 检出，版本由发布脚本切换，不要在里面 `git pull` 或手动改动；**向源码仓库推送不会自动部署**。发布统一通过 [`deploy/release.sh`](deploy/release.sh) 执行（校验 CI → 从干净 worktree 构建并写入 `AIHOT_RELEASE` → 排空并备份 → 迁移 → 切换镜像 → 核对 `/api/health` release 与 smoke/MCP → 触发 Pages 发布）；详情见 [部署文档](docs/deploy.md)。
 - [`industry/sources.json`](industry/sources.json) 只为数据库添加缺失的信源 ID；修改已有条目不会自动覆盖数据库中的配置。运行中信源应在后台核对和维护。
 - 硬件信源包括厂商公告和游戏技术媒体；Free To Keep 是第三方限免聚合源，链接指向聚合站。采集器不会自动核验商店地区、资格或过期状态，领取前应以平台页面为准。
 - 已停用 FreeToGame、GamerPower 和 PS Plus 的自动采集/收录。升级后先备份数据库，在已加载生产 `DATABASE_URL` 的后端环境运行 `node scripts/retire-offer-sources.ts` 预览；确认后加 `--apply`，只删除 `settings` 中 `offers.snapshot` 的退休来源条目和来源状态，保留 Epic、Steam 当前价格及历史。GamerPower 只保留页面外链，不写入快照。脚本不会清空整份快照，重复运行无副作用；旧目录文件导入与公开读取也会排除退休来源。
 - 数据库和附件位于 Docker 卷中。不要在生产环境执行 `docker compose down -v`。更新前应确认备份已完成且可恢复；不要假设已配置自动备份。
 - [`deploy/gamehot.news.env`](deploy/gamehot.news.env) 和 Caddy 是备用域名部署方案，不代表当前 GitHub Pages 的线上拓扑。
-- [部署与备份](docs/deploy.md) · [信源配置](docs/sources.md) · [精选与校准](docs/selection.md) · [技术架构](docs/architecture.md)
+- [部署与备份](docs/deploy.md) · [信源配置](docs/sources.md) · [精选与校准](docs/selection.md) · [技术架构](docs/architecture.md) · [安全问题报告](SECURITY.md)
 
 ## 致谢与许可
 

@@ -1,16 +1,29 @@
 # 部署
 
+本仓库是 GAMEHOT（私有源码仓库 `qwerwanghao/GAMEHOT`），下面的说明沿用上游 [AIHOT](https://github.com/KKKKhazix/AIHOT) 框架的部署文档，再加上本站的发布方式。两种更新方式不要混用：
+
+| 场景 | 做法 |
+| --- | --- |
+| GAMEHOT 生产发布 | 只用 [`deploy/release.sh`](../deploy/release.sh)，见「更新」一节。生产目录 `~/apps/gamehot` 是分离头（detached HEAD）检出，版本由脚本切换，不要在里面 `git pull` 或手动改文件。 |
+| 新机器从零搭建、演练环境，或上游通用试用的手动切换 | 按本文「用 Docker」的步骤克隆、生成 `.env`、启动；手动更新时才用 `git pull`，并且只对普通分支的检出使用。 |
+
+向源码仓库推送不会自动部署：合入 `main`、等 `check` 和 `docker` 两项 CI 通过以后再发布。
+
 ## 用 Docker（推荐）
 
-需要一台装了 Docker（带 Compose）的机器。云服务器建议至少 2 核、4 GB 内存，构建镜像时要用到。
+需要一台装了 Docker（带 Compose）和 Node.js `>=24.22.1`（只用来生成 `.env`）的机器。云服务器建议至少 2 核、4 GB 内存，构建镜像时要用到。
 
 ```bash
-git clone https://github.com/KKKKhazix/AIHOT.git myhot
-cd myhot
+git clone git@github.com:qwerwanghao/GAMEHOT.git gamehot
+cd gamehot
 node scripts/init-env.ts --llm-key <你的模型 API Key>
 ```
 
-`init-env.ts` 会生成 `.env`，填好随机密钥和管理员密码，并把密码打印一次。机器上没有 Node 的话，把 `.env.example` 复制成 `.env`，自己填 `ADMIN_PASSWORD`（至少 12 位）、`SESSION_SECRET`、`IMG_PROXY_SIGN_SECRET`、`POSTGRES_PASSWORD`（各用 `openssl rand -hex 32` 生成）和 `LLM_API_KEY`。
+换成别的行业、用上游模板试用时，把克隆地址换成 `https://github.com/KKKKhazix/AIHOT.git`，目录名自定。
+
+`init-env.ts` 会生成 `.env`，填好随机密钥和管理员密码，并把密码打印一次；`.env` 已存在时不覆盖（排它创建，同时跑两次也只写一份）。机器上没有 Node 的话，把 `.env.example` 复制成 `.env`，自己填 `ADMIN_PASSWORD`（至少 12 位）、`SESSION_SECRET`、`IMG_PROXY_SIGN_SECRET`、`POSTGRES_PASSWORD`（各用 `openssl rand -hex 32` 生成）和 `LLM_API_KEY`。
+
+`.env.example` 里 `COLLECT_ENABLED` 和 `MODEL_CALLS_ENABLED` 默认是 `false`：只调界面时保持关闭，不会访问信源，也不产生模型费用。要正式采集和处理，把这两项显式改成 `true`，否则站点不会更新。
 
 启动前检查 `.env` 的 `SITE_URL`：本机试用保留 `http://localhost:3000`；部署到服务器时改成读者实际访问的地址。例如通过服务器 IP 访问时（把示例 IP 换成自己的）：
 
@@ -84,7 +97,17 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 正文插图里的内嵌 SVG 图改为保留原站写的文字说明（见[信源说明](sources.md)），只作用于之后抽取的正文；已存的正文不变，升级不批量重新抽取。
 
-先按下方 [备份](#备份) 一节备份。构建完成后停止旧服务，再运行迁移和新版服务：
+以上各节是引擎每次更新的内容和注意事项，两种更新方式都要看。
+
+**GAMEHOT 生产发布**只用单命令发布脚本 [`deploy/release.sh`](../deploy/release.sh)，不是可选项：在生产主机上、从一个位于目标提交的检出里运行，默认发布 `origin/main`。它把发布收敛为可追溯的流程（校验 `check`/`docker` CI 状态 → 从干净 worktree 构建并注入 `AIHOT_RELEASE` → 暂停 Pages 定时任务与排空服务 → 打标回滚镜像 `gamehot-app:rollback-pre-<sha>` 并验证数据库/附件备份 → 切换分离头检出与 `.env` 的 `AIHOT_RELEASE` → 执行 `setup` 迁移种子与镜像切换 → 校验 `/api/health` 的 `release`、三容器镜像 ID、`smoke.ts` 与 `mcp-check.ts` → 发布 Pages 并恢复定时任务）：
+
+```bash
+bash deploy/release.sh [commit-sha-or-ref]
+```
+
+生产目录是分离头检出，由脚本切换版本，**不要在里面 `git pull` 或切到分支拉取**：检出、`.env` 的 `AIHOT_RELEASE` 和实际运行的镜像会互相对不上，运行中的镜像也不会因为拉取而更新。
+
+**上游通用试用的手动更新**（仓库是普通分支检出、没有用发布脚本时）才直接拉取。先按下方 [备份](#备份) 一节备份，构建完成后停止旧服务，再运行迁移和新版服务：
 
 ```bash
 git pull
@@ -93,19 +116,13 @@ docker compose stop api worker web
 docker compose run --rm setup && docker compose up -d
 ```
 
-生产环境推荐使用单命令发布脚本 [`deploy/release.sh`](../deploy/release.sh) 收敛为可追溯发布（校验 `check`/`docker` CI 状态 → 从干净 worktree 构建并注入 `AIHOT_RELEASE` → 暂停 Pages 定时任务与排空服务 → 打标回滚镜像 `gamehot-app:rollback-pre-<sha>` 并验证数据库/附件备份 → 切换分离头检出与 `.env` 的 `AIHOT_RELEASE` → 执行 `setup` 迁移种子与镜像切换 → 校验 `/api/health` 的 `release`、三容器镜像 ID、`smoke.ts` 与 `mcp-check.ts` → 发布 Pages 并恢复定时任务）：
-
-```bash
-bash deploy/release.sh [commit-sha-or-ref]
-```
-
 如需回滚，先停止 `api`/`worker`/`web`，将备份目录中的 `database.dump` 与 `files.tar.gz`（若有）按需恢复并恢复对应 `AIHOT_RELEASE` 与 `gamehot-app:rollback-pre-<sha>` 标签后再 `docker compose up -d`。
 
 切换开始后，如果站点检查未通过，Pages 定时器保持停用。修复后重新发布会在验证通过时恢复定时器。手动回滚时，先验证恢复的站点，再运行 `systemctl --user enable --now gamehot-pages.timer`。
 
 迁移检查会比较整个 PR 或这次推送前后的提交。手动运行 Check 时，`migration_base` 填本次变更前的祖先提交 SHA。
 
-迁移成功后再启动服务；迁移失败时先查看错误，不要继续启动。使用 HTTPS 配置的站点继续保留 `--profile https`。旧的 API 和 worker 要在迁移前停下：迁移可能删表删列，旧代码还在跑会出错；正常关闭 worker 会等进行中的付费调用收尾（最长三分多钟）。非 Docker 部署也按“备份、构建、停止 API/worker/web、迁移（`scripts/migrate.ts`）、种子数据（`scripts/seed.ts`）、启动”的顺序更新。
+迁移成功后再启动服务；迁移失败时先查看错误，不要继续启动。使用 HTTPS 配置的站点继续保留 `--profile https`。旧的 API 和 worker 要在迁移前停下：迁移可能删表删列，旧代码还在跑会出错；正常关闭 worker 会等进行中的付费调用收尾和数据库清理：队列排空最长 470 秒（worker 的 `STOP_TIMEOUT_MS`），`docker-compose.yml` 给 worker 的 `stop_grace_period` 是 515 秒。非 Docker 部署也按“备份、构建、停止 API/worker/web、迁移（`scripts/migrate.ts`）、种子数据（`scripts/seed.ts`）、启动”的顺序更新。
 
 新迁移遇到长期占锁会报出文件名和等待超时，先处理占锁事务，再重跑 setup，不要跳过迁移或改写迁移账本。并发索引创建中断可能留下无效索引：核实报错中的对象后，用 `DROP INDEX CONCURRENTLY <索引名>` 清理该失败索引再重跑；有效但定义不同的同名索引须先核对差异。这些保护不改变上述 Docker 更新顺序，跨旧版本升级仍可能执行历史上的破坏性迁移。
 
@@ -244,7 +261,7 @@ Steam 史低新增“正在史低”：采集 Steam 中国区当前游戏折扣�
 
 MCP 的 `subscriptions/listen` 现在立即返回 HTTP 404 和 JSON-RPC `-32601 Method not found`。服务从不推送变更，普通工具调用照常使用；客户端收到这个回答后不应重试建立常驻订阅。
 
-无需数据库的测试改为 `*.standalone.test.ts`；`npm test` 仍运行全部后端测试，只给需要数据库的文件建副本。可用 `npm run test:standalone` 单独运行这些测试。
+无需数据库的测试是 `*.standalone.test.ts`：`npm run test:standalone` 单独运行这些文件，不需要 PostgreSQL，CI 里也是一道单独的门禁；页面类测试会启动构建后的站点，所以要先 `npm run build -w @aihot/web`。`npm test` 运行全部后端测试（同样包含这些文件），需要 PostgreSQL，只给需要数据库的文件建副本。
 
 #### 社区修复、时间规则与读取优化（2026 年 10 月 4 日）
 
@@ -335,7 +352,7 @@ MCP 的 `subscriptions/listen` 现在立即返回 HTTP 404 和 JSON-RPC `-32601 
 
 #### 升级到公开接口 3.0.0（2026 年 10 月 3 日）
 
-- **安全阀默认关**：`COLLECT_ENABLED`、`MODEL_CALLS_ENABLED` 只有写成 `true` 才打开，没写就是关。用 `scripts/init-env.ts` 生成的 `.env` 已经有这两行；自己写的 `.env` 没有的话要补上，否则升级后不再采集、不再调用模型。
+- **安全阀默认关**：`COLLECT_ENABLED`、`MODEL_CALLS_ENABLED` 只有写成 `true` 才打开，没写就是关。用 `scripts/init-env.ts` 生成的 `.env` 已经有这两行（模板和生成的 `.env` 里现在默认都是 `false`，生产环境要显式改成 `true`）；自己写的 `.env` 没有的话要补上，否则升级后不再采集、不再调用模型。
 - **周报月报接口换了形状**：`/api/v1/weeklies`、`/api/v1/monthlies` 的列表和每一期都带 `periodStart`、`periodEnd`，正文改成 `sections[]`（每栏 `label`、`summary`、`items`），不再有 `title`、`themes`，列表的 `limit` 最多 60。读这两个接口的程序要跟着改；MCP 和 `/openapi-v1.json` 的版本号随之升到 3.0.0。
 - **精选的机器出口每条新闻一条**：API 的 `mode=selected`、同步接口和精选 RSS 里，同一条新闻只留代表报道，其他报道以 `remove` 出现在同步的变更里（`mode=all` 里还在）。升级前已经入选的旧报道不会被重新整理，等这条新闻再有报道发布时才归并。
 - **精选要等去重确认**：分数够了的资料，要等归组确认它不是精选里已有新闻的重复、带来了新信息，才进精选；确认之前只在“全部动态”。归组用的模型回答不合格式时会停在那里，后台“运行”页能看到。
@@ -362,7 +379,7 @@ MCP 的 `subscriptions/listen` 现在立即返回 HTTP 404 和 JSON-RPC `-32601 
 下面的手动导出只包含数据库，不包含上述附件目录：
 
 ```bash
-docker compose exec -T db pg_dump -U aihot aihot | gzip > myhot-$(date +%F).sql.gz
+docker compose exec -T db pg_dump -U aihot aihot | gzip > gamehot-$(date +%F).sql.gz
 ```
 
 数据都在三个 Docker 卷里：`db`（数据库）、`data`（上传的图片、图片缓存、本地备份）、`caddy`（证书）。`docker compose down` 不会删除它们；`docker compose down -v` 会。
@@ -398,18 +415,18 @@ docker compose logs -f --tail 100 api worker web
 
 ## 不用 Docker
 
-需要 Node.js 24.11 以上和 PostgreSQL 16 或 17，系统用 Linux 或 macOS；Windows 上请在 WSL2 里运行，或者用上面的 Docker 方式。
+需要 Node.js 24.22.1 以上（与 `package.json` 的 `engines` 一致）和 PostgreSQL 16 或 17，系统用 Linux 或 macOS；Windows 上请在 WSL2 里运行，或者用上面的 Docker 方式。
 
 ```bash
 npm ci
 node scripts/init-env.ts --llm-key <你的模型 API Key>
-createdb myhot
+createdb gamehot
 ```
 
 在 `.env` 里加上：
 
 ```bash
-DATABASE_URL=postgres://你的用户名@127.0.0.1:5432/myhot
+DATABASE_URL=postgres://你的用户名@127.0.0.1:5432/gamehot
 API_BASE_URL=http://127.0.0.1:3001
 ```
 
