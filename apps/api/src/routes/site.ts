@@ -12,14 +12,14 @@ import { loadGroupReports } from "@aihot/backend/publication/groups";
 import { hotSearchLinks, loadHotStrip } from "@aihot/backend/publication/hot";
 import { loadChangelog, siteMeta } from "@aihot/backend/site/meta";
 import { loadContact, loadMakerAvatar } from "@aihot/backend/site/contact";
-import { loadSiteStats } from "@aihot/backend/site/stats";
+import { loadSiteStats } from "@aihot/backend/publication/stats";
 import { itemAvailability } from "@aihot/backend/publication/availability";
 import { listTopicSummaries, loadTopicPage, topicBrowseLinks } from "@aihot/backend/publication/topics";
 import { registerFeedback } from "./feedback.ts";
 import { loadHot, loadStoryDetail, resolveStory } from "@aihot/backend/publication/stories";
 import { listReports, loadReport, reportNavigation, loadReportNavigation, loadReportMonth, type ReportKind } from "@aihot/backend/publication/reports";
-import { siteHandler } from "../http/site.ts";
-import { looseQuery, QueryError, sendJsonWithEtag, sendProblem } from "../http/respond.ts";
+import { siteHandler } from "@aihot/backend/http/site";
+import { looseQuery, QueryError, sendJsonWithEtag, sendProblem } from "@aihot/backend/http/respond";
 
 export interface FilterParams {
   channel: ChannelKey;
@@ -104,8 +104,10 @@ export function registerSite(app: FastifyInstance) {
     return sendJsonWithEtag(req, reply, body, { etagPrefix: "contact", cacheControl: "public, max-age=300, s-maxage=300" });
   }));
 
+  // The counts may lag, the latest 精选 may not: they are read for this answer, and a withdrawal has to
+  // leave them at once, so the answer is cached briefly rather than for the counts' ten minutes.
   app.get("/api/site/stats", siteHandler(async (req, reply) => {
-    return sendJsonWithEtag(req, reply, await loadSiteStats(), { etagPrefix: "stats", cacheControl: "public, max-age=300, s-maxage=300" });
+    return sendJsonWithEtag(req, reply, await loadSiteStats(), { etagPrefix: "stats", cacheControl: "public, max-age=60, s-maxage=60" });
   }));
 
   app.get("/api/site/changelog", siteHandler(async (req, reply) => {

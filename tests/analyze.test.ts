@@ -7,10 +7,11 @@ import { analysisStep, type AnalysisStep } from "./analysis-steps.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
+import { config as runtimeConfig } from "@aihot/backend/config";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { analyzeArticle, buildMaterial, loadAnalyzeInput, normalizeStructure, selectionThreshold, StructureSchema, UNDERSTAND_FLOOR } from "@aihot/backend/editorial/analyze";
 import { createSource, updateSource } from "@aihot/backend/admin/sources";
-import { queueProcessing } from "@aihot/backend/jobs/content";
+import { processArticle, queueProcessing } from "@aihot/backend/jobs/content";
 import { QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
 import { compactAnswerFirstSummary, enforceIdentity, MAX_BODY_CHARS, parseTranslateOutput } from "@aihot/backend/editorial/writing";
 import { wordingProblems } from "@aihot/backend/editorial/wording";
@@ -306,4 +307,29 @@ test("analysing the same revision again reuses every paid answer", async () => {
   const again = await analyzeArticle(id);
   assert.equal(provider.hits(), hits, "no new requests");
   assert.deepEqual([again!.reused, again!.receiptIds], [true, first!.receiptIds]);
+});
+
+// MODEL_CALLS_ENABLED=false is the deployment's state, not the article's failure: the analysis waits, the
+// article keeps its retries (state new, attempts 0), and the first attempt after the switch returns is
+// the first one counted. Before, each skipped pass spent a retry and eight turned the article "failed".
+test("with model calls off an article waits instead of consuming its retries", async () => {
+  MARKERS.push("OFFLINE");
+  scoreAnswers.OFFLINE = [T1 + 1, T1];
+  const id = await article("OFFLINE");
+  runtimeConfig.modelCallsEnabled = false;
+  try {
+    for (let pass = 0; pass < 3; pass++) assert.equal((await processArticle(id)).state, "paused");
+    const [state] = await sql<{ processing_state: string; processing_attempts: number; processing_retry_at: Date | null; processing_error: string | null }[]>`
+      SELECT processing_state, processing_attempts, processing_retry_at, processing_error FROM articles WHERE id = ${id}`;
+    assert.deepEqual([state!.processing_state, state!.processing_attempts], ["new", 0], "a pause is not an attempt");
+    assert.ok(state!.processing_retry_at && state!.processing_retry_at.getTime() > Date.now(), "the sweep comes back for it");
+    assert.match(state!.processing_error ?? "", /MODEL_CALLS_ENABLED/);
+  } finally {
+    runtimeConfig.modelCallsEnabled = true;
+  }
+  // The switch returns: the same article is analyzed with every retry it had.
+  const res = await analyzeArticle(id);
+  assert.equal(res?.output?.relevance, "pass");
+  const [after] = await sql<{ processing_state: string }[]>`SELECT processing_state FROM articles WHERE id = ${id}`;
+  assert.equal(after!.processing_state, "new");
 });

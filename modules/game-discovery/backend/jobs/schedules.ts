@@ -1,6 +1,8 @@
 import { enqueue, QUEUES } from "@aihot/backend/jobs/queue";
 import { logError } from "@aihot/backend/lib/log-error";
+import { shutdownSignal } from "@aihot/backend/lib/shutdown";
 import type { Scheduled } from "@aihot/backend/modules";
+import { importLegacyOffers } from "../publication/offers.ts";
 import { primeOffers, refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "./offers.ts";
 import { primeRankings, refreshGenreRankings } from "./rankings.ts";
 
@@ -11,22 +13,37 @@ function warm(surface: Surface) {
   return enqueue(QUEUES.prepareMedia, { surface }, { singletonKey: `surface-media:${surface}` });
 }
 
-async function refresh<T>(surface: Surface, run: () => Promise<T>): Promise<T> {
-  const result = await run();
+/**
+ * A scheduled refresh, stopped by the worker's shutdown: store requests, waits and the snapshot write all
+ * check the shared signal, so a stopping worker does not hold its 470-second drain budget on a refresh
+ * that cannot finish. The media warm-up is skipped as well (nothing to warm for a paused surface).
+ */
+async function refresh<T>(surface: Surface, run: (signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  const result = await run(signal);
+  signal.throwIfAborted();
   await warm(surface);
   return result;
 }
 
+/** Every entry checks the worker's shutdown signal before fetching, while waiting and before writing. */
+const scheduled = (surface: Surface, run: (signal: AbortSignal) => Promise<unknown>) => () => refresh(surface, run, shutdownSignal.signal);
+
 export const schedules: Scheduled[] = [
-  { name: "offers.free", cron: "0 */3 * * *", when: collecting, run: () => refresh("offers", refreshFreeOffers) },
-  { name: "offers.steam-free", cron: "5 */3 * * *", when: collecting, run: () => refresh("offers", refreshSteamFreeOffers) },
-  { name: "offers.steam-prices", cron: "10 9 * * *", missed: "once", when: collecting, run: () => refresh("offers", refreshSteamPrices) },
-  { name: "offers.steam-lows", cron: "40 9 * * *", missed: "once", when: collecting, run: () => refresh("offers", refreshSteamStoreLows) },
-  { name: "rankings.steam-genres", cron: "25 9 * * *", missed: "once", when: collecting, run: () => refresh("rankings", refreshGenreRankings) },
+  { name: "offers.free", cron: "0 */3 * * *", when: collecting, run: scheduled("offers", (signal) => refreshFreeOffers(signal)) },
+  { name: "offers.steam-free", cron: "5 */3 * * *", when: collecting, run: scheduled("offers", (signal) => refreshSteamFreeOffers(signal)) },
+  { name: "offers.steam-prices", cron: "10 9 * * *", missed: "once", when: collecting, run: scheduled("offers", (signal) => refreshSteamPrices(signal)) },
+  { name: "offers.steam-lows", cron: "40 9 * * *", missed: "once", when: collecting, run: scheduled("offers", (signal) => refreshSteamStoreLows(signal)) },
+  { name: "rankings.steam-genres", cron: "25 9 * * *", missed: "once", when: collecting, run: scheduled("rankings", (signal) => refreshGenreRankings({ signal })) },
 ];
 
 /** Prime the first snapshots alongside normal work so they do not wait until the next cron slot. */
 export async function primeGameDiscovery(): Promise<void> {
+  // The one-time legacy import belongs to the worker's startup even when collection is off: a reader's
+  // page never reads the old file or writes the snapshot.
+  await importLegacyOffers().catch((error) => {
+    console.error(JSON.stringify({ level: "warn", msg: "legacy offers import failed", err: logError(error) }));
+  });
   if (!collecting()) return;
   await Promise.allSettled([
     primeOffers().then(() => warm("offers")).catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "offers", err: logError(error) }))),

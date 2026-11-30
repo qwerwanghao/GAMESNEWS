@@ -135,53 +135,70 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
     mime = sniffImageType(input.screenshot.data);
     if (!mime) throw new FeedbackRejected(400, "invalid_request", "截图需要是 PNG、JPG、WebP 或 GIF。");
     if (input.screenshot.data.length > 8 * 1024 * 1024) throw new FeedbackRejected(400, "invalid_request", "截图最大 8MB。");
+  }
+  // Preserve code and whitespace inside reports. Changed contact, page or screenshot is a new report.
+  const fingerprint = createHash("sha256").update(JSON.stringify([content, email, pageUrl,
+    input.screenshot ? createHash("sha256").update(input.screenshot.data).digest("hex") : null])).digest("hex");
+
+  // Attempts are counted before the picture is decoded: a probe that sends an undecodable screenshot is
+  // still an attempt, and decoding is the expensive part an unauthenticated caller must not buy for free.
+  const reservation = await sql.begin(async (tx): Promise<number | FeedbackRejected | true> => {
+    const { networkState, state } = await lockFeedbackState(tx, source, network);
+    const now = Date.now();
+    const ban = await activeBan(tx, new Date(now));
+    if (ban) return ban;
+    await expireFeedbackBans(tx, new Date(now), keys);
+    const attempts = state.attempts.filter(t => t > now - HOUR);
+    const submissions = state.submissions.filter(s => s.at > now - HOUR);
+    const duplicate = submissions.find(s => s.fingerprint === fingerprint);
+    // A lost response or a few repeated clicks are safe retries. A continuing replay is still abuse.
+    if (attempts.length >= MAX_ATTEMPTS || (!duplicate && submissions.length >= MAX_SUBMISSIONS)) {
+      const until = new Date(now + HOUR);
+      const reason = duplicate ? "持续重复提交反馈" : "一小时内持续提交反馈";
+      await tx`INSERT INTO feedback_bans (source_hash, reason, created_by, expires_at)
+        VALUES (${source}, ${reason}, 'feedback-auto', ${until})
+        ON CONFLICT (source_hash) DO NOTHING`;
+      await audit("feedback-auto", "feedback.ban", `feedback-source:${source}`, reason, null, { expires_at: until.toISOString() }, { db: tx });
+      return new FeedbackRejected(429, "rate_limited", "反馈提交过于频繁，已暂停 1 小时。请稍后再试，草稿会保留。", 3600);
+    }
+    // A shared quota throttles rotating UA families without banning the whole network.
+    const networkAttempts = networkState.attempts.filter(t => t > now - HOUR);
+    if (networkAttempts.length >= MAX_ATTEMPTS) {
+      return new FeedbackRejected(429, "rate_limited", "同一网络反馈提交过于频繁。请稍后再试，草稿会保留。", Math.max(1, Math.ceil((networkAttempts[0]! + HOUR - now) / 1000)));
+    }
+    networkAttempts.push(now);
+    await tx`UPDATE feedback_submission_state SET attempts = ${tx.json(networkAttempts)} WHERE source_hash = ${network}`;
+    attempts.push(now);
+    await tx`UPDATE feedback_submission_state SET attempts = ${tx.json(attempts)}, expires_at = ${new Date(now + HOUR)} WHERE source_hash = ${source}`;
+    return duplicate?.id ?? true;
+  });
+  // Rejections are thrown after commit so their counters and temporary bans survive.
+  if (reservation instanceof FeedbackRejected) throw reservation;
+  if (typeof reservation === "number") return { id: reservation };
+
+  if (input.screenshot) {
     // The first bytes are not enough: a PNG signature followed by noise would be kept and offered to
     // Feishu again and again. Decoding the whole picture settles it (a long phone capture fits the cap).
     const decodes = await sharp(input.screenshot.data, { limitInputPixels: 60_000_000, failOn: "error" }).stats().then(() => true, () => false);
     if (!decodes) throw new FeedbackRejected(400, "invalid_request", "截图无法识别，请换一张图片。");
   }
-  // Preserve code and whitespace inside reports. Changed contact, page or screenshot is a new report.
-  const fingerprint = createHash("sha256").update(JSON.stringify([content, email, pageUrl,
-    input.screenshot ? createHash("sha256").update(input.screenshot.data).digest("hex") : null])).digest("hex");
+
   let file: string | null = null;
   try {
+    // Saved after the decode: a picture that decodes and a report to keep commit together, and the
+    // submission that a duplicate retry reads exists only with its row.
     const result = await sql.begin(async (tx): Promise<number | FeedbackRejected> => {
-      // Concurrent retries and blue/green API processes must share the same decision and saved ID.
-      // The upsert also prevents housekeeping from deleting an expired row before it is locked.
-      // Lock the shared network before the browser source in every API process.
-      const [networkState] = await tx<{ attempts: number[] }[]>`
-        INSERT INTO feedback_submission_state (source_hash, expires_at) VALUES (${network}, ${new Date(Date.now() + HOUR)})
-        ON CONFLICT (source_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at RETURNING attempts`;
-      const [state] = await tx<{ attempts: number[]; submissions: Submission[] }[]>`
-        INSERT INTO feedback_submission_state (source_hash, expires_at) VALUES (${source}, ${new Date(Date.now() + HOUR)})
-        ON CONFLICT (source_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at RETURNING attempts, submissions`;
+      const { state } = await lockFeedbackState(tx, source, network);
       const now = Date.now();
+      // A request that reached its ban while this one was decoding still holds.
       const ban = await activeBan(tx, new Date(now));
       if (ban) return ban;
-      await expireFeedbackBans(tx, new Date(now), keys);
-      const attempts = state!.attempts.filter(t => t > now - HOUR);
-      const submissions = state!.submissions.filter(s => s.at > now - HOUR);
+      const submissions = state.submissions.filter(s => s.at > now - HOUR);
       const duplicate = submissions.find(s => s.fingerprint === fingerprint);
-      // A lost response or a few repeated clicks are safe retries. A continuing replay is still abuse.
-      if (attempts.length >= MAX_ATTEMPTS || (!duplicate && submissions.length >= MAX_SUBMISSIONS)) {
-        const until = new Date(now + HOUR);
-        const reason = duplicate ? "持续重复提交反馈" : "一小时内持续提交反馈";
-        await tx`INSERT INTO feedback_bans (source_hash, reason, created_by, expires_at)
-          VALUES (${source}, ${reason}, 'feedback-auto', ${until})
-          ON CONFLICT (source_hash) DO NOTHING`;
-        await audit("feedback-auto", "feedback.ban", `feedback-source:${source}`, reason, null, { expires_at: until.toISOString() }, { db: tx });
-        return new FeedbackRejected(429, "rate_limited", "反馈提交过于频繁，已暂停 1 小时。请稍后再试，草稿会保留。", 3600);
-      }
-      // A shared quota throttles rotating UA families without banning the whole network.
-      const networkAttempts = networkState!.attempts.filter(t => t > now - HOUR);
-      if (networkAttempts.length >= MAX_ATTEMPTS) {
-        return new FeedbackRejected(429, "rate_limited", "同一网络反馈提交过于频繁。请稍后再试，草稿会保留。", Math.max(1, Math.ceil((networkAttempts[0]! + HOUR - now) / 1000)));
-      }
-      networkAttempts.push(now);
-      await tx`UPDATE feedback_submission_state SET attempts = ${tx.json(networkAttempts)} WHERE source_hash = ${network}`;
-      attempts.push(now);
-      await tx`UPDATE feedback_submission_state SET attempts = ${tx.json(attempts)}, submissions = ${tx.json(submissions)}, expires_at = ${new Date(now + HOUR)} WHERE source_hash = ${source}`;
       if (duplicate) return duplicate.id;
+      if (submissions.length >= MAX_SUBMISSIONS) {
+        return new FeedbackRejected(429, "rate_limited", "反馈提交过于频繁，请稍后再试，草稿会保留。", Math.max(1, Math.ceil((submissions[0]!.at + HOUR - now) / 1000)));
+      }
       let screenshotKey: string | null = null;
       if (input.screenshot && mime) {
         const name = `${randomUUID()}.${mime.split("/")[1]}`;
@@ -199,13 +216,27 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
       await tx`UPDATE feedback_submission_state SET submissions = ${tx.json(submissions)} WHERE source_hash = ${source}`;
       return id;
     });
-    // Rejections are thrown after commit so their counters and temporary bans survive.
     if (result instanceof FeedbackRejected) throw result;
     return { id: result };
   } catch (error) {
     if (file) await unlink(file).catch(() => {});
     throw error;
   }
+}
+
+/**
+ * The shared network row before the browser source, in every API process: concurrent retries and
+ * blue/green workers must reach the same decision and the same saved id. The upsert also prevents
+ * housekeeping from deleting an expired row before it is locked.
+ */
+async function lockFeedbackState(tx: Db, source: string, network: string) {
+  const [networkState] = await tx<{ attempts: number[] }[]>`
+    INSERT INTO feedback_submission_state (source_hash, expires_at) VALUES (${network}, ${new Date(Date.now() + HOUR)})
+    ON CONFLICT (source_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at RETURNING attempts`;
+  const [state] = await tx<{ attempts: number[]; submissions: Submission[] }[]>`
+    INSERT INTO feedback_submission_state (source_hash, expires_at) VALUES (${source}, ${new Date(Date.now() + HOUR)})
+    ON CONFLICT (source_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at RETURNING attempts, submissions`;
+  return { networkState: networkState!, state: state! };
 }
 
 const NOISE_SYSTEM = `你替一个网站筛读者提交的反馈：负责人只想看到有内容的反馈，毫无内容的不必给他看。判断这条反馈有没有内容。

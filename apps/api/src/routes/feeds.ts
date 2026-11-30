@@ -2,7 +2,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { feedCacheControl, isFeedCategory, itemFeed, reportFeed, type ItemFeedKind } from "@aihot/backend/publication/feeds";
 import { serverModules } from "@aihot/backend/modules";
-import { applyPublicHeaders, sendTextWithEtag } from "../http/respond.ts";
+import { applyPublicHeaders, sendTextWithEtag } from "@aihot/backend/http/respond";
 
 async function sendFeed(req: FastifyRequest, reply: FastifyReply, xml: string, cacheControl: string) {
   applyPublicHeaders(reply, { cors: false });

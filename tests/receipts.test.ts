@@ -9,7 +9,7 @@ import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { chatJson } from "@aihot/backend/providers/llm";
 import { embeddingsAvailable } from "@aihot/backend/providers/embeddings";
-import { assertAccepted, failureKind, ProviderRejectedError, BudgetExceededError, logicalKeyFor, markStalePendingReceipts, ModelOutputError, paidRequest, providerStopKey, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
+import { assertAccepted, failureKind, ProviderRejectedError, BudgetExceededError, BudgetNotConfiguredError, logicalKeyFor, markStalePendingReceipts, ModelOutputError, paidRequest, providerStopKey, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
 
 const usage = { prompt_tokens: 80, completion_tokens: 20, total_tokens: 100 };
@@ -73,6 +73,24 @@ test("the migrations seed a budget for every paid service", async () => {
   for (const s of ["jina", "socialdata", "dajiala", "zhipu", "deepseek", "mimo", "dashscope"]) assert.ok(services.has(s), `no budget for ${s}`);
 });
 
+// A service whose row an operator removed (or never added) is not called without a limit: the request is
+// refused before it leaves, and the article waiting on it keeps its place (failureKind "budget").
+test("a paid service without a budget row is refused instead of sent unbudgeted", async () => {
+  const service = `unbudgeted-${tag()}`;
+  let sent = 0;
+  await assert.rejects(
+    paidRequest({ service, purpose: "invariant_test", identity: "first" }, async () => { sent += 1; return { response: { ok: true } }; }),
+    (error: unknown) => {
+      assert.ok(error instanceof BudgetNotConfiguredError);
+      assert.equal(failureKind(error), "budget", "callers wait for the configuration instead of failing the work");
+      return true;
+    },
+  );
+  assert.equal(sent, 0, "nothing may reach a provider without a budget");
+  const [attempts] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM receipt_attempts WHERE service = ${service}`;
+  assert.equal(attempts!.count, 0, "a refused request reserves no attempt");
+});
+
 test("an answer already received is reused instead of bought again", async () => {
   answer = () => '{"ok":true}';
   const subject = `reuse-${tag()}`;
@@ -87,6 +105,8 @@ test("an answer already received is reused instead of bought again", async () =>
 
 test("stale recovery waiting on a response transaction preserves its committed answer and attempt", async () => {
   const request = { service: "invariant-recovery-race", purpose: "invariant_test", identity: { race: tag() } };
+  await sql`INSERT INTO budgets (service, per_minute, per_hour, per_day) VALUES (${request.service}, 100, 1000, 10000)
+    ON CONFLICT (service) DO NOTHING`;
   const asked = gate();
   const answer = gate();
   let sent = 0;
@@ -292,8 +312,10 @@ test("with the valve off nothing is sent", async () => {
 });
 
 test("an unknown outcome is released automatically once, so a lost answer costs at most one repeat", async () => {
-  // A service without a budget row: the budget tests above may have used up deepseek's.
+  // A service of its own (with a budget row): the budget tests above may have used up deepseek's.
   const req = { service: "invariant-unbudgeted", purpose: "invariant_test", subject: `lost-${tag()}`, identity: { lost: tag() } };
+  await sql`INSERT INTO budgets (service, per_minute, per_hour, per_day) VALUES (${req.service}, 100, 1000, 10000)
+    ON CONFLICT (service) DO NOTHING`;
   let sent = 0;
   const lost = () => {
     sent += 1;
@@ -340,6 +362,9 @@ test("a throttle is not a spent account: only an access or billing refusal stops
 
 test("an access refusal stops new calls until the cooldown, and a real answer releases the stop", async () => {
   const service = `invariant-stop-${tag()}`;
+  // A paid service is only called under a budget row (a missing one is refused).
+  await sql`INSERT INTO budgets (service, per_minute, per_hour, per_day) VALUES (${service}, 100, 1000, 10000)
+    ON CONFLICT (service) DO NOTHING`;
   let sent = 0;
   const refuse = async () => {
     sent += 1;
@@ -367,12 +392,16 @@ test("an access refusal stops new calls until the cooldown, and a real answer re
     assert.equal((await sql`SELECT 1 FROM settings WHERE key = ${providerStopKey(service)}`).length, 0, "a received answer releases the stop");
   } finally {
     await sql`DELETE FROM receipts WHERE service = ${service}`;
+    await sql`DELETE FROM budgets WHERE service = ${service}`;
     await sql`DELETE FROM settings WHERE key = ${providerStopKey(service)}`;
   }
 });
 
 test("a TPM throttle does not stop the service", async () => {
   const service = `invariant-throttle-${tag()}`;
+  // A paid service is only called under a budget row (a missing one is refused).
+  await sql`INSERT INTO budgets (service, per_minute, per_hour, per_day) VALUES (${service}, 100, 1000, 10000)
+    ON CONFLICT (service) DO NOTHING`;
   let sent = 0;
   try {
     await assert.rejects(paidRequest({ service, purpose: "invariant_test", identity: "throttle" }, async () => {
@@ -384,10 +413,14 @@ test("a TPM throttle does not stop the service", async () => {
     assert.equal((await sql`SELECT 1 FROM settings WHERE key = ${providerStopKey(service)}`).length, 0, "a temporary throttle leaves the service callable");
   } finally {
     await sql`DELETE FROM receipts WHERE service = ${service}`;
+    await sql`DELETE FROM budgets WHERE service = ${service}`;
   }
 });
 test("a resource-level 403 (a private account) stops nothing", async () => {
   const service = `invariant-private-${tag()}`;
+  // A paid service is only called under a budget row (a missing one is refused).
+  await sql`INSERT INTO budgets (service, per_minute, per_hour, per_day) VALUES (${service}, 100, 1000, 10000)
+    ON CONFLICT (service) DO NOTHING`;
   try {
     await assert.rejects(paidRequest({ service, purpose: "invariant_test", identity: "private" }, async () => {
       assertAccepted(service, 403, '{"error":{"message":"Forbidden: user privacy settings"}}');
@@ -396,6 +429,7 @@ test("a resource-level 403 (a private account) stops nothing", async () => {
     assert.equal((await sql`SELECT 1 FROM settings WHERE key = ${providerStopKey(service)}`).length, 0, "one private resource does not stop the service");
   } finally {
     await sql`DELETE FROM receipts WHERE service = ${service}`;
+    await sql`DELETE FROM budgets WHERE service = ${service}`;
   }
 });
 
@@ -421,6 +455,9 @@ test("one model's spent quota stops that model, not the service's other models",
 test("an answer to a call sent before the refusal does not release the stop", async () => {
   // Concurrent calls: one already in flight may have had the last of the quota and answer after another is refused.
   const service = `invariant-inflight-${tag()}`;
+  // A paid service is only called under a budget row (a missing one is refused).
+  await sql`INSERT INTO budgets (service, per_minute, per_hour, per_day) VALUES (${service}, 100, 1000, 10000)
+    ON CONFLICT (service) DO NOTHING`;
   const held = gate();
   const sent = gate();
   try {
@@ -436,6 +473,7 @@ test("an answer to a call sent before the refusal does not release the stop", as
     await assert.rejects(paidRequest({ service, purpose: "invariant_test", identity: "next" }, async () => ({ response: null })), BudgetExceededError);
   } finally {
     await sql`DELETE FROM receipts WHERE service = ${service}`;
+    await sql`DELETE FROM budgets WHERE service = ${service}`;
     await sql`DELETE FROM settings WHERE key = ${providerStopKey(service)}`;
   }
 });

@@ -2,6 +2,8 @@
 // (switching a group on records enabled_at so older content is never back-filled) and per-service
 // request budgets (the circuit breaker paid calls check before sending).
 import type { AdminBudget, AdminNotifyTarget, AdminSettings, BeforeJson } from "@aihot/contracts/admin";
+import { PAID_SERVICES } from "@aihot/contracts/site-config";
+import { PRESETS } from "@aihot/site/models";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
@@ -10,6 +12,7 @@ import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { loadContact, type ContactSettings } from "../site/contact.ts";
 import { audit } from "../audit.ts";
+import { serverModules } from "../modules.ts";
 import { pushEnabled } from "../notify/deliver.ts";
 
 const MAX_QR_BYTES = 2 * 1024 * 1024;
@@ -66,8 +69,24 @@ export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
     FROM budgets b ORDER BY b.service`;
 }
 
+/** The services that can be paid for: the engine's, the site's model presets and the modules' own. */
+export function knownPaidServices(): Set<string> {
+  return new Set([
+    ...PAID_SERVICES,
+    ...Object.values(PRESETS).map((preset) => preset.service),
+    ...serverModules().flatMap((m) => Object.keys(m.providers ?? {})),
+  ]);
+}
+
+/** A config error the admin route answers as 400 instead of 500. */
+const configError = (message: string) => Object.assign(new Error(message), { statusCode: 400 });
+
 export async function updateBudget(service: string, input: { perMinute: number; perHour: number; perDay: number; reason: string }, actor: string) {
   if (!input.reason?.trim()) throw new Error("reason is required");
+  // A budget for a name nothing calls would leave the real service without a row, and a paid request
+  // without one is refused: say which names can be configured instead of saving an inert row.
+  const known = knownPaidServices();
+  if (!known.has(service)) throw configError(`未知的付费服务：${service}（可配置：${[...known].sort().join("、")}）`);
   for (const v of [input.perMinute, input.perHour, input.perDay]) if (!Number.isInteger(v) || v < 0) throw new Error("budgets are non-negative integers (0 stops the service)");
   const [before] = await sql`SELECT per_minute, per_hour, per_day FROM budgets WHERE service = ${service}`;
   const [after] = await sql`

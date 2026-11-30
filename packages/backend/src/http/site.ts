@@ -1,7 +1,7 @@
 // Error handling shared by the engine and modules' first-party read routes.
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { InvalidCursorError } from "@aihot/backend/lib/cursor";
-import { SearchBusyError } from "@aihot/backend/publication/pool";
+import { InvalidCursorError } from "../lib/cursor.ts";
+import { SearchBusyError } from "../publication/pool.ts";
 import { QueryError, sendProblem } from "./respond.ts";
 
 type Handler = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;

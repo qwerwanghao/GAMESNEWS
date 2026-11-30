@@ -9,7 +9,7 @@ import { v1Items } from "@aihot/backend/publication/v1";
 import { resolveStory, v1HotTopics, v1Story } from "@aihot/backend/publication/stories";
 import { dailyWithNotes, isPeriodKey, v1Period } from "@aihot/backend/publication/reports";
 import { serverModules } from "@aihot/backend/modules";
-import { QueryError, sendProblem, sendTextWithEtag, strictQuery } from "../http/respond.ts";
+import { QueryError, sendProblem, sendTextWithEtag, strictQuery } from "@aihot/backend/http/respond";
 import { enumParam, intParam, publicHandler, V1_OPERATIONS } from "./v1.ts";
 
 function markdown(req: FastifyRequest, reply: FastifyReply, text: string, etagPrefix: string, cacheControl: string) {

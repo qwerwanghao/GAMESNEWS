@@ -19,7 +19,7 @@ import {
   STATE_COOKIE,
   type AdminPrincipal,
 } from "@aihot/backend/admin/auth";
-import { sendProblem } from "../http/respond.ts";
+import { sendProblem } from "@aihot/backend/http/respond";
 
 /**
  * A cookie is Secure when the request itself arrived over HTTPS: the browser judges it against the
@@ -78,8 +78,10 @@ export function adminHandler(fn: AdminHandler) {
         return sendProblem(req, reply, { status: 400, code: "invalid_request", detail: String((error as Error).message).slice(0, 300) });
       }
       if ((error as { code?: string }).code === "conflict") return sendProblem(req, reply, { status: 409, code: "conflict", detail: (error as Error).message });
-      req.log.error({ err: error, path: req.url.split("?")[0] }, "admin api error");
-      return sendProblem(req, reply, { status: 500, code: "internal_error", detail: String((error as Error).message).slice(0, 300) });
+      // The underlying message can carry SQL values or an upstream response: the answer names the
+      // request instead (requestId is part of the problem body and the X-Request-Id header).
+      req.log.error({ err: error, path: req.url.split("?")[0], requestId: req.id }, "admin api error");
+      return sendProblem(req, reply, { status: 500, code: "internal_error", detail: "Internal error. Quote the request id when reporting it." });
     }
   };
 }

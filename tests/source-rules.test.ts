@@ -8,9 +8,10 @@ import { after, before, test } from "node:test";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { stopBoss } from "@aihot/backend/jobs/queue";
-import { extractArticleBody } from "@aihot/backend/content/extract";
+import { extractArticleBody } from "@aihot/backend/content/article-body";
 import { collectSource } from "@aihot/backend/sources/collect";
 import { updateSource } from "@aihot/backend/admin/sources";
+import { assertSupportedConfig, UnsupportedConfig } from "@aihot/backend/sources/config-keys";
 
 const T = tag();
 const LONG = `${"A card label that swallowed the summary of the article it links to, ".repeat(2)}${T}`;
@@ -134,4 +135,15 @@ test("detail HTML supplies the ordinary extracted body once, while short pages k
   assert.ok(full!.body_html?.includes(`<p>${ARTICLE_BODY}</p>`), "the saved body keeps the article paragraph");
   assert.equal(await extractArticleBody(full!.id), "skipped");
   assert.equal(pageReads.get(`/p/b-${T}`), 1, "known listings and extraction never download the same confirmed body again");
+});
+
+// A limit the collector multiplies work by: `Number(detail.maxFetches ?? 0)` reads "10", NaN or 1.5 into a
+// budget that no longer caps anything, so the admin's create, edit and preview refuse them alike.
+test("numeric source settings must be finite whole numbers of the right sign", () => {
+  const base = { url: `https://example.org/list-${T}` };
+  for (const detail of [{ maxFetches: "10" }, { maxFetches: 0 }, { maxFetches: 1.5 }, { maxFetches: Number.NaN }, { maxFetches: null }, { maxFetches: -1 }]) {
+    assert.throws(() => assertSupportedConfig("web_list", { ...base, detail }), UnsupportedConfig, JSON.stringify(String(detail.maxFetches)));
+  }
+  assert.throws(() => assertSupportedConfig("web_list", { ...base, detail: "10" }), UnsupportedConfig, "detail is an object of fixed keys");
+  assert.doesNotThrow(() => assertSupportedConfig("web_list", { ...base, detail: { maxFetches: 10 } }));
 });

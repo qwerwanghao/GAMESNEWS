@@ -5,25 +5,53 @@ import { readdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
+import { logError } from "../lib/log-error.ts";
 import { expireFeedbackBans, pruneFeedbackSubmissionState, screenshotsForwarded } from "./feedback.ts";
 import { serverModules } from "../modules.ts";
 
-/** Removes files under `dir` last written more than `maxAgeMs` ago. */
+const gone = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
+
+/** A cleanup that did not happen is worth knowing about; a file already gone is not an error. */
+function reportCleanup(path: string, error: unknown) {
+  console.error(JSON.stringify({ level: "warn", msg: "retention could not remove a file", path, err: logError(error) }));
+}
+
+/**
+ * Removes files under `dir` last written more than `maxAgeMs` ago. Only a missing file or folder is
+ * ignored quietly. A deletion is counted once it succeeded, and a permission or I/O error is logged: the
+ * count is what the day's report shows, so it must not grow for files that are still there.
+ */
 async function removeOlderThan(dir: string, maxAgeMs: number, now: number): Promise<number> {
   let removed = 0;
   const walk = async (d: string): Promise<void> => {
-    const entries = await readdir(d, { withFileTypes: true }).catch(() => []);
+    let entries;
+    try {
+      entries = await readdir(d, { withFileTypes: true });
+    } catch (error) {
+      if (!gone(error)) reportCleanup(d, error);
+      return;
+    }
     for (const e of entries) {
       const p = path.join(d, e.name);
       if (e.isDirectory()) {
         await walk(p);
         continue;
       }
-      const info = await stat(p).catch(() => null);
-      if (info && now - info.mtimeMs > maxAgeMs) {
-        await unlink(p).catch(() => {});
-        removed += 1;
+      let info;
+      try {
+        info = await stat(p);
+      } catch (error) {
+        if (!gone(error)) reportCleanup(p, error);
+        continue;
       }
+      if (now - info.mtimeMs <= maxAgeMs) continue;
+      try {
+        await unlink(p);
+      } catch (error) {
+        if (!gone(error)) reportCleanup(p, error);
+        continue;
+      }
+      removed += 1;
     }
   };
   await walk(dir);

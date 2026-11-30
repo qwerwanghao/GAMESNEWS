@@ -15,7 +15,7 @@ test("API startup is quiet and an unexpected error retains the request, stack an
     import { z } from "zod";
     import { Readable } from "node:stream";
     import { publicHandler } from ${JSON.stringify(new URL("../apps/api/src/routes/v1.ts", import.meta.url).href)};
-    import { siteHandler } from ${JSON.stringify(new URL("../apps/api/src/http/site.ts", import.meta.url).href)};
+    import { siteHandler } from "@aihot/backend/http/site";
     import { SearchBusyError } from "@aihot/backend/publication/pool";
     installModules([{ name: "logging-test", agent: { abilities: [{
       path: "/log-check", title: "log check", ask: "log check", answer: async () => "", etagPrefix: "log", cacheControl: "no-store",
