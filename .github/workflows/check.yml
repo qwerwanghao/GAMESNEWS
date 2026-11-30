@@ -85,12 +85,12 @@ jobs:
         run: npm run check:pages
       - name: Build web
         run: npm run build -w @aihot/web
-      # The standalone suite needs no database and has to pass on its own, not only inside npm test.
-      # Its page tests start the built site, so it runs after the web build.
-      - name: Standalone tests
-        run: npm run test:standalone
       - name: Browser test engines
         run: npx playwright install --with-deps chromium webkit
+      # The standalone suite needs no database and has to pass on its own, not only inside npm test.
+      # Its page and Pages tests start the built site and launch Playwright Chromium, so it runs after both.
+      - name: Standalone tests
+        run: npm run test:standalone
       - name: Web tests
         run: npm run test:web
 
