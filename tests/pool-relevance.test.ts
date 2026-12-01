@@ -174,7 +174,7 @@ test("platform filters match store tags and titles, and a group is the union of 
   assert.deepEqual(await ids("hw-laptop"), [id("platform-hw-laptop")]);
   assert.deepEqual(await ids("hw-cpu"), []);
   assert.deepEqual(await ids("hw-console"), [id("platform-hw-ps5-fw")]);
-  assert.deepEqual(await ids("ind-events"), [id("platform-ind-tga")]);
+  assert.deepEqual(await ids("ind-events"), [id("platform-ind-tga"), id("platform-ps"), id("platform-steam")].sort());
   assert.deepEqual(await ids("ind-esports"), [id("platform-ind-pgc")]);
 });
 
