@@ -166,7 +166,7 @@ test("platform filters match store tags and titles, and a group is the union of 
   assert.equal(inPlatform("hw-fan", { title: "Thermaltake 机箱风扇发布", tags: [] }), true);
   assert.equal(inPlatform("hw-case", { title: "Thermaltake 机箱风扇发布", tags: [] }), false);
   assert.deepEqual(await ids("hw-case"), [id("platform-hw-case")]);
-  assert.deepEqual(await ids("hw-gpu"), []);
+  assert.deepEqual(await ids("hw-gpu"), [id("platform-vrr")]);
   assert.deepEqual(await ids("hw-cooler"), []);
   assert.deepEqual(await ids("hw-laptop"), [id("platform-hw-laptop")]);
   assert.deepEqual(await ids("hw-cpu"), []);
