@@ -59,7 +59,9 @@ let outputBytes = 0;
 const origin = source.origin;
 const categories: ReadonlySet<string> = new Set(CATEGORIES.map((c) => c.key));
 const sections: ReadonlySet<string> = new Set(SECTION_KEYS);
-const platforms: ReadonlySet<string> = new Set(PLATFORM_KEYS);
+const allPlatforms: ReadonlySet<string> = new Set(PLATFORM_KEYS);
+// Hardware (hw-*) and industry (ind-*) keys are section-scoped filters handled via search/; only pre-export game platform pages.
+const exportedPlatforms: ReadonlySet<string> = new Set(PLATFORM_GROUPS.flatMap((g) => [g.key, ...g.platforms.map((p) => p.key)]));
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const topicPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const backRoutes: Record<string, string> = Object.assign(
@@ -153,13 +155,13 @@ function destination(url: URL): string | null {
     if (isChannelKey(channel) && channel !== "all") filters.set("channel", channel);
     if (category && categories.has(category)) filters.set("category", category);
     if (section && sections.has(section)) filters.set("section", section);
-    if (platform && platforms.has(platform)) filters.set("platform", platform);
+    if (platform && allPlatforms.has(platform)) filters.set("platform", platform);
     const q = url.searchParams.get("q")?.trim();
     const tag = url.searchParams.get("tag")?.trim();
     const scope = pathname === "/" ? "selected" : "all";
     const page = scope === "all" ? Math.min(Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1, 50) : 1;
-    // The snapshot index handles conjunctions without pre-exporting every possible combination.
-    if (q || tag || filters.size > 1 || channel === "news" || channel === "x") {
+    // The snapshot index handles conjunctions (and hardware/industry sub-filters) without pre-exporting every combination.
+    if (q || tag || filters.size > 1 || channel === "news" || channel === "x" || (platform && filters.has("platform") && !exportedPlatforms.has(platform))) {
       if (q) filters.set("q", q);
       if (tag) filters.set("tag", tag);
       if (scope === "selected") filters.set("scope", scope);
@@ -269,7 +271,7 @@ await batches([...sections], async (section) => {
   sectionPools.set(section, await get(`/api/site/pool?section=${encodeURIComponent(section)}`).then((r) => r.json() as Promise<Pool>));
 });
 const platformPools = new Map<string, Pool>();
-await batches([...platforms], async (platform) => {
+await batches([...exportedPlatforms], async (platform) => {
   platformPools.set(platform, await get(`/api/site/pool?platform=${encodeURIComponent(platform)}`).then((r) => r.json() as Promise<Pool>));
 });
 
@@ -280,7 +282,7 @@ for (const section of ["selected", "all"]) {
   primary.push(`filtered/${section}/first-party/`);
   for (const category of categories) primary.push(`filtered/${section}/${category}/`);
   for (const key of sections) primary.push(`filtered/${section}/s-${key}/`);
-  for (const key of platforms) primary.push(`filtered/${section}/p-${key}/`);
+  for (const key of exportedPlatforms) primary.push(`filtered/${section}/p-${key}/`);
 }
 for (const page of furtherPoolPages) primary.push(`all/page/${page}/`);
 for (const page of firstPartyPages) primary.push(`filtered/all/first-party/page/${page}/`);

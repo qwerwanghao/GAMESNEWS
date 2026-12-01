@@ -943,6 +943,8 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     assert.equal(await hwNav.getByRole("link", { name: "手游", exact: true }).count(), 0);
     assert.equal(await hwNav.getByRole("link", { name: "Steam", exact: true }).count(), 0);
     assert.equal(await hwNav.getByRole("link", { name: "显卡", exact: true }).getAttribute("aria-current"), "page");
+    const gpuHref = await hwNav.getByRole("link", { name: "显卡", exact: true }).getAttribute("href");
+    assert.ok(gpuHref?.includes("/search/?") && !gpuHref.includes("/filtered/all/p-hw-"), `hw link uses search route: ${gpuHref}`);
     const releasesHref = await page.getByRole("navigation", { name: "筛选" }).getByRole("link", { name: "新作发售" }).getAttribute("href");
     assert.ok(releasesHref && !releasesHref.includes("hw-gpu"), `switching out of hardware clears hw-gpu: ${releasesHref}`);
     await filterTrigger.click();
@@ -961,6 +963,13 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     }
     assert.equal(await indNav.getByRole("link", { name: "手游", exact: true }).count(), 0);
     assert.equal(await indNav.getByRole("link", { name: "电竞赛事", exact: true }).getAttribute("aria-current"), "page");
+    const esportsHref = await indNav.getByRole("link", { name: "电竞赛事", exact: true }).getAttribute("href");
+    assert.ok(esportsHref?.includes("/search/?") && !esportsHref.includes("/filtered/all/p-ind-"), `industry link uses search route: ${esportsHref}`);
+    await filterTrigger.click();
+    await dialog.waitFor();
+    const sheetStudioHref = await dialog.getByRole("link", { name: "厂商与人事", exact: true }).getAttribute("href");
+    assert.ok(sheetStudioHref?.includes("/search/?") && !sheetStudioHref.includes("/filtered/all/p-ind-"), `sheet industry link uses search route: ${sheetStudioHref}`);
+    await dialog.getByRole("button", { name: "关闭" }).click();
     const hwSwitchHref = await page.getByRole("navigation", { name: "筛选" }).getByRole("link", { name: "新作发售" }).getAttribute("href");
     assert.ok(hwSwitchHref && !hwSwitchHref.includes("ind-esports"), `switching out of industry clears ind-esports: ${hwSwitchHref}`);
   } finally { await browser.close(); }

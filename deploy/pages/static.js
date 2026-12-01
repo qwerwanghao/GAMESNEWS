@@ -272,7 +272,9 @@
    */
   function feedHref(scope, params, page) {
     const channel = params.get("channel");
-    if (page !== undefined || params.has("q") || params.has("tag") || params.size > 1 || channel === "news" || channel === "x") {
+    const platform = params.get("platform") || "";
+    const searchOnlyPlatform = platform.startsWith("hw-") || platform.startsWith("ind-");
+    if (page !== undefined || params.has("q") || params.has("tag") || params.size > 1 || channel === "news" || channel === "x" || searchOnlyPlatform) {
       const query = new URLSearchParams(params);
       if (scope === "selected") query.set("scope", scope);
       if (page !== undefined && page > 1) query.set("page", String(page));
@@ -418,7 +420,7 @@
         for (const g of groups) {
           const link = node("a", `${chip} bg-well text-ink-2 hover:text-accent`, g.label);
           link.dataset.platformGroup = g.key;
-          link.href = url(`filtered/all/${encodeURIComponent(`p-${g.key}`)}/`);
+          link.href = url(`search/?platform=${encodeURIComponent(g.key)}`);
           topRow.append(link);
         }
         const rows = [topRow];
@@ -430,7 +432,7 @@
           row.append(node("span", "mr-0.5 text-[12px] text-ink-4", `${g.label} 细分：`));
           for (const [label, key] of g.children) {
             const link = node("a", `${chip} text-ink-3 hover:bg-well hover:text-ink`, label);
-            link.href = url(`filtered/all/${encodeURIComponent(`p-${key}`)}/`);
+            link.href = url(`search/?platform=${encodeURIComponent(key)}`);
             row.append(link);
           }
           rows.push(row);
