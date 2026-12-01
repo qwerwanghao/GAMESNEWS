@@ -10,7 +10,7 @@ import sharp from "sharp";
 import { load } from "cheerio";
 import { chromium } from "@playwright/test";
 import { SITE_ROOT_META } from "../deploy/pages/site-root.ts";
-import { PLATFORM_GROUPS } from "../industry/platforms.ts";
+import { HARDWARE_PLATFORM_GROUPS, PLATFORM_GROUPS } from "../industry/platforms.ts";
 
 const published = "https://example.invalid/gamehot/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
@@ -852,7 +852,13 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(3000);
     const platformMeta = JSON.stringify(PLATFORM_GROUPS.flatMap((g) => [[g.label, g.key], ...g.platforms.map((p) => [p.label, p.key])])).replaceAll('"', "&quot;");
-    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><meta name="snapshot-platforms" content="${platformMeta}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
+    const hardwarePlatformMeta = JSON.stringify(HARDWARE_PLATFORM_GROUPS.map((g) => ({
+      key: g.key,
+      label: g.label,
+      children: g.platforms.filter((p) => p.key !== `${g.key}-other`).map((p) => [p.label, p.key]),
+      all: [[g.label, g.key], ...g.platforms.map((p) => [p.label, p.key])],
+    }))).replaceAll('"', "&quot;");
+    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><meta name="snapshot-platforms" content="${platformMeta}"><meta name="snapshot-hardware-platforms" content="${hardwarePlatformMeta}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
       <nav aria-label="筛选"><a href="${published}all/">全部</a><a href="${published}filtered/all/s-releases/">新作发售</a></nav>
       <nav aria-label="按平台找全部动态">
         <a href="${published}filtered/all/p-pc/" data-platform-group="pc">PC</a>
@@ -921,6 +927,24 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     await dialog.getByRole("button", { name: "关闭" }).click();
     assert.equal(await dialog.count(), 0);
     assert.equal(await filterTrigger.evaluate((el) => el === document.activeElement), true);
+
+    await page.goto(`${published}search/?section=platform&platform=hw-gpu`);
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    const hwNav = page.getByRole("navigation", { name: "按平台找全部动态" });
+    for (const label of ["PC", "主机", "掌机", "VR", "显卡", "机箱", "音响耳机", "风扇"]) {
+      assert.equal(await hwNav.getByRole("link", { name: label, exact: true }).count(), 1, `hardware nav has ${label}`);
+    }
+    assert.equal(await hwNav.getByRole("link", { name: "手游", exact: true }).count(), 0);
+    assert.equal(await hwNav.getByRole("link", { name: "Steam", exact: true }).count(), 0);
+    assert.equal(await hwNav.getByRole("link", { name: "显卡", exact: true }).getAttribute("aria-current"), "page");
+    const releasesHref = await page.getByRole("navigation", { name: "筛选" }).getByRole("link", { name: "新作发售" }).getAttribute("href");
+    assert.ok(releasesHref && !releasesHref.includes("hw-gpu"), `switching out of hardware clears hw-gpu: ${releasesHref}`);
+    await filterTrigger.click();
+    await dialog.waitFor();
+    assert.equal(await dialog.getByRole("link", { name: "游戏硬件" }).count(), 1);
+    assert.equal(await dialog.getByRole("link", { name: "平台与硬件" }).count(), 0);
+    assert.equal(await dialog.getByRole("link", { name: "显卡", exact: true }).getAttribute("aria-current"), "page");
+    assert.equal(await dialog.getByRole("link", { name: "手游", exact: true }).count(), 0);
   } finally { await browser.close(); }
 });
 

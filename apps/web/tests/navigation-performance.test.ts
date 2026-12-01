@@ -97,14 +97,14 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
         await expect(platforms.getByRole('link',{name:hiddenChild,exact:true})).toBeHidden();
       if(viewport.width>=1024){
         const sections=page.getByRole('navigation',{name:'筛选'});
-        for(const label of ['全部','新作发售','版本更新','平台与硬件','行业与赛事','评测与深度','官方公告'])
+        for(const label of ['全部','新作发售','版本更新','游戏硬件','行业与赛事','评测与深度','官方公告'])
           await expect(sections.getByRole('link',{name:label,exact:true})).toBeVisible();
         for(const removed of ['大厂新作','游戏推荐','游戏攻略','一手'])
           await expect(sections.getByRole('link',{name:removed,exact:true})).toHaveCount(0);
       }else{
         await page.getByRole('button',{name:/^筛选/}).click();
         const sheet=page.getByRole('dialog');
-        for(const label of ['不限','新作发售','版本更新','平台与硬件','行业与赛事','评测与深度','官方公告'])
+        for(const label of ['不限','新作发售','版本更新','游戏硬件','行业与赛事','评测与深度','官方公告'])
           await expect(sheet.getByRole('link',{name:label,exact:true})).toBeVisible();
         for(const removed of ['大厂新作','游戏推荐','游戏攻略','一手'])
           await expect(sheet.getByRole('link',{name:removed,exact:true})).toHaveCount(0);
@@ -127,6 +127,33 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
       await expect(platforms.getByRole('link',{name:'VR',exact:true})).toHaveAttribute('aria-current','page');
       for(const vrChild of ['Meta Quest','PS VR2','SteamVR','PICO'])
         await expect(platforms.getByRole('link',{name:vrChild,exact:true})).toBeVisible();
+      if(viewport.width>=1024){
+        await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'游戏硬件',exact:true}).click();
+      }else{
+        await page.getByRole('button',{name:/^筛选/}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'游戏硬件',exact:true}).click();
+      }
+      await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('platform');
+      for(const label of ['PC','主机','掌机','VR'])
+        await expect(platforms.getByRole('link',{name:label,exact:true})).toBeVisible();
+      await expect(platforms.getByRole('link',{name:'手游',exact:true})).toHaveCount(0);
+      await platforms.getByRole('link',{name:'PC',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('hw-pc');
+      await expect(platforms.getByRole('link',{name:'Steam',exact:true})).toHaveCount(0);
+      for(const hwChild of ['显卡','CPU','主板','内存','硬盘','电源','机箱','散热','风扇','显示器','键盘','鼠标','音响耳机','手柄'])
+        await expect(platforms.getByRole('link',{name:hwChild,exact:true})).toBeVisible();
+      await platforms.getByRole('link',{name:'显卡',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('hw-gpu');
+      assert.equal(new URL(page.url()).searchParams.get('section'),'platform');
+      if(viewport.width>=1024){
+        await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'新作发售',exact:true}).click();
+      }else{
+        await page.getByRole('button',{name:/^筛选/}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'新作发售',exact:true}).click();
+      }
+      await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('releases');
+      assert.equal(new URL(page.url()).searchParams.get('platform'),null);
+      await expect(platforms.getByRole('link',{name:'手游',exact:true})).toBeVisible();
     }finally{await context.close();}
   }
 });
@@ -169,7 +196,7 @@ test('static tag browsing keeps exact tags while combining categories and search
   const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="http://snapshot.invalid/"></head>
   <body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
     <header data-phone-bar><button type="button" aria-label="筛选">筛选</button><button type="button" aria-label="搜索">搜索</button></header>
-    <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/s-platform/">平台与硬件</a></nav>
+    <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/s-platform/">游戏硬件</a></nav>
     <nav aria-label="按平台找全部动态"><a href="/search/?platform=steam">Steam</a><a href="/search/?platform=pc">PC</a><a href="/search/?platform=apple-store">App Store</a><a href="/search/?platform=vr">VR</a></nav>
     <form role="search"><input id="site-search"></form><p data-search-status></p><div data-search-results></div>
   </div></div></main><script charset="utf-8" src="/static.js"></script></body></html>`;
@@ -202,8 +229,8 @@ test('static tag browsing keeps exact tags while combining categories and search
       await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
       if(viewport.width<500){
         await page.getByRole('button',{name:'筛选'}).click();
-        await page.getByRole('dialog').getByRole('link',{name:'平台与硬件',exact:true}).click();
-      }else await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'平台与硬件',exact:true}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'游戏硬件',exact:true}).click();
+      }else await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'游戏硬件',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('platform');
       assert.equal(new URL(page.url()).searchParams.get('tag'),'限时免费');
       await expect(results.getByRole('link',{name:'显卡驱动更新'})).toHaveCount(0);

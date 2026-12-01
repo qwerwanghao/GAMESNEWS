@@ -24,13 +24,13 @@ export const SECTIONS = [
     categories: ["game-updates"],
   },
   {
-    key: "platform", label: "平台与硬件", title: "平台、订阅与硬件",
-    blurb: "主机、掌机、VR 头显与游戏硬件发布、固件更新、订阅入库及重要优惠。",
+    key: "platform", label: "游戏硬件", title: "游戏硬件",
+    blurb: "PC 硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、键鼠、音响耳机、手柄等）、主机、掌机、VR 头显及系统驱动更新。",
     categories: ["platform-offers"],
   },
   {
     key: "industry", label: "行业与赛事", title: "行业动态与赛事",
-    blurb: "工作室动态、并购裁员、销量财报、监管政策与重大电竞赛事。",
+    blurb: "工作室动态、并购裁员、销量财报、监管政策、数字商店与订阅平台变更及重大电竞赛事。",
     categories: ["industry"],
   },
   {

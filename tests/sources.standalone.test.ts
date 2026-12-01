@@ -16,7 +16,7 @@ import { extractFromUrl, pageRules } from "@aihot/backend/content/extract";
 import { sanitizeBody, trimTrailingChrome } from "@aihot/backend/content/sanitize";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
 import { isHardwareReport } from "@aihot/industry/discovery";
-import { inPlatform, platformKeysOf } from "@aihot/industry/platforms";
+import { HARDWARE_PC_GROUP, HARDWARE_PLATFORM_GROUPS, inPlatform, platformKeysOf } from "@aihot/industry/platforms";
 import { sectionOf } from "@aihot/industry/sections";
 import { SELECTION } from "@aihot/industry/selection";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@aihot/backend/sources/web-list";
@@ -369,4 +369,25 @@ test("industry/sources.json uses only supported configs and platform rules cover
   assert.equal(isHardwareReport("新一代 VR 头显正式发布", []), true);
   assert.equal(sectionOf({ title: "节奏光剑登陆 PS VR2 平台", tags: ["VR"], category: "game-releases" }), "releases");
   assert.equal(sectionOf({ category: "tip" }), "reviews");
+  assert.equal(sectionOf({ category: "platform-offers" }), "platform");
+
+  assert.deepEqual(HARDWARE_PLATFORM_GROUPS.map((g) => g.key), ["hw-pc", "console", "handheld", "vr"]);
+  assert.deepEqual(
+    HARDWARE_PC_GROUP.platforms.filter((p) => p.key !== "hw-pc-other").map((p) => p.label),
+    ["显卡", "CPU", "主板", "内存", "硬盘", "电源", "机箱", "散热", "风扇", "显示器", "键盘", "鼠标", "音响耳机", "手柄"],
+  );
+  assert.equal(inPlatform("hw-gpu", { title: "技嘉推出 AMD Radeon RX 9060 Gaming OC 8 GB 显卡，三风扇工厂超频设计", tags: [] }), true);
+  assert.equal(inPlatform("hw-fan", { title: "技嘉推出 AMD Radeon RX 9060 Gaming OC 8 GB 显卡，三风扇工厂超频设计", tags: [] }), false);
+  assert.equal(inPlatform("hw-fan", { title: "Thermaltake 推出带 4 英寸小屏幕的 Swafan Ultra 120 机箱风扇", tags: [] }), true);
+  assert.equal(inPlatform("hw-case", { title: "Thermaltake 推出带 4 英寸小屏幕的 Swafan Ultra 120 机箱风扇", tags: [] }), false);
+  assert.equal(inPlatform("hw-case", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市", tags: [] }), true);
+  assert.equal(inPlatform("hw-motherboard", { title: "铭瑄推出 MS-Terminator Z890-C WIFI 主板", tags: [] }), true);
+  assert.equal(inPlatform("hw-memory", { title: "DDR5-8000 游戏内存套装上市", tags: [] }), true);
+  assert.equal(inPlatform("hw-storage", { title: "PCIe 5.0 NVMe 固态硬盘实测", tags: [] }), true);
+  assert.equal(inPlatform("hw-cooler", { title: "华擎推出旗舰一体式水冷 Taichi AQUA 360 LCD", tags: [] }), true);
+  assert.equal(inPlatform("hw-keyboard", { title: "CHERRY 推出 PIXIU 68 磁轴游戏键盘", tags: [] }), true);
+  assert.equal(inPlatform("hw-mouse", { title: "Zowie 公布 EW 系列电竞鼠标", tags: [] }), true);
+  assert.equal(inPlatform("hw-audio", { title: "SteelSeries Arctis Nova 7 无线游戏耳机降价", tags: [] }), true);
+  assert.equal(inPlatform("hw-controller", { title: "8BitDo Ultimate 2 无线手柄发售", tags: [] }), true);
+  assert.ok(platformKeysOf({ title: "GeForce RTX 5090 显卡发布", tags: [] }).includes("hw-gpu"));
 });

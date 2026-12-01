@@ -13,7 +13,7 @@ import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { isChannelKey } from "../packages/contracts/src/taxonomy.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
 import { isHardwareReport } from "../industry/discovery.ts";
-import { PLATFORM_GROUPS, PLATFORM_KEYS, platformKeysOf } from "../industry/platforms.ts";
+import { HARDWARE_PLATFORM_GROUPS, PLATFORM_GROUPS, PLATFORM_KEYS, platformKeysOf } from "../industry/platforms.ts";
 import { SECTION_KEYS, sectionOf } from "../industry/sections.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
@@ -778,10 +778,20 @@ const platformFilterOptions: Array<[string, string]> = PLATFORM_GROUPS.flatMap((
   [group.label, group.key],
   ...group.platforms.map((platform): [string, string] => [platform.label, platform.key]),
 ]);
+const toModeGroups = (groups: readonly { key: string; label: string; platforms: readonly { key: string; label: string }[] }[]) => groups.map((group) => ({
+  key: group.key,
+  label: group.label,
+  children: group.platforms.filter((p) => p.key !== `${group.key}-other`).map((p): [string, string] => [p.label, p.key]),
+  all: [[group.label, group.key] as [string, string], ...group.platforms.map((p): [string, string] => [p.label, p.key])],
+}));
 const rawClientSource = await readFile(new URL("../deploy/pages/static.js", import.meta.url), "utf8");
 const platformPlaceholder = "/* __SNAPSHOT_PLATFORMS__ */ []";
+const platformModesPlaceholder = "/* __SNAPSHOT_PLATFORM_MODES__ */ null";
 if (!rawClientSource.includes(platformPlaceholder)) throw new Error("deploy/pages/static.js is missing platform filter placeholder");
-const clientSource = rawClientSource.replace(platformPlaceholder, () => JSON.stringify(platformFilterOptions));
+if (!rawClientSource.includes(platformModesPlaceholder)) throw new Error("deploy/pages/static.js is missing platform modes placeholder");
+const clientSource = rawClientSource
+  .replace(platformPlaceholder, () => JSON.stringify(platformFilterOptions))
+  .replace(platformModesPlaceholder, () => JSON.stringify({ game: toModeGroups(PLATFORM_GROUPS), hardware: toModeGroups(HARDWARE_PLATFORM_GROUPS) }));
 const clientHash = createHash("sha256").update(clientSource).digest("hex").slice(0, 12);
 const clientPath = `assets/snapshot-${clientHash}.js`;
 await emit(clientPath, clientSource);

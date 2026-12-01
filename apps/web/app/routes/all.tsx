@@ -8,7 +8,7 @@ import { cachedPage, loadOr404 } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters } from "../lib/seo";
 import { ActiveFilters, FeedBar, FIRST_PARTY_LABEL, PlatformLinks, SearchField, SectionTabs } from "../features/feed/Filters";
-import { PLATFORM_GROUPS } from "@aihot/industry/platforms";
+import { isHardwarePlatformView, platformLabelOf } from "@aihot/industry/platforms";
 import { sectionRule } from "@aihot/industry/sections";
 import { PillTabs } from "../components/ui/Tabs";
 import { DayList, Pagination } from "../features/feed/DayList";
@@ -88,8 +88,9 @@ export default function AllPage() {
     else sp.delete("tab");
     return `/all?${sp}`;
   };
-  const platformLabel = f.platform ? PLATFORM_GROUPS.flatMap((g) => [g, ...g.platforms]).find((p) => p.key === f.platform)?.label ?? null : null;
-  const title = f.q ? `搜索“${f.q}”` : f.tag ? `#${f.tag}` : f.section ? sectionRule(f.section).title : f.channel === "firstParty" ? FIRST_PARTY_LABEL : platformLabel ? `平台：${platformLabel}` : null;
+  const platformLabel = platformLabelOf(f.platform);
+  const platformPrefix = isHardwarePlatformView(f.section, f.category) ? "硬件" : "平台";
+  const title = f.q ? `搜索“${f.q}”` : f.tag ? `#${f.tag}` : f.section ? sectionRule(f.section).title : f.channel === "firstParty" ? FIRST_PARTY_LABEL : platformLabel ? `${platformPrefix}：${platformLabel}` : null;
   const updated = beijingTime(data.freshness);
   // Searches are remembered in this browser for the phone search (listed in the privacy notice).
   useEffect(() => {

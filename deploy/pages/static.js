@@ -24,6 +24,8 @@
  *   image?: SnapshotImage | null;
  * }} SnapshotItem
  * @typedef {{ cards: Record<string, { html?: string }>; days: Record<string, string> }} SearchFeed
+ * @typedef {{ key: string; label: string; children: Array<[string, string]>; all: Array<[string, string]> }} PlatformModeGroup
+ * @typedef {{ game: PlatformModeGroup[]; hardware: PlatformModeGroup[] }} PlatformModes
  * @typedef {{ id: string; title: string; source: string; original?: string | null; available?: boolean }} GroupReport
  * @typedef {{ reports: GroupReport[] }} GroupReportsData
  */
@@ -54,6 +56,8 @@
   const modes = { "深色": "dark", "跟随系统": "system", "浅色": "light" };
   /** @type {Array<[string, string]>} */
   const injectedPlatforms = /* __SNAPSHOT_PLATFORMS__ */ [];
+  /** @type {PlatformModes | null} */
+  const injectedPlatformModes = /* __SNAPSHOT_PLATFORM_MODES__ */ null;
   /** @param {unknown} raw @returns {string} */
   const safeHttpUrl = (raw) => {
     if (typeof raw !== "string" || !raw.trim()) return "";
@@ -226,6 +230,39 @@
     });
     return fromDom;
   }
+  /** @param {URLSearchParams} params */
+  function isHardwareMode(params) {
+    return params.get("section") === "platform" || params.get("category") === "platform-offers";
+  }
+  /** @returns {PlatformModeGroup[] | null} */
+  function hardwarePlatformGroups() {
+    if (injectedPlatformModes?.hardware?.length) return injectedPlatformModes.hardware;
+    const meta = document.querySelector('meta[name="snapshot-hardware-platforms"]')?.getAttribute("content");
+    if (meta) {
+      try {
+        const parsed = JSON.parse(meta);
+        if (Array.isArray(parsed) && parsed.length) return parsed;
+      } catch { /* Ignore invalid test meta. */ }
+    }
+    return null;
+  }
+  /** @param {URLSearchParams} params @returns {Array<[string, string]>} */
+  function platformFilterOptionsFor(params) {
+    if (isHardwareMode(params)) {
+      const groups = hardwarePlatformGroups();
+      if (groups) return groups.flatMap((g) => g.all);
+    } else if (injectedPlatformModes?.game?.length) {
+      return injectedPlatformModes.game.flatMap((g) => g.all);
+    }
+    return platformFilterOptions();
+  }
+  /** @param {string} key @param {boolean} hardware */
+  function isPlatformCompatible(key, hardware) {
+    const groups = hardware ? hardwarePlatformGroups() : injectedPlatformModes?.game;
+    if (groups?.length) return groups.some((g) => g.all.some(([, k]) => k === key));
+    if (hardware) return !["pc", "steam", "epic", "ubisoft", "gog", "ea-app", "battlenet", "pc-other", "mobile", "google-play", "apple-store", "mobile-other"].includes(key);
+    return !key.startsWith("hw-");
+  }
   /**
    * @param {string} scope
    * @param {URLSearchParams} params
@@ -255,6 +292,8 @@
       const { name, value } = filterParam(key);
       next.set(name, value);
     }
+    const activePlatform = next.get("platform");
+    if (activePlatform && !isPlatformCompatible(activePlatform, isHardwareMode(next))) next.delete("platform");
     return feedHref(scope, next);
   }
   /**
@@ -366,12 +405,41 @@
         const match = new URL(link.href).pathname.match(/\/filtered\/(?:all|selected)\/([^/]+)\//);
         return { link, key: match?.[1] || "" };
       });
+    const hardware = isHardwareMode(params);
     const platformNav = page.querySelector('nav[aria-label="按平台找全部动态"]');
+    if (hardware && platformNav) {
+      const groups = hardwarePlatformGroups();
+      if (groups) {
+        const chip = "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12.5px] font-medium transition-colors";
+        const topRow = node("div", "flex flex-wrap items-center gap-1.5");
+        topRow.append(node("span", "mr-1 text-[13px] font-semibold text-ink", "按硬件："));
+        for (const g of groups) {
+          const link = node("a", `${chip} bg-well text-ink-2 hover:text-accent`, g.label);
+          link.dataset.platformGroup = g.key;
+          link.href = url(`filtered/all/${encodeURIComponent(`p-${g.key}`)}/`);
+          topRow.append(link);
+        }
+        const rows = [topRow];
+        for (const g of groups) {
+          const row = node("div", "hidden");
+          row.dataset.platformChildren = g.key;
+          row.hidden = true;
+          row.append(node("span", "mr-0.5 text-[12px] text-ink-4", `${g.label} 细分：`));
+          for (const [label, key] of g.children) {
+            const link = node("a", `${chip} text-ink-3 hover:bg-well hover:text-ink`, label);
+            link.href = url(`filtered/all/${encodeURIComponent(`p-${key}`)}/`);
+            row.append(link);
+          }
+          rows.push(row);
+        }
+        platformNav.replaceChildren(...rows);
+      }
+    }
     const platformLinks = [...(platformNav?.querySelectorAll("a[href]") || [])]
       .filter((el) => el instanceof HTMLAnchorElement)
       .map((link) => ({ link, key: feedLocation(new URL(link.href)).params.get("platform") || "" }));
     if (platform && platformNav && !platformLinks.some(({ key }) => !key)) {
-      const clear = node("a", "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12px] text-ink-3", "全部平台");
+      const clear = node("a", "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12px] text-ink-3", hardware ? "全部硬件" : "全部平台");
       (platformNav.querySelector("[data-platform-group]")?.parentElement || platformNav).append(clear);
       platformLinks.push({ link: clear, key: "" });
     }
@@ -443,7 +511,7 @@
       });
       const currentTab = filterLinks.find(({ link, key }) => key && link.getAttribute("aria-current") === "page")?.link;
       const activePlatform = page.querySelector('nav[aria-label="按平台找全部动态"] a[aria-current="page"]')?.textContent?.trim();
-      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : tag ? `#${tag}` : currentTab?.textContent?.trim() || (activePlatform ? `平台：${activePlatform}` : "搜索");
+      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : tag ? `#${tag}` : currentTab?.textContent?.trim() || (activePlatform ? `${hardware ? "硬件" : "平台"}：${activePlatform}` : "搜索");
       const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
       const hasFilters = words.length || tag || category || channel || section || platform;
       const matched = hasFilters ? entries.filter((item) => {
@@ -705,7 +773,7 @@
       /** @type {Array<[string, string]>} */
       const sectionFilters = [
         ["不限", ""],
-        ["新作发售", "s-releases"], ["版本更新", "s-updates"], ["平台与硬件", "s-platform"],
+        ["新作发售", "s-releases"], ["版本更新", "s-updates"], ["游戏硬件", "s-platform"],
         ["行业与赛事", "s-industry"], ["评测与深度", "s-reviews"],
         ["官方公告", "first-party"],
       ];
@@ -717,16 +785,17 @@
         group.append(link);
       }
       panel.append(group);
-      panel.append(node("p", "snapshot-filter-heading", "按平台"));
+      const hardware = isHardwareMode(params);
+      panel.append(node("p", "snapshot-filter-heading", hardware ? "按硬件" : "按平台"));
       const platforms = node("div", "snapshot-filter-platforms");
       if (activePlatform) {
         const clearParams = new URLSearchParams(params);
         clearParams.delete("platform");
-        const clear = node("a", "inline-flex min-h-9 items-center rounded-full bg-well px-3 text-[13px] font-medium text-ink-3", "全部平台");
+        const clear = node("a", "inline-flex min-h-9 items-center rounded-full bg-well px-3 text-[13px] font-medium text-ink-3", hardware ? "全部硬件" : "全部平台");
         clear.href = feedHref(scope, clearParams);
         platforms.append(clear);
       }
-      for (const [label, key] of platformFilterOptions()) {
+      for (const [label, key] of platformFilterOptionsFor(params)) {
         const on = key === activePlatform;
         const next = new URLSearchParams(params);
         next.set("platform", key);

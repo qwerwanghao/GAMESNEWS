@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
 import { CATEGORY_LABELS, type CategoryKey, type ChannelKey, type PlatformKey, type SectionKey } from "@aihot/contracts/taxonomy";
-import { PLATFORM_GROUPS } from "@aihot/industry/platforms";
+import { hasPlatformInGroups, isHardwarePlatformView, platformGroupsFor, platformLabelOf } from "@aihot/industry/platforms";
 import { SECTIONS, sectionRule } from "@aihot/industry/sections";
 import { SITE } from "@aihot/site";
 import { IconClose, IconFilter, IconSearch } from "../../components/icons";
@@ -33,10 +33,17 @@ export const FIRST_PARTY_LABEL = "官方公告";
  * Old category links still filter; the choice then shows as none.
  */
 function filterOptions(base: string, params: URLSearchParams, noneLabel: string) {
+  const activePlatform = params.get("platform");
+  const patchFor = (targetSection: string | null) => ({
+    section: targetSection,
+    category: null,
+    channel: null as string | null,
+    ...(activePlatform && !hasPlatformInGroups(activePlatform, platformGroupsFor(targetSection, null)) ? { platform: null } : {}),
+  });
   return [
-    { key: "all", label: noneLabel, to: hrefWith(base, params, { section: null, category: null, channel: null }) },
-    ...SECTIONS.map((s) => ({ key: s.key, label: s.label, to: hrefWith(base, params, { section: s.key, category: null, channel: null }) })),
-    { key: "firstParty", label: FIRST_PARTY_LABEL, to: hrefWith(base, params, { section: null, category: null, channel: "firstParty" }) },
+    { key: "all", label: noneLabel, to: hrefWith(base, params, patchFor(null)) },
+    ...SECTIONS.map((s) => ({ key: s.key, label: s.label, to: hrefWith(base, params, patchFor(s.key)) })),
+    { key: "firstParty", label: FIRST_PARTY_LABEL, to: hrefWith(base, params, { ...patchFor(null), channel: "firstParty" }) },
   ];
 }
 
@@ -44,16 +51,20 @@ function filterKey(section: SectionKey | null, channel: ChannelKey): string {
   return channel === "firstParty" ? "firstParty" : (section ?? "all");
 }
 
-/** Two-level platform bar: single row of five groups by default, expanding only the active group's stores and devices. */
+/** Two-level platform bar: single row of groups by default, expanding only the active group's stores or hardware sub-filters. */
 export function PlatformLinks() {
   const [params] = useSearchParams();
   const active = params.get("platform");
+  const section = params.get("section");
+  const category = params.get("category");
+  const hardware = isHardwarePlatformView(section, category);
+  const groups = platformGroupsFor(section, category);
   const chip = "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12.5px] font-medium transition-colors";
   return (
     <nav aria-label="按平台找全部动态" className="mb-4 rounded-card border border-line-soft bg-surface px-3 py-2.5 lg:px-4">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-[13px] font-semibold text-ink">按平台：</span>
-        {PLATFORM_GROUPS.map((group) => {
+        <span className="mr-1 text-[13px] font-semibold text-ink">{hardware ? "按硬件：" : "按平台："}</span>
+        {groups.map((group) => {
           const childActive = group.platforms.some((p) => p.key === active);
           const on = active === group.key || childActive;
           return (
@@ -66,11 +77,11 @@ export function PlatformLinks() {
         })}
         {active && (
           <Link to={hrefWith("/all", params, { platform: null })} className="inline-flex min-h-8 items-center rounded-full px-2.5 text-[12px] text-ink-3 hover:bg-well hover:text-ink">
-            全部平台
+            {hardware ? "全部硬件" : "全部平台"}
           </Link>
         )}
       </div>
-      {PLATFORM_GROUPS.map((group) => {
+      {groups.map((group) => {
         const children = group.platforms.filter((p) => p.key !== `${group.key}-other`);
         const open = active === group.key || children.some((p) => p.key === active);
         return (
@@ -144,6 +155,10 @@ export function FeedBar({ base, section, channel }: { base: "/" | "/all"; sectio
 function FilterSheet({ open, onClose, base, active }: { open: boolean; onClose: () => void; base: string; active: string }) {
   const [params] = useSearchParams();
   const platform = params.get("platform");
+  const section = params.get("section");
+  const category = params.get("category");
+  const hardware = isHardwarePlatformView(section, category);
+  const groups = platformGroupsFor(section, category);
   return (
     <Sheet open={open} onClose={onClose} title="筛选">
       <ul className="mx-4 divide-y divide-line-soft">
@@ -164,9 +179,9 @@ function FilterSheet({ open, onClose, base, active }: { open: boolean; onClose: 
           );
         })}
       </ul>
-      <p className="mb-2 mt-5 px-4 text-[12px] font-semibold text-ink-4">按平台</p>
+      <p className="mb-2 mt-5 px-4 text-[12px] font-semibold text-ink-4">{hardware ? "按硬件" : "按平台"}</p>
       <div className="flex flex-wrap gap-2 px-4 pb-2">
-        {PLATFORM_GROUPS.flatMap((g) => [g, ...g.platforms]).map((p) => (
+        {groups.flatMap((g) => [g, ...g.platforms]).map((p) => (
           <Link key={p.key} to={hrefWith("/all", params, { platform: p.key })} onClick={onClose} aria-current={platform === p.key ? "page" : undefined}
             className={`inline-flex min-h-9 items-center rounded-full px-3 text-[13px] font-medium ${platform === p.key ? "bg-accent-soft text-accent" : "bg-well text-ink-2"}`}>
             {p.label}
@@ -184,7 +199,8 @@ export function ActiveFilters({ base, category, channel, section, platform, tag 
   const [params] = useSearchParams();
   const sectionLabel = section ? sectionRule(section).title : null;
   const label = channel === "firstParty" ? FIRST_PARTY_LABEL : sectionLabel ?? (category ? CATEGORY_LABELS[category] : null);
-  const platformLabel = platform ? PLATFORM_GROUPS.flatMap((g) => [g, ...g.platforms]).find((p) => p.key === platform)?.label ?? platform : null;
+  const platformLabel = platform ? platformLabelOf(platform) ?? platform : null;
+  const platformPrefix = isHardwarePlatformView(section, category) ? "硬件" : "平台";
   if (!label && !platformLabel && !tag) return null;
   const chip = "inline-flex min-h-11 max-w-full items-center gap-1 rounded-full bg-accent-soft pl-3 pr-2 text-[13px] font-medium text-accent transition-opacity active:opacity-60";
   return (
@@ -196,8 +212,8 @@ export function ActiveFilters({ base, category, channel, section, platform, tag 
         </Link>
       )}
       {platformLabel && (
-        <Link to={hrefWith(base, params, { platform: null })} aria-label={`取消平台：${platformLabel}`} className={chip}>
-          平台：{platformLabel}
+        <Link to={hrefWith(base, params, { platform: null })} aria-label={`取消${platformPrefix}：${platformLabel}`} className={chip}>
+          {platformPrefix}：{platformLabel}
           <IconClose size={14} strokeWidth={2} />
         </Link>
       )}

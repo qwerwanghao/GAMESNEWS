@@ -160,6 +160,9 @@ test("platform filters match store tags and titles, and a group is the union of 
   assert.equal(inPlatform("vr", { title: "PICO-8 与 PICO PARK 联机更新", tags: [] }), false);
   assert.equal(inPlatform("vr", { title: "显示器 VRR 与显存 VRAM 实测", tags: [] }), false);
   assert.deepEqual(platformKeysOf({ title: "App Store 本周推荐", tags: [], url: "https://apps.apple.com/app/id1" }).sort(), ["apple-store", "mobile"]);
+  assert.equal(inPlatform("hw-gpu", { title: "GeForce RTX 5090 显卡发布", tags: [] }), true);
+  assert.equal(inPlatform("hw-fan", { title: "Thermaltake 机箱风扇发布", tags: [] }), true);
+  assert.equal(inPlatform("hw-case", { title: "Thermaltake 机箱风扇发布", tags: [] }), false);
 });
 
 test("search terms split where Han meets a Latin word, not before digits", () => {

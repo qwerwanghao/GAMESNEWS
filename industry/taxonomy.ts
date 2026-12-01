@@ -1,9 +1,9 @@
 // GAMEHOT 的类别、标签和主体词表。类别 key 同时用于网页、RSS、API 和 MCP。
 export const CATEGORIES = [
-  { key: "game-releases", tagColor: "indigo", label: "新作", feedLabel: "新作与发售", section: "新作与发售", guide: "新游戏的正式公布、发售日期、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段。旧作新增内容归更新。" },
-  { key: "game-updates", tagColor: "turquoise", label: "更新", feedLabel: "更新与 DLC", section: "更新与 DLC", guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进，以及游戏服务的重大变更。" },
-  { key: "platform-offers", tagColor: "violet", label: "平台与硬件", feedLabel: "平台与硬件", section: "平台与优惠", guide: "游戏主机、掌机、VR 头显和游戏相关 PC 硬件的发布及系统、驱动更新，数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。" },
-  { key: "industry", tagColor: "orange", label: "行业", feedLabel: "行业动态", section: "行业动态", guide: "已发生的工作室并购、重大人员变动、游戏立项或取消、财报、监管、停业、行业技术发布以及重大赛事消息。" },
+  { key: "game-releases", tagColor: "indigo", label: "新作", feedLabel: "新作与发售", section: "新作与发售", guide: "新游戏的正式公布、发售日期、公开试玩、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段。旧作新增内容归更新。" },
+  { key: "game-updates", tagColor: "turquoise", label: "更新", feedLabel: "更新与 DLC", section: "更新与 DLC", guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进、配合更新开启的免费周末/试玩，以及游戏服务的重大变更。" },
+  { key: "platform-offers", tagColor: "violet", label: "游戏硬件", feedLabel: "游戏硬件", section: "游戏硬件", guide: "游戏主机、掌机、VR 头显及 PC 游戏硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、键盘、鼠标、音响耳机、手柄等）的新品发布、改款定价、系统固件、驱动与游戏图形技术更新。单款游戏的免费周末、试玩、打折促销及数字商店/订阅规则与平台活动不归此类。" },
+  { key: "industry", tagColor: "orange", label: "行业", feedLabel: "行业动态", section: "行业动态", guide: "已发生的工作室并购、重大人员变动、游戏立项或取消、财报、监管、停业、行业技术发布、重大赛事消息，以及数字商店与订阅平台规则、服务或活动变动。" },
   { key: "tip", tagColor: "green", label: "攻略", section: "攻略与评测", guide: "有清楚前提和可复现方法的玩法、性能或无障碍指南，重点是解决具体问题。例行攻略、兑换码和刷榜合集不收。", commentary: true },
   { key: "opinion", tagColor: "purple", label: "评测与分析", section: "攻略与评测", guide: "提供实测信息的独立评测、有事实支持的行业分析和访谈。只写个人反应、预测或复述公告的文章不收。", commentary: true },
 ] as const satisfies ReadonlyArray<{ key: string; tagColor: string; label: string; feedLabel?: string; section: string; guide: string; commentary?: true }>;

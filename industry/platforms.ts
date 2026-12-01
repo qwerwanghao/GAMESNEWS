@@ -70,25 +70,77 @@ export const PLATFORM_GROUPS = [
   },
 ] as const satisfies readonly PlatformGroup[];
 
-type PlatformEntry = PlatformRule & { group: string };
-export const PLATFORMS: readonly PlatformEntry[] = PLATFORM_GROUPS.flatMap((g) => g.platforms.map((p) => ({ ...p, group: g.key })));
-export const PLATFORM_KEYS = [...PLATFORM_GROUPS.map((g) => g.key), ...PLATFORMS.map((p) => p.key)] as unknown as readonly [string, ...string[]];
+export const HARDWARE_PC_GROUP = {
+  key: "hw-pc", label: "PC", blurb: "PC 游戏硬件与外设",
+  platforms: [
+    { key: "hw-gpu", label: "显卡", tags: [], title: "(?<![A-Za-z])(?:GPU|RTX|GTX|DLSS|FSR|GeForce|Radeon|RX ?[0-9]{3,4}|Arc ?[AB][0-9]{3})(?![A-Za-z])|显卡|顯卡|显存|顯存|图形处理器|獨顯|独显|核显|光追|光线追踪|显卡驱动|(?:NVIDIA|英伟达|GeForce|AMD|Radeon).{0,16}驱动", hosts: [] },
+    { key: "hw-cpu", label: "CPU", tags: [], title: "(?<![A-Za-z])(?:CPU|Ryzen|Core Ultra|Threadripper|Xeon|APU|i[3579]-[0-9]{4,5})(?![A-Za-z])|处理器|處理器|锐龙|銳龍|酷睿", hosts: [] },
+    { key: "hw-motherboard", label: "主板", tags: [], title: "主板|主機板|(?<![A-Za-z])(?:motherboard|mainboard|AM5|LGA ?1851|LGA ?1700|X870E?|B850|Z890|Z790|B650E?)(?![A-Za-z0-9])", hosts: [] },
+    { key: "hw-memory", label: "内存", tags: [], title: "内存|記憶體|(?<![A-Za-z])(?:DDR[456]|LPDDR[56]|RAM|DIMM|SO-DIMM|CAMM2)(?![A-Za-z0-9])", hosts: [] },
+    { key: "hw-storage", label: "硬盘", tags: [], title: "硬盘|硬碟|固态|固態|存储卡|記憶卡|移动硬盘|(?<![A-Za-z])(?:SSD|NVMe|HDD|MicroSD|SDXC)(?![A-Za-z])", hosts: [] },
+    { key: "hw-psu", label: "电源", tags: [], title: "电源|電源|(?<![A-Za-z])(?:PSU|SFX-?L?|ATX ?3\\.[01]|12V-2x6|80 ?PLUS)(?![A-Za-z])", hosts: [] },
+    { key: "hw-case", label: "机箱", tags: [], title: "机箱(?!风扇|扇)|機箱(?!風扇|扇)|机壳|機殼|海景房|(?<![A-Za-z])(?:PC case|chassis|mid-?tower|full-?tower|ITX ?case)(?![A-Za-z])", hosts: [] },
+    { key: "hw-cooler", label: "散热", tags: [], title: "散热|散熱|水冷|风冷|風冷|冷排|冷头|硅脂|導熱|(?<![A-Za-z])(?:AIO|cooler|heatsink|liquid cool|water cool)(?![A-Za-z])", hosts: [] },
+    { key: "hw-fan", label: "风扇", tags: [], title: "(?<![双雙三四])风扇|(?<![双雙三四])風扇|机箱扇|冷排扇|(?<![A-Za-z])(?:case fan|cooling fan|RGB fan|PWM fan|Noctua)(?![A-Za-z])", hosts: [] },
+    { key: "hw-monitor", label: "显示器", tags: [], title: "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED|G-Sync|FreeSync)(?![A-Za-z])", hosts: [] },
+    { key: "hw-keyboard", label: "键盘", tags: [], title: "键盘|鍵盤|磁轴|磁軸|机械轴|機械軸|键帽|鍵帽|(?<![A-Za-z])(?:keyboard|keycap|hall effect)(?![A-Za-z])", hosts: [] },
+    { key: "hw-mouse", label: "鼠标", tags: [], title: "鼠标|滑鼠|鼠标垫|滑鼠墊|(?<![A-Za-z])(?:gaming mouse|wireless mouse|mousepad)(?![A-Za-z])", hosts: [] },
+    { key: "hw-audio", label: "音响耳机", tags: [], title: "耳机|耳機|耳麦|耳麥|音响|音響|音箱|扬声器|揚聲器|声卡|聲卡|麦克风|麥克風|(?<![A-Za-z])(?:headset|headphone|earbud|IEM|soundbar|speaker|DAC|microphone)(?![A-Za-z])", hosts: [] },
+    { key: "hw-controller", label: "手柄", tags: [], title: "手柄|手把|摇杆|搖桿|控制器|方向盘|方向盤|飞行摇杆|街机摇杆|(?<![A-Za-z])(?:controller|gamepad|DualSense|Pro Controller|Elite Series|joystick|arcade stick|fighting stick)(?![A-Za-z])", hosts: [] },
+    { key: "hw-pc-other", label: "其他 PC 硬件", tags: ["PC"], title: "(?<![A-Za-z])(?:PC|NVIDIA|AMD|Intel)(?![A-Za-z])|电脑|台式机|整机|笔记本|游戏本|装机|驱动", hosts: [] },
+  ],
+} as const satisfies PlatformGroup;
 
-export type PlatformKey = (typeof PLATFORM_GROUPS)[number]["key"] | (typeof PLATFORM_GROUPS)[number]["platforms"][number]["key"];
-export type PlatformGroupKey = (typeof PLATFORM_GROUPS)[number]["key"];
+export const HARDWARE_PLATFORM_GROUPS = [
+  HARDWARE_PC_GROUP,
+  PLATFORM_GROUPS[1],
+  PLATFORM_GROUPS[3],
+  PLATFORM_GROUPS[4],
+] as const satisfies readonly PlatformGroup[];
+
+const ALL_PLATFORM_GROUPS = [...PLATFORM_GROUPS, HARDWARE_PC_GROUP] as const;
+
+type PlatformEntry = PlatformRule & { group: string };
+export const PLATFORMS: readonly PlatformEntry[] = ALL_PLATFORM_GROUPS.flatMap((g) => g.platforms.map((p) => ({ ...p, group: g.key })));
+export const PLATFORM_KEYS = [...ALL_PLATFORM_GROUPS.map((g) => g.key), ...PLATFORMS.map((p) => p.key)] as unknown as readonly [string, ...string[]];
+
+export type PlatformKey = (typeof ALL_PLATFORM_GROUPS)[number]["key"] | (typeof ALL_PLATFORM_GROUPS)[number]["platforms"][number]["key"];
+export type PlatformGroupKey = (typeof ALL_PLATFORM_GROUPS)[number]["key"];
 
 const KEYS = new Set<string>(PLATFORM_KEYS);
 export function isPlatformKey(value: unknown): value is PlatformKey {
   return typeof value === "string" && KEYS.has(value);
 }
 
+export function isHardwarePlatformView(section?: string | null, category?: string | null): boolean {
+  return section === "platform" || category === "platform-offers";
+}
+
+export function platformGroupsFor(section?: string | null, category?: string | null): readonly PlatformGroup[] {
+  return isHardwarePlatformView(section, category) ? HARDWARE_PLATFORM_GROUPS : PLATFORM_GROUPS;
+}
+
+export function hasPlatformInGroups(key: string | null | undefined, groups: readonly PlatformGroup[]): boolean {
+  return !!key && groups.some((g) => g.key === key || g.platforms.some((p) => p.key === key));
+}
+
+export function platformLabelOf(key: string | null | undefined): string | null {
+  if (!key) return null;
+  for (const g of ALL_PLATFORM_GROUPS) {
+    if (g.key === key) return g.label;
+    const child = g.platforms.find((p) => p.key === key);
+    if (child) return child.label;
+  }
+  return null;
+}
+
 export function platformGroup(key: PlatformGroupKey) {
-  return PLATFORM_GROUPS.find((g) => g.key === key)!;
+  return ALL_PLATFORM_GROUPS.find((g) => g.key === key)!;
 }
 
 /** A platform key and, for a group, its children: the rules a filter matches. */
 export function platformRules(key: PlatformKey): readonly PlatformRule[] {
-  const group = PLATFORM_GROUPS.find((g) => g.key === key);
+  const group = ALL_PLATFORM_GROUPS.find((g) => g.key === key);
   return group ? group.platforms : PLATFORMS.filter((p) => p.key === key);
 }
 
@@ -107,7 +159,7 @@ function matchesRule(rule: PlatformRule, input: { title: string; tags: readonly 
 /** Every platform key an item belongs to, the group keys included. */
 export function platformKeysOf(input: { title: string; tags: readonly string[]; url?: string | null }): PlatformKey[] {
   const out = new Set<PlatformKey>();
-  for (const group of PLATFORM_GROUPS) {
+  for (const group of ALL_PLATFORM_GROUPS) {
     for (const rule of group.platforms) {
       if (!matchesRule(rule, input)) continue;
       out.add(rule.key);

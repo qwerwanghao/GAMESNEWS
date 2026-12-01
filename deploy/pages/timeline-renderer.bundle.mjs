@@ -259,7 +259,7 @@ const CATEGORIES = [
 		label: "新作",
 		feedLabel: "新作与发售",
 		section: "新作与发售",
-		guide: "新游戏的正式公布、发售日期、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段。旧作新增内容归更新。"
+		guide: "新游戏的正式公布、发售日期、公开试玩、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段。旧作新增内容归更新。"
 	},
 	{
 		key: "game-updates",
@@ -267,15 +267,15 @@ const CATEGORIES = [
 		label: "更新",
 		feedLabel: "更新与 DLC",
 		section: "更新与 DLC",
-		guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进，以及游戏服务的重大变更。"
+		guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进、配合更新开启的免费周末/试玩，以及游戏服务的重大变更。"
 	},
 	{
 		key: "platform-offers",
 		tagColor: "violet",
-		label: "平台与硬件",
-		feedLabel: "平台与硬件",
-		section: "平台与优惠",
-		guide: "游戏主机、掌机、VR 头显和游戏相关 PC 硬件的发布及系统、驱动更新，数字商店、订阅、分发规则与服务变更，以及有明确平台、地区和期限的限免、订阅入库与重要促销。常规价格导购和推广码不收。"
+		label: "游戏硬件",
+		feedLabel: "游戏硬件",
+		section: "游戏硬件",
+		guide: "游戏主机、掌机、VR 头显及 PC 游戏硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、键盘、鼠标、音响耳机、手柄等）的新品发布、改款定价、系统固件、驱动与游戏图形技术更新。单款游戏的免费周末、试玩、打折促销及数字商店/订阅规则与平台活动不归此类。"
 	},
 	{
 		key: "industry",
@@ -283,7 +283,7 @@ const CATEGORIES = [
 		label: "行业",
 		feedLabel: "行业动态",
 		section: "行业动态",
-		guide: "已发生的工作室并购、重大人员变动、游戏立项或取消、财报、监管、停业、行业技术发布以及重大赛事消息。"
+		guide: "已发生的工作室并购、重大人员变动、游戏立项或取消、财报、监管、停业、行业技术发布、重大赛事消息，以及数字商店与订阅平台规则、服务或活动变动。"
 	},
 	{
 		key: "tip",
@@ -909,11 +909,125 @@ const PLATFORM_GROUPS = [
 		]
 	}
 ];
-const PLATFORMS = PLATFORM_GROUPS.flatMap((g) => g.platforms.map((p) => ({
+const HARDWARE_PC_GROUP = {
+	key: "hw-pc",
+	label: "PC",
+	blurb: "PC 游戏硬件与外设",
+	platforms: [
+		{
+			key: "hw-gpu",
+			label: "显卡",
+			tags: [],
+			title: "(?<![A-Za-z])(?:GPU|RTX|GTX|DLSS|FSR|GeForce|Radeon|RX ?[0-9]{3,4}|Arc ?[AB][0-9]{3})(?![A-Za-z])|显卡|顯卡|显存|顯存|图形处理器|獨顯|独显|核显|光追|光线追踪|显卡驱动|(?:NVIDIA|英伟达|GeForce|AMD|Radeon).{0,16}驱动",
+			hosts: []
+		},
+		{
+			key: "hw-cpu",
+			label: "CPU",
+			tags: [],
+			title: "(?<![A-Za-z])(?:CPU|Ryzen|Core Ultra|Threadripper|Xeon|APU|i[3579]-[0-9]{4,5})(?![A-Za-z])|处理器|處理器|锐龙|銳龍|酷睿",
+			hosts: []
+		},
+		{
+			key: "hw-motherboard",
+			label: "主板",
+			tags: [],
+			title: "主板|主機板|(?<![A-Za-z])(?:motherboard|mainboard|AM5|LGA ?1851|LGA ?1700|X870E?|B850|Z890|Z790|B650E?)(?![A-Za-z0-9])",
+			hosts: []
+		},
+		{
+			key: "hw-memory",
+			label: "内存",
+			tags: [],
+			title: "内存|記憶體|(?<![A-Za-z])(?:DDR[456]|LPDDR[56]|RAM|DIMM|SO-DIMM|CAMM2)(?![A-Za-z0-9])",
+			hosts: []
+		},
+		{
+			key: "hw-storage",
+			label: "硬盘",
+			tags: [],
+			title: "硬盘|硬碟|固态|固態|存储卡|記憶卡|移动硬盘|(?<![A-Za-z])(?:SSD|NVMe|HDD|MicroSD|SDXC)(?![A-Za-z])",
+			hosts: []
+		},
+		{
+			key: "hw-psu",
+			label: "电源",
+			tags: [],
+			title: "电源|電源|(?<![A-Za-z])(?:PSU|SFX-?L?|ATX ?3\\.[01]|12V-2x6|80 ?PLUS)(?![A-Za-z])",
+			hosts: []
+		},
+		{
+			key: "hw-case",
+			label: "机箱",
+			tags: [],
+			title: "机箱(?!风扇|扇)|機箱(?!風扇|扇)|机壳|機殼|海景房|(?<![A-Za-z])(?:PC case|chassis|mid-?tower|full-?tower|ITX ?case)(?![A-Za-z])",
+			hosts: []
+		},
+		{
+			key: "hw-cooler",
+			label: "散热",
+			tags: [],
+			title: "散热|散熱|水冷|风冷|風冷|冷排|冷头|硅脂|導熱|(?<![A-Za-z])(?:AIO|cooler|heatsink|liquid cool|water cool)(?![A-Za-z])",
+			hosts: []
+		},
+		{
+			key: "hw-fan",
+			label: "风扇",
+			tags: [],
+			title: "(?<![双雙三四])风扇|(?<![双雙三四])風扇|机箱扇|冷排扇|(?<![A-Za-z])(?:case fan|cooling fan|RGB fan|PWM fan|Noctua)(?![A-Za-z])",
+			hosts: []
+		},
+		{
+			key: "hw-monitor",
+			label: "显示器",
+			tags: [],
+			title: "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED|G-Sync|FreeSync)(?![A-Za-z])",
+			hosts: []
+		},
+		{
+			key: "hw-keyboard",
+			label: "键盘",
+			tags: [],
+			title: "键盘|鍵盤|磁轴|磁軸|机械轴|機械軸|键帽|鍵帽|(?<![A-Za-z])(?:keyboard|keycap|hall effect)(?![A-Za-z])",
+			hosts: []
+		},
+		{
+			key: "hw-mouse",
+			label: "鼠标",
+			tags: [],
+			title: "鼠标|滑鼠|鼠标垫|滑鼠墊|(?<![A-Za-z])(?:gaming mouse|wireless mouse|mousepad)(?![A-Za-z])",
+			hosts: []
+		},
+		{
+			key: "hw-audio",
+			label: "音响耳机",
+			tags: [],
+			title: "耳机|耳機|耳麦|耳麥|音响|音響|音箱|扬声器|揚聲器|声卡|聲卡|麦克风|麥克風|(?<![A-Za-z])(?:headset|headphone|earbud|IEM|soundbar|speaker|DAC|microphone)(?![A-Za-z])",
+			hosts: []
+		},
+		{
+			key: "hw-controller",
+			label: "手柄",
+			tags: [],
+			title: "手柄|手把|摇杆|搖桿|控制器|方向盘|方向盤|飞行摇杆|街机摇杆|(?<![A-Za-z])(?:controller|gamepad|DualSense|Pro Controller|Elite Series|joystick|arcade stick|fighting stick)(?![A-Za-z])",
+			hosts: []
+		},
+		{
+			key: "hw-pc-other",
+			label: "其他 PC 硬件",
+			tags: ["PC"],
+			title: "(?<![A-Za-z])(?:PC|NVIDIA|AMD|Intel)(?![A-Za-z])|电脑|台式机|整机|笔记本|游戏本|装机|驱动",
+			hosts: []
+		}
+	]
+};
+PLATFORM_GROUPS[1], PLATFORM_GROUPS[3], PLATFORM_GROUPS[4];
+const ALL_PLATFORM_GROUPS = [...PLATFORM_GROUPS, HARDWARE_PC_GROUP];
+const PLATFORMS = ALL_PLATFORM_GROUPS.flatMap((g) => g.platforms.map((p) => ({
 	...p,
 	group: g.key
 })));
-const PLATFORM_KEYS = [...PLATFORM_GROUPS.map((g) => g.key), ...PLATFORMS.map((p) => p.key)];
+const PLATFORM_KEYS = [...ALL_PLATFORM_GROUPS.map((g) => g.key), ...PLATFORMS.map((p) => p.key)];
 new Set(PLATFORM_KEYS);
 [
 	{
@@ -932,16 +1046,16 @@ new Set(PLATFORM_KEYS);
 	},
 	{
 		key: "platform",
-		label: "平台与硬件",
-		title: "平台、订阅与硬件",
-		blurb: "主机、掌机、VR 头显与游戏硬件发布、固件更新、订阅入库及重要优惠。",
+		label: "游戏硬件",
+		title: "游戏硬件",
+		blurb: "PC 硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、键鼠、音响耳机、手柄等）、主机、掌机、VR 头显及系统驱动更新。",
 		categories: ["platform-offers"]
 	},
 	{
 		key: "industry",
 		label: "行业与赛事",
 		title: "行业动态与赛事",
-		blurb: "工作室动态、并购裁员、销量财报、监管政策与重大电竞赛事。",
+		blurb: "工作室动态、并购裁员、销量财报、监管政策、数字商店与订阅平台变更及重大电竞赛事。",
 		categories: ["industry"]
 	},
 	{
