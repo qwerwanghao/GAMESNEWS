@@ -79,6 +79,8 @@ const HW_SYSTEM_EXCLUDE = `${HW_LAPTOP_TITLE}|${HW_DESKTOP_TITLE}`;
 const HW_CASE_TITLE = "机箱(?!风扇|扇)|機箱(?!風扇|扇)|机壳|機殼|海景房|(?<![A-Za-z])(?:PC case|chassis|mid-?tower|full-?tower|ITX ?case)(?![A-Za-z])";
 const HW_MEMORY_TITLE = "内存|記憶體|(?<![A-Za-z])(?:DDR[456]|LPDDR[56]|RAM|DIMM|SO-DIMM|CAMM2)(?![A-Za-z0-9])";
 const HW_GPU_DRIVER_TITLE = "显卡驱动|(?:NVIDIA|英伟达|GeForce|AMD|Radeon).{0,24}(?:驱动|热修复|熱修復|Hotfix)";
+const HW_MONITOR_TITLE = "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED|G-Sync|FreeSync)(?![A-Za-z])";
+const HW_DISPLAY_PANEL_EXCLUDE = "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED)(?![A-Za-z])|(?:显示|顯示|游戏|遊戲|电竞|電競|OLED|LCD|Mini ?LED|Micro ?LED|氧化物).{0,4}面板";
 
 export const HARDWARE_PC_GROUP = {
   key: "hw-pc", label: "PC", blurb: "PC 游戏硬件与外设",
@@ -92,7 +94,7 @@ export const HARDWARE_PC_GROUP = {
     { key: "hw-case", label: "机箱", tags: [], title: HW_CASE_TITLE, hosts: [] },
     { key: "hw-cooler", label: "散热", tags: [], title: "散热|散熱|水冷|风冷|風冷|冷排|冷头|硅脂|導熱|(?<![A-Za-z])(?:AIO|cooler|heatsink|liquid cool|water cool)(?![A-Za-z])", excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_CASE_TITLE}|${HW_MEMORY_TITLE}`, hosts: [] },
     { key: "hw-fan", label: "风扇", tags: [], title: "(?<![双雙三四])风扇|(?<![双雙三四])風扇|机箱扇|冷排扇|(?<![A-Za-z])(?:case fan|cooling fan|RGB fan|PWM fan|Noctua)(?![A-Za-z])", hosts: [] },
-    { key: "hw-monitor", label: "显示器", tags: [], title: "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED|G-Sync|FreeSync)(?![A-Za-z])", excludeTitle: HW_SYSTEM_EXCLUDE, hosts: [] },
+    { key: "hw-monitor", label: "显示器", tags: [], title: HW_MONITOR_TITLE, excludeTitle: HW_SYSTEM_EXCLUDE, hosts: [] },
     { key: "hw-laptop", label: "笔记本", tags: [], title: HW_LAPTOP_TITLE, hosts: [] },
     { key: "hw-desktop", label: "整机", tags: [], title: HW_DESKTOP_TITLE, excludeTitle: `${HW_LAPTOP_TITLE}|扩展底座|擴充底座`, hosts: [] },
     { key: "hw-keyboard", label: "键盘", tags: [], title: "键盘|鍵盤|磁轴|磁軸|机械轴|機械軸|键帽|鍵帽|(?<![A-Za-z])(?:keyboard|keycap|hall effect)(?![A-Za-z])", hosts: [] },
@@ -174,9 +176,9 @@ export const INDUSTRY_PLATFORM_GROUPS = [
     ],
   },
   {
-    key: "ind-tech", label: "开发与技术", blurb: "游戏引擎、兼容层工具、开发标准与芯片面板供应链",
+    key: "ind-tech", label: "开发与技术", blurb: "游戏引擎、兼容层工具、开发标准与芯片底层技术",
     platforms: [
-      { key: "ind-tech-other", label: "开发与技术", tags: ["开发工具"], title: "引擎|(?<![A-Za-z])(?:Unreal|Unity|Godot|RPG Maker|Live2D|Wine|Proton|vkd3d|DXVK|OpenXR|OpenMouse|Nvdriver|Linux|Rust|SDK|API|Mod|AI ?辅助|生成式 ?AI)(?![A-Za-z])|开源|開源|开发工具|開發工具|技术|技術|专利|專利|芯片|晶片|面板|量产|量產|供应链|供應鏈|源码|源碼", hosts: [] },
+      { key: "ind-tech-other", label: "开发与技术", tags: ["开发工具"], title: "引擎|(?<![A-Za-z])(?:Unreal|Unity|Godot|RPG Maker|Live2D|Wine|Proton|vkd3d|DXVK|OpenXR|OpenMouse|Nvdriver|Linux|Rust|SDK|API|Mod|AI ?辅助|生成式 ?AI)(?![A-Za-z])|开源|開源|开发工具|開發工具|技术|技術|专利|專利|芯片|晶片|量产|量產|供应链|供應鏈|源码|源碼", excludeTitle: HW_DISPLAY_PANEL_EXCLUDE, hosts: [] },
     ],
   },
 ] as const satisfies readonly PlatformGroup[];

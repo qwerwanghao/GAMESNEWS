@@ -97,7 +97,24 @@ test("Pages preserves combined filters, scope and page on desktop and mobile", a
   const row = (id: string, extra = {}) => ({ id, title: `Steam 游戏 ${id}`, category: "game-releases", tags: ["Steam", "游戏发售"],
     publishedAt: date, timelineAt: date, source: { name: "信源" }, selected: true, channel: "news", ...extra });
   const matching = Array.from({ length: 41 }, (_, i) => row(`game${i + 1}`, { selected: i === 0 }));
-  const excluded = [row("review", { category: "opinion" }), row("mobile", { title: "安卓游戏", tags: ["手游"] })];
+  const excluded = [
+    row("review", { category: "opinion" }),
+    row("mobile", { title: "安卓游戏", tags: ["手游"] }),
+    row("eizo-monitor", {
+      title: "Samsung Display 向 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge CG3200X 专业显示器",
+      summary: "Samsung Display 宣布向日本专业显示器厂商 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge 系列首款自发光显示器 CG3200X，该机型计划 12 月初在日本发售。",
+      category: "industry",
+      tags: ["行业动态", "游戏硬件"],
+      selected: false,
+    }),
+    row("wine-tech", {
+      title: "Wine 11.23 发布，新增 ARM64 macOS 支持并升级 vkd3d 2.2",
+      summary: "Wine 11.23 带来 ARM64 macOS 支持与 vkd3d 2.2 更新。",
+      category: "industry",
+      tags: ["行业动态", "PC"],
+      selected: false,
+    }),
+  ];
   const fixture = await exportFixture({
     home: `<a href="${combined}&amp;page=2">组合第二页</a><a href="${combined.slice(4)}">精选组合</a>`,
     htmlByPath: {
@@ -150,6 +167,13 @@ test("Pages preserves combined filters, scope and page on desktop and mobile", a
       await page.locator("#site-search").fill("");
       const next = new URL((await page.getByRole("link", { name: "下一页" }).getAttribute("href"))!);
       assert.deepEqual(Object.fromEntries(next.searchParams), { platform: "steam", page: "2" });
+      const searchIndex = JSON.parse(await readFile(path.join(fixture.output, "search-index.json"), "utf8")) as Array<{ id: string; platforms?: string[] }>;
+      const eizoEntry = searchIndex.find((entry) => entry.id === "eizo-monitor");
+      assert.ok(eizoEntry?.platforms?.includes("hw-monitor"), "monitor item retains hw-monitor in exported search-index.json");
+      assert.ok(!eizoEntry?.platforms?.includes("ind-tech"), "monitor item is excluded from ind-tech in exported search-index.json");
+      await page.goto(`${published}search/?section=industry&platform=ind-tech`);
+      await page.locator('article[data-item-id="wine-tech"]').waitFor();
+      assert.deepEqual(await page.locator("article[data-item-id]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-item-id"))), ["wine-tech"]);
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(`${published}filtered/all/p-steam/`);
       await page.getByRole("button", { name: "筛选" }).click();

@@ -432,4 +432,21 @@ test("industry/sources.json uses only supported configs and platform rules cover
   assert.equal(inPlatform("ind-esports", { title: "TGA 2026「玩家之声」投票开启，《原神》《影之刃零》入围", tags: ["电竞"] }), false);
   assert.equal(inPlatform("ind-esports", { title: "《绝地求生》PGC 2026 世界冠军赛开战，32 支战队角逐 150 万美元总奖金", tags: ["电竞"] }), true);
   assert.equal(inPlatform("ind-tech", { title: "Wine 11.23 发布，新增 ARM64 macOS 支持并升级 vkd3d 2.2", tags: [] }), true);
+  assert.equal(inPlatform("ind-tech", { title: "Epic 公布 Unreal Engine 6 将不再支持 Blueprints 与 Actor Gameplay Framework", tags: ["行业动态", "开发工具", "Epic Games"] }), true);
+  assert.equal(inPlatform("ind-tech", { title: "开源 Rust 版 NVIDIA Linux 内核驱动 Nvdriver 公布，性能最高较官方驱动快 23%", tags: ["行业动态", "PC", "NVIDIA"] }), true);
+  assert.equal(inPlatform("ind-tech", { title: "AMD 公布 RT-MLAS 技术，可在开放世界中扩展可复用的光线追踪加速结构", tags: ["行业动态", "游戏硬件", "AMD", "PC"] }), true);
+
+  // Monitor and display-panel hardware news must not leak into industry ind-tech, while matching hw-monitor.
+  const eizoMonitor = {
+    title: "Samsung Display 向 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge CG3200X 专业显示器",
+    tags: ["行业动态", "游戏硬件"],
+    url: "https://www.techpowerup.com/355363/samsung-display-to-supply-qd-oled-panels-to-eizo",
+  };
+  assert.equal(inPlatform("ind-tech", eizoMonitor), false);
+  assert.equal(inPlatform("hw-monitor", eizoMonitor), true);
+  assert.equal(inPlatform("hw-pc", eizoMonitor), true);
+  assert.ok(!platformKeysOf(eizoMonitor).includes("ind-tech"));
+  assert.equal(inPlatform("ind-tech", { title: "LG UltraGear 25G590B 千Hz 面板来自 TCL CSOT，双方或合作喷墨 OLED 显示器", tags: ["行业动态", "游戏硬件"] }), false);
+  assert.equal(inPlatform("ind-tech", { title: "TCL CSOT 展出 27 英寸 QHD 原生 1250 Hz 游戏面板原型", tags: ["行业动态", "游戏硬件", "其他"] }), false);
+  assert.equal(inPlatform("ind-tech", { title: "TCL CSOT 在 DTC 2026 宣布实现超高通氧化物面板量产", tags: ["行业动态", "其他", "游戏硬件"] }), false);
 });

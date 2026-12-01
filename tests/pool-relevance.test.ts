@@ -147,6 +147,8 @@ test("platform filters match store tags and titles, and a group is the union of 
   await add("platform-hw-ps5-fw", "zzplatform", "zzplatform", { title: "索尼发布PS5 14.23固件更新，游玩《GTA6》前必须安装", tags: [] });
   await add("platform-ind-tga", "zzplatform", "zzplatform", { title: "TGA 2026 玩家之声投票开启", tags: ["电竞"] });
   await add("platform-ind-pgc", "zzplatform", "zzplatform", { title: "《绝地求生》PGC 2026 世界冠军赛开战", tags: ["电竞"] });
+  await add("platform-ind-tech-wine", "zzplatform", "zzplatform", { title: "Wine 11.23 发布，新增 ARM64 macOS 支持并升级 vkd3d 2.2", tags: ["行业动态"] });
+  await add("platform-hw-monitor-eizo", "zzplatform", "zzplatform", { title: "Samsung Display 向 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge CG3200X 专业显示器", tags: ["行业动态", "游戏硬件"] });
   const ids = async (platform: PlatformKey) =>
     (await loadPool({ ...query("zzplatform"), platform })).items.map((item) => item.id).sort();
   assert.deepEqual(await ids("steam"), [id("platform-steam"), id("platform-steamvr")].sort());
@@ -176,6 +178,31 @@ test("platform filters match store tags and titles, and a group is the union of 
   assert.deepEqual(await ids("hw-console"), [id("platform-hw-ps5-fw")]);
   assert.deepEqual(await ids("ind-events"), [id("platform-ind-tga"), id("platform-ps"), id("platform-steam")].sort());
   assert.deepEqual(await ids("ind-esports"), [id("platform-ind-pgc")]);
+  assert.deepEqual(await ids("ind-tech"), [id("platform-hw-laptop"), id("platform-ind-tech-wine")].sort());
+  assert.deepEqual(await ids("hw-monitor"), [id("platform-hw-monitor-eizo"), id("platform-vrr")].sort());
+});
+
+test("section and platform SQL filters exclude monitor panel news from ind-tech and route it to hw-monitor once hardware-categorized", async () => {
+  await add("mon-eizo", "zzmonreg", "zzmonreg", {
+    title: "Samsung Display 向 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge CG3200X 专业显示器",
+    category: "industry",
+    tags: ["行业动态", "游戏硬件"],
+    url: "https://www.techpowerup.com/355363/samsung-display-to-supply-qd-oled-panels-to-eizo",
+  });
+  await add("mon-wine", "zzmonreg", "zzmonreg", {
+    title: "Wine 11.23 发布，新增 ARM64 macOS 支持并升级 vkd3d 2.2",
+    category: "industry",
+    tags: ["行业动态", "PC"],
+  });
+  const browse = async (section: "industry" | "platform", platform: PlatformKey) =>
+    (await loadPool({ channel: "all", category: null, tag: null, section, platform, now })).items.map((item) => item.id).sort();
+
+  assert.deepEqual(await browse("industry", "ind-tech"), [id("mon-wine")]);
+  assert.deepEqual(await browse("platform", "hw-monitor"), []);
+
+  await sql`UPDATE publications SET category = 'platform-offers', tags = ${["平台动态", "游戏硬件"]}::text[] WHERE article_id = ${id("mon-eizo")}`;
+  assert.deepEqual(await browse("platform", "hw-monitor"), [id("mon-eizo")]);
+  assert.deepEqual(await browse("industry", "ind-tech"), [id("mon-wine")]);
 });
 
 test("search terms split where Han meets a Latin word, not before digits", () => {

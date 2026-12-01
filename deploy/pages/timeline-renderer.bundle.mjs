@@ -283,7 +283,7 @@ const CATEGORIES = [
 		label: "行业",
 		feedLabel: "行业动态",
 		section: "行业动态",
-		guide: "已发生的工作室裁员/重组/并购/破产与高管人事变动、公司财报与销量/在线数据、诉讼/监管与商店/订阅平台规则变更、行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与供应链技术动态。硬件与驱动新品归游戏硬件，具体新作公布与设定情报归新作，周边玩偶、模型、衍生动画与主播花边不收。"
+		guide: "已发生的工作室裁员/重组/并购/破产与高管人事变动、公司财报与销量/在线数据、诉讼/监管与商店/订阅平台规则变更、行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与底层技术动态。硬件、显示器/显示面板与驱动新品归游戏硬件，具体新作公布与设定情报归新作，周边玩偶、模型、衍生动画与主播花边不收。"
 	},
 	{
 		key: "tip",
@@ -916,6 +916,8 @@ const HW_SYSTEM_EXCLUDE = `${HW_LAPTOP_TITLE}|${HW_DESKTOP_TITLE}`;
 const HW_CASE_TITLE = "机箱(?!风扇|扇)|機箱(?!風扇|扇)|机壳|機殼|海景房|(?<![A-Za-z])(?:PC case|chassis|mid-?tower|full-?tower|ITX ?case)(?![A-Za-z])";
 const HW_MEMORY_TITLE = "内存|記憶體|(?<![A-Za-z])(?:DDR[456]|LPDDR[56]|RAM|DIMM|SO-DIMM|CAMM2)(?![A-Za-z0-9])";
 const HW_GPU_DRIVER_TITLE = "显卡驱动|(?:NVIDIA|英伟达|GeForce|AMD|Radeon).{0,24}(?:驱动|热修复|熱修復|Hotfix)";
+const HW_MONITOR_TITLE = "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED|G-Sync|FreeSync)(?![A-Za-z])";
+const HW_DISPLAY_PANEL_EXCLUDE = "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED)(?![A-Za-z])|(?:显示|顯示|游戏|遊戲|电竞|電競|OLED|LCD|Mini ?LED|Micro ?LED|氧化物).{0,4}面板";
 const HARDWARE_PC_GROUP = {
 	key: "hw-pc",
 	label: "PC",
@@ -994,7 +996,7 @@ const HARDWARE_PC_GROUP = {
 			key: "hw-monitor",
 			label: "显示器",
 			tags: [],
-			title: "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED|G-Sync|FreeSync)(?![A-Za-z])",
+			title: HW_MONITOR_TITLE,
 			excludeTitle: HW_SYSTEM_EXCLUDE,
 			hosts: []
 		},
@@ -1236,12 +1238,13 @@ const INDUSTRY_PLATFORM_GROUPS = [
 	{
 		key: "ind-tech",
 		label: "开发与技术",
-		blurb: "游戏引擎、兼容层工具、开发标准与芯片面板供应链",
+		blurb: "游戏引擎、兼容层工具、开发标准与芯片底层技术",
 		platforms: [{
 			key: "ind-tech-other",
 			label: "开发与技术",
 			tags: ["开发工具"],
-			title: "引擎|(?<![A-Za-z])(?:Unreal|Unity|Godot|RPG Maker|Live2D|Wine|Proton|vkd3d|DXVK|OpenXR|OpenMouse|Nvdriver|Linux|Rust|SDK|API|Mod|AI ?辅助|生成式 ?AI)(?![A-Za-z])|开源|開源|开发工具|開發工具|技术|技術|专利|專利|芯片|晶片|面板|量产|量產|供应链|供應鏈|源码|源碼",
+			title: "引擎|(?<![A-Za-z])(?:Unreal|Unity|Godot|RPG Maker|Live2D|Wine|Proton|vkd3d|DXVK|OpenXR|OpenMouse|Nvdriver|Linux|Rust|SDK|API|Mod|AI ?辅助|生成式 ?AI)(?![A-Za-z])|开源|開源|开发工具|開發工具|技术|技術|专利|專利|芯片|晶片|量产|量產|供应链|供應鏈|源码|源碼",
+			excludeTitle: HW_DISPLAY_PANEL_EXCLUDE,
 			hosts: []
 		}]
 	}
