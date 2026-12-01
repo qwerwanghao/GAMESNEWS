@@ -142,6 +142,8 @@ test("platform filters match store tags and titles, and a group is the union of 
   await add("platform-dragon-quest", "zzplatform", "zzplatform", { title: "Dragon Quest XII 最新情报", tags: [] });
   await add("platform-pico8", "zzplatform", "zzplatform", { title: "PICO-8 与 PICO PARK 联机更新", tags: [] });
   await add("platform-vrr", "zzplatform", "zzplatform", { title: "显示器 VRR 与显存 VRAM 实测", tags: [] });
+  await add("platform-hw-case", "zzplatform", "zzplatform", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市，强调全景视野与 GPU 散热", tags: [] });
+  await add("platform-hw-laptop", "zzplatform", "zzplatform", { title: "TUXEDO 发布 InfinityBook Pro 15 Gen11 Linux 轻薄本，搭载 Ryzen AI 9 HX 470", tags: [] });
   const ids = async (platform: PlatformKey) =>
     (await loadPool({ ...query("zzplatform"), platform })).items.map((item) => item.id).sort();
   assert.deepEqual(await ids("steam"), [id("platform-steam"), id("platform-steamvr")].sort());
@@ -163,6 +165,11 @@ test("platform filters match store tags and titles, and a group is the union of 
   assert.equal(inPlatform("hw-gpu", { title: "GeForce RTX 5090 显卡发布", tags: [] }), true);
   assert.equal(inPlatform("hw-fan", { title: "Thermaltake 机箱风扇发布", tags: [] }), true);
   assert.equal(inPlatform("hw-case", { title: "Thermaltake 机箱风扇发布", tags: [] }), false);
+  assert.deepEqual(await ids("hw-case"), [id("platform-hw-case")]);
+  assert.deepEqual(await ids("hw-gpu"), []);
+  assert.deepEqual(await ids("hw-cooler"), []);
+  assert.deepEqual(await ids("hw-laptop"), [id("platform-hw-laptop")]);
+  assert.deepEqual(await ids("hw-cpu"), []);
 });
 
 test("search terms split where Han meets a Latin word, not before digits", () => {

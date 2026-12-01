@@ -374,13 +374,27 @@ test("industry/sources.json uses only supported configs and platform rules cover
   assert.deepEqual(HARDWARE_PLATFORM_GROUPS.map((g) => g.key), ["hw-pc", "console", "handheld", "vr"]);
   assert.deepEqual(
     HARDWARE_PC_GROUP.platforms.filter((p) => p.key !== "hw-pc-other").map((p) => p.label),
-    ["显卡", "CPU", "主板", "内存", "硬盘", "电源", "机箱", "散热", "风扇", "显示器", "键盘", "鼠标", "音响耳机", "手柄"],
+    ["显卡", "CPU", "主板", "内存", "硬盘", "电源", "机箱", "散热", "风扇", "显示器", "笔记本", "整机", "键盘", "鼠标", "音响耳机", "手柄"],
   );
   assert.equal(inPlatform("hw-gpu", { title: "技嘉推出 AMD Radeon RX 9060 Gaming OC 8 GB 显卡，三风扇工厂超频设计", tags: [] }), true);
   assert.equal(inPlatform("hw-fan", { title: "技嘉推出 AMD Radeon RX 9060 Gaming OC 8 GB 显卡，三风扇工厂超频设计", tags: [] }), false);
   assert.equal(inPlatform("hw-fan", { title: "Thermaltake 推出带 4 英寸小屏幕的 Swafan Ultra 120 机箱风扇", tags: [] }), true);
   assert.equal(inPlatform("hw-case", { title: "Thermaltake 推出带 4 英寸小屏幕的 Swafan Ultra 120 机箱风扇", tags: [] }), false);
-  assert.equal(inPlatform("hw-case", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市", tags: [] }), true);
+  assert.equal(inPlatform("hw-case", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市，强调全景视野与 GPU 散热", tags: [] }), true);
+  assert.equal(inPlatform("hw-gpu", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市，强调全景视野与 GPU 散热", tags: [] }), false);
+  assert.equal(inPlatform("hw-cooler", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市，强调全景视野与 GPU 散热", tags: [] }), false);
+  assert.equal(inPlatform("hw-laptop", { title: "TUXEDO 发布 InfinityBook Pro 15 Gen11 Linux 轻薄本，搭载 Ryzen AI 9 HX 470", tags: [] }), true);
+  assert.equal(inPlatform("hw-cpu", { title: "TUXEDO 发布 InfinityBook Pro 15 Gen11 Linux 轻薄本，搭载 Ryzen AI 9 HX 470", tags: [] }), false);
+  assert.equal(inPlatform("hw-laptop", { title: "Lenovo 推出 IdeaPad Vibe 14 新款：搭载 AMD Ryzen 200 系列处理器与 120 Hz 屏幕", tags: [] }), true);
+  assert.equal(inPlatform("hw-cpu", { title: "Lenovo 推出 IdeaPad Vibe 14 新款：搭载 AMD Ryzen 200 系列处理器与 120 Hz 屏幕", tags: [] }), false);
+  assert.equal(inPlatform("hw-desktop", { title: "黑五促销：HyperX Omen RTX 5080 游戏台式机在 Walmart 降价至 2700 美元", tags: [] }), true);
+  assert.equal(inPlatform("hw-gpu", { title: "黑五促销：HyperX Omen RTX 5080 游戏台式机在 Walmart 降价至 2700 美元", tags: [] }), false);
+  assert.equal(inPlatform("hw-memory", { title: "Origin Code 发布 Vortex EVO DDR5 内存：48 GB 套装、AMD EXPO ULL 认证、三风扇主动散热", tags: [] }), true);
+  assert.equal(inPlatform("hw-cooler", { title: "Origin Code 发布 Vortex EVO DDR5 内存：48 GB 套装、AMD EXPO ULL 认证、三风扇主动散热", tags: [] }), false);
+  assert.equal(inPlatform("hw-gpu", { title: "Nvidia 发布 621.40 驱动，修复反复刷写日志损耗 SSD 的 bug", tags: [] }), true);
+  assert.equal(inPlatform("hw-storage", { title: "Nvidia 发布 621.40 驱动，修复反复刷写日志损耗 SSD 的 bug", tags: [] }), false);
+  assert.equal(inPlatform("hw-storage", { title: "JSAUX GAMING 推出适用于 Steam Machine 的 M.2 SSD 扩展底座，售价 35.99 美元", tags: [] }), true);
+  assert.equal(inPlatform("hw-desktop", { title: "JSAUX GAMING 推出适用于 Steam Machine 的 M.2 SSD 扩展底座，售价 35.99 美元", tags: [] }), false);
   assert.equal(inPlatform("hw-motherboard", { title: "铭瑄推出 MS-Terminator Z890-C WIFI 主板", tags: [] }), true);
   assert.equal(inPlatform("hw-memory", { title: "DDR5-8000 游戏内存套装上市", tags: [] }), true);
   assert.equal(inPlatform("hw-storage", { title: "PCIe 5.0 NVMe 固态硬盘实测", tags: [] }), true);

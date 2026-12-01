@@ -140,7 +140,7 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
       await platforms.getByRole('link',{name:'PC',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('hw-pc');
       await expect(platforms.getByRole('link',{name:'Steam',exact:true})).toHaveCount(0);
-      for(const hwChild of ['显卡','CPU','主板','内存','硬盘','电源','机箱','散热','风扇','显示器','键盘','鼠标','音响耳机','手柄'])
+      for(const hwChild of ['显卡','CPU','主板','内存','硬盘','电源','机箱','散热','风扇','显示器','笔记本','整机','键盘','鼠标','音响耳机','手柄'])
         await expect(platforms.getByRole('link',{name:hwChild,exact:true})).toBeVisible();
       await platforms.getByRole('link',{name:'显卡',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('hw-gpu');

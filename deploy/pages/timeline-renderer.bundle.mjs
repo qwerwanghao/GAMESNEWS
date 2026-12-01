@@ -275,7 +275,7 @@ const CATEGORIES = [
 		label: "游戏硬件",
 		feedLabel: "游戏硬件",
 		section: "游戏硬件",
-		guide: "游戏主机、掌机、VR 头显及 PC 游戏硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、键盘、鼠标、音响耳机、手柄等）的新品发布、改款定价、系统固件、驱动与游戏图形技术更新。单款游戏的免费周末、试玩、打折促销及数字商店/订阅规则与平台活动不归此类。"
+		guide: "游戏主机、掌机、VR 头显及 PC 游戏硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键盘、鼠标、音响耳机、手柄等）的新品发布、改款定价、系统固件、驱动与游戏图形技术更新。单款游戏的免费周末、试玩、打折促销及数字商店/订阅规则与平台活动不归此类。"
 	},
 	{
 		key: "industry",
@@ -909,6 +909,13 @@ const PLATFORM_GROUPS = [
 		]
 	}
 ];
+const HW_LAPTOP_TITLE = "笔记本|筆記本|笔电|筆電|轻薄本|輕薄本|游戏本|遊戲本|全能本|创作本|(?<![A-Za-z])(?:laptop|notebook|ultrabook|IdeaPad|ThinkPad|ThinkBook|MacBook|ZenBook|VivoBook|Zephyrus|Alienware m[0-9]|Legion [579]|Blade [0-9]{2}|InfinityBook|Surface Laptop)(?![A-Za-z])";
+const HW_DESKTOP_CORE_TITLE = "台式机|台式电脑|桌上型电脑|桌机|桌機|品牌整机|游戏整机|整机|整機|迷你主机|迷你電腦|(?<![A-Za-z])(?:Mini ?PC|desktop PC|gaming PC|gaming desktop|prebuilt PC|NUC)(?![A-Za-z])";
+const HW_DESKTOP_TITLE = `${HW_DESKTOP_CORE_TITLE}|(?<![A-Za-z])Steam Machine(?![A-Za-z])`;
+const HW_SYSTEM_EXCLUDE = `${HW_LAPTOP_TITLE}|${HW_DESKTOP_TITLE}`;
+const HW_CASE_TITLE = "机箱(?!风扇|扇)|機箱(?!風扇|扇)|机壳|機殼|海景房|(?<![A-Za-z])(?:PC case|chassis|mid-?tower|full-?tower|ITX ?case)(?![A-Za-z])";
+const HW_MEMORY_TITLE = "内存|記憶體|(?<![A-Za-z])(?:DDR[456]|LPDDR[56]|RAM|DIMM|SO-DIMM|CAMM2)(?![A-Za-z0-9])";
+const HW_GPU_DRIVER_TITLE = "显卡驱动|(?:NVIDIA|英伟达|GeForce|AMD|Radeon).{0,24}(?:驱动|热修复|熱修復|Hotfix)";
 const HARDWARE_PC_GROUP = {
 	key: "hw-pc",
 	label: "PC",
@@ -918,7 +925,8 @@ const HARDWARE_PC_GROUP = {
 			key: "hw-gpu",
 			label: "显卡",
 			tags: [],
-			title: "(?<![A-Za-z])(?:GPU|RTX|GTX|DLSS|FSR|GeForce|Radeon|RX ?[0-9]{3,4}|Arc ?[AB][0-9]{3})(?![A-Za-z])|显卡|顯卡|显存|顯存|图形处理器|獨顯|独显|核显|光追|光线追踪|显卡驱动|(?:NVIDIA|英伟达|GeForce|AMD|Radeon).{0,16}驱动",
+			title: `(?<![A-Za-z])(?:GPU|RTX|GTX|DLSS|FSR|GeForce|Radeon|RX ?[0-9]{3,4}|Arc ?[AB][0-9]{3})(?![A-Za-z])|显卡|顯卡|显存|顯存|图形处理器|獨顯|独显|核显|光追|光线追踪|${HW_GPU_DRIVER_TITLE}`,
+			excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_CASE_TITLE}`,
 			hosts: []
 		},
 		{
@@ -926,6 +934,7 @@ const HARDWARE_PC_GROUP = {
 			label: "CPU",
 			tags: [],
 			title: "(?<![A-Za-z])(?:CPU|Ryzen|Core Ultra|Threadripper|Xeon|APU|i[3579]-[0-9]{4,5})(?![A-Za-z])|处理器|處理器|锐龙|銳龍|酷睿",
+			excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_CASE_TITLE}`,
 			hosts: []
 		},
 		{
@@ -933,13 +942,15 @@ const HARDWARE_PC_GROUP = {
 			label: "主板",
 			tags: [],
 			title: "主板|主機板|(?<![A-Za-z])(?:motherboard|mainboard|AM5|LGA ?1851|LGA ?1700|X870E?|B850|Z890|Z790|B650E?)(?![A-Za-z0-9])",
+			excludeTitle: HW_SYSTEM_EXCLUDE,
 			hosts: []
 		},
 		{
 			key: "hw-memory",
 			label: "内存",
 			tags: [],
-			title: "内存|記憶體|(?<![A-Za-z])(?:DDR[456]|LPDDR[56]|RAM|DIMM|SO-DIMM|CAMM2)(?![A-Za-z0-9])",
+			title: HW_MEMORY_TITLE,
+			excludeTitle: HW_SYSTEM_EXCLUDE,
 			hosts: []
 		},
 		{
@@ -947,6 +958,7 @@ const HARDWARE_PC_GROUP = {
 			label: "硬盘",
 			tags: [],
 			title: "硬盘|硬碟|固态|固態|存储卡|記憶卡|移动硬盘|(?<![A-Za-z])(?:SSD|NVMe|HDD|MicroSD|SDXC)(?![A-Za-z])",
+			excludeTitle: `${HW_LAPTOP_TITLE}|${HW_DESKTOP_CORE_TITLE}|${HW_GPU_DRIVER_TITLE}`,
 			hosts: []
 		},
 		{
@@ -960,7 +972,7 @@ const HARDWARE_PC_GROUP = {
 			key: "hw-case",
 			label: "机箱",
 			tags: [],
-			title: "机箱(?!风扇|扇)|機箱(?!風扇|扇)|机壳|機殼|海景房|(?<![A-Za-z])(?:PC case|chassis|mid-?tower|full-?tower|ITX ?case)(?![A-Za-z])",
+			title: HW_CASE_TITLE,
 			hosts: []
 		},
 		{
@@ -968,6 +980,7 @@ const HARDWARE_PC_GROUP = {
 			label: "散热",
 			tags: [],
 			title: "散热|散熱|水冷|风冷|風冷|冷排|冷头|硅脂|導熱|(?<![A-Za-z])(?:AIO|cooler|heatsink|liquid cool|water cool)(?![A-Za-z])",
+			excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_CASE_TITLE}|${HW_MEMORY_TITLE}`,
 			hosts: []
 		},
 		{
@@ -982,6 +995,22 @@ const HARDWARE_PC_GROUP = {
 			label: "显示器",
 			tags: [],
 			title: "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED|G-Sync|FreeSync)(?![A-Za-z])",
+			excludeTitle: HW_SYSTEM_EXCLUDE,
+			hosts: []
+		},
+		{
+			key: "hw-laptop",
+			label: "笔记本",
+			tags: [],
+			title: HW_LAPTOP_TITLE,
+			hosts: []
+		},
+		{
+			key: "hw-desktop",
+			label: "整机",
+			tags: [],
+			title: HW_DESKTOP_TITLE,
+			excludeTitle: `${HW_LAPTOP_TITLE}|扩展底座|擴充底座`,
 			hosts: []
 		},
 		{
@@ -1048,7 +1077,7 @@ new Set(PLATFORM_KEYS);
 		key: "platform",
 		label: "游戏硬件",
 		title: "游戏硬件",
-		blurb: "PC 硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、键鼠、音响耳机、手柄等）、主机、掌机、VR 头显及系统驱动更新。",
+		blurb: "PC 硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键鼠、音响耳机、手柄等）、主机、掌机、VR 头显及系统驱动更新。",
 		categories: ["platform-offers"]
 	},
 	{

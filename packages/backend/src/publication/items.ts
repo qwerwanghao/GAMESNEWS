@@ -122,15 +122,16 @@ export function sectionCondition(section: SectionKey | null | undefined) {
   return sql`AND p.category IN ${sql([...sectionRule(section).categories])}`;
 }
 
-/** 按平台找：组是子平台的并集；标签、标题和原文域名任一命中即可。 */
+/** 按平台找：组是子平台的并集；标签、标题和原文域名任一命中即可，排他词命中的除外。 */
 export function platformCondition(platform: PlatformKey | null | undefined) {
   if (!platform) return sql``;
-  const parts = platformRules(platform).map((rule) => {
-    const any: ReturnType<typeof sql>[] = [];
+  const parts = platformRules(platform).map((rule): Cond => {
+    const any: Cond[] = [];
     if (rule.tags?.length) any.push(sql`p.tags && ${[...rule.tags]}::text[]`);
     if (rule.title) any.push(sql`p.title ~* ${rule.title}`);
     if (rule.hosts?.length) any.push(sql`p.url ~* ${platformHostPattern(rule.hosts)}`);
-    return orSql(any);
+    const matched = orSql(any);
+    return rule.excludeTitle ? sql`(${matched}) AND p.title !~* ${rule.excludeTitle}` : matched;
   });
   return sql`AND (${orSql(parts)})`;
 }
