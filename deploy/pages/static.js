@@ -25,7 +25,7 @@
  * }} SnapshotItem
  * @typedef {{ cards: Record<string, { html?: string }>; days: Record<string, string> }} SearchFeed
  * @typedef {{ key: string; label: string; children: Array<[string, string]>; all: Array<[string, string]> }} PlatformModeGroup
- * @typedef {{ game: PlatformModeGroup[]; hardware: PlatformModeGroup[] }} PlatformModes
+ * @typedef {{ game: PlatformModeGroup[]; hardware: PlatformModeGroup[]; industry: PlatformModeGroup[] }} PlatformModes
  * @typedef {{ id: string; title: string; source: string; original?: string | null; available?: boolean }} GroupReport
  * @typedef {{ reports: GroupReport[] }} GroupReportsData
  */
@@ -230,14 +230,18 @@
     });
     return fromDom;
   }
-  /** @param {URLSearchParams} params */
-  function isHardwareMode(params) {
-    return params.get("section") === "platform" || params.get("category") === "platform-offers";
+  /** @param {URLSearchParams} params @returns {"hardware" | "industry" | "game"} */
+  function platformMode(params) {
+    if (params.get("section") === "platform" || params.get("category") === "platform-offers") return "hardware";
+    if (params.get("section") === "industry" || params.get("category") === "industry") return "industry";
+    return "game";
   }
-  /** @returns {PlatformModeGroup[] | null} */
-  function hardwarePlatformGroups() {
-    if (injectedPlatformModes?.hardware?.length) return injectedPlatformModes.hardware;
-    const meta = document.querySelector('meta[name="snapshot-hardware-platforms"]')?.getAttribute("content");
+  /** @param {"hardware" | "industry" | "game"} mode @returns {PlatformModeGroup[] | null} */
+  function modePlatformGroups(mode) {
+    if (injectedPlatformModes?.[mode]?.length) return injectedPlatformModes[mode];
+    const metaName = mode === "hardware" ? "snapshot-hardware-platforms" : mode === "industry" ? "snapshot-industry-platforms" : "";
+    if (!metaName) return null;
+    const meta = document.querySelector(`meta[name="${metaName}"]`)?.getAttribute("content");
     if (meta) {
       try {
         const parsed = JSON.parse(meta);
@@ -248,20 +252,18 @@
   }
   /** @param {URLSearchParams} params @returns {Array<[string, string]>} */
   function platformFilterOptionsFor(params) {
-    if (isHardwareMode(params)) {
-      const groups = hardwarePlatformGroups();
-      if (groups) return groups.flatMap((g) => g.all);
-    } else if (injectedPlatformModes?.game?.length) {
-      return injectedPlatformModes.game.flatMap((g) => g.all);
-    }
+    const mode = platformMode(params);
+    const groups = modePlatformGroups(mode);
+    if (groups) return groups.flatMap((g) => g.all);
     return platformFilterOptions();
   }
-  /** @param {string} key @param {boolean} hardware */
-  function isPlatformCompatible(key, hardware) {
-    const groups = hardware ? hardwarePlatformGroups() : injectedPlatformModes?.game;
+  /** @param {string} key @param {"hardware" | "industry" | "game"} mode */
+  function isPlatformCompatible(key, mode) {
+    const groups = modePlatformGroups(mode);
     if (groups?.length) return groups.some((g) => g.all.some(([, k]) => k === key));
-    if (hardware) return !["pc", "steam", "epic", "ubisoft", "gog", "ea-app", "battlenet", "pc-other", "mobile", "google-play", "apple-store", "mobile-other"].includes(key);
-    return !key.startsWith("hw-");
+    if (mode === "hardware") return key.startsWith("hw-");
+    if (mode === "industry") return key.startsWith("ind-");
+    return !key.startsWith("hw-") && !key.startsWith("ind-");
   }
   /**
    * @param {string} scope
@@ -293,7 +295,7 @@
       next.set(name, value);
     }
     const activePlatform = next.get("platform");
-    if (activePlatform && !isPlatformCompatible(activePlatform, isHardwareMode(next))) next.delete("platform");
+    if (activePlatform && !isPlatformCompatible(activePlatform, platformMode(next))) next.delete("platform");
     return feedHref(scope, next);
   }
   /**
@@ -405,14 +407,14 @@
         const match = new URL(link.href).pathname.match(/\/filtered\/(?:all|selected)\/([^/]+)\//);
         return { link, key: match?.[1] || "" };
       });
-    const hardware = isHardwareMode(params);
+    const mode = platformMode(params);
     const platformNav = page.querySelector('nav[aria-label="按平台找全部动态"]');
-    if (hardware && platformNav) {
-      const groups = hardwarePlatformGroups();
+    if (mode !== "game" && platformNav) {
+      const groups = modePlatformGroups(mode);
       if (groups) {
         const chip = "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12.5px] font-medium transition-colors";
         const topRow = node("div", "flex flex-wrap items-center gap-1.5");
-        topRow.append(node("span", "mr-1 text-[13px] font-semibold text-ink", "按硬件："));
+        topRow.append(node("span", "mr-1 text-[13px] font-semibold text-ink", mode === "hardware" ? "按硬件：" : "按领域："));
         for (const g of groups) {
           const link = node("a", `${chip} bg-well text-ink-2 hover:text-accent`, g.label);
           link.dataset.platformGroup = g.key;
@@ -421,6 +423,7 @@
         }
         const rows = [topRow];
         for (const g of groups) {
+          if (!g.children.length) continue;
           const row = node("div", "hidden");
           row.dataset.platformChildren = g.key;
           row.hidden = true;
@@ -439,7 +442,8 @@
       .filter((el) => el instanceof HTMLAnchorElement)
       .map((link) => ({ link, key: feedLocation(new URL(link.href)).params.get("platform") || "" }));
     if (platform && platformNav && !platformLinks.some(({ key }) => !key)) {
-      const clear = node("a", "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12px] text-ink-3", hardware ? "全部硬件" : "全部平台");
+      const clearLabel = mode === "hardware" ? "全部硬件" : mode === "industry" ? "全部领域" : "全部平台";
+      const clear = node("a", "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12px] text-ink-3", clearLabel);
       (platformNav.querySelector("[data-platform-group]")?.parentElement || platformNav).append(clear);
       platformLinks.push({ link: clear, key: "" });
     }
@@ -511,7 +515,8 @@
       });
       const currentTab = filterLinks.find(({ link, key }) => key && link.getAttribute("aria-current") === "page")?.link;
       const activePlatform = page.querySelector('nav[aria-label="按平台找全部动态"] a[aria-current="page"]')?.textContent?.trim();
-      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : tag ? `#${tag}` : currentTab?.textContent?.trim() || (activePlatform ? `${hardware ? "硬件" : "平台"}：${activePlatform}` : "搜索");
+      const headingPrefix = mode === "hardware" ? "硬件" : mode === "industry" ? "领域" : "平台";
+      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : tag ? `#${tag}` : currentTab?.textContent?.trim() || (activePlatform ? `${headingPrefix}：${activePlatform}` : "搜索");
       const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
       const hasFilters = words.length || tag || category || channel || section || platform;
       const matched = hasFilters ? entries.filter((item) => {
@@ -785,13 +790,15 @@
         group.append(link);
       }
       panel.append(group);
-      const hardware = isHardwareMode(params);
-      panel.append(node("p", "snapshot-filter-heading", hardware ? "按硬件" : "按平台"));
+      const mode = platformMode(params);
+      const sheetHeading = mode === "hardware" ? "按硬件" : mode === "industry" ? "按领域" : "按平台";
+      const clearLabel = mode === "hardware" ? "全部硬件" : mode === "industry" ? "全部领域" : "全部平台";
+      panel.append(node("p", "snapshot-filter-heading", sheetHeading));
       const platforms = node("div", "snapshot-filter-platforms");
       if (activePlatform) {
         const clearParams = new URLSearchParams(params);
         clearParams.delete("platform");
-        const clear = node("a", "inline-flex min-h-9 items-center rounded-full bg-well px-3 text-[13px] font-medium text-ink-3", hardware ? "全部硬件" : "全部平台");
+        const clear = node("a", "inline-flex min-h-9 items-center rounded-full bg-well px-3 text-[13px] font-medium text-ink-3", clearLabel);
         clear.href = feedHref(scope, clearParams);
         platforms.append(clear);
       }

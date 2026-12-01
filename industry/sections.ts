@@ -30,7 +30,7 @@ export const SECTIONS = [
   },
   {
     key: "industry", label: "行业与赛事", title: "行业动态与赛事",
-    blurb: "工作室动态、并购裁员、销量财报、监管政策、数字商店与订阅平台变更及重大电竞赛事。",
+    blurb: "厂商与人事、财报销量、政策法务与商店规则、展会奖项、电竞赛事及游戏开发技术。",
     categories: ["industry"],
   },
   {

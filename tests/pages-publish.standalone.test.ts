@@ -10,7 +10,7 @@ import sharp from "sharp";
 import { load } from "cheerio";
 import { chromium } from "@playwright/test";
 import { SITE_ROOT_META } from "../deploy/pages/site-root.ts";
-import { HARDWARE_PLATFORM_GROUPS, PLATFORM_GROUPS } from "../industry/platforms.ts";
+import { HARDWARE_PLATFORM_GROUPS, INDUSTRY_PLATFORM_GROUPS, PLATFORM_GROUPS } from "../industry/platforms.ts";
 
 const published = "https://example.invalid/gamehot/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
@@ -858,7 +858,13 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
       children: g.platforms.filter((p) => p.key !== `${g.key}-other`).map((p) => [p.label, p.key]),
       all: [[g.label, g.key], ...g.platforms.map((p) => [p.label, p.key])],
     }))).replaceAll('"', "&quot;");
-    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><meta name="snapshot-platforms" content="${platformMeta}"><meta name="snapshot-hardware-platforms" content="${hardwarePlatformMeta}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
+    const industryPlatformMeta = JSON.stringify(INDUSTRY_PLATFORM_GROUPS.map((g) => ({
+      key: g.key,
+      label: g.label,
+      children: [],
+      all: [[g.label, g.key]],
+    }))).replaceAll('"', "&quot;");
+    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><meta name="snapshot-platforms" content="${platformMeta}"><meta name="snapshot-hardware-platforms" content="${hardwarePlatformMeta}"><meta name="snapshot-industry-platforms" content="${industryPlatformMeta}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
       <nav aria-label="筛选"><a href="${published}all/">全部</a><a href="${published}filtered/all/s-releases/">新作发售</a></nav>
       <nav aria-label="按平台找全部动态">
         <a href="${published}filtered/all/p-pc/" data-platform-group="pc">PC</a>
@@ -945,6 +951,18 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     assert.equal(await dialog.getByRole("link", { name: "平台与硬件" }).count(), 0);
     assert.equal(await dialog.getByRole("link", { name: "显卡", exact: true }).getAttribute("aria-current"), "page");
     assert.equal(await dialog.getByRole("link", { name: "手游", exact: true }).count(), 0);
+    await dialog.getByRole("button", { name: "关闭" }).click();
+
+    await page.goto(`${published}search/?section=industry&platform=ind-esports`);
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    const indNav = page.getByRole("navigation", { name: "按平台找全部动态" });
+    for (const label of ["厂商与人事", "财报与销量", "政策与法务", "展会与奖项", "电竞赛事", "开发与技术"]) {
+      assert.equal(await indNav.getByRole("link", { name: label, exact: true }).count(), 1, `industry nav has ${label}`);
+    }
+    assert.equal(await indNav.getByRole("link", { name: "手游", exact: true }).count(), 0);
+    assert.equal(await indNav.getByRole("link", { name: "电竞赛事", exact: true }).getAttribute("aria-current"), "page");
+    const hwSwitchHref = await page.getByRole("navigation", { name: "筛选" }).getByRole("link", { name: "新作发售" }).getAttribute("href");
+    assert.ok(hwSwitchHref && !hwSwitchHref.includes("ind-esports"), `switching out of industry clears ind-esports: ${hwSwitchHref}`);
   } finally { await browser.close(); }
 });
 

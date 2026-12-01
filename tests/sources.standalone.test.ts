@@ -16,7 +16,7 @@ import { extractFromUrl, pageRules } from "@aihot/backend/content/extract";
 import { sanitizeBody, trimTrailingChrome } from "@aihot/backend/content/sanitize";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
 import { isHardwareReport } from "@aihot/industry/discovery";
-import { HARDWARE_PC_GROUP, HARDWARE_PLATFORM_GROUPS, inPlatform, platformKeysOf } from "@aihot/industry/platforms";
+import { HARDWARE_PC_GROUP, HARDWARE_PLATFORM_GROUPS, INDUSTRY_PLATFORM_GROUPS, inPlatform, platformKeysOf } from "@aihot/industry/platforms";
 import { sectionOf } from "@aihot/industry/sections";
 import { SELECTION } from "@aihot/industry/selection";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@aihot/backend/sources/web-list";
@@ -371,7 +371,7 @@ test("industry/sources.json uses only supported configs and platform rules cover
   assert.equal(sectionOf({ category: "tip" }), "reviews");
   assert.equal(sectionOf({ category: "platform-offers" }), "platform");
 
-  assert.deepEqual(HARDWARE_PLATFORM_GROUPS.map((g) => g.key), ["hw-pc", "console", "handheld", "vr"]);
+  assert.deepEqual(HARDWARE_PLATFORM_GROUPS.map((g) => g.key), ["hw-pc", "hw-console", "hw-handheld", "hw-vr"]);
   assert.deepEqual(
     HARDWARE_PC_GROUP.platforms.filter((p) => p.key !== "hw-pc-other").map((p) => p.label),
     ["显卡", "CPU", "主板", "内存", "硬盘", "电源", "机箱", "散热", "风扇", "显示器", "笔记本", "整机", "键盘", "鼠标", "音响耳机", "手柄"],
@@ -404,4 +404,32 @@ test("industry/sources.json uses only supported configs and platform rules cover
   assert.equal(inPlatform("hw-audio", { title: "SteelSeries Arctis Nova 7 无线游戏耳机降价", tags: [] }), true);
   assert.equal(inPlatform("hw-controller", { title: "8BitDo Ultimate 2 无线手柄发售", tags: [] }), true);
   assert.ok(platformKeysOf({ title: "GeForce RTX 5090 显卡发布", tags: [] }).includes("hw-gpu"));
+
+  // Dedicated hardware console/handheld/VR rules keep games, subscriptions, awards and plushies out.
+  assert.equal(inPlatform("hw-playstation", { title: "索尼发布PS5 14.23固件更新，游玩《GTA6》前必须安装", tags: [] }), true);
+  assert.equal(inPlatform("hw-playstation", { title: "2026年12月PS Plus Essential会员免费游戏已开放领取", tags: [] }), false);
+  assert.equal(inPlatform("hw-playstation", { title: "PlayStation Blog 公布 2026 年度游戏奖项提名，投票现已开启", tags: [] }), false);
+  assert.equal(inPlatform("hw-xbox", { title: "XBOX Elite 无线控制器 Series 3 原型机上手影片曝光", tags: [] }), true);
+  assert.equal(inPlatform("hw-xbox", { title: "亚马逊英国黑五促销：ASUS ROG Xbox Ally 掌机降价 £120 至 £379.99", tags: [] }), false);
+  assert.equal(inPlatform("hw-handheld-other", { title: "亚马逊英国黑五促销：ASUS ROG Xbox Ally 掌机降价 £120 至 £379.99", tags: [] }), true);
+  assert.equal(inPlatform("hw-switch2", { title: "iFixit 拆解欧洲修订版 Switch 2，电池更换不再需要专用工具", tags: [] }), true);
+  assert.equal(inPlatform("hw-switch2", { title: "任天堂 Switch 2 Pro 手柄网络星期一降至 71.99 美元", tags: [] }), true);
+  assert.equal(inPlatform("hw-switch2", { title: "《Final Fantasy 7 Remake Intergrade》Switch 2 实体版迎来亚马逊英国黑五历史最低价", tags: [] }), false);
+  assert.equal(inPlatform("hw-switch", { title: "NS会员限定试玩同乐会开启，《绘图方块 PICROSS S》可免费游玩至12月6日", tags: [] }), false);
+  assert.equal(inPlatform("hw-switch", { title: "《宝可梦 风与波》御三家首批周边玩偶 12 月 5 日开卖", tags: [] }), false);
+  assert.equal(inPlatform("hw-steam-deck", { title: "Valve 发布 Steam Frame 专用 SteamOS 0.5.10 Beta", tags: [] }), true);
+  assert.equal(inPlatform("hw-pico", { title: "Pico 新款 VR 头显 Space Pro 再度泄露，预计 12 月发售", tags: [] }), true);
+  assert.equal(inPlatform("hw-meta-quest", { title: "Meta Quest TV 应用开放 3D 电影租赁与购买", tags: [] }), false);
+  assert.equal(inPlatform("hw-steamvr", { title: "VR Forever Awards 十二月回归，同步举办 SteamVR 节", tags: [] }), false);
+  assert.equal(inPlatform("hw-ps-vr2", { title: "PlayStation 黑五促销开启，PS5 配件与 PSVR2 最高立减 100 美元", tags: [] }), true);
+
+  // 6 flat industry filters partition studio/sales/policy/events/esports/tech without TGA polluting esports.
+  assert.deepEqual(INDUSTRY_PLATFORM_GROUPS.map((g) => g.key), ["ind-studio", "ind-sales", "ind-policy", "ind-events", "ind-esports", "ind-tech"]);
+  assert.equal(inPlatform("ind-studio", { title: "Quantic Dream 裁员约100人，《星球大战：日蚀》部分开发人员遭解雇", tags: [] }), true);
+  assert.equal(inPlatform("ind-sales", { title: "Circana 数据显示 GTA 6 上线首周占美区 PS5 与全球 Xbox Series 总游玩时长超 40%", tags: [] }), true);
+  assert.equal(inPlatform("ind-policy", { title: "米哈游诉《原神》私服案二审定谳，4名被告合计赔偿人民币230万元", tags: [] }), true);
+  assert.equal(inPlatform("ind-events", { title: "TGA 2026「玩家之声」投票开启，《原神》《影之刃零》入围", tags: ["电竞"] }), true);
+  assert.equal(inPlatform("ind-esports", { title: "TGA 2026「玩家之声」投票开启，《原神》《影之刃零》入围", tags: ["电竞"] }), false);
+  assert.equal(inPlatform("ind-esports", { title: "《绝地求生》PGC 2026 世界冠军赛开战，32 支战队角逐 150 万美元总奖金", tags: ["电竞"] }), true);
+  assert.equal(inPlatform("ind-tech", { title: "Wine 11.23 发布，新增 ARM64 macOS 支持并升级 vkd3d 2.2", tags: [] }), true);
 });

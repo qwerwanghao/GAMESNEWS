@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
 import { CATEGORY_LABELS, type CategoryKey, type ChannelKey, type PlatformKey, type SectionKey } from "@aihot/contracts/taxonomy";
-import { hasPlatformInGroups, isHardwarePlatformView, platformGroupsFor, platformLabelOf } from "@aihot/industry/platforms";
+import { hasPlatformInGroups, platformGroupsFor, platformLabelOf, platformViewMode } from "@aihot/industry/platforms";
 import { SECTIONS, sectionRule } from "@aihot/industry/sections";
 import { SITE } from "@aihot/site";
 import { IconClose, IconFilter, IconSearch } from "../../components/icons";
@@ -51,19 +51,21 @@ function filterKey(section: SectionKey | null, channel: ChannelKey): string {
   return channel === "firstParty" ? "firstParty" : (section ?? "all");
 }
 
-/** Two-level platform bar: single row of groups by default, expanding only the active group's stores or hardware sub-filters. */
+/** Two-level filter bar: game platforms, hardware devices, or 6 flat industry domains depending on the active section. */
 export function PlatformLinks() {
   const [params] = useSearchParams();
   const active = params.get("platform");
   const section = params.get("section");
   const category = params.get("category");
-  const hardware = isHardwarePlatformView(section, category);
+  const mode = platformViewMode(section, category);
   const groups = platformGroupsFor(section, category);
+  const barLabel = mode === "hardware" ? "按硬件：" : mode === "industry" ? "按领域：" : "按平台：";
+  const clearLabel = mode === "hardware" ? "全部硬件" : mode === "industry" ? "全部领域" : "全部平台";
   const chip = "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12.5px] font-medium transition-colors";
   return (
     <nav aria-label="按平台找全部动态" className="mb-4 rounded-card border border-line-soft bg-surface px-3 py-2.5 lg:px-4">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-[13px] font-semibold text-ink">{hardware ? "按硬件：" : "按平台："}</span>
+        <span className="mr-1 text-[13px] font-semibold text-ink">{barLabel}</span>
         {groups.map((group) => {
           const childActive = group.platforms.some((p) => p.key === active);
           const on = active === group.key || childActive;
@@ -77,12 +79,13 @@ export function PlatformLinks() {
         })}
         {active && (
           <Link to={hrefWith("/all", params, { platform: null })} className="inline-flex min-h-8 items-center rounded-full px-2.5 text-[12px] text-ink-3 hover:bg-well hover:text-ink">
-            {hardware ? "全部硬件" : "全部平台"}
+            {clearLabel}
           </Link>
         )}
       </div>
       {groups.map((group) => {
         const children = group.platforms.filter((p) => p.key !== `${group.key}-other`);
+        if (children.length === 0) return null;
         const open = active === group.key || children.some((p) => p.key === active);
         return (
           <div key={group.key} data-platform-children={group.key} hidden={!open}
@@ -157,8 +160,9 @@ function FilterSheet({ open, onClose, base, active }: { open: boolean; onClose: 
   const platform = params.get("platform");
   const section = params.get("section");
   const category = params.get("category");
-  const hardware = isHardwarePlatformView(section, category);
+  const mode = platformViewMode(section, category);
   const groups = platformGroupsFor(section, category);
+  const sheetHeading = mode === "hardware" ? "按硬件" : mode === "industry" ? "按领域" : "按平台";
   return (
     <Sheet open={open} onClose={onClose} title="筛选">
       <ul className="mx-4 divide-y divide-line-soft">
@@ -179,9 +183,9 @@ function FilterSheet({ open, onClose, base, active }: { open: boolean; onClose: 
           );
         })}
       </ul>
-      <p className="mb-2 mt-5 px-4 text-[12px] font-semibold text-ink-4">{hardware ? "按硬件" : "按平台"}</p>
+      <p className="mb-2 mt-5 px-4 text-[12px] font-semibold text-ink-4">{sheetHeading}</p>
       <div className="flex flex-wrap gap-2 px-4 pb-2">
-        {groups.flatMap((g) => [g, ...g.platforms]).map((p) => (
+        {groups.flatMap((g) => (g.platforms.some((p) => p.key !== `${g.key}-other`) ? [g, ...g.platforms] : [g])).map((p) => (
           <Link key={p.key} to={hrefWith("/all", params, { platform: p.key })} onClick={onClose} aria-current={platform === p.key ? "page" : undefined}
             className={`inline-flex min-h-9 items-center rounded-full px-3 text-[13px] font-medium ${platform === p.key ? "bg-accent-soft text-accent" : "bg-well text-ink-2"}`}>
             {p.label}
@@ -200,7 +204,8 @@ export function ActiveFilters({ base, category, channel, section, platform, tag 
   const sectionLabel = section ? sectionRule(section).title : null;
   const label = channel === "firstParty" ? FIRST_PARTY_LABEL : sectionLabel ?? (category ? CATEGORY_LABELS[category] : null);
   const platformLabel = platform ? platformLabelOf(platform) ?? platform : null;
-  const platformPrefix = isHardwarePlatformView(section, category) ? "硬件" : "平台";
+  const mode = platformViewMode(section, category);
+  const platformPrefix = mode === "hardware" ? "硬件" : mode === "industry" ? "领域" : "平台";
   if (!label && !platformLabel && !tag) return null;
   const chip = "inline-flex min-h-11 max-w-full items-center gap-1 rounded-full bg-accent-soft pl-3 pr-2 text-[13px] font-medium text-accent transition-opacity active:opacity-60";
   return (

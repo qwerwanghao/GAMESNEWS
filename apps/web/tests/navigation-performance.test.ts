@@ -146,6 +146,20 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
       await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('hw-gpu');
       assert.equal(new URL(page.url()).searchParams.get('section'),'platform');
       if(viewport.width>=1024){
+        await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'行业与赛事',exact:true}).click();
+      }else{
+        await page.getByRole('button',{name:/^筛选/}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'行业与赛事',exact:true}).click();
+      }
+      await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('industry');
+      assert.equal(new URL(page.url()).searchParams.get('platform'),null);
+      for(const indGroup of ['厂商与人事','财报与销量','政策与法务','展会与奖项','电竞赛事','开发与技术'])
+        await expect(platforms.getByRole('link',{name:indGroup,exact:true})).toBeVisible();
+      await expect(platforms.getByRole('link',{name:'手游',exact:true})).toHaveCount(0);
+      await platforms.getByRole('link',{name:'电竞赛事',exact:true}).click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('ind-esports');
+      assert.equal(new URL(page.url()).searchParams.get('section'),'industry');
+      if(viewport.width>=1024){
         await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'新作发售',exact:true}).click();
       }else{
         await page.getByRole('button',{name:/^筛选/}).click();

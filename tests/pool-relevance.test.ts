@@ -144,6 +144,9 @@ test("platform filters match store tags and titles, and a group is the union of 
   await add("platform-vrr", "zzplatform", "zzplatform", { title: "显示器 VRR 与显存 VRAM 实测", tags: [] });
   await add("platform-hw-case", "zzplatform", "zzplatform", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市，强调全景视野与 GPU 散热", tags: [] });
   await add("platform-hw-laptop", "zzplatform", "zzplatform", { title: "TUXEDO 发布 InfinityBook Pro 15 Gen11 Linux 轻薄本，搭载 Ryzen AI 9 HX 470", tags: [] });
+  await add("platform-hw-ps5-fw", "zzplatform", "zzplatform", { title: "索尼发布PS5 14.23固件更新，游玩《GTA6》前必须安装", tags: [] });
+  await add("platform-ind-tga", "zzplatform", "zzplatform", { title: "TGA 2026 玩家之声投票开启", tags: ["电竞"] });
+  await add("platform-ind-pgc", "zzplatform", "zzplatform", { title: "《绝地求生》PGC 2026 世界冠军赛开战", tags: ["电竞"] });
   const ids = async (platform: PlatformKey) =>
     (await loadPool({ ...query("zzplatform"), platform })).items.map((item) => item.id).sort();
   assert.deepEqual(await ids("steam"), [id("platform-steam"), id("platform-steamvr")].sort());
@@ -170,6 +173,9 @@ test("platform filters match store tags and titles, and a group is the union of 
   assert.deepEqual(await ids("hw-cooler"), []);
   assert.deepEqual(await ids("hw-laptop"), [id("platform-hw-laptop")]);
   assert.deepEqual(await ids("hw-cpu"), []);
+  assert.deepEqual(await ids("hw-console"), [id("platform-hw-ps5-fw")]);
+  assert.deepEqual(await ids("ind-events"), [id("platform-ind-tga")]);
+  assert.deepEqual(await ids("ind-esports"), [id("platform-ind-pgc")]);
 });
 
 test("search terms split where Han meets a Latin word, not before digits", () => {

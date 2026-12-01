@@ -8,7 +8,7 @@ import { cachedPage, loadOr404 } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters } from "../lib/seo";
 import { ActiveFilters, FeedBar, FIRST_PARTY_LABEL, PlatformLinks, SearchField, SectionTabs } from "../features/feed/Filters";
-import { isHardwarePlatformView, platformLabelOf } from "@aihot/industry/platforms";
+import { platformLabelOf, platformViewMode } from "@aihot/industry/platforms";
 import { sectionRule } from "@aihot/industry/sections";
 import { PillTabs } from "../components/ui/Tabs";
 import { DayList, Pagination } from "../features/feed/DayList";
@@ -89,7 +89,8 @@ export default function AllPage() {
     return `/all?${sp}`;
   };
   const platformLabel = platformLabelOf(f.platform);
-  const platformPrefix = isHardwarePlatformView(f.section, f.category) ? "硬件" : "平台";
+  const mode = platformViewMode(f.section, f.category);
+  const platformPrefix = mode === "hardware" ? "硬件" : mode === "industry" ? "领域" : "平台";
   const title = f.q ? `搜索“${f.q}”` : f.tag ? `#${f.tag}` : f.section ? sectionRule(f.section).title : f.channel === "firstParty" ? FIRST_PARTY_LABEL : platformLabel ? `${platformPrefix}：${platformLabel}` : null;
   const updated = beijingTime(data.freshness);
   // Searches are remembered in this browser for the phone search (listed in the privacy notice).
