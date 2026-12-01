@@ -152,8 +152,8 @@ test("platform filters match store tags and titles, and a group is the union of 
   assert.deepEqual(await ids("steam"), [id("platform-steam"), id("platform-steamvr")].sort());
   assert.deepEqual(await ids("epic"), [id("platform-epic")]);
   assert.deepEqual(await ids("pc"), [id("platform-epic"), id("platform-steam"), id("platform-steamvr")].sort());
-  assert.deepEqual(await ids("playstation"), [id("platform-ps")]);
-  assert.deepEqual(await ids("console"), [id("platform-ps")]);
+  assert.deepEqual(await ids("playstation"), [id("platform-hw-ps5-fw"), id("platform-ps")].sort());
+  assert.deepEqual(await ids("console"), [id("platform-hw-ps5-fw"), id("platform-ps")].sort());
   assert.deepEqual(await ids("apple-store"), [id("platform-apple")]);
   assert.deepEqual(await ids("mobile"), [id("platform-apple")]);
   assert.deepEqual(await ids("meta-quest"), [id("platform-quest")]);
