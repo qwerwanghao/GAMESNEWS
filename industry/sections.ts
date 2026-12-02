@@ -24,6 +24,11 @@ export const SECTIONS = [
     categories: ["game-updates"],
   },
   {
+    key: "offers", label: "优惠与订阅", title: "优惠与订阅",
+    blurb: "游戏折扣促销、买二送一与捆绑包条件优惠、数字商店大促、限时免费领取及 Game Pass / PS Plus 等订阅阵容动态。",
+    categories: ["game-offers"],
+  },
+  {
     key: "platform", label: "游戏硬件", title: "游戏硬件",
     blurb: "PC 硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键鼠、音响耳机、手柄等）、主机、掌机、VR 头显及系统驱动更新。",
     categories: ["platform-offers"],

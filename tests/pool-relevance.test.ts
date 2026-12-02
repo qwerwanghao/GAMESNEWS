@@ -20,16 +20,16 @@ before(async () => {
 });
 
 async function add(suffix: string, direct: string, body: string, options: {
-  title?: string; url?: string; age?: number; channel?: "news" | "x"; category?: "game-releases" | "game-updates" | "platform-offers" | "industry" | "tip" | "opinion"; tags?: string[];
+  title?: string; summary?: string; url?: string; age?: number; channel?: "news" | "x"; category?: "game-releases" | "game-updates" | "game-offers" | "platform-offers" | "industry" | "tip" | "opinion"; tags?: string[];
   visibility?: string; eligible?: boolean; future?: boolean; noSearchRow?: boolean;
 } = {}) {
   const at = new Date(+now - (options.age ?? 60) * 1000);
   const articleUrl = options.url ?? `https://example.org/${id(suffix)}`;
   await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
     VALUES (${id(suffix)}, ${T}, ${id(suffix)}, ${articleUrl}, ${options.title ?? "neutral"}, ${at}, ${at})`;
-  await sql`INSERT INTO publications (article_id, title, source_id, channel, category, tags, url, discovered_at, timeline_at, sort_at,
+  await sql`INSERT INTO publications (article_id, title, summary, source_id, channel, category, tags, url, discovered_at, timeline_at, sort_at,
     selected, eligible, visibility, visible_after, search_text, body_mode)
-    VALUES (${id(suffix)}, ${options.title ?? "neutral"}, ${T}, ${options.channel ?? "news"}, ${options.category ?? "game-releases"}, ${options.tags ?? []},
+    VALUES (${id(suffix)}, ${options.title ?? "neutral"}, ${options.summary ?? null}, ${T}, ${options.channel ?? "news"}, ${options.category ?? "game-releases"}, ${options.tags ?? []},
       ${articleUrl}, ${at}, ${at}, ${at}, ${options.future ?? false}, ${options.eligible ?? true},
       ${options.visibility ?? "public"}, ${options.future ? new Date(+now + 60_000) : at}, ${direct}, ${body ? "full" : "summary"})`;
   if (!options.noSearchRow) await sql`INSERT INTO pool_search (article_id, direct, body) VALUES (${id(suffix)}, ${direct}, ${body})`;
@@ -141,14 +141,14 @@ test("platform filters match store tags and titles, and a group is the union of 
   await add("platform-uploadvr", "zzplatform", "zzplatform", { title: "Immersive Series Trailer", tags: [], url: "https://www.uploadvr.com/immersive-series/" });
   await add("platform-dragon-quest", "zzplatform", "zzplatform", { title: "Dragon Quest XII 最新情报", tags: [] });
   await add("platform-pico8", "zzplatform", "zzplatform", { title: "PICO-8 与 PICO PARK 联机更新", tags: [] });
-  await add("platform-vrr", "zzplatform", "zzplatform", { title: "显示器 VRR 与显存 VRAM 实测", tags: [] });
-  await add("platform-hw-case", "zzplatform", "zzplatform", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市，强调全景视野与 GPU 散热", tags: [] });
-  await add("platform-hw-laptop", "zzplatform", "zzplatform", { title: "TUXEDO 发布 InfinityBook Pro 15 Gen11 Linux 轻薄本，搭载 Ryzen AI 9 HX 470", tags: [] });
-  await add("platform-hw-ps5-fw", "zzplatform", "zzplatform", { title: "索尼发布PS5 14.23固件更新，游玩《GTA6》前必须安装", tags: [] });
+  await add("platform-vrr", "zzplatform", "zzplatform", { title: "显示器 VRR 与显存 VRAM 实测", category: "platform-offers", tags: [] });
+  await add("platform-hw-case", "zzplatform", "zzplatform", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市，强调全景视野与 GPU 散热", category: "platform-offers", tags: [] });
+  await add("platform-hw-laptop", "zzplatform", "zzplatform", { title: "TUXEDO 发布 InfinityBook Pro 15 Gen11 Linux 轻薄本，搭载 Ryzen AI 9 HX 470", category: "platform-offers", tags: [] });
+  await add("platform-hw-ps5-fw", "zzplatform", "zzplatform", { title: "索尼发布PS5 14.23固件更新，游玩《GTA6》前必须安装", category: "platform-offers", tags: [] });
   await add("platform-ind-tga", "zzplatform", "zzplatform", { title: "TGA 2026 玩家之声投票开启", tags: ["电竞"] });
   await add("platform-ind-pgc", "zzplatform", "zzplatform", { title: "《绝地求生》PGC 2026 世界冠军赛开战", tags: ["电竞"] });
   await add("platform-ind-tech-wine", "zzplatform", "zzplatform", { title: "Wine 11.23 发布，新增 ARM64 macOS 支持并升级 vkd3d 2.2", tags: ["行业动态"] });
-  await add("platform-hw-monitor-eizo", "zzplatform", "zzplatform", { title: "Samsung Display 向 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge CG3200X 专业显示器", tags: ["行业动态", "游戏硬件"] });
+  await add("platform-hw-monitor-eizo", "zzplatform", "zzplatform", { title: "Samsung Display 向 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge CG3200X 专业显示器", category: "platform-offers", tags: ["行业动态", "游戏硬件"] });
   const ids = async (platform: PlatformKey) =>
     (await loadPool({ ...query("zzplatform"), platform })).items.map((item) => item.id).sort();
   assert.deepEqual(await ids("steam"), [id("platform-steam"), id("platform-steamvr")].sort());
@@ -195,7 +195,7 @@ test("section and platform SQL filters exclude monitor panel news from ind-tech 
     tags: ["行业动态", "PC"],
   });
   const browse = async (section: "industry" | "platform", platform: PlatformKey) =>
-    (await loadPool({ channel: "all", category: null, tag: null, section, platform, now })).items.map((item) => item.id).sort();
+    (await loadPool({ ...query("zzmonreg"), section, platform })).items.map((item) => item.id).sort();
 
   assert.deepEqual(await browse("industry", "ind-tech"), [id("mon-wine")]);
   assert.deepEqual(await browse("platform", "hw-monitor"), []);
@@ -235,4 +235,29 @@ test("equal relevance ranks a seated selected item, then the higher score, then 
   const result = await loadPool(query("wq"));
   assert.deepEqual(result.items.map(item => item.id), ["tie-selected", "tie-score", "tie-unseated", "tie-new"].map(id));
   assert.equal(result.total, 4);
+});
+
+test("offers section isolates promos while hw-* and hardware tag exclude requirements, Verified and console-only peripherals", async () => {
+  await add("scope-b2g1", "zzscope", "zzscope", { title: "Amazon 开启黑五买二送一游戏促销", category: "game-offers", tags: ["优惠", "PC"] });
+  await add("scope-exodus", "zzscope", "zzscope", { title: "《Exodus》公布 PC 最低配置要求：需 RTX 2060 与 RTX 5080", category: "game-releases", tags: ["新作公布", "PC"] });
+  await add("scope-verified", "zzscope", "zzscope", { title: "《空洞骑士》新增 Steam Deck Verified 认证", category: "game-updates", tags: ["游戏更新", "掌机"] });
+  await add("scope-sw2-pad", "zzscope", "zzscope", { title: "任天堂 Switch 2 Pro 手柄降价至 71.99 美元", category: "platform-offers", tags: ["优惠", "游戏硬件"] });
+  await add("scope-dual-pad", "zzscope", "支持 PC 端有线连接与蓝牙配对。", { title: "任天堂 Switch 2 Pro 手柄固件更新", summary: "支持 PC 端有线连接与蓝牙配对。", category: "platform-offers", tags: ["平台动态", "游戏硬件"] });
+  await add("scope-mini-ai", "zzscope", "zzscope", { title: "零刻发布新款迷你 AI 主机", category: "platform-offers", tags: ["平台动态", "游戏硬件"] });
+  await add("scope-rtx5090", "zzscope", "zzscope", { title: "GeForce RTX 5090 显卡正式发布", category: "platform-offers", tags: ["平台动态", "游戏硬件"] });
+
+  const by = async (opts: { section?: "offers" | "platform"; platform?: PlatformKey; tag?: string }) =>
+    (await loadPool({ ...query("zzscope"), ...opts })).items.map((item) => item.id).sort();
+
+  assert.deepEqual(await by({ section: "offers" }), [id("scope-b2g1")]);
+  assert.deepEqual(await by({ platform: "hw-pc-other" }), []);
+  assert.deepEqual(await by({ platform: "hw-gpu" }), [id("scope-rtx5090")]);
+  assert.deepEqual(await by({ platform: "hw-controller" }), [id("scope-dual-pad")]);
+  assert.deepEqual(await by({ platform: "hw-switch2" }), [id("scope-dual-pad"), id("scope-sw2-pad")].sort());
+  assert.deepEqual(await by({ platform: "hw-desktop" }), [id("scope-mini-ai")]);
+  assert.deepEqual(await by({ platform: "hw-console-other" }), []);
+  assert.deepEqual(
+    await by({ tag: "游戏硬件" }),
+    [id("scope-dual-pad"), id("scope-mini-ai"), id("scope-rtx5090"), id("scope-sw2-pad")].sort(),
+  );
 });

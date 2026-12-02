@@ -17,8 +17,10 @@ import { sanitizeBody, trimTrailingChrome } from "@aihot/backend/content/sanitiz
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
 import { isHardwareReport } from "@aihot/industry/discovery";
 import { HARDWARE_PC_GROUP, HARDWARE_PLATFORM_GROUPS, INDUSTRY_PLATFORM_GROUPS, inPlatform, platformKeysOf } from "@aihot/industry/platforms";
-import { sectionOf } from "@aihot/industry/sections";
+import { sectionOf, SECTIONS } from "@aihot/industry/sections";
 import { SELECTION } from "@aihot/industry/selection";
+import { TAG_SYNONYMS } from "@aihot/industry/taxonomy";
+import { normalizeTags } from "@aihot/backend/editorial/vocabulary";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@aihot/backend/sources/web-list";
 import { fetchRss } from "@aihot/backend/sources/rss";
 import { fetchJsonList } from "@aihot/backend/sources/json-list";
@@ -449,4 +451,50 @@ test("industry/sources.json uses only supported configs and platform rules cover
   assert.equal(inPlatform("ind-tech", { title: "LG UltraGear 25G590B 千Hz 面板来自 TCL CSOT，双方或合作喷墨 OLED 显示器", tags: ["行业动态", "游戏硬件"] }), false);
   assert.equal(inPlatform("ind-tech", { title: "TCL CSOT 展出 27 英寸 QHD 原生 1250 Hz 游戏面板原型", tags: ["行业动态", "游戏硬件", "其他"] }), false);
   assert.equal(inPlatform("ind-tech", { title: "TCL CSOT 在 DTC 2026 宣布实现超高通氧化物面板量产", tags: ["行业动态", "其他", "游戏硬件"] }), false);
+
+  // Offers section & strict recommendation/hardware/platform-scoping boundaries.
+  assert.equal(sectionOf({ category: "game-offers" }), "offers");
+  assert.ok(SECTIONS.some((s) => s.key === "offers" && s.label === "优惠与订阅"));
+  for (const noisyKey of ["推荐", "盘点", "必玩", "游戏清单", "合集"]) {
+    assert.equal(Object.hasOwn(TAG_SYNONYMS, noisyKey), false, noisyKey);
+  }
+  assert.deepEqual(normalizeTags(["新作公布", "盘点", "合集", "游戏推荐"]), ["新作公布", "游戏推荐"]);
+
+  assert.equal(isHardwareReport("GeForce RTX 5090 显卡正式发布", []), true);
+  assert.equal(isHardwareReport("《Exodus》公布 PC 最低与推荐配置要求：RTX 2060 起，4K 需 RTX 5080", []), false);
+  assert.equal(isHardwareReport("Steam Deck 最常玩游戏排行榜 Top 20 公布", []), false);
+  assert.equal(isHardwareReport("25 款即将推出且已获 Steam Deck Verified 认证的重点新作盘点", []), false);
+
+  const b2g1Platforms = platformKeysOf({
+    title: "Amazon 开启黑五买二送一游戏促销：包含多款 PC 与主机游戏",
+    tags: ["优惠", "PC"],
+    category: "game-offers",
+  });
+  assert.deepEqual(b2g1Platforms.filter((k) => k.startsWith("hw-")), []);
+  assert.ok(b2g1Platforms.includes("pc"));
+  assert.ok(b2g1Platforms.includes("console"));
+  assert.equal(
+    inPlatform("hw-gpu", { title: "《Exodus》公布 PC 配置要求：RTX 5080 与 SSD", tags: ["新作公布", "PC"], category: "game-releases" }),
+    false,
+  );
+  assert.equal(inPlatform("hw-pc-other", { title: "PC Gamer 评选 2026 年度游戏大奖", tags: ["行业动态"] }), false);
+  assert.equal(inPlatform("hw-pc-other", { title: "英伟达 GeForce NOW 新增五款游戏", tags: ["平台动态"] }), false);
+  assert.equal(inPlatform("hw-pc-other", { title: "任天堂 Switch 2 实体版而非 PC 版降价", tags: ["优惠"] }), false);
+  assert.equal(inPlatform("hw-pc-other", { title: "Elgato 发布 4K X PC 外置采集卡", tags: [] }), true);
+
+  assert.equal(inPlatform("hw-controller", { title: "任天堂 Switch 2 Pro 手柄网络星期一降至 71.99 美元", tags: [] }), false);
+  assert.equal(inPlatform("hw-controller", { title: "索尼推出 PS5 DualSense 无线手柄限定版", tags: [] }), false);
+  assert.equal(
+    inPlatform("hw-controller", {
+      title: "任天堂 Switch 2 Pro 手柄固件更新",
+      summary: "本次更新新增支持 PC 端有线与蓝牙连接。",
+      tags: [],
+      category: "platform-offers",
+    }),
+    true,
+  );
+  assert.equal(inPlatform("hw-storage", { title: "Switch 2 专用 MicroSD Express 存储卡发布", tags: [] }), false);
+  assert.equal(inPlatform("hw-storage", { title: "三星 990 EVO Plus 固态硬盘评测：支持 PC 与 PS5 双平台", tags: [] }), true);
+  assert.equal(inPlatform("hw-desktop", { title: "某厂商发布迷你 AI 主机，搭载锐龙 AI Max+ 395", tags: [] }), true);
+  assert.equal(inPlatform("hw-console-other", { title: "某厂商发布迷你 AI 主机，搭载锐龙 AI Max+ 395", tags: [] }), false);
 });

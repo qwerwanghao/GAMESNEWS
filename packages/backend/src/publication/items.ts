@@ -2,7 +2,7 @@
 // items through these columns and views; which rows are public is decided by scope.ts.
 import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PlatformKey, type PublicApiCategoryKey, type SectionKey } from "@aihot/contracts/taxonomy";
 import { HARDWARE_EXCLUDE_PATTERN, HARDWARE_TITLE_PATTERN, isHardwareReport } from "@aihot/industry/discovery";
-import { platformHostPattern, platformRules } from "@aihot/industry/platforms";
+import { isHardwarePlatformKey, platformHostPattern, platformRules } from "@aihot/industry/platforms";
 import { isSectionKey, sectionRule } from "@aihot/industry/sections";
 import { STORY_INDEX_MIN_REPORTS, type FeedItemSummary, type ItemSummary, type MediaView, type XPostView } from "@aihot/contracts/site";
 import { POLICY } from "@aihot/site";
@@ -122,7 +122,7 @@ export function sectionCondition(section: SectionKey | null | undefined) {
   return sql`AND p.category IN ${sql([...sectionRule(section).categories])}`;
 }
 
-/** 按平台找：组是子平台的并集；标签、标题和原文域名任一命中即可，排他词命中的除外。 */
+/** 按平台找：组是子平台的并集；标签、标题和原文域名任一命中即可，排他词与硬件栏目作用域一并判断。 */
 export function platformCondition(platform: PlatformKey | null | undefined) {
   if (!platform) return sql``;
   const parts = platformRules(platform).map((rule): Cond => {
@@ -130,10 +130,22 @@ export function platformCondition(platform: PlatformKey | null | undefined) {
     if (rule.tags?.length) any.push(sql`p.tags && ${[...rule.tags]}::text[]`);
     if (rule.title) any.push(sql`p.title ~* ${rule.title}`);
     if (rule.hosts?.length) any.push(sql`p.url ~* ${platformHostPattern(rule.hosts)}`);
-    const matched = orSql(any);
-    return rule.excludeTitle ? sql`(${matched}) AND p.title !~* ${rule.excludeTitle}` : matched;
+    let cond = orSql(any);
+    if (rule.excludeTitle) cond = sql`(${cond}) AND p.title !~* ${rule.excludeTitle}`;
+    if (rule.scopeExcludeTitle) {
+      const rescue: Cond[] = [];
+      if (rule.scopeRescueTitle) rescue.push(sql`p.title ~* ${rule.scopeRescueTitle}`);
+      if (rule.scopeRescueSummary) rescue.push(sql`p.summary ~* ${rule.scopeRescueSummary}`);
+      const notScopedOut = rescue.length
+        ? sql`(p.title !~* ${rule.scopeExcludeTitle} OR ${orSql(rescue)})`
+        : sql`p.title !~* ${rule.scopeExcludeTitle}`;
+      cond = sql`(${cond}) AND ${notScopedOut}`;
+    }
+    return cond;
   });
-  return sql`AND (${orSql(parts)})`;
+  const matchedPlatform = orSql(parts);
+  if (!isHardwarePlatformKey(platform)) return sql`AND (${matchedPlatform})`;
+  return sql`AND p.category IN ${sql([...sectionRule("platform").categories])} AND (${matchedPlatform})`;
 }
 
 function mediaView(m: StoredMedia, mode: "card" | "thumb" | "full" = "thumb", responsive = false): MediaView | null {
