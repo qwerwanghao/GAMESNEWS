@@ -856,11 +856,12 @@ const index = [...poolItems.values()].map((item) => {
   }
   const tags = isHardwareReport(item.title, item.tags) && !item.tags.includes("游戏硬件") ? [...item.tags, "游戏硬件"] : item.tags;
   const image = mediaImage(item.image);
+  const section = sectionOf({ category: item.category });
   return {
     id: item.id, title: item.title, summary: item.summary, reason: item.reason, category: item.category,
     tags,
-    section: sectionOf({ category: item.category }),
-    platforms: platformKeysOf({ title: item.title, tags, url: sourceLink }),
+    section,
+    platforms: platformKeysOf({ title: item.title, summary: item.summary, tags, url: sourceLink, category: item.category, section }),
     source: item.source.name, score: item.score, selected: item.selected, channel: item.channel, firstParty: firstPartyIds.has(item.id),
     time: beijingStamp(item.publishedAt ?? item.timelineAt), day: beijingDate(item.timelineAt), original: original(sourceLink),
     image,

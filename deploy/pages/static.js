@@ -780,7 +780,7 @@
       /** @type {Array<[string, string]>} */
       const sectionFilters = [
         ["不限", ""],
-        ["新作发售", "s-releases"], ["版本更新", "s-updates"], ["游戏硬件", "s-platform"],
+        ["新作发售", "s-releases"], ["版本更新", "s-updates"], ["优惠与订阅", "s-offers"], ["游戏硬件", "s-platform"],
         ["行业与赛事", "s-industry"], ["评测与深度", "s-reviews"],
         ["官方公告", "first-party"],
       ];

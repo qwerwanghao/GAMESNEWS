@@ -103,8 +103,29 @@ test("Pages preserves combined filters, scope and page on desktop and mobile", a
     row("eizo-monitor", {
       title: "Samsung Display 向 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge CG3200X 专业显示器",
       summary: "Samsung Display 宣布向日本专业显示器厂商 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge 系列首款自发光显示器 CG3200X，该机型计划 12 月初在日本发售。",
+      category: "platform-offers",
+      tags: ["平台动态", "游戏硬件"],
+      selected: false,
+    }),
+    row("eizo-industry", {
+      title: "TCL CSOT 展出 27 英寸 QHD 原生 1250 Hz 游戏面板原型",
+      summary: "TCL CSOT 展示高刷游戏面板技术。",
       category: "industry",
       tags: ["行业动态", "游戏硬件"],
+      selected: false,
+    }),
+    row("sw2-pad-neg", {
+      title: "任天堂 Switch 2 Pro 手柄明确不支持 PC",
+      summary: "官方确认只兼容 Switch 2。",
+      category: "platform-offers",
+      tags: ["平台动态", "游戏硬件"],
+      selected: false,
+    }),
+    row("sw2-pad-dual", {
+      title: "8BitDo Ultimate 2 手柄发布：支持 PC 与 Switch 2 双平台",
+      summary: "附带 2.4G 接收器。",
+      category: "platform-offers",
+      tags: ["平台动态", "游戏硬件"],
       selected: false,
     }),
     row("wine-tech", {
@@ -171,6 +192,14 @@ test("Pages preserves combined filters, scope and page on desktop and mobile", a
       const eizoEntry = searchIndex.find((entry) => entry.id === "eizo-monitor");
       assert.ok(eizoEntry?.platforms?.includes("hw-monitor"), "monitor item retains hw-monitor in exported search-index.json");
       assert.ok(!eizoEntry?.platforms?.includes("ind-tech"), "monitor item is excluded from ind-tech in exported search-index.json");
+      const eizoIndustryEntry = searchIndex.find((entry) => entry.id === "eizo-industry");
+      assert.ok(!eizoIndustryEntry?.platforms?.some((p) => p.startsWith("hw-")), "non-hardware category is excluded from hw-* in exported search-index.json");
+      assert.ok(!eizoIndustryEntry?.platforms?.includes("ind-tech"), "display panel industry item is excluded from ind-tech in exported search-index.json");
+      const sw2PadNegEntry = searchIndex.find((entry) => entry.id === "sw2-pad-neg");
+      assert.ok(sw2PadNegEntry?.platforms?.includes("hw-switch2") && sw2PadNegEntry?.platforms?.includes("hw-handheld"));
+      assert.ok(!sw2PadNegEntry?.platforms?.includes("hw-controller") && !sw2PadNegEntry?.platforms?.includes("hw-pc"));
+      const sw2PadDualEntry = searchIndex.find((entry) => entry.id === "sw2-pad-dual");
+      assert.ok(sw2PadDualEntry?.platforms?.includes("hw-controller") && sw2PadDualEntry?.platforms?.includes("hw-pc"));
       await page.goto(`${published}search/?section=industry&platform=ind-tech`);
       await page.locator('article[data-item-id="wine-tech"]').waitFor();
       assert.deepEqual(await page.locator("article[data-item-id]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-item-id"))), ["wine-tech"]);

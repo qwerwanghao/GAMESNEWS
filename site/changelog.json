@@ -1,6 +1,16 @@
 {
-  "latestVersion": "2026-12-02T02:30",
+  "latestVersion": "2026-12-02T12:34",
   "releases": [
+    {
+      "date": "2026-12-02",
+      "time": "12:34",
+      "kind": "优化",
+      "title": "新增「优惠与订阅」独立分类并收紧「游戏硬件」边界与硬件筛选对齐",
+      "body": [
+        "新增独立「优惠与订阅」主分类（game-offers）及精选/全部动态一级分栏（offers），承接数字折扣、订阅阵容、限免活动与零售商临时硬件优惠，动态站与 GitHub Pages 静态快照及现有 /topics/offers、/freebies 入口协同兼容。",
+        "收紧「游戏硬件」（platform-offers）与「行业与赛事」归类边界及 TAG_SYNONYMS / 提示词规则，避免单作配置要求、Steam Deck 帧率/认证及纯促销混入硬件与推荐标签；同步收紧硬件规则的 PC 兼容正向救回与否定排除（排除 PC Gamer 等媒体名、裸 Steam/PCIe 及明确不支持 PC 等反例），并将 hw-* 硬件子筛选严格限定至「游戏硬件」栏目作用域且保持 JS、SQL 与 GitHub Pages 静态索引导出一致。"
+      ]
+    },
     {
       "date": "2026-12-02",
       "time": "02:30",

@@ -259,7 +259,7 @@ const CATEGORIES = [
 		label: "新作",
 		feedLabel: "新作与发售",
 		section: "新作与发售",
-		guide: "新游戏的正式公布、发售日期、公开试玩、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段。旧作新增内容归更新。"
+		guide: "新游戏的正式公布、发售日期、公开试玩、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段；游戏官方公布的最低/推荐 PC 配置要求或掌机兼容认证也按正文所处阶段归入新作或更新，不归游戏硬件；新作发售附带首发折扣时保留新作分类并加“优惠”标签。旧作新增内容归更新。"
 	},
 	{
 		key: "game-updates",
@@ -267,7 +267,15 @@ const CATEGORIES = [
 		label: "更新",
 		feedLabel: "更新与 DLC",
 		section: "更新与 DLC",
-		guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进、配合更新开启的免费周末/试玩，以及游戏服务的重大变更。"
+		guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进、配合更新开启的免费周末/试玩或附带折扣、已有游戏新增掌机兼容认证与画质档位，以及游戏服务的重大变更。"
+	},
+	{
+		key: "game-offers",
+		tagColor: "blue",
+		label: "优惠与订阅",
+		feedLabel: "优惠与订阅",
+		section: "优惠与订阅",
+		guide: "专门报道游戏折扣促销、条件优惠（买二送一、满减、游戏捆绑包）、数字商店大促、限时免费领取/免费游戏、Game Pass/PS Plus/Switch Online 等游戏订阅阵容增减，以及黑五/网一等零售商临时硬件优惠。附带于新作发售或版本更新的折扣/免费周末保留新作或更新分类并加“优惠”标签；非优惠类的设备新品、硬件实测、官方定价调价、系统固件与驱动归游戏硬件；订阅涨价或商店规则变更归行业。"
 	},
 	{
 		key: "platform-offers",
@@ -275,7 +283,7 @@ const CATEGORIES = [
 		label: "游戏硬件",
 		feedLabel: "游戏硬件",
 		section: "游戏硬件",
-		guide: "游戏主机、掌机、VR 头显及 PC 游戏硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键盘、鼠标、音响耳机、手柄等）的新品发布、改款定价、系统固件、驱动与游戏图形技术更新。单款游戏的免费周末、试玩、打折促销及数字商店/订阅规则与平台活动不归此类。"
+		guide: "仅限游戏主机、掌机、VR 头显及 PC 游戏硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键盘、鼠标、音响耳机、手柄等）的设备新品发布、硬件评测/实测、官方定价/官方调价、系统固件、驱动与游戏图形技术更新。单作 PC 配置要求、Steam Deck Verified 等兼容认证、单款游戏免费周末/试玩/打折促销、条件优惠、订阅阵容及零售商临时硬件优惠不归此类。"
 	},
 	{
 		key: "industry",
@@ -283,7 +291,7 @@ const CATEGORIES = [
 		label: "行业",
 		feedLabel: "行业动态",
 		section: "行业动态",
-		guide: "已发生的工作室裁员/重组/并购/破产与高管人事变动、公司财报与销量/在线数据、诉讼/监管与商店/订阅平台规则变更、行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与底层技术动态。硬件、显示器/显示面板与驱动新品归游戏硬件，具体新作公布与设定情报归新作，周边玩偶、模型、衍生动画与主播花边不收。"
+		guide: "已发生的工作室裁员/重组/并购/破产与高管人事变动、公司财报与销量/在线数据、诉讼/监管与商店/订阅平台规则变更、行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与底层技术动态。设备新品、硬件实测、官方定价与驱动固件归游戏硬件，具体新作公布与设定情报归新作，周边玩偶、模型、衍生动画与主播花边不收。"
 	},
 	{
 		key: "tip",
@@ -701,6 +709,50 @@ Object.values({
 		orgNames: ["KRAFTON", "魁匠团"]
 	}
 }).flatMap(({ displayTag }) => displayTag ? [displayTag] : []);
+[
+	{
+		key: "releases",
+		label: "新作发售",
+		title: "新作与发售",
+		blurb: "新作公布、定档、开启试玩、抢先体验与正式发售。",
+		categories: ["game-releases"]
+	},
+	{
+		key: "updates",
+		label: "版本更新",
+		title: "版本更新与 DLC",
+		blurb: "已有游戏的新赛季、资料片、大型补丁与服务重大变更。",
+		categories: ["game-updates"]
+	},
+	{
+		key: "offers",
+		label: "优惠与订阅",
+		title: "优惠与订阅",
+		blurb: "游戏折扣促销、买二送一与捆绑包条件优惠、数字商店大促、限时免费领取及 Game Pass / PS Plus 等订阅阵容动态。",
+		categories: ["game-offers"]
+	},
+	{
+		key: "platform",
+		label: "游戏硬件",
+		title: "游戏硬件",
+		blurb: "PC 硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键鼠、音响耳机、手柄等）、主机、掌机、VR 头显及系统驱动更新。",
+		categories: ["platform-offers"]
+	},
+	{
+		key: "industry",
+		label: "行业与赛事",
+		title: "行业动态与赛事",
+		blurb: "厂商与人事、财报销量、政策法务与商店规则、展会奖项、电竞赛事及游戏开发技术。",
+		categories: ["industry"]
+	},
+	{
+		key: "reviews",
+		label: "评测与深度",
+		title: "评测、分析与指南",
+		blurb: "独立评测、技术性能实测、深度分析、行业访谈与实用攻略。",
+		categories: ["opinion", "tip"]
+	}
+].map((s) => s.key);
 //#endregion
 //#region industry/platforms.ts
 const PLATFORM_GROUPS = [
@@ -910,7 +962,7 @@ const PLATFORM_GROUPS = [
 	}
 ];
 const HW_LAPTOP_TITLE = "笔记本|筆記本|笔电|筆電|轻薄本|輕薄本|游戏本|遊戲本|全能本|创作本|(?<![A-Za-z])(?:laptop|notebook|ultrabook|IdeaPad|ThinkPad|ThinkBook|MacBook|ZenBook|VivoBook|Zephyrus|Alienware m[0-9]|Legion [579]|Blade [0-9]{2}|InfinityBook|Surface Laptop)(?![A-Za-z])";
-const HW_DESKTOP_CORE_TITLE = "台式机|台式电脑|桌上型电脑|桌机|桌機|品牌整机|游戏整机|整机|整機|迷你主机|迷你電腦|(?<![A-Za-z])(?:Mini ?PC|desktop PC|gaming PC|gaming desktop|prebuilt PC|NUC)(?![A-Za-z])";
+const HW_DESKTOP_CORE_TITLE = "台式机|台式电脑|桌上型电脑|桌机|桌機|品牌整机|游戏整机|整机|整機|迷你.{0,6}主机|迷你.{0,6}電腦|迷你.{0,6}电脑|AI ?(?:迷你)?主机|(?<![A-Za-z])(?:Mini ?PC|AI ?PC|desktop PC|gaming PC|gaming desktop|prebuilt PC|NUC)(?![A-Za-z])";
 const HW_DESKTOP_TITLE = `${HW_DESKTOP_CORE_TITLE}|(?<![A-Za-z])Steam Machine(?![A-Za-z])`;
 const HW_SYSTEM_EXCLUDE = `${HW_LAPTOP_TITLE}|${HW_DESKTOP_TITLE}`;
 const HW_CASE_TITLE = "机箱(?!风扇|扇)|機箱(?!風扇|扇)|机壳|機殼|海景房|(?<![A-Za-z])(?:PC case|chassis|mid-?tower|full-?tower|ITX ?case)(?![A-Za-z])";
@@ -918,143 +970,179 @@ const HW_MEMORY_TITLE = "内存|記憶體|(?<![A-Za-z])(?:DDR[456]|LPDDR[56]|RAM
 const HW_GPU_DRIVER_TITLE = "显卡驱动|(?:NVIDIA|英伟达|GeForce|AMD|Radeon).{0,24}(?:驱动|热修复|熱修復|Hotfix)";
 const HW_MONITOR_TITLE = "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED|G-Sync|FreeSync)(?![A-Za-z])";
 const HW_DISPLAY_PANEL_EXCLUDE = "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED)(?![A-Za-z])|(?:显示|顯示|游戏|遊戲|电竞|電競|OLED|LCD|Mini ?LED|Micro ?LED|氧化物).{0,4}面板";
-const HARDWARE_PC_GROUP = {
-	key: "hw-pc",
-	label: "PC",
-	blurb: "PC 游戏硬件与外设",
-	platforms: [
-		{
-			key: "hw-gpu",
-			label: "显卡",
-			tags: [],
-			title: `(?<![A-Za-z])(?:GPU|RTX|GTX|DLSS|FSR|GeForce|Radeon|RX ?[0-9]{3,4}|Arc ?[AB][0-9]{3})(?![A-Za-z])|显卡|顯卡|显存|顯存|图形处理器|獨顯|独显|核显|光追|光线追踪|${HW_GPU_DRIVER_TITLE}`,
-			excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_CASE_TITLE}`,
-			hosts: []
-		},
-		{
-			key: "hw-cpu",
-			label: "CPU",
-			tags: [],
-			title: "(?<![A-Za-z])(?:CPU|Ryzen|Core Ultra|Threadripper|Xeon|APU|i[3579]-[0-9]{4,5})(?![A-Za-z])|处理器|處理器|锐龙|銳龍|酷睿",
-			excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_CASE_TITLE}`,
-			hosts: []
-		},
-		{
-			key: "hw-motherboard",
-			label: "主板",
-			tags: [],
-			title: "主板|主機板|(?<![A-Za-z])(?:motherboard|mainboard|AM5|LGA ?1851|LGA ?1700|X870E?|B850|Z890|Z790|B650E?)(?![A-Za-z0-9])",
-			excludeTitle: HW_SYSTEM_EXCLUDE,
-			hosts: []
-		},
-		{
-			key: "hw-memory",
-			label: "内存",
-			tags: [],
-			title: HW_MEMORY_TITLE,
-			excludeTitle: HW_SYSTEM_EXCLUDE,
-			hosts: []
-		},
-		{
-			key: "hw-storage",
-			label: "硬盘",
-			tags: [],
-			title: "硬盘|硬碟|固态|固態|存储卡|記憶卡|移动硬盘|(?<![A-Za-z])(?:SSD|NVMe|HDD|MicroSD|SDXC)(?![A-Za-z])",
-			excludeTitle: `${HW_LAPTOP_TITLE}|${HW_DESKTOP_CORE_TITLE}|${HW_GPU_DRIVER_TITLE}`,
-			hosts: []
-		},
-		{
-			key: "hw-psu",
-			label: "电源",
-			tags: [],
-			title: "电源|電源|(?<![A-Za-z])(?:PSU|SFX-?L?|ATX ?3\\.[01]|12V-2x6|80 ?PLUS)(?![A-Za-z])",
-			hosts: []
-		},
-		{
-			key: "hw-case",
-			label: "机箱",
-			tags: [],
-			title: HW_CASE_TITLE,
-			hosts: []
-		},
-		{
-			key: "hw-cooler",
-			label: "散热",
-			tags: [],
-			title: "散热|散熱|水冷|风冷|風冷|冷排|冷头|硅脂|導熱|(?<![A-Za-z])(?:AIO|cooler|heatsink|liquid cool|water cool)(?![A-Za-z])",
-			excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_CASE_TITLE}|${HW_MEMORY_TITLE}`,
-			hosts: []
-		},
-		{
-			key: "hw-fan",
-			label: "风扇",
-			tags: [],
-			title: "(?<![双雙三四])风扇|(?<![双雙三四])風扇|机箱扇|冷排扇|(?<![A-Za-z])(?:case fan|cooling fan|RGB fan|PWM fan|Noctua)(?![A-Za-z])",
-			hosts: []
-		},
-		{
-			key: "hw-monitor",
-			label: "显示器",
-			tags: [],
-			title: HW_MONITOR_TITLE,
-			excludeTitle: HW_SYSTEM_EXCLUDE,
-			hosts: []
-		},
-		{
-			key: "hw-laptop",
-			label: "笔记本",
-			tags: [],
-			title: HW_LAPTOP_TITLE,
-			hosts: []
-		},
-		{
-			key: "hw-desktop",
-			label: "整机",
-			tags: [],
-			title: HW_DESKTOP_TITLE,
-			excludeTitle: `${HW_LAPTOP_TITLE}|扩展底座|擴充底座`,
-			hosts: []
-		},
-		{
-			key: "hw-keyboard",
-			label: "键盘",
-			tags: [],
-			title: "键盘|鍵盤|磁轴|磁軸|机械轴|機械軸|键帽|鍵帽|(?<![A-Za-z])(?:keyboard|keycap|hall effect)(?![A-Za-z])",
-			hosts: []
-		},
-		{
-			key: "hw-mouse",
-			label: "鼠标",
-			tags: [],
-			title: "鼠标|滑鼠|鼠标垫|滑鼠墊|(?<![A-Za-z])(?:gaming mouse|wireless mouse|mousepad)(?![A-Za-z])",
-			hosts: []
-		},
-		{
-			key: "hw-audio",
-			label: "音响耳机",
-			tags: [],
-			title: "耳机|耳機|耳麦|耳麥|音响|音響|音箱|扬声器|揚聲器|声卡|聲卡|麦克风|麥克風|(?<![A-Za-z])(?:headset|headphone|earbud|IEM|soundbar|speaker|DAC|microphone)(?![A-Za-z])",
-			hosts: []
-		},
-		{
-			key: "hw-controller",
-			label: "手柄",
-			tags: [],
-			title: "手柄|手把|摇杆|搖桿|控制器|方向盘|方向盤|飞行摇杆|街机摇杆|(?<![A-Za-z])(?:controller|gamepad|DualSense|Pro Controller|Elite Series|joystick|arcade stick|fighting stick)(?![A-Za-z])",
-			hosts: []
-		},
-		{
-			key: "hw-pc-other",
-			label: "其他 PC 硬件",
-			tags: ["PC"],
-			title: "(?<![A-Za-z])(?:PC|NVIDIA|AMD|Intel)(?![A-Za-z])|电脑|台式机|整机|笔记本|游戏本|装机|驱动",
-			hosts: []
-		}
-	]
-};
-const HW_NON_HARDWARE_EXCLUDE = "会免|會免|喜加一|免费周末|免費週末|免费游玩|免費遊玩|试玩同乐会|試玩同樂會|游戏库|遊戲庫|订阅库|訂閱庫|加入.{0,12}(?:Game Pass|PS Plus|Switch Online|NSO|Classics|Game Trials)|登陆.{0,10}(?:Game Pass|PS Plus|Switch Online|Netflix)|(?:PS Plus|Game Pass|Switch Online|NSO).{0,20}(?:会免|會免|免费游戏|免費遊戲|试玩|試玩|新增|阵容|陣容|游戏汇总|遊戲彙總|每月游戏)|年度游戏|年度最佳|奖项提名|獎項提名|玩家之声|玩家選擇|Steam ?大奖|Steam ?Awards|VR Forever Awards|大奖|大獎|Awards|投票|玩偶|公仔|模型|复制品|複製版|海报|海報|补货.{0,8}实体版|实体版.{0,10}(?:史低|降价|促销|补货)|数字版.{0,10}(?:降价|促销|打折|史低)|电影|電影|演唱会|演唱會|音乐会|音樂會|原声|原聲|动画|動畫|同时在线|同時在線|Steam ?新品节|Steam ?Next ?Fest|Steam ?社区市场|VR ?游戏节|SteamVR ?节|游戏节|遊戲節|好价盘点|好價盤點|游戏促销|遊戲促銷|促销汇总|促銷彙總|折扣精选|折扣精選|免费领取|免費領取|积分|積分|抽奖|抽獎|可抽|神秘捆绑包|游戏钥匙|遊戲鑰匙";
+const HW_NON_HARDWARE_EXCLUDE = "会免|會免|喜加一|免费周末|免費週末|免费游玩|免費遊玩|试玩同乐会|試玩同樂會|游戏库|遊戲庫|订阅库|訂閱庫|加入.{0,12}(?:Game Pass|PS Plus|Switch Online|NSO|Classics|Game Trials)|登陆.{0,10}(?:Game Pass|PS Plus|Switch Online|Netflix)|(?:PS Plus|Game Pass|Switch Online|NSO).{0,20}(?:会免|會免|免费游戏|免費遊戲|试玩|試玩|新增|阵容|陣容|游戏汇总|遊戲彙總|每月游戏)|年度游戏|年度最佳|奖项提名|獎項提名|玩家之声|玩家選擇|Steam ?大奖|Steam ?Awards|VR Forever Awards|大奖|大獎|Awards|投票|玩偶|公仔|模型|复制品|複製版|海报|海報|补货.{0,8}实体版|实体版.{0,10}(?:史低|降价|促销|补货)|数字版.{0,10}(?:降价|促销|打折|史低)|电影|電影|演唱会|演唱會|音乐会|音樂會|原声|原聲|动画|動畫|同时在线|同時在線|Steam ?新品节|Steam ?Next ?Fest|Steam ?社区市场|VR ?游戏节|SteamVR ?节|游戏节|遊戲節|好价盘点|好價盤點|游戏促销|遊戲促銷|促销汇总|促銷彙總|折扣精选|折扣精選|买二送一|买 ?2 ?送 ?1|满减|游戏捆绑包|免费领取|免費領取|积分|積分|抽奖|抽獎|可抽|神秘捆绑包|游戏钥匙|遊戲鑰匙|(?:硬件)?配置(?:要求|需求)|最低(?:硬件)?配置|推荐(?:硬件)?配置|PC ?配置|系统需求|system requirements|Steam ?Deck.{0,30}(?:Verified|认证|認證|可玩|兼容|平均帧率|畅玩)|Verified ?认证";
+const HW_PC_TARGET = "(?:(?<![A-Za-z])PC(?![A-Za-z]| ?(?:Gamer|World|GamesN|Games|Mag|Watch|Hardware))|(?<![A-Za-z])Windows(?![A-Za-z])|电脑|電腦)";
+const HW_MULTIPLATFORM_PC_EVIDENCE = [
+	`(?<![不未非无無难難])(?:支持|支援|兼容|相容|适配|適配|适用|適用|面向|用于|用於|直连|直連|连接|連接|接入|登陆|登陸|新增|加入|开放|開放|含|包括)[^，,。；;、？?！!不未非无無难難仅僅只]{0,8}${HW_PC_TARGET}`,
+	`(?<![A-Za-z])(?:supports?|compatible with|works? (?:on|with)|built for|made for|designed for|for) ?(?:both )?${HW_PC_TARGET}`,
+	`${HW_PC_TARGET}(?: ?(?:端|版|平台))? ?(?:与|與|和|、|及|/|&|and) ?(?:主机|主機|掌机|掌機|Switch|PS ?[45]|PlayStation|Xbox|Steam ?Deck|手机|手機|Android|iOS|Mac)`,
+	`(?:主机|主機|掌机|掌機|Switch ?2?|PS ?[45]|PlayStation|Xbox|Steam ?Deck|手机|手機|Android|iOS|Mac)(?: ?(?:端|版|平台))? ?(?:与|與|和|、|及|/|&|and) ?${HW_PC_TARGET}`,
+	`${HW_PC_TARGET}(?: ?(?:端|版))?[^，,。；;？?！!不未非无無难難]{0,4}(?:驱动|驅動|固件|韌體|适配|適配|兼容|相容|支持|支援|模式|连接|連接|接收器|有线|有線|蓝牙|藍牙|直连|直連|扩容|擴容|装机|裝機|通用|双模|雙模|三模)`
+].join("|");
+const HW_MULTIPLATFORM_PC_NEGATION = [
+	`(?:不支持|不支援|不兼容|不相容|不适配|不適配|不适用|不適用|不含|不包含|不可用于|不可用於|无法用于|無法用於|无法连接|無法連接|无法直连|無法直連|无法在|無法在|未能支持|未支持|未适配|未兼容|不再支持|不再兼容|暂不支持|暫不支持|暂停支持|移除|取消|放弃|放棄|停止)[^，,。；;？?！!]{0,8}${HW_PC_TARGET}`,
+	`(?:并非|並非|不是|而非|非) ?${HW_PC_TARGET}`,
+	`(?:无|無|没有|沒有|暂无|暫無|缺乏|缺少) ?(?:官方)? ?${HW_PC_TARGET} ?(?:支持|支援|兼容|驱动|驅動|适配|適配)`,
+	`${HW_PC_TARGET}(?: ?(?:端|版|平台|驱动|驅動))?[^，,。；;？?！!]{0,6}(?:不支持|不支援|不兼容|不相容|不适配|不適配|不可用|无法使用|無法使用|无法连接|無法連接|无法识别|無法識別|暂不支持|暫不支持|不再支持|无支持|無支持)`,
+	`(?<![A-Za-z])(?:not|no|never|doesn't|does not|won't|will not|cannot|can't|unsupported)[^,.;!?]{0,16}${HW_PC_TARGET}`,
+	`${HW_PC_TARGET}[^,.;!?]{0,12}(?:not supported|unsupported|incompatible)`
+].join("|");
+const HW_MULTIPLATFORM_PC_TITLE = HW_MULTIPLATFORM_PC_EVIDENCE;
+const HW_MULTIPLATFORM_PC_SUMMARY = HW_MULTIPLATFORM_PC_EVIDENCE;
 const HARDWARE_PLATFORM_GROUPS = [
-	HARDWARE_PC_GROUP,
+	{
+		key: "hw-pc",
+		label: "PC",
+		blurb: "PC 游戏硬件与外设",
+		platforms: [
+			{
+				key: "hw-gpu",
+				label: "显卡",
+				tags: [],
+				title: `(?<![A-Za-z])(?:GPU|RTX|GTX|DLSS|FSR|GeForce|Radeon|RX ?[0-9]{3,4}|Arc ?[AB][0-9]{3})(?![A-Za-z])|显卡|顯卡|显存|顯存|图形处理器|獨顯|独显|核显|光追|光线追踪|${HW_GPU_DRIVER_TITLE}`,
+				excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_CASE_TITLE}|${HW_NON_HARDWARE_EXCLUDE}|GeForce[ -]?NOW`,
+				hosts: []
+			},
+			{
+				key: "hw-cpu",
+				label: "CPU",
+				tags: [],
+				title: "(?<![A-Za-z])(?:CPU|Ryzen|Core Ultra|Threadripper|Xeon|APU|i[3579]-[0-9]{4,5})(?![A-Za-z])|处理器|處理器|锐龙|銳龍|酷睿",
+				excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_CASE_TITLE}|${HW_NON_HARDWARE_EXCLUDE}`,
+				hosts: []
+			},
+			{
+				key: "hw-motherboard",
+				label: "主板",
+				tags: [],
+				title: "主板|主機板|(?<![A-Za-z])(?:motherboard|mainboard|AM5|LGA ?1851|LGA ?1700|X870E?|B850|Z890|Z790|B650E?)(?![A-Za-z0-9])",
+				excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_NON_HARDWARE_EXCLUDE}`,
+				hosts: []
+			},
+			{
+				key: "hw-memory",
+				label: "内存",
+				tags: [],
+				title: HW_MEMORY_TITLE,
+				excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_NON_HARDWARE_EXCLUDE}`,
+				hosts: []
+			},
+			{
+				key: "hw-storage",
+				label: "硬盘",
+				tags: [],
+				title: "硬盘|硬碟|固态|固態|存储卡|記憶卡|移动硬盘|(?<![A-Za-z])(?:SSD|NVMe|HDD|MicroSD|SDXC)(?![A-Za-z])",
+				excludeTitle: `${HW_LAPTOP_TITLE}|${HW_DESKTOP_CORE_TITLE}|${HW_GPU_DRIVER_TITLE}|${HW_NON_HARDWARE_EXCLUDE}|安装体积|安装容量|安装包|所需空间|预留.{0,8}(?:硬盘|SSD|空间)`,
+				scopeExcludeTitle: "(?<![A-Za-z])(?:Switch ?2?|Nintendo|Steam ?Deck|ROG ?(?:Xbox )?Ally|PS ?[45]|PlayStation|Xbox)(?![A-Za-z])|任天堂|索尼|微软|掌机|主机",
+				scopeRescueTitle: `${HW_MULTIPLATFORM_PC_TITLE}|(?<![A-Za-z])Steam Machine(?![A-Za-z])|台式机|装机`,
+				scopeRescueExcludeTitle: HW_MULTIPLATFORM_PC_NEGATION,
+				scopeRescueSummary: HW_MULTIPLATFORM_PC_SUMMARY,
+				scopeRescueExcludeSummary: HW_MULTIPLATFORM_PC_NEGATION,
+				hosts: []
+			},
+			{
+				key: "hw-psu",
+				label: "电源",
+				tags: [],
+				title: "电源|電源|(?<![A-Za-z])(?:PSU|SFX-?L?|ATX ?3\\.[01]|12V-2x6|80 ?PLUS)(?![A-Za-z])",
+				excludeTitle: HW_NON_HARDWARE_EXCLUDE,
+				hosts: []
+			},
+			{
+				key: "hw-case",
+				label: "机箱",
+				tags: [],
+				title: HW_CASE_TITLE,
+				excludeTitle: HW_NON_HARDWARE_EXCLUDE,
+				hosts: []
+			},
+			{
+				key: "hw-cooler",
+				label: "散热",
+				tags: [],
+				title: "散热|散熱|水冷|风冷|風冷|冷排|冷头|硅脂|導熱|(?<![A-Za-z])(?:AIO|cooler|heatsink|liquid cool|water cool)(?![A-Za-z])",
+				excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_CASE_TITLE}|${HW_MEMORY_TITLE}|${HW_NON_HARDWARE_EXCLUDE}`,
+				hosts: []
+			},
+			{
+				key: "hw-fan",
+				label: "风扇",
+				tags: [],
+				title: "(?<![双雙三四])风扇|(?<![双雙三四])風扇|机箱扇|冷排扇|(?<![A-Za-z])(?:case fan|cooling fan|RGB fan|PWM fan|Noctua)(?![A-Za-z])",
+				excludeTitle: HW_NON_HARDWARE_EXCLUDE,
+				hosts: []
+			},
+			{
+				key: "hw-monitor",
+				label: "显示器",
+				tags: [],
+				title: HW_MONITOR_TITLE,
+				excludeTitle: `${HW_SYSTEM_EXCLUDE}|${HW_NON_HARDWARE_EXCLUDE}`,
+				hosts: []
+			},
+			{
+				key: "hw-laptop",
+				label: "笔记本",
+				tags: [],
+				title: HW_LAPTOP_TITLE,
+				excludeTitle: HW_NON_HARDWARE_EXCLUDE,
+				hosts: []
+			},
+			{
+				key: "hw-desktop",
+				label: "整机",
+				tags: [],
+				title: HW_DESKTOP_TITLE,
+				excludeTitle: `${HW_LAPTOP_TITLE}|${HW_NON_HARDWARE_EXCLUDE}|扩展底座|擴充底座|(?<![A-Za-z])Steam ?Machine.{0,12}(?:Verified|认证|認證)`,
+				hosts: []
+			},
+			{
+				key: "hw-keyboard",
+				label: "键盘",
+				tags: [],
+				title: "键盘|鍵盤|磁轴|磁軸|机械轴|機械軸|键帽|鍵帽|(?<![A-Za-z])(?:keyboard|keycap|hall effect)(?![A-Za-z])",
+				excludeTitle: HW_NON_HARDWARE_EXCLUDE,
+				hosts: []
+			},
+			{
+				key: "hw-mouse",
+				label: "鼠标",
+				tags: [],
+				title: "鼠标|滑鼠|鼠标垫|滑鼠墊|(?<![A-Za-z])(?:gaming mouse|wireless mouse|mousepad)(?![A-Za-z])",
+				excludeTitle: HW_NON_HARDWARE_EXCLUDE,
+				hosts: []
+			},
+			{
+				key: "hw-audio",
+				label: "音响耳机",
+				tags: [],
+				title: "耳机|耳機|耳麦|耳麥|音响|音響|音箱|扬声器|揚聲器|声卡|聲卡|麦克风|麥克風|(?<![A-Za-z])(?:headset|headphone|earbud|IEM|soundbar|speaker|DAC|microphone)(?![A-Za-z])",
+				excludeTitle: HW_NON_HARDWARE_EXCLUDE,
+				hosts: []
+			},
+			{
+				key: "hw-controller",
+				label: "手柄",
+				tags: [],
+				title: "手柄|手把|摇杆|搖桿|控制器|方向盘|方向盤|飞行摇杆|街机摇杆|(?<![A-Za-z])(?:controller|gamepad|DualSense|Pro Controller|Elite Series|joystick|arcade stick|fighting stick)(?![A-Za-z])",
+				excludeTitle: HW_NON_HARDWARE_EXCLUDE,
+				scopeExcludeTitle: "(?<![A-Za-z])(?:DualSense|DualShock|Joy-?Con|PS ?[45]|PlayStation|Xbox ?(?:Series|Wireless|Elite)|Switch ?2?|Nintendo|Steam ?Deck|ROG ?(?:Xbox )?Ally|Legion Go|MSI Claw|Meta ?Quest|PS ?VR2|iPhone|Android)(?![A-Za-z])|任天堂|微软|索尼|手机手柄|手游手柄|拉伸手柄",
+				scopeRescueTitle: HW_MULTIPLATFORM_PC_TITLE,
+				scopeRescueExcludeTitle: HW_MULTIPLATFORM_PC_NEGATION,
+				scopeRescueSummary: HW_MULTIPLATFORM_PC_SUMMARY,
+				scopeRescueExcludeSummary: HW_MULTIPLATFORM_PC_NEGATION,
+				hosts: []
+			},
+			{
+				key: "hw-pc-other",
+				label: "其他 PC 硬件",
+				tags: [],
+				title: "(?<![A-Za-z])(?:NVIDIA|AMD|Intel|PCIe|BIOS|UEFI|USB4|Thunderbolt|eGPU|Steam ?Input)(?![A-Za-z])|(?:PC|电脑|桌面|装机).{0,10}(?:硬件|外设|配件|驱动|固件|芯片|扩展坞|采集卡|网卡|声卡|配置单|装机)|(?:硬件|外设|配件|驱动|固件|扩展坞|采集卡).{0,10}(?:PC|电脑)|图形技术|显卡驱动",
+				excludeTitle: `${HW_NON_HARDWARE_EXCLUDE}|GeForce[ -]?NOW|(?<![A-Za-z])(?:RTX|GTX|GPU)(?![A-Za-z])|(?<![A-Za-z])RX ?[0-9]{3,4}(?![A-Za-z])|显卡|顯卡|(?<![A-Za-z])(?:PC ?Gamer|PCWorld|PCGamesN|PCMag|PC ?Games)(?![A-Za-z])|(?:并非|不是|而非|非) ?PC|(?<![A-Za-z])(?:Switch ?2?|PS ?[45]|PlayStation|Xbox ?(?:Series|Elite)|Steam ?Deck|ROG ?(?:Xbox )?Ally|Legion Go|MSI Claw|Meta ?Quest|PS ?VR2|PICO)(?![A-Za-z])`,
+				hosts: []
+			}
+		]
+	},
 	{
 		key: "hw-console",
 		label: "主机",
@@ -1081,7 +1169,7 @@ const HARDWARE_PLATFORM_GROUPS = [
 				label: "其他主机",
 				tags: [],
 				title: "(?:主机|主機).{0,16}(?:发布|發布|发售|發售|曝光|泄露|洩露|固件|韌體|系统更新|系統更新|拆解|硬件|硬體|芯片|晶片|涨价|漲價|降价|降價|补货|補貨|缺货|缺貨|手柄|手把|控制器|配件)",
-				excludeTitle: HW_NON_HARDWARE_EXCLUDE,
+				excludeTitle: `${HW_NON_HARDWARE_EXCLUDE}|${HW_SYSTEM_EXCLUDE}|迷你.{0,6}主机|迷你.{0,6}電腦|迷你.{0,6}电脑|AI ?(?:迷你)?主机|(?<![A-Za-z])(?:PC|Mini ?PC|AI ?PC|Steam ?Machine|Steam ?Deck|Switch ?2?|ROG ?(?:Xbox )?Ally|Legion Go|MSI Claw|Meta ?Quest|PS ?VR2|PICO|PS ?[45]|PlayStation|Xbox)(?![A-Za-z])|掌机|掌機|任天堂|索尼|微软|头显|頭顯|桌面`,
 				hosts: []
 			}
 		]
@@ -1260,43 +1348,8 @@ const PLATFORMS = ALL_PLATFORM_GROUPS.flatMap((g) => g.platforms.map((p) => ({
 })));
 const PLATFORM_KEYS = [...ALL_PLATFORM_GROUPS.map((g) => g.key), ...PLATFORMS.map((p) => p.key)];
 new Set(PLATFORM_KEYS);
-[
-	{
-		key: "releases",
-		label: "新作发售",
-		title: "新作与发售",
-		blurb: "新作公布、定档、开启试玩、抢先体验与正式发售。",
-		categories: ["game-releases"]
-	},
-	{
-		key: "updates",
-		label: "版本更新",
-		title: "版本更新与 DLC",
-		blurb: "已有游戏的新赛季、资料片、大型补丁与服务重大变更。",
-		categories: ["game-updates"]
-	},
-	{
-		key: "platform",
-		label: "游戏硬件",
-		title: "游戏硬件",
-		blurb: "PC 硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键鼠、音响耳机、手柄等）、主机、掌机、VR 头显及系统驱动更新。",
-		categories: ["platform-offers"]
-	},
-	{
-		key: "industry",
-		label: "行业与赛事",
-		title: "行业动态与赛事",
-		blurb: "厂商与人事、财报销量、政策法务与商店规则、展会奖项、电竞赛事及游戏开发技术。",
-		categories: ["industry"]
-	},
-	{
-		key: "reviews",
-		label: "评测与深度",
-		title: "评测、分析与指南",
-		blurb: "独立评测、技术性能实测、深度分析、行业访谈与实用攻略。",
-		categories: ["opinion", "tip"]
-	}
-].map((s) => s.key);
+new Set(HARDWARE_PLATFORM_GROUPS.map((g) => g.key));
+new Set(HARDWARE_PLATFORM_GROUPS.flatMap((g) => [g.key, ...g.platforms.map((p) => p.key)]));
 //#endregion
 //#region site/site.ts
 /**

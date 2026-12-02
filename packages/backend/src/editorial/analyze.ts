@@ -145,7 +145,7 @@ export type FactFrame = z.infer<typeof FactSchema>;
 const UnderstandSchema = z.object({
   itemType: z.enum(ITEM_TYPES),
   authorRole: z.enum(["principal", "observer", "relayer"]).catch("relayer"),
-  // The understanding prompt asks for tags; the public ones come from the structure step.
+  // Understanding shares `rules-tags.md`, while the `structure` step owns the persisted category and tags.
   tags: z.array(z.string()).max(12).catch([]),
   editorialJudgment: z.string().max(400).catch(""),
   titleZh: z.string().trim().min(1).max(200),

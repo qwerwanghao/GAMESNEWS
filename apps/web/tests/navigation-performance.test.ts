@@ -97,14 +97,14 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
         await expect(platforms.getByRole('link',{name:hiddenChild,exact:true})).toBeHidden();
       if(viewport.width>=1024){
         const sections=page.getByRole('navigation',{name:'筛选'});
-        for(const label of ['全部','新作发售','版本更新','游戏硬件','行业与赛事','评测与深度','官方公告'])
+        for(const label of ['全部','新作发售','版本更新','优惠与订阅','游戏硬件','行业与赛事','评测与深度','官方公告'])
           await expect(sections.getByRole('link',{name:label,exact:true})).toBeVisible();
         for(const removed of ['大厂新作','游戏推荐','游戏攻略','一手'])
           await expect(sections.getByRole('link',{name:removed,exact:true})).toHaveCount(0);
       }else{
         await page.getByRole('button',{name:/^筛选/}).click();
         const sheet=page.getByRole('dialog');
-        for(const label of ['不限','新作发售','版本更新','游戏硬件','行业与赛事','评测与深度','官方公告'])
+        for(const label of ['不限','新作发售','版本更新','优惠与订阅','游戏硬件','行业与赛事','评测与深度','官方公告'])
           await expect(sheet.getByRole('link',{name:label,exact:true})).toBeVisible();
         for(const removed of ['大厂新作','游戏推荐','游戏攻略','一手'])
           await expect(sheet.getByRole('link',{name:removed,exact:true})).toHaveCount(0);
@@ -210,12 +210,13 @@ test('static tag browsing keeps exact tags while combining categories and search
   const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="http://snapshot.invalid/"></head>
   <body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
     <header data-phone-bar><button type="button" aria-label="筛选">筛选</button><button type="button" aria-label="搜索">搜索</button></header>
-    <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/s-platform/">游戏硬件</a></nav>
+    <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/s-offers/">优惠与订阅</a><a href="/filtered/all/s-platform/">游戏硬件</a></nav>
     <nav aria-label="按平台找全部动态"><a href="/search/?platform=steam">Steam</a><a href="/search/?platform=pc">PC</a><a href="/search/?platform=apple-store">App Store</a><a href="/search/?platform=vr">VR</a></nav>
     <form role="search"><input id="site-search"></form><p data-search-status></p><div data-search-results></div>
   </div></div></main><script charset="utf-8" src="/static.js"></script></body></html>`;
   const rows=[
     {id:'hardware',title:'显卡驱动更新',summary:'更新',category:'platform-offers',tags:['游戏硬件'],section:'platform',platforms:['pc'],day:'2026-10-04',available:true},
+    {id:'offers-b2g1',title:'Amazon 买二送一游戏促销',summary:'条件优惠',category:'game-offers',tags:['优惠','PC'],section:'offers',platforms:['pc'],day:'2026-10-04',available:true},
     {id:'offer',title:'游戏限免',summary:'限时免费',category:'game-releases',tags:['限时免费'],section:'releases',platforms:['steam','pc'],day:'2026-10-04',available:true},
     {id:'not-tagged',title:'限时免费试玩',summary:'仅标题提及',category:'game-releases',tags:[],section:'releases',platforms:['epic','pc'],day:'2026-10-04',available:true},
     {id:'ios',title:'App Store 周末精选',summary:'iOS 游戏特惠',category:'platform-offers',tags:['App Store'],section:null,platforms:['apple-store','mobile'],day:'2026-10-04',available:true},
@@ -267,8 +268,11 @@ test('static tag browsing keeps exact tags while combining categories and search
       assert.equal(new URL(page.url()).searchParams.get('q'),'显卡');
       assert.equal(new URL(page.url()).searchParams.get('section'),'platform');
       await page.goto('http://snapshot.invalid/search/?platform=pc');
-      await expect(page.locator('[data-search-status]')).toContainText('找到 3 条');
+      await expect(page.locator('[data-search-status]')).toContainText('找到 4 条');
       await expect(page.getByRole('link',{name:'PC',exact:true})).toHaveAttribute('aria-current','page');
+      await page.goto('http://snapshot.invalid/search/?section=offers');
+      await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
+      await expect(results.getByRole('link',{name:'Amazon 买二送一游戏促销'})).toBeVisible();
       await page.goto('http://snapshot.invalid/search/?platform=apple-store');
       await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
       await expect(results.getByRole('link',{name:'App Store 周末精选'})).toBeVisible();
