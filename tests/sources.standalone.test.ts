@@ -497,4 +497,92 @@ test("industry/sources.json uses only supported configs and platform rules cover
   assert.equal(inPlatform("hw-storage", { title: "三星 990 EVO Plus 固态硬盘评测：支持 PC 与 PS5 双平台", tags: [] }), true);
   assert.equal(inPlatform("hw-desktop", { title: "某厂商发布迷你 AI 主机，搭载锐龙 AI Max+ 395", tags: [] }), true);
   assert.equal(inPlatform("hw-console-other", { title: "某厂商发布迷你 AI 主机，搭载锐龙 AI Max+ 395", tags: [] }), false);
+
+  // PC rescue & negation alignment: media names, explicit negations, handheld-only and non-PC dual-platform stay out of hw-pc.
+  const hwBase = { category: "platform-offers", tags: ["游戏硬件"] } as const;
+  for (const c of [
+    {
+      title: "PC Gamer 实测 Switch 2 Pro 手柄",
+      summary: "仅适用于 Nintendo Switch 2。",
+      want: ["hw-switch2", "hw-handheld"],
+      forbid: ["hw-controller", "hw-pc"],
+    },
+    {
+      title: "任天堂 Switch 2 Pro 手柄明确不支持 PC",
+      summary: "官方确认只兼容 Switch 2。",
+      want: ["hw-switch2", "hw-handheld"],
+      forbid: ["hw-controller", "hw-pc"],
+    },
+    {
+      title: "Steam Deck 专用手柄发布",
+      summary: "适用于 Steam Deck。",
+      want: ["hw-steam-deck", "hw-handheld"],
+      forbid: ["hw-controller", "hw-pc"],
+    },
+    {
+      title: "PC Gamer 实测 Switch 2 MicroSD Express 存储卡",
+      summary: "仅适用于 Nintendo Switch 2。",
+      want: ["hw-switch2", "hw-handheld"],
+      forbid: ["hw-storage", "hw-pc"],
+    },
+    {
+      title: "任天堂 Switch 2 MicroSD Express 存储卡明确不支持 PC",
+      summary: "官方确认只兼容 Switch 2。",
+      want: ["hw-switch2", "hw-handheld"],
+      forbid: ["hw-storage", "hw-pc"],
+    },
+    {
+      title: "Steam Deck 专用 MicroSD 存储卡发布",
+      summary: "适用于 Steam Deck。",
+      want: ["hw-steam-deck", "hw-handheld"],
+      forbid: ["hw-storage", "hw-pc"],
+    },
+    {
+      title: "任天堂 Switch 2 Pro 手柄固件更新",
+      summary: "官方确认仅支持主机，不再支持 PC 连接。",
+      want: ["hw-switch2", "hw-handheld"],
+      forbid: ["hw-controller", "hw-pc"],
+    },
+    {
+      title: "PS5 与 Switch 2 双平台手柄发布",
+      summary: "专为双主机打造。",
+      want: ["hw-playstation", "hw-console", "hw-switch2", "hw-handheld"],
+      forbid: ["hw-controller", "hw-pc"],
+    },
+  ]) {
+    const keys: string[] = platformKeysOf({ ...hwBase, title: c.title, summary: c.summary });
+    for (const k of c.want) assert.ok(keys.includes(k), `${c.title} should include ${k}, got ${keys.join(",")}`);
+    for (const k of c.forbid) assert.ok(!keys.includes(k), `${c.title} should exclude ${k}, got ${keys.join(",")}`);
+  }
+
+  for (const pos of [
+    {
+      title: "8BitDo Ultimate 2 手柄发布：支持 PC 与 Switch 2 双平台",
+      summary: "附带 2.4G 接收器。",
+      want: ["hw-controller", "hw-pc", "hw-switch2", "hw-handheld"],
+    },
+    {
+      title: "PC Gamer 实测 8BitDo 手柄：支持 PC 与 Switch 2 双平台",
+      summary: "支持 PC 无线连接。",
+      want: ["hw-controller", "hw-pc"],
+    },
+    {
+      title: "任天堂 Switch 2 Pro 手柄固件更新",
+      summary: "本次更新新增支持 PC 端有线与蓝牙连接。",
+      want: ["hw-controller", "hw-pc", "hw-switch2", "hw-handheld"],
+    },
+    {
+      title: "三星 990 EVO Plus 固态硬盘评测：支持 PC 与 PS5 双平台",
+      summary: undefined,
+      want: ["hw-storage", "hw-pc"],
+    },
+    {
+      title: "三星 P9 MicroSD Express 存储卡发布：适配 Switch 2",
+      summary: "同时支持 PC 读卡器高速传输。",
+      want: ["hw-storage", "hw-pc", "hw-switch2", "hw-handheld"],
+    },
+  ]) {
+    const keys: string[] = platformKeysOf({ ...hwBase, title: pos.title, ...(pos.summary !== undefined ? { summary: pos.summary } : {}) });
+    for (const k of pos.want) assert.ok(keys.includes(k), `${pos.title} should include ${k}, got ${keys.join(",")}`);
+  }
 });

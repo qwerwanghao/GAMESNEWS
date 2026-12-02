@@ -971,8 +971,24 @@ const HW_GPU_DRIVER_TITLE = "显卡驱动|(?:NVIDIA|英伟达|GeForce|AMD|Radeon
 const HW_MONITOR_TITLE = "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED|G-Sync|FreeSync)(?![A-Za-z])";
 const HW_DISPLAY_PANEL_EXCLUDE = "显示器|顯示器|电竞屏|電競螢幕|(?<![A-Za-z])(?:gaming monitor|OLED monitor|QD-OLED|WOLED)(?![A-Za-z])|(?:显示|顯示|游戏|遊戲|电竞|電競|OLED|LCD|Mini ?LED|Micro ?LED|氧化物).{0,4}面板";
 const HW_NON_HARDWARE_EXCLUDE = "会免|會免|喜加一|免费周末|免費週末|免费游玩|免費遊玩|试玩同乐会|試玩同樂會|游戏库|遊戲庫|订阅库|訂閱庫|加入.{0,12}(?:Game Pass|PS Plus|Switch Online|NSO|Classics|Game Trials)|登陆.{0,10}(?:Game Pass|PS Plus|Switch Online|Netflix)|(?:PS Plus|Game Pass|Switch Online|NSO).{0,20}(?:会免|會免|免费游戏|免費遊戲|试玩|試玩|新增|阵容|陣容|游戏汇总|遊戲彙總|每月游戏)|年度游戏|年度最佳|奖项提名|獎項提名|玩家之声|玩家選擇|Steam ?大奖|Steam ?Awards|VR Forever Awards|大奖|大獎|Awards|投票|玩偶|公仔|模型|复制品|複製版|海报|海報|补货.{0,8}实体版|实体版.{0,10}(?:史低|降价|促销|补货)|数字版.{0,10}(?:降价|促销|打折|史低)|电影|電影|演唱会|演唱會|音乐会|音樂會|原声|原聲|动画|動畫|同时在线|同時在線|Steam ?新品节|Steam ?Next ?Fest|Steam ?社区市场|VR ?游戏节|SteamVR ?节|游戏节|遊戲節|好价盘点|好價盤點|游戏促销|遊戲促銷|促销汇总|促銷彙總|折扣精选|折扣精選|买二送一|买 ?2 ?送 ?1|满减|游戏捆绑包|免费领取|免費領取|积分|積分|抽奖|抽獎|可抽|神秘捆绑包|游戏钥匙|遊戲鑰匙|(?:硬件)?配置(?:要求|需求)|最低(?:硬件)?配置|推荐(?:硬件)?配置|PC ?配置|系统需求|system requirements|Steam ?Deck.{0,30}(?:Verified|认证|認證|可玩|兼容|平均帧率|畅玩)|Verified ?认证";
-const HW_MULTIPLATFORM_PC_TITLE = "(?<![A-Za-z])(?:PC|Windows|Steam)(?![A-Za-z])|电脑|双平台|多平台|全平台";
-const HW_MULTIPLATFORM_PC_SUMMARY = "(?<![未不非无])支持.{0,10}(?<![A-Za-z])(?:PC|Windows|Steam)(?![A-Za-z])|(?:PC|Windows)(?: ?端| ?版)?.{0,8}(?:与|和|、|及).{0,8}(?:主机|Switch|PS5|Xbox)|(?:主机|Switch|PS5|Xbox).{0,8}(?:与|和|、|及).{0,8}(?:PC|Windows)|双平台|多平台|全平台";
+const HW_PC_TARGET = "(?:(?<![A-Za-z])PC(?![A-Za-z]| ?(?:Gamer|World|GamesN|Games|Mag|Watch|Hardware))|(?<![A-Za-z])Windows(?![A-Za-z])|电脑|電腦)";
+const HW_MULTIPLATFORM_PC_EVIDENCE = [
+	`(?<![不未非无無难難])(?:支持|支援|兼容|相容|适配|適配|适用|適用|面向|用于|用於|直连|直連|连接|連接|接入|登陆|登陸|新增|加入|开放|開放|含|包括)[^，,。；;、？?！!不未非无無难難仅僅只]{0,8}${HW_PC_TARGET}`,
+	`(?<![A-Za-z])(?:supports?|compatible with|works? (?:on|with)|built for|made for|designed for|for) ?(?:both )?${HW_PC_TARGET}`,
+	`${HW_PC_TARGET}(?: ?(?:端|版|平台))? ?(?:与|與|和|、|及|/|&|and) ?(?:主机|主機|掌机|掌機|Switch|PS ?[45]|PlayStation|Xbox|Steam ?Deck|手机|手機|Android|iOS|Mac)`,
+	`(?:主机|主機|掌机|掌機|Switch ?2?|PS ?[45]|PlayStation|Xbox|Steam ?Deck|手机|手機|Android|iOS|Mac)(?: ?(?:端|版|平台))? ?(?:与|與|和|、|及|/|&|and) ?${HW_PC_TARGET}`,
+	`${HW_PC_TARGET}(?: ?(?:端|版))?[^，,。；;？?！!不未非无無难難]{0,4}(?:驱动|驅動|固件|韌體|适配|適配|兼容|相容|支持|支援|模式|连接|連接|接收器|有线|有線|蓝牙|藍牙|直连|直連|扩容|擴容|装机|裝機|通用|双模|雙模|三模)`
+].join("|");
+const HW_MULTIPLATFORM_PC_NEGATION = [
+	`(?:不支持|不支援|不兼容|不相容|不适配|不適配|不适用|不適用|不含|不包含|不可用于|不可用於|无法用于|無法用於|无法连接|無法連接|无法直连|無法直連|无法在|無法在|未能支持|未支持|未适配|未兼容|不再支持|不再兼容|暂不支持|暫不支持|暂停支持|移除|取消|放弃|放棄|停止)[^，,。；;？?！!]{0,8}${HW_PC_TARGET}`,
+	`(?:并非|並非|不是|而非|非) ?${HW_PC_TARGET}`,
+	`(?:无|無|没有|沒有|暂无|暫無|缺乏|缺少) ?(?:官方)? ?${HW_PC_TARGET} ?(?:支持|支援|兼容|驱动|驅動|适配|適配)`,
+	`${HW_PC_TARGET}(?: ?(?:端|版|平台|驱动|驅動))?[^，,。；;？?！!]{0,6}(?:不支持|不支援|不兼容|不相容|不适配|不適配|不可用|无法使用|無法使用|无法连接|無法連接|无法识别|無法識別|暂不支持|暫不支持|不再支持|无支持|無支持)`,
+	`(?<![A-Za-z])(?:not|no|never|doesn't|does not|won't|will not|cannot|can't|unsupported)[^,.;!?]{0,16}${HW_PC_TARGET}`,
+	`${HW_PC_TARGET}[^,.;!?]{0,12}(?:not supported|unsupported|incompatible)`
+].join("|");
+const HW_MULTIPLATFORM_PC_TITLE = HW_MULTIPLATFORM_PC_EVIDENCE;
+const HW_MULTIPLATFORM_PC_SUMMARY = HW_MULTIPLATFORM_PC_EVIDENCE;
 const HARDWARE_PLATFORM_GROUPS = [
 	{
 		key: "hw-pc",
@@ -1018,8 +1034,10 @@ const HARDWARE_PLATFORM_GROUPS = [
 				title: "硬盘|硬碟|固态|固態|存储卡|記憶卡|移动硬盘|(?<![A-Za-z])(?:SSD|NVMe|HDD|MicroSD|SDXC)(?![A-Za-z])",
 				excludeTitle: `${HW_LAPTOP_TITLE}|${HW_DESKTOP_CORE_TITLE}|${HW_GPU_DRIVER_TITLE}|${HW_NON_HARDWARE_EXCLUDE}|安装体积|安装容量|安装包|所需空间|预留.{0,8}(?:硬盘|SSD|空间)`,
 				scopeExcludeTitle: "(?<![A-Za-z])(?:Switch ?2?|Nintendo|Steam ?Deck|ROG ?(?:Xbox )?Ally|PS ?[45]|PlayStation|Xbox)(?![A-Za-z])|任天堂|索尼|微软|掌机|主机",
-				scopeRescueTitle: `${HW_MULTIPLATFORM_PC_TITLE}|(?<![A-Za-z])(?:Steam Machine|PCIe)(?![A-Za-z])|台式机|装机`,
+				scopeRescueTitle: `${HW_MULTIPLATFORM_PC_TITLE}|(?<![A-Za-z])Steam Machine(?![A-Za-z])|台式机|装机`,
+				scopeRescueExcludeTitle: HW_MULTIPLATFORM_PC_NEGATION,
 				scopeRescueSummary: HW_MULTIPLATFORM_PC_SUMMARY,
+				scopeRescueExcludeSummary: HW_MULTIPLATFORM_PC_NEGATION,
 				hosts: []
 			},
 			{
@@ -1110,7 +1128,9 @@ const HARDWARE_PLATFORM_GROUPS = [
 				excludeTitle: HW_NON_HARDWARE_EXCLUDE,
 				scopeExcludeTitle: "(?<![A-Za-z])(?:DualSense|DualShock|Joy-?Con|PS ?[45]|PlayStation|Xbox ?(?:Series|Wireless|Elite)|Switch ?2?|Nintendo|Steam ?Deck|ROG ?(?:Xbox )?Ally|Legion Go|MSI Claw|Meta ?Quest|PS ?VR2|iPhone|Android)(?![A-Za-z])|任天堂|微软|索尼|手机手柄|手游手柄|拉伸手柄",
 				scopeRescueTitle: HW_MULTIPLATFORM_PC_TITLE,
+				scopeRescueExcludeTitle: HW_MULTIPLATFORM_PC_NEGATION,
 				scopeRescueSummary: HW_MULTIPLATFORM_PC_SUMMARY,
+				scopeRescueExcludeSummary: HW_MULTIPLATFORM_PC_NEGATION,
 				hosts: []
 			},
 			{

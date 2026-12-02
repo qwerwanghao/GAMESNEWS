@@ -134,8 +134,20 @@ export function platformCondition(platform: PlatformKey | null | undefined) {
     if (rule.excludeTitle) cond = sql`(${cond}) AND p.title !~* ${rule.excludeTitle}`;
     if (rule.scopeExcludeTitle) {
       const rescue: Cond[] = [];
-      if (rule.scopeRescueTitle) rescue.push(sql`p.title ~* ${rule.scopeRescueTitle}`);
-      if (rule.scopeRescueSummary) rescue.push(sql`p.summary ~* ${rule.scopeRescueSummary}`);
+      if (rule.scopeRescueTitle) {
+        rescue.push(
+          rule.scopeRescueExcludeTitle
+            ? sql`(p.title ~* ${rule.scopeRescueTitle} AND p.title !~* ${rule.scopeRescueExcludeTitle})`
+            : sql`p.title ~* ${rule.scopeRescueTitle}`,
+        );
+      }
+      if (rule.scopeRescueSummary) {
+        rescue.push(
+          rule.scopeRescueExcludeSummary
+            ? sql`(p.summary IS NOT NULL AND p.summary ~* ${rule.scopeRescueSummary} AND p.summary !~* ${rule.scopeRescueExcludeSummary})`
+            : sql`(p.summary IS NOT NULL AND p.summary ~* ${rule.scopeRescueSummary})`,
+        );
+      }
       const notScopedOut = rescue.length
         ? sql`(p.title !~* ${rule.scopeExcludeTitle} OR ${orSql(rescue)})`
         : sql`p.title !~* ${rule.scopeExcludeTitle}`;

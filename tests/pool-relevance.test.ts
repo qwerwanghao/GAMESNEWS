@@ -261,3 +261,49 @@ test("offers section isolates promos while hw-* and hardware tag exclude require
     [id("scope-dual-pad"), id("scope-mini-ai"), id("scope-rtx5090"), id("scope-sw2-pad")].sort(),
   );
 });
+
+test("PostgreSQL platformCondition matches JS platformKeysOf for PC rescue and negation rules", async () => {
+  const cases = [
+    { key: "pcneg-pad-media", title: "PC Gamer 实测 Switch 2 Pro 手柄", summary: "仅适用于 Nintendo Switch 2。" },
+    { key: "pcneg-pad-no-pc", title: "任天堂 Switch 2 Pro 手柄明确不支持 PC", summary: "官方确认只兼容 Switch 2。" },
+    { key: "pcneg-pad-deck", title: "Steam Deck 专用手柄发布", summary: "适用于 Steam Deck。" },
+    { key: "pcneg-sd-media", title: "PC Gamer 实测 Switch 2 MicroSD Express 存储卡", summary: "仅适用于 Nintendo Switch 2。" },
+    { key: "pcneg-sd-no-pc", title: "任天堂 Switch 2 MicroSD Express 存储卡明确不支持 PC", summary: "官方确认只兼容 Switch 2。" },
+    { key: "pcneg-sd-deck", title: "Steam Deck 专用 MicroSD 存储卡发布", summary: "适用于 Steam Deck。" },
+    { key: "pcneg-pad-sum", title: "任天堂 Switch 2 Pro 手柄固件更新", summary: "官方确认仅支持主机，不再支持 PC 连接。" },
+    { key: "pcpos-pad-title", title: "8BitDo Ultimate 2 手柄发布：支持 PC 与 Switch 2 双平台", summary: "附带 2.4G 接收器。" },
+    { key: "pcpos-pad-sum", title: "任天堂 Switch 2 Pro 手柄固件更新", summary: "本次更新新增支持 PC 端有线与蓝牙连接。" },
+    { key: "pcpos-sd-title", title: "三星 990 EVO Plus 固态硬盘评测：支持 PC 与 PS5 双平台", summary: "读写速度实测。" },
+    { key: "pcpos-sd-sum", title: "三星 P9 MicroSD Express 存储卡发布：适配 Switch 2", summary: "同时支持 PC 读卡器高速传输。" },
+  ];
+  for (const c of cases) {
+    await add(c.key, "zzpcrescue", c.summary, {
+      title: c.title,
+      summary: c.summary,
+      category: "platform-offers",
+      tags: ["游戏硬件"],
+    });
+  }
+
+  for (const platform of ["hw-controller", "hw-storage", "hw-pc", "hw-switch2", "hw-steam-deck"] as const) {
+    const sqlIds = (await loadPool({ ...query("zzpcrescue"), platform })).items.map((item) => item.id).sort();
+    const jsIds = cases
+      .filter((c) => inPlatform(platform, { title: c.title, summary: c.summary, category: "platform-offers", tags: ["游戏硬件"] }))
+      .map((c) => id(c.key))
+      .sort();
+    assert.deepEqual(sqlIds, jsIds, `SQL vs JS mismatch for ${platform}`);
+  }
+
+  assert.deepEqual(
+    (await loadPool({ ...query("zzpcrescue"), platform: "hw-controller" })).items.map((i) => i.id).sort(),
+    [id("pcpos-pad-sum"), id("pcpos-pad-title")].sort(),
+  );
+  assert.deepEqual(
+    (await loadPool({ ...query("zzpcrescue"), platform: "hw-storage" })).items.map((i) => i.id).sort(),
+    [id("pcpos-sd-sum"), id("pcpos-sd-title")].sort(),
+  );
+  assert.deepEqual(
+    (await loadPool({ ...query("zzpcrescue"), platform: "hw-pc" })).items.map((i) => i.id).sort(),
+    [id("pcpos-pad-sum"), id("pcpos-pad-title"), id("pcpos-sd-sum"), id("pcpos-sd-title")].sort(),
+  );
+});
