@@ -610,7 +610,7 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
     }
   }
   // The fact, new or not, may now be what earlier discussion posts were about in other words.
-  await rematch(result, articleId, reportText(title, an.summary_zh), written.factId!, SIGNAL_MIN_COSINE);
+  await rematch(result, articleId, reportText(title, an.summary_zh), result.factId!, SIGNAL_MIN_COSINE);
   return result;
 }
 

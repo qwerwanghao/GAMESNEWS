@@ -338,8 +338,8 @@ test("groupArticle and consolidate merge duplicate SAME_OCCURRENCE facts into th
   const first = await report("dup-fact-a");
   const second = await report("dup-fact-b");
   const third = await report("dup-fact-c");
-  const [s1] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title,origin) VALUES (${`dup-s1-${T}`},'Dup story 1','model') RETURNING id`;
-  const [s2] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title,origin) VALUES (${`dup-s2-${T}`},'Dup story 2','model') RETURNING id`;
+  const [s1] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title,origin) VALUES (${randomUUID()},'Dup story 1','model') RETURNING id`;
+  const [s2] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title,origin) VALUES (${randomUUID()},'Dup story 2','model') RETURNING id`;
   const [f1] = await sql<{ id: number }[]>`INSERT INTO facts (public_id,story_id,title) VALUES (${`dup-f1-${T}`},${s1!.id},'Dup fact 1') RETURNING id`;
   const [f2] = await sql<{ id: number }[]>`INSERT INTO facts (public_id,story_id,title) VALUES (${`dup-f2-${T}`},${s2!.id},'Dup fact 2') RETURNING id`;
   await sql`INSERT INTO fact_articles (fact_id,article_id,role) VALUES (${f1!.id},${first},'primary'),(${f2!.id},${second},'primary')`;
@@ -354,7 +354,7 @@ test("groupArticle and consolidate merge duplicate SAME_OCCURRENCE facts into th
   assert.equal((await sql`SELECT 1 FROM fact_articles WHERE fact_id=${f1!.id} AND article_id=${second}`).length, 1);
 
   // When a third article matches two unmerged SAME_OCCURRENCE candidate facts, groupArticle merges the newer fact into the older one.
-  const [s3] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title,origin) VALUES (${`dup-s3-${T}`},'Dup story 3','model') RETURNING id`;
+  const [s3] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title,origin) VALUES (${randomUUID()},'Dup story 3','model') RETURNING id`;
   const [f3] = await sql<{ id: number }[]>`INSERT INTO facts (public_id,story_id,title) VALUES (${`dup-f3-${T}`},${s3!.id},'Dup fact 3') RETURNING id`;
   const fourth = await report("dup-fact-d");
   await sql`INSERT INTO fact_articles (fact_id,article_id,role) VALUES (${f3!.id},${fourth},'primary')`;

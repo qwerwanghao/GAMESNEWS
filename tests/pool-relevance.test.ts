@@ -3,6 +3,7 @@
 // release scope, literal LIKE characters, tie ordering and empty-page totals.
 import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { loadPool, publicMatchCondition, searchTerms } from "@aihot/backend/publication/pool";
@@ -129,7 +130,7 @@ test("one-level sections partition all editorial categories without overlap or e
 });
 
 test("loadPool folds same-fact duplicate reports into one card with group counts across browse and search", async () => {
-  const storyId = Number((await sql<{ id: number }[]>`INSERT INTO stories (public_id, title) VALUES (${`fold-story-${T}`}, 'Folded') RETURNING id`)[0]!.id);
+  const storyId = Number((await sql<{ id: number }[]>`INSERT INTO stories (public_id, title) VALUES (${randomUUID()}, 'Folded') RETURNING id`)[0]!.id);
   const factId = Number((await sql<{ id: number }[]>`INSERT INTO facts (public_id, story_id, title) VALUES (${`fold-fact-${T}`}, ${storyId}, 'Folded fact') RETURNING id`)[0]!.id);
   await add("fold-a", "zzfold shared", "zzfold", { title: "同一新闻报道 A", category: "game-releases", tags: ["zzfold-tag"] });
   await add("fold-b", "zzfold shared", "zzfold", { title: "同一新闻报道 B", category: "game-releases", tags: ["zzfold-tag"], age: 30 });

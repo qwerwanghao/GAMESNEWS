@@ -66,6 +66,12 @@ export async function mergeFactInto(fromId: number, intoId: number, reason: stri
     await tx`SELECT 1 FROM articles WHERE id = ANY(${ids}) ORDER BY id FOR UPDATE`;
     const [placed] = await tx`SELECT 1 FROM fact_articles WHERE fact_id = ${fromId} AND manual LIMIT 1`;
     if (placed) return null;
+    if (actor === "grouping") {
+      const storyIds = [...new Set([fromStory, intoStory].filter((id): id is number => id !== null))].sort((a, b) => a - b);
+      const stories = await tx<{ id: number; origin: string; merged_into: number | null }[]>`
+        SELECT id, origin, merged_into FROM stories WHERE id IN ${tx(storyIds)} ORDER BY id FOR UPDATE`;
+      if (stories.length !== storyIds.length || stories.some((s) => s.origin === "manual" || s.merged_into !== null)) return null;
+    }
     const [primary] = await tx`SELECT 1 FROM fact_articles WHERE fact_id = ${intoId} AND role = 'primary' LIMIT 1`;
     // A report mentioned by the surviving fact becomes its report; a fact keeps one primary.
     const moved = await tx<{ article_id: string; role: string }[]>`

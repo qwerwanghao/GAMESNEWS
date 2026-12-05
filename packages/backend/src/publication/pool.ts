@@ -115,8 +115,9 @@ export function publicMatchCondition(terms: string[]) {
 /** Ordinary reports fold by fact in 全部动态; independent-source and factless rows keep their own slot. */
 const foldKey = () => sql`CASE WHEN p.fact_id IS NOT NULL AND ${ownFactEvidenceCondition()} AND ${foldableSelectionCondition()} THEN 'f' || p.fact_id::text ELSE 'a' || p.article_id END`;
 
-/** Representative preference within a folded fact: seated selected first, then selected, first-party, full text, higher score, earliest. */
-const repOrder = () => sql`(p.selected AND p.seat) DESC, p.selected DESC, (s.tier = 'T1') DESC, (${FULL_BODY_CONDITION}) DESC, coalesce(p.score, -1) DESC, p.timeline_at ASC, p.article_id ASC`;
+/** Columns needed to fold by fact once and pick one representative per fact. */
+const keyedCols = () => sql`p.article_id, p.timeline_at, ${foldKey()} AS gk, (p.selected AND p.seat) AS is_seat, p.selected, (s.tier = 'T1') AS is_t1, (${FULL_BODY_CONDITION}) AS is_full, coalesce(p.score, -1) AS score_ord`;
+const keyedRepOrder = () => sql`gk, is_seat DESC, selected DESC, is_t1 DESC, is_full DESC, score_ord DESC, timeline_at ASC, article_id ASC`;
 
 /** The listed items under the filters, folded by fact, up to the pages the pool offers. */
 async function listedCount(f: TimelineFilters, now: Date): Promise<number> {
@@ -196,11 +197,14 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     if (!q) {
       // Fold by fact first, pick one representative per fact, then paginate newest first.
       const rows = await db<ItemRow[]>`
-        WITH folded AS (
-          SELECT DISTINCT ON (${foldKey()}) p.article_id, p.timeline_at
+        WITH keyed AS (
+          SELECT ${keyedCols()}
           FROM publications p JOIN sources s ON s.id = p.source_id
           WHERE ${browsedCondition(now)} ${filters}
-          ORDER BY ${foldKey()}, ${repOrder()}
+        ), folded AS (
+          SELECT DISTINCT ON (gk) article_id, timeline_at
+          FROM keyed
+          ORDER BY ${keyedRepOrder()}
         ), page AS (
           SELECT article_id FROM folded ORDER BY timeline_at DESC, article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset}
         )
@@ -261,11 +265,14 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     }
     // Default search: newest first, folded by fact; the total from the pool's search rows.
     const rows = await db<ItemRow[]>`
-      WITH folded AS (
-        SELECT DISTINCT ON (${foldKey()}) p.article_id, p.timeline_at
+      WITH keyed AS (
+        SELECT ${keyedCols()}
         FROM publications p JOIN sources s ON s.id = p.source_id
         WHERE ${listedCondition(now)} ${filters} ${matchOrSubject(directMatchCondition(terms))}
-        ORDER BY ${foldKey()}, ${repOrder()}
+      ), folded AS (
+        SELECT DISTINCT ON (gk) article_id, timeline_at
+        FROM keyed
+        ORDER BY ${keyedRepOrder()}
       ), page AS (
         SELECT article_id FROM folded ORDER BY timeline_at DESC, article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset}
       )
