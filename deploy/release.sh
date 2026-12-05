@@ -9,7 +9,10 @@ umask 077
 
 usage() {
   cat <<'EOF'
-Usage: deploy/release.sh [commit-sha-or-ref] [--skip-ci-check] [--skip-pages]
+Usage: deploy/release.sh [commit-sha-or-ref] [--skip-ci-check] [--skip-pages] [--expect-pages-head=SHA]
+
+  --expect-pages-head=SHA  Bind the first Pages push to the verified previous SHA
+                           and leave the timer paused for public verification.
 
 Environment overrides:
   LIVE_DIR       Live git checkout directory (default: $HOME/apps/gamehot)
@@ -27,6 +30,7 @@ EOF
 TARGET_REF=""
 SKIP_CI_CHECK=0
 SKIP_PAGES=0
+EXPECTED_PAGES_HEAD=""
 
 for arg in "$@"; do
   case "$arg" in
@@ -39,6 +43,13 @@ for arg in "$@"; do
       ;;
     --skip-pages)
       SKIP_PAGES=1
+      ;;
+    --expect-pages-head=*)
+      EXPECTED_PAGES_HEAD=${arg#*=}
+      if [[ ! $EXPECTED_PAGES_HEAD =~ ^[0-9a-f]{40}$ ]]; then
+        printf '%s\n' 'Expected a full Pages commit SHA.' >&2
+        exit 2
+      fi
       ;;
     -*)
       printf 'Unknown option: %s\n' "$arg" >&2
@@ -55,6 +66,10 @@ for arg in "$@"; do
       ;;
   esac
 done
+if [[ -n "$EXPECTED_PAGES_HEAD" ]] && (( SKIP_PAGES == 1 )); then
+  printf '%s\n' '--expect-pages-head requires the Pages publish step.' >&2
+  exit 2
+fi
 
 TARGET_REF="${TARGET_REF:-origin/main}"
 LIVE_DIR="${LIVE_DIR:-$HOME/apps/gamehot}"
@@ -82,6 +97,11 @@ STATE_DIR="$HOME/.local/state/gamehot"
 install -d -m 700 "$STATE_DIR"
 exec 8>"$STATE_DIR/release.lock"
 flock -n 8 || { printf 'Another GAMEHOT release is in progress\n' >&2; exit 1; }
+EXPECTED_HEAD_FILE="$STATE_DIR/pages-expected-head"
+if [[ -e "$EXPECTED_HEAD_FILE" ]]; then
+  printf '%s\n' 'A controlled Pages release is awaiting public verification or recovery.' >&2
+  exit 1
+fi
 
 [[ -f "$LIVE_DIR/.env" ]] || {
   printf 'Missing live .env file: %s/.env\n' "$LIVE_DIR" >&2
@@ -95,7 +115,13 @@ if [[ -n "$dirty" ]]; then
 fi
 
 printf '==> [1/8] Fetching origin and resolving %s\n' "$TARGET_REF"
-git -C "$LIVE_DIR" fetch --prune origin
+case "$(git -C "$LIVE_DIR" remote get-url origin)" in
+  git@github.com:qwerwanghao/GAMEHOT.git|ssh://git@github.com/qwerwanghao/GAMEHOT.git)
+    GIT_SSH_COMMAND='ssh -p 443 -o HostName=ssh.github.com -o HostKeyAlias=github.com -o StrictHostKeyChecking=yes -o BatchMode=yes' \
+      git -C "$LIVE_DIR" fetch --prune origin
+    ;;
+  *) git -C "$LIVE_DIR" fetch --prune origin ;;
+esac
 SHA=$(git -C "$LIVE_DIR" rev-parse --verify "${TARGET_REF}^{commit}")
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { printf 'Invalid commit SHA: %s\n' "$SHA" >&2; exit 1; }
 printf 'Target commit: %s\n' "$SHA"
@@ -299,7 +325,9 @@ cleanup() {
   fi
   if (( PUBLISH_LOCK_HELD == 1 )); then flock -u 9; fi
   if (( PAGES_TIMER_PAUSED == 1 )); then
-    if (( RELEASE_VERIFIED == 1 )); then
+    if [[ -n "$EXPECTED_PAGES_HEAD" ]] && (( CUTOVER_STARTED == 1 )); then
+      printf '%s\n' 'Pages timer remains paused for public verification or recovery.'
+    elif (( RELEASE_VERIFIED == 1 )); then
       systemctl --user enable --now gamehot-pages.timer >/dev/null 2>&1 || true
     elif (( PAGES_PREVIOUSLY_PAUSED == 0 && (CUTOVER_STARTED == 0 || ROLLBACK_OK == 1) )); then
       if (( PAGES_TIMER_WAS_ENABLED == 1 )); then
@@ -336,6 +364,10 @@ PAGES_TIMER_INSTALLED=0
 if [[ -f "$HOME/.config/systemd/user/gamehot-pages.timer" ]] ||
   systemctl --user list-unit-files gamehot-pages.timer --no-legend 2>/dev/null | grep -q "gamehot-pages.timer"; then
   PAGES_TIMER_INSTALLED=1
+fi
+if [[ -n "$EXPECTED_PAGES_HEAD" ]] && (( PAGES_TIMER_INSTALLED == 0 )); then
+  printf '%s\n' 'The Pages timer must be installed for a controlled release.' >&2
+  exit 1
 fi
 
 printf '==> [4/8] Pausing Pages timer and draining active publish job\n'
@@ -539,13 +571,19 @@ for pattern in 'gamehot-candidate:*' 'gamehot-app:rollback-pre-*'; do
     done || true
 done
 
-printf '==> [8/8] Publishing Pages snapshot and restoring timer\n'
+printf '==> [8/8] Publishing Pages snapshot\n'
+if [[ -n "$EXPECTED_PAGES_HEAD" ]]; then
+  (set -o noclobber; printf '%s\n' "$EXPECTED_PAGES_HEAD" > "$EXPECTED_HEAD_FILE")
+fi
 rm -f -- "$PAUSED_MARKER"
 flock -u 9
 PUBLISH_LOCK_HELD=0
 if (( SKIP_PAGES == 0 )); then
   if systemctl --user list-unit-files gamehot-pages.service --no-legend 2>/dev/null | grep -q "gamehot-pages.service"; then
     systemctl --user start gamehot-pages.service
+  elif [[ -n "$EXPECTED_PAGES_HEAD" ]]; then
+    printf '%s\n' 'The Pages service is missing during the controlled release.' >&2
+    exit 1
   else
     printf 'gamehot-pages.service is not installed; skipping Pages publish\n'
   fi
@@ -553,7 +591,7 @@ else
   printf 'Skipping Pages publish (--skip-pages)\n'
 fi
 
-if (( PAGES_TIMER_INSTALLED == 1 )); then
+if [[ -z "$EXPECTED_PAGES_HEAD" ]] && (( PAGES_TIMER_INSTALLED == 1 )); then
   systemctl --user enable --now gamehot-pages.timer
   PAGES_TIMER_PAUSED=0
 fi

@@ -164,6 +164,40 @@ export interface PoolResponse {
   freshness: string;
 }
 
+/** One archived report, compact enough for a static month bucket. */
+export interface ArchiveItem {
+  id: string;
+  title: string;
+  summary: string | null;
+  source: string;
+  category: CategoryKey | null;
+  tags: string[];
+  publishedAt: string | null;
+  timelineAt: string;
+  selected: boolean;
+  channel: ChannelKey;
+  original: string | null;
+}
+
+export interface ArchivePageResponse {
+  items: ArchiveItem[];
+  /** Keyset cursor for the next, older page; null at the end of the archive. */
+  nextCursor: string | null;
+  /** Total listed items, counted up to the archive read cap; absent after the first page. */
+  total?: number;
+}
+
+/** A month of the archive as the exporter sees it: what changed since the last publish. */
+export interface ArchiveMonth {
+  /** Beijing month, `YYYY-MM`. */
+  month: string;
+  count: number;
+  /** Newest publication update in the month. */
+  updatedAt: string;
+  /** Fingerprint of the ordered public month membership and publication revisions. */
+  revision: string;
+}
+
 export interface OutlineEntry {
   id: string;
   text: string;
