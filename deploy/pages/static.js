@@ -339,9 +339,13 @@
     if (image && typeof image.url === "string") {
       try {
         const asset = new URL(image.url);
-        const base = new URL(root);
+        const configured = document.querySelector('meta[name="snapshot-media-root"]')?.getAttribute("content");
+        const base = new URL(configured || root);
+        if (configured && (base.protocol !== "https:" || base.username || base.password)) return article;
         if (asset.origin === base.origin && asset.pathname.startsWith(`${base.pathname}media/`) && !asset.search && !asset.hash) {
           const picture = node("img");
+          picture.referrerPolicy = "no-referrer";
+          picture.addEventListener("error", () => { picture.hidden = true; }, { once: true });
           picture.src = asset.href;
           picture.alt = typeof image.alt === "string" ? image.alt : "";
           picture.loading = "lazy"; picture.decoding = "async";
@@ -896,20 +900,35 @@
     const loader = loaderEl;
     const buttonEl = loader.querySelector("[data-snapshot-more]");
     const statusEl = loader.querySelector('[role="status"]');
-    /** @type {unknown} */
-    let parsedChunks;
-    try { parsedChunks = JSON.parse(loader.dataset.snapshotChunks || "null"); } catch { return; }
-    if (!(buttonEl instanceof HTMLButtonElement) || !statusEl || !Array.isArray(parsedChunks)) return;
+    const indexPath = loader.dataset.snapshotDayIndex || "";
+    if (!(buttonEl instanceof HTMLButtonElement) || !statusEl || !indexPath) return;
     const button = buttonEl;
     const status = statusEl;
-    const chunks = parsedChunks.filter((chunk) => typeof chunk === "string");
+    /** @type {string[]} */
+    let days = [];
     let next = 0;
     let loading = false;
+    let indexReady = false;
     /** @type {IntersectionObserver | undefined} */
     let observer;
+    async function loadIndex() {
+      const response = await fetch(url(indexPath), { credentials: "omit" });
+      if (!response.ok) throw new Error("Feed index unavailable");
+      const entries = await response.json();
+      if (!Array.isArray(entries)) throw new Error("Invalid feed index");
+      days = entries.map((entry) => (entry && typeof entry.path === "string" ? entry.path : "")).filter(Boolean);
+      indexReady = true;
+    }
     async function more() {
-      if (loading || next >= chunks.length) return;
-      const targetChunk = chunks[next];
+      if (loading) return;
+      if (!indexReady) {
+        loading = true; button.disabled = true; status.textContent = "正在加载…";
+        try { await loadIndex(); } catch { status.textContent = "加载失败，请重试。"; } finally { loading = false; button.disabled = false; }
+        if (!indexReady) return;
+        if (next >= days.length) { observer?.disconnect(); loader.remove(); return; }
+      }
+      if (next >= days.length) return;
+      const targetChunk = days[next];
       if (!targetChunk) return;
       loading = true; button.disabled = true; status.textContent = "正在加载…";
       try {
@@ -934,7 +953,7 @@
         }
         next++; status.textContent = "";
         syncStars(); syncUnread();
-        if (next >= chunks.length) { observer?.disconnect(); loader.remove(); }
+        if (next >= days.length) { observer?.disconnect(); loader.remove(); }
       } catch {
         observer?.disconnect(); status.textContent = "加载失败，请重试。";
       } finally { loading = false; button.disabled = false; }
@@ -1197,7 +1216,7 @@
   setupTablists();
   setupBackToTop();
   if (document.body.dataset.snapshotView === "search") void searchCollection();
-  else if (document.body.dataset.snapshotView) void collection(document.body.dataset.snapshotView);
+  else if (document.body.dataset.snapshotView === "starred") void collection("starred");
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
       const scope = new URL(root).pathname;

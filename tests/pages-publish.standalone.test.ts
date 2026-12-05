@@ -16,7 +16,7 @@ const published = "https://example.invalid/gamehot/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
 const documentHtml = (body = "") => `<html><head><meta charset="utf-8"><title>GAMEHOT</title><meta name="description" content="默认描述"><meta property="og:title" content="默认OG"><meta property="og:description" content="默认OG描述"><meta name="twitter:title" content="默认TW"><meta name="twitter:description" content="默认TW描述"><link rel="canonical" href="http://127.0.0.1:3000/"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`;
 
-async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; statusByPath?: Record<string, number>; redirects?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; firstParty?: unknown[]; feeds?: Record<string, string>; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; mediaBudget?: number; padding?: number } = {}) {
+async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; statusByPath?: Record<string, number>; redirects?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; firstParty?: unknown[]; feeds?: Record<string, string>; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; mediaBudget?: number; mediaBase?: string; padding?: number } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "gamehot-pages-media-"));
   const output = path.join(directory, "snapshot");
   const requested: string[] = [];
@@ -49,6 +49,7 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
           : url.pathname === "/api/site/timeline" ? options.timeline ?? { cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } }
           : url.pathname === "/api/site/pool" ? { pageCount: 1, items: (url.searchParams.get("channel") === "firstParty" ? options.firstParty ?? options.pool : options.pool) ?? [] }
           : url.pathname === "/api/site/hot" ? { entries: [] }
+          : url.pathname === "/api/site/archive/months" ? []
           : url.pathname === "/api/site/stats" ? options.stats ?? { latest: [], sampleSources: [] }
           : url.pathname.startsWith("/api/site/groups/") ? options.group ?? { reports: [] }
           : url.pathname.includes("/navigation/") ? { items: [] }
@@ -82,7 +83,10 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
   const cliArgs = ["scripts/export-pages.ts", "--source", source, "--url", published, "--output", output];
   if (options.budget !== undefined) cliArgs.push("--max-snapshot-bytes", String(options.budget));
   if (options.mediaBudget !== undefined) cliArgs.push("--max-media-bytes", String(options.mediaBudget));
-  const child = spawn(process.execPath, cliArgs, { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, cliArgs, {
+    env: { ...process.env, MEDIA_BASE_URL: options.mediaBase ?? "" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let stdout = "", stderr = "";
   child.stdout.on("data", (chunk) => { stdout += chunk; }); child.stderr.on("data", (chunk) => { stderr += chunk; });
   const status = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
@@ -384,7 +388,7 @@ test("Pages omits external signed proxies and private image references from HTML
 });
 
 test("Pages aborts immediately when an image exceeds the snapshot budget", async () => {
-  const fixture = await exportFixture({ home: Array.from({ length: 7 }, (_, i) => `<img src="${proxy(String(i + 70))}">`).join(""), budget: 1000, padding: 2000 });
+  const fixture = await exportFixture({ home: Array.from({ length: 7 }, (_, i) => `<img src="${proxy(String(i + 70))}">`).join(""), budget: 128 * 1024, padding: 30 * 1024 });
   try {
     assert.notEqual(fixture.status, 0);
     assert.match(fixture.stderr, /Snapshot exceeds its publishing budget/);
@@ -396,7 +400,7 @@ test("Pages keeps reader pages and primary images when responsive variants exhau
   const fixture = await exportFixture({
     home: `<img src="${proxy("70")}" srcset="${proxy("71")} 720w"><a href="/items/example">报道</a>`,
     htmlByPath: { "/items/example": `<img src="${proxy("72")}"><img src="${proxy("70")}">` },
-    mediaBudget: 5000,
+    mediaBudget: 3 * 4096,
     padding: 2000,
   });
   try {
@@ -413,6 +417,24 @@ test("Pages keeps reader pages and primary images when responsive variants exhau
     }
     assert.equal(detail("img").last().attr("src"), home("img").attr("src"));
     assert.ok((await readFile(path.join(fixture.output, "search-index.json"), "utf8")).length > 0);
+  } finally { await fixture.cleanup(); }
+});
+
+test("Pages uses the configured HTTPS media root for content-hashed files and sanitizes external images", async () => {
+  const fixture = await exportFixture({
+    mediaBase: "https://assets.example/snapshot",
+    home: `<img src="${proxy("74")}"><img src="https://source.example/image.jpg"><img src="http://source.example/image.jpg">`,
+  });
+  try {
+    assert.equal(fixture.status, 0, fixture.stderr);
+    const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
+    const entries = $("main img").toArray().map((node) => $(node));
+    assert.match(entries[0]?.attr("src") ?? "", /^https:\/\/assets\.example\/snapshot\/media\/[a-f0-9]{64}\.png$/);
+    assert.equal($('meta[name="snapshot-media-root"]').attr("content"), "https://assets.example/snapshot/");
+    assert.equal(entries[1]?.attr("referrerpolicy"), "no-referrer");
+    assert.match(entries[1]?.attr("onerror") ?? "", /hidden/);
+    assert.equal(entries[2]?.attr("src"), undefined);
+    assert.ok(entries[2]?.is("[hidden]"));
   } finally { await fixture.cleanup(); }
 });
 
@@ -448,7 +470,7 @@ test("Pages saves and rewrites responsive candidates and video posters", async (
     const rows = JSON.parse(await readFile(path.join(fixture.output, "search-index.json"), "utf8"));
     assert.match(rows[0].image.srcSet, /^https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 720w, https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 2x$/);
     assert.match(fixture.stderr, /99\.png|99%2Epng/);
-    assert.match(fixture.stderr, /Media not saved \(1\):/, "only the deliberately missing candidate fails");
+    assert.match(fixture.stderr, /Media not saved \(1(?:, [^)]+)?\):/, "only the deliberately missing candidate fails");
     assert.equal(fixture.requested.length, 7, "each individual candidate is fetched once");
   } finally { await fixture.cleanup(); }
 });
@@ -618,15 +640,38 @@ test("Pages hot page names the window the ranking was computed over, and the sna
   } finally { await fixture.cleanup(); }
 });
 
-test("Pages publishes the repository README on every replacement of the snapshot", () => {
+test("Pages publishes the repository README on every replacement, rewriting history to two commits", () => {
   const script = String.raw`
 set -euo pipefail
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
-mkdir -p "$fixture/project/deploy/pages" "$fixture/bin" "$fixture/published"
-cp deploy/pages/publish.sh "$fixture/project/deploy/pages/publish.sh"
-printf 'old output README\n' > "$fixture/published/README.md"
-printf 'obsolete\n' > "$fixture/published/obsolete.html"
+mkdir -p "$fixture/project/deploy/pages" "$fixture/bin" "$fixture/home"
+
+# A real bare remote seeded with the previous published snapshot.
+git init --bare -q "$fixture/remote.git"
+git -C "$fixture/remote.git" symbolic-ref HEAD refs/heads/main
+git -C "$fixture/remote.git" config uploadpack.allowFilter true
+git -C "$fixture/remote.git" config uploadpack.allowAnySHA1InWant true
+git clone -q "$fixture/remote.git" "$fixture/seed"
+git -C "$fixture/seed" config user.name Test
+git -C "$fixture/seed" config user.email test@example.invalid
+printf 'old output README\n' > "$fixture/seed/README.md"
+printf 'obsolete\n' > "$fixture/seed/obsolete.html"
+git -C "$fixture/seed" add -A
+git -C "$fixture/seed" commit -qm seed
+git -C "$fixture/seed" push -q origin HEAD:refs/heads/main
+cp deploy/pages/publish.sh deploy/pages/retain-assets.py "$fixture/project/deploy/pages/"
+
+realgit=$(command -v git)
+cat > "$fixture/bin/git" <<'GIT'
+#!/usr/bin/env bash
+args=("${"$"}@")
+for i in "${"$"}{!args[@]}"; do
+  if [[ ${"$"}{args[${"$"}i]} == ssh://git@github.com/* ]]; then args[${"$"}i]="__REMOTE__"; fi
+done
+exec "__REALGIT__" "${"$"}{args[@]}"
+GIT
+sed -i "s|__REMOTE__|file://$fixture/remote.git|; s|__REALGIT__|$realgit|" "$fixture/bin/git"
 
 cat > "$fixture/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
@@ -636,54 +681,144 @@ for arg in "$@"; do
     snapshot=${"$"}{arg#type=bind,source=}
     snapshot=${"$"}{snapshot%,target=/snapshot}
     printf 'new site\n' > "$snapshot/index.html"
+    mkdir -p "$snapshot/archive"
+    printf '{"months":[],"total":0}\n' > "$snapshot/archive/index.json"
     exit 0
   fi
 done
 exit 1
 DOCKER
-cat > "$fixture/bin/git" <<'GIT'
+cat > "$fixture/bin/curl" <<'CURL'
 #!/usr/bin/env bash
-set -euo pipefail
-if [[ $1 == clone ]]; then
-  checkout=${"$"}{!#}
-  mkdir -p "$checkout"
-  cp -a "$PUBLISHED/." "$checkout/"
-  exit 0
-fi
-[[ $1 == -C ]]
-checkout=$2
-shift 2
-case $1 in
-  rm) rm -rf "$checkout"; mkdir "$checkout" ;;
-  add) ;;
-  diff) exit 1 ;;
-  -c) ;;
-  push) rm -rf "$PUBLISHED"; mkdir "$PUBLISHED"; cp -a "$checkout/." "$PUBLISHED/" ;;
-  *) exit 1 ;;
-esac
-GIT
-cat > "$fixture/bin/python3" <<'PYTHON'
-#!/usr/bin/env bash
-# Asset retention is outside this test; the fixture contains no assets.
-exit 0
-PYTHON
-chmod +x "$fixture/bin/docker" "$fixture/bin/git" "$fixture/bin/python3"
-export PATH="$fixture/bin:$PATH" PUBLISHED="$fixture/published"
+echo '{"size":1}'
+CURL
+chmod +x "$fixture/bin/git" "$fixture/bin/docker" "$fixture/bin/curl"
+export PATH="$fixture/bin:$PATH"
+export HOME="$fixture/home"
 export GAMEHOT_PAGES_REPO=example/test GAMEHOT_PAGES_URL=https://example.invalid/
 export GAMEHOT_PAGES_KEY=unused GAMEHOT_PAGES_KNOWN_HOSTS=unused GAMEHOT_PAGES_AUTHOR_EMAIL=test@example.invalid
+
+state="$HOME/.local/state/gamehot"
+mkdir -p "$state"
+old_head=$(git -C "$fixture/remote.git" rev-parse main)
+printf '%040d\n' 0 > "$state/pages-expected-head"
+if bash "$fixture/project/deploy/pages/publish.sh" > "$fixture/mismatch.log" 2>&1; then
+  printf 'Publisher accepted a different Pages head\n' >&2
+  exit 1
+fi
+grep -F 'Pages head mismatch:' "$fixture/mismatch.log"
+test "$(git -C "$fixture/remote.git" rev-parse main)" = "$old_head"
+printf '%s\n' "$old_head" > "$state/pages-expected-head"
 
 for version in first second; do
   printf '%s README from source\n' "$version" > "$fixture/project/deploy/pages/output-README.md"
   bash "$fixture/project/deploy/pages/publish.sh"
-  if ! cmp -s "$fixture/project/deploy/pages/output-README.md" "$fixture/published/README.md"; then
+  rm -rf "$fixture/verify"
+  git clone -q "$fixture/remote.git" "$fixture/verify"
+  if ! cmp -s "$fixture/project/deploy/pages/output-README.md" "$fixture/verify/README.md"; then
     printf 'published README does not match source (%s publication)\n' "$version" >&2
     exit 1
   fi
-  test -s "$fixture/published/index.html"
-  test ! -e "$fixture/published/obsolete.html"
+  test -s "$fixture/verify/index.html"
+  test ! -e "$fixture/verify/obsolete.html"
+  if [[ $version == first ]]; then
+    test "$(git -C "$fixture/remote.git" rev-parse 'main^^{tree}')" = "$(git -C "$fixture/seed" rev-parse 'HEAD^{tree}')"
+    unlink "$state/pages-expected-head"
+  fi
 done
+count=$(git -C "$fixture/remote.git" rev-list --count main)
+if [[ $count -ne 2 ]]; then
+  printf 'bounded history kept %s commits, expected 2\n' "$count" >&2
+  exit 1
+fi
+test "$(ls -1 "$fixture/home/.local/state/gamehot/backups"/pages-*.bundle | wc -l)" -ge 1
 `;
   const result = spawnSync(process.env.PAGES_TEST_BASH ?? "bash", ["-c", script], { encoding: "utf8" });
+  assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stdout}\n${result.stderr}`);
+});
+
+test("GAMEHOT release holds the timer after a controlled Pages attempt", () => {
+  const script = String.raw`
+set -euo pipefail
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+export HOME="$fixture/home" LIVE_DIR="$fixture/live" BACKUP_ROOT="$fixture/backups"
+export SYSTEMCTL_LOG="$fixture/systemctl.log" PAGES_ATTEMPT="$fixture/pages-attempt"
+mkdir -p "$HOME/.config/systemd/user" "$fixture/bin" "$fixture/origin"
+git -C "$fixture/origin" init -q
+printf '.env\n' > "$fixture/origin/.gitignore"
+git -C "$fixture/origin" add .gitignore
+git -C "$fixture/origin" -c user.name=Fixture -c user.email=test@example.invalid commit -qm seed
+export SHA
+SHA=$(git -C "$fixture/origin" rev-parse HEAD)
+git clone -q "$fixture/origin" "$LIVE_DIR"
+mkdir -p "$LIVE_DIR/deploy/pages"
+cp deploy/pages/gamehot-pages.{service,timer} "$LIVE_DIR/deploy/pages/"
+git -C "$LIVE_DIR" add deploy
+git -C "$LIVE_DIR" -c user.name=Fixture -c user.email=test@example.invalid commit -qm units
+SHA=$(git -C "$LIVE_DIR" rev-parse HEAD)
+touch "$LIVE_DIR/.env" "$HOME/.config/systemd/user/gamehot-pages.timer"
+release="$PWD/deploy/release.sh"
+
+cat > "$fixture/bin/systemctl" <<'SYSTEMCTL'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SYSTEMCTL_LOG"
+case "$*" in
+  '--user show gamehot-pages.service -p ActiveState --value') printf 'inactive\n' ;;
+  '--user list-unit-files gamehot-pages.service --no-legend') printf 'gamehot-pages.service static\n' ;;
+  '--user start gamehot-pages.service')
+    file="$HOME/.local/state/gamehot/pages-expected-head"
+    if [[ -f $file ]]; then cat "$file" > "$PAGES_ATTEMPT"; else printf 'default\n' > "$PAGES_ATTEMPT"; fi
+    exit "$PAGES_EXIT"
+    ;;
+esac
+SYSTEMCTL
+cat > "$fixture/bin/curl" <<'CURL'
+#!/usr/bin/env bash
+printf '{"ok":true,"db":"ok","release":"%s"}\n' "$SHA"
+CURL
+cat > "$fixture/bin/docker" <<'DOCKER'
+#!/usr/bin/env bash
+case "$*" in
+  'image inspect '*) printf 'fixture-image\n' ;;
+  'inspect gamehot-api-1 gamehot-worker-1 gamehot-web-1')
+    printf '[{"State":{"Running":true},"Image":"fixture-image"}]\n'
+    ;;
+  'inspect gamehot-caddy-1 '*) exit 1 ;;
+  *'exec psql '*) printf 'database-identity\n' ;;
+  *'exec pg_dump '*) printf 'fixture-dump\n' ;;
+  *'--list /backup/database.dump'*) printf 'fixture-list\n' ;;
+esac
+DOCKER
+chmod +x "$fixture/bin/"*
+export PATH="$fixture/bin:$PATH"
+state="$HOME/.local/state/gamehot"
+old_head=218a5ae9eff87d644968aa153cc0fd529c6c19b0
+for mode in default success failure; do
+  : > "$SYSTEMCTL_LOG"
+  PAGES_EXIT=0
+  args=()
+  if [[ $mode != default ]]; then args=(--expect-pages-head="$old_head"); fi
+  if [[ $mode == failure ]]; then PAGES_EXIT=23; fi
+  export PAGES_EXIT
+  status=0
+  bash "$release" "$SHA" --skip-ci-check "${"$"}{args[@]}" || status=$?
+  test "$status" = "$PAGES_EXIT"
+  grep -Fx -- '--user disable --now gamehot-pages.timer' "$SYSTEMCTL_LOG"
+  grep -Fx -- '--user start gamehot-pages.service' "$SYSTEMCTL_LOG"
+  if [[ $mode == default ]]; then
+    test "$(cat "$PAGES_ATTEMPT")" = default
+    grep -Fx -- '--user enable --now gamehot-pages.timer' "$SYSTEMCTL_LOG"
+    test ! -e "$state/pages-expected-head"
+  else
+    test "$(cat "$PAGES_ATTEMPT")" = "$old_head"
+    test "$(cat "$state/pages-expected-head")" = "$old_head"
+    if grep -E -- '--user (enable|start).*gamehot-pages.timer' "$SYSTEMCTL_LOG"; then exit 1; fi
+    unlink "$state/pages-expected-head"
+  fi
+done
+`;
+  const result = spawnSync("bash", ["-c", script], { encoding: "utf8" });
   assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stdout}\n${result.stderr}`);
 });
 
@@ -1064,6 +1199,64 @@ test("retain-assets.py recovers from corrupt history and rejects boolean timesta
   }
 });
 
+test("retain-assets.py retains from a single root commit with no asset manifest and no HEAD^", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-retain-root-"));
+  try {
+    const repo = path.join(fixture, "repo");
+    const snapshot = path.join(fixture, "snapshot");
+    await mkdir(path.join(repo, "media"), { recursive: true });
+    await mkdir(path.join(repo, "assets"), { recursive: true });
+    await mkdir(path.join(snapshot, "media"), { recursive: true });
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", repo]);
+    execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
+    execFileSync("git", ["-C", repo, "config", "user.email", "test@example.invalid"]);
+    await writeFile(path.join(repo, "media/old.webp"), "old-bytes");
+    await writeFile(path.join(repo, "assets/old.js"), "old-script");
+    execFileSync("git", ["-C", repo, "add", "--all"]);
+    execFileSync("git", ["-C", repo, "commit", "--quiet", "-m", "Root commit"]);
+    const heads = execFileSync("git", ["-C", repo, "rev-list", "--parents", "-n", "1", "HEAD"], { encoding: "utf8" }).trim().split(/\s+/);
+    assert.equal(heads.length, 1, "the fixture has a single root commit, so there is no HEAD^ to read");
+
+    await writeFile(path.join(snapshot, "media/new.webp"), "new-bytes");
+    const run = spawnSync("python3", ["deploy/pages/retain-assets.py", snapshot, repo], { encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(await readFile(path.join(snapshot, "media/old.webp"), "utf8"), "old-bytes");
+    assert.equal(await readFile(path.join(snapshot, "assets/old.js"), "utf8"), "old-script");
+    const history = JSON.parse(await readFile(path.join(snapshot, ".pages-asset-history.json"), "utf8")) as { current: string[]; retired: Record<string, number> };
+    assert.deepEqual(history.current, ["media/new.webp"]);
+    assert.deepEqual(Object.keys(history.retired).sort(), ["assets/old.js", "media/old.webp"]);
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test("retain-assets.py keeps old scripts before images when the retention byte cap is reached", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-retain-cap-"));
+  try {
+    const repo = path.join(fixture, "repo");
+    const snapshot = path.join(fixture, "snapshot");
+    await mkdir(path.join(repo, "media"), { recursive: true });
+    await mkdir(path.join(repo, "assets"), { recursive: true });
+    await mkdir(snapshot, { recursive: true });
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", repo]);
+    execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
+    execFileSync("git", ["-C", repo, "config", "user.email", "test@example.invalid"]);
+    // One image fills the 60 MiB cap on its own; the small script must still survive it.
+    await writeFile(path.join(repo, "media/huge.webp"), Buffer.alloc(61 * 1024 * 1024));
+    await writeFile(path.join(repo, "assets/timeline-old.json"), "chunk");
+    execFileSync("git", ["-C", repo, "add", "--all"]);
+    execFileSync("git", ["-C", repo, "commit", "--quiet", "-m", "Root commit"]);
+
+    await writeFile(path.join(snapshot, "index.html"), "page");
+    const run = spawnSync("python3", ["deploy/pages/retain-assets.py", snapshot, repo], { encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(await readFile(path.join(snapshot, "assets/timeline-old.json"), "utf8"), "chunk");
+    assert.equal(await readFile(path.join(snapshot, "media/huge.webp")).catch(() => null), null);
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
 test("Pages exports translated /items/:id/original pages and degrades unavailable originals without dead links", async () => {
   const fixture = await exportFixture({
     home: '<a href="/items/trans1">有原文</a><a href="/items/trans2">原文下架</a><a href="/items/trans3">无外链</a>',
@@ -1180,12 +1373,14 @@ test("Pages degrades cleanly when search-feed.json fails, renders local starred 
     const page = await browser.newPage();
     page.setDefaultTimeout(3000);
     const imageUrl = `${published}media/abcdef12345678901234.png`;
+    const image = await sharp({ create: { width: 12, height: 8, channels: 3, background: "blue" } }).png().toBuffer();
     const entries = [{ id: "retry1", title: "降级搜索条目", summary: "索引降级摘要", available: true, day: "2026-11-20", image: { url: imageUrl, alt: "封面" } }];
     let failIndex = false;
     let indexHits = 0;
     const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div data-feed-page="" class="pb-6"><input id="site-search"><p data-search-status></p><div data-search-results></div></div></div></main></body>`;
     await page.route("https://example.invalid/**", async (route) => {
       const target = route.request().url();
+      if (target === imageUrl) { await route.fulfill({ contentType: "image/png", body: image }); return; }
       if (target.endsWith("search-feed.json")) { await route.fulfill({ status: 503, body: "unavailable" }); return; }
       if (target.endsWith("search-index.json")) {
         indexHits++;

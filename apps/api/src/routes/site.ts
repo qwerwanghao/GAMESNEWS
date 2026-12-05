@@ -6,6 +6,7 @@ import type { ReportIndexResponse, ReportLatestPage, ReportNavigationResponse, S
 import { exportMarkdown, loadItemDetail } from "@aihot/backend/publication/detail";
 import { itemUrl } from "@aihot/backend/publication/links";
 import { loadPool } from "@aihot/backend/publication/pool";
+import { loadArchiveMonths, loadArchivePage } from "@aihot/backend/publication/archive";
 import { loadTimeline } from "@aihot/backend/publication/timeline";
 import { loadStoryFollowups } from "@aihot/backend/publication/followups";
 import { loadGroupReports } from "@aihot/backend/publication/groups";
@@ -68,6 +69,23 @@ export function registerSite(app: FastifyInstance) {
     const search = q.q?.trim() ? q.q.trim().slice(0, 200) : null;
     const tab = q.tab === "relevance" ? "relevance" : "time";
     return sendJsonWithEtag(req, reply, await loadPool({ ...filters, q: search, tab, page }), { etagPrefix: "pool", cacheControl: "public, max-age=60, s-maxage=60" });
+  }));
+
+  app.get("/api/site/archive/months", siteHandler(async (req, reply) => {
+    return sendJsonWithEtag(req, reply, await loadArchiveMonths(), { etagPrefix: "archive-months", cacheControl: "public, max-age=300, s-maxage=300" });
+  }));
+
+  app.get("/api/site/archive", siteHandler(async (req, reply) => {
+    const q = looseQuery(req);
+    try {
+      const limit = q.limit === undefined ? undefined : Number(q.limit);
+      return sendJsonWithEtag(req, reply, await loadArchivePage({ cursor: q.cursor ?? null, month: q.month ?? null, limit }), {
+        etagPrefix: "archive", cacheControl: "public, max-age=300, s-maxage=300",
+      });
+    } catch (error) {
+      if (!(error instanceof QueryError)) throw error;
+      return sendProblem(req, reply, { status: 400, code: "invalid_query", detail: error.message });
+    }
   }));
 
   app.get("/api/site/items/:id", siteHandler(async (req, reply) => {

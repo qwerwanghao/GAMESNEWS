@@ -1,15 +1,18 @@
 // Publish the site's actual server-rendered reader pages as a static snapshot.
 // The only source is the anonymous, local GAMEHOT web service; secrets and admin routes stay there.
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { load } from "cheerio";
 import { mediaIdentity } from "./pages-media.ts";
+import { BLOCK, LIMITS, allocatedFileBytes, directoriesOf, type DimensionKey } from "./pages-budget.ts";
+import { exportArchive } from "./pages-archive.ts";
 import { SITE } from "@aihot/site";
 import { PAGES_MODULES } from "@aihot/site/modules/pages";
-import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
+import { BEIJING_TIMEZONE, beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { isChannelKey } from "../packages/contracts/src/taxonomy.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
 import { isHardwareReport } from "../industry/discovery.ts";
@@ -33,12 +36,14 @@ const { values } = parseArgs({ options: {
   output: { type: "string" },
   "max-snapshot-bytes": { type: "string" },
   "max-media-bytes": { type: "string" },
+  // Previous published checkout: unchanged archive months are copied instead of rebuilt.
+  previous: { type: "string" },
 } });
 if (!values.url || !values.output) throw new Error("Use --url <published HTTPS URL> --output <empty directory> [--source <local site URL>]");
 const parseByteLimit = (raw: string | undefined, fallback: number, name: string) => {
   if (raw === undefined) return fallback;
   const parsed = Number(raw);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new Error(`Invalid ${name}: ${raw}`);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > fallback) throw new Error(`Invalid ${name}: ${raw}`);
   return parsed;
 };
 const source = new URL(values.source);
@@ -50,11 +55,40 @@ const output = path.resolve(values.output);
 await mkdir(output, { recursive: true });
 if ((await readdir(output)).length > 0) throw new Error("The output directory must be empty");
 // Leave room for recently retired assets below GitHub Pages' 1 GB site limit.
-const maxSnapshotBytes = parseByteLimit(values["max-snapshot-bytes"], 800 * 1024 * 1024, "--max-snapshot-bytes");
-// Leave the rest of the snapshot budget for reader pages, search and scripts.
-const maxMediaBytes = parseByteLimit(values["max-media-bytes"], 512 * 1024 * 1024, "--max-media-bytes");
+const maxSnapshotBytes = parseByteLimit(values["max-snapshot-bytes"], LIMITS.totalBytes, "--max-snapshot-bytes");
+// The windowed media layer keeps old renditions for cached pages, so the live copy stays small.
+const maxMediaBytes = parseByteLimit(values["max-media-bytes"], LIMITS.mediaBytes, "--max-media-bytes");
 const outputSizes = new Map<string, number>();
+const outputDirectories = new Set<string>();
+const dimensionUsage = new Map<DimensionKey, { files: number; allocated: number; directories: Set<string> }>();
 let outputBytes = 0;
+let outputAllocated = BLOCK;
+
+function dimensionOf(file: string): DimensionKey | undefined {
+  if (file.startsWith("archive/")) return "archive";
+  if (file.startsWith("groups/")) return "groups";
+  if (file.startsWith("topics/")) return "topics";
+  if (file.startsWith("story/")) return "stories";
+  if (/^(daily|weekly|monthly|report-data)\//.test(file)) return "reports";
+  const filter = file.match(/^filtered\/(?:all|selected)\/([^/]+)\//)?.[1];
+  if (filter) return filter === "first-party" ? "firstParty" : filter.startsWith("s-") ? "sections" : filter.startsWith("p-") ? "platforms" : "categories";
+}
+
+function checkRouteCapacity(routes: Iterable<string>) {
+  const counts = new Map<string, number>();
+  let total = 0;
+  for (const route of routes) {
+    total++;
+    const dimension = dimensionOf(`${route}index.html`);
+    const key = route.startsWith("items/") ? "items" : dimension;
+    if (!key) continue;
+    const count = (counts.get(key) ?? 0) + 1;
+    const limit = key === "items" ? LIMITS.liveItems * 2 : LIMITS.dimensions[key as DimensionKey].routes;
+    if (count > limit) throw new Error(`Pages route ceiling exceeded for ${key} (${count}/${limit})`);
+    counts.set(key, count);
+  }
+  if (total > LIMITS.totalRoutes) throw new Error(`Pages route ceiling exceeded (${total}/${LIMITS.totalRoutes})`);
+}
 
 const origin = source.origin;
 const categories: ReadonlySet<string> = new Set(CATEGORIES.map((c) => c.key));
@@ -69,6 +103,21 @@ const backRoutes: Record<string, string> = Object.assign(
   ...PAGES_MODULES.map((module) => module.backRoutes ?? {}),
 );
 const publicUrl = (part = "") => new URL(part, site).href;
+const mediaBase = process.env.MEDIA_BASE_URL ? new URL(process.env.MEDIA_BASE_URL) : site;
+if (mediaBase.protocol !== "https:" || mediaBase.username || mediaBase.password || mediaBase.search || mediaBase.hash) {
+  throw new Error("MEDIA_BASE_URL must be an HTTPS URL without credentials, query or fragment");
+}
+mediaBase.pathname = mediaBase.pathname.replace(/\/?$/, "/");
+const mediaUrl = (file: string) => new URL(file, mediaBase).href;
+const previousRoot = values.previous ? await realpath(values.previous) : null;
+async function readPrevious(file: string) {
+  if (!previousRoot) throw new Error("Previous Pages snapshot unavailable");
+  const expected = path.resolve(previousRoot, file);
+  if (!expected.startsWith(previousRoot + path.sep) || await realpath(expected) !== expected) {
+    throw new Error(`Unsafe previous Pages path: ${file}`);
+  }
+  return readFile(expected);
+}
 const routeUrl = (route: string) => new URL(route, origin);
 const asLocal = (raw: string) => {
   try {
@@ -135,9 +184,29 @@ async function emit(file: string, content: string | Uint8Array) {
     throw new Error(`${file}: local service address in public output`);
   }
   const size = typeof content === "string" ? Buffer.byteLength(content) : content.byteLength;
-  const updated = outputBytes - (outputSizes.get(file) ?? 0) + size;
-  if (updated > maxSnapshotBytes) throw new Error("Snapshot exceeds its publishing budget; the previous site remains published");
-  outputBytes = updated;
+  const previous = outputSizes.get(file);
+  const files = outputSizes.size + Number(previous === undefined);
+  const directories = directoriesOf(file);
+  const fileDelta = allocatedFileBytes(size) - allocatedFileBytes(previous ?? 0);
+  const updated = outputAllocated + fileDelta + directories.filter((dir) => !outputDirectories.has(dir)).length * BLOCK;
+  if (files > LIMITS.totalRoutes || updated > maxSnapshotBytes) {
+    throw new Error(`Snapshot exceeds its publishing budget (${files} files, ${updated} allocated bytes); the previous site remains published`);
+  }
+  const dimension = dimensionOf(file);
+  if (dimension) {
+    const usage = dimensionUsage.get(dimension) ?? { files: 0, allocated: 0, directories: new Set<string>() };
+    const cap = LIMITS.dimensions[dimension];
+    const nextFiles = usage.files + Number(previous === undefined);
+    const nextBytes = usage.allocated + fileDelta + directories.filter((dir) => !usage.directories.has(dir)).length * BLOCK;
+    if (nextFiles > cap.routes || nextBytes > cap.bytes) {
+      throw new Error(`Pages ${dimension} ceiling exceeded (${nextFiles}/${cap.routes} files, ${nextBytes}/${cap.bytes} allocated bytes)`);
+    }
+    directories.forEach((dir) => usage.directories.add(dir));
+    dimensionUsage.set(dimension, { files: nextFiles, allocated: nextBytes, directories: usage.directories });
+  }
+  outputBytes += size - (previous ?? 0);
+  outputAllocated = updated;
+  directories.forEach((dir) => outputDirectories.add(dir));
   outputSizes.set(file, size);
   await mkdir(path.dirname(destination), { recursive: true });
   await writeFile(destination, content);
@@ -214,12 +283,12 @@ async function batches<T>(values: T[], task: (value: T) => Promise<void>, size =
 
 // The API caps a page at 40 even if a higher limit is requested. Follow its
 // cursors so new stories do not displace everything after the first page.
-async function readTimeline(query: URLSearchParams): Promise<Timeline> {
+async function readTimeline(query: URLSearchParams, limit = LIMITS.liveItems): Promise<Timeline> {
   query.set("limit", "40");
   const first = await get(`/api/site/timeline?${query}`).then((r) => r.json() as Promise<Timeline>);
   const seen = new Set(first.cards.map((card) => card.key));
   const seenCursors = new Set<string>();
-  while (first.nextCursor) {
+  while (first.nextCursor && first.cards.length < limit) {
     const cursor = first.nextCursor;
     if (seenCursors.has(cursor)) throw new Error("Timeline returned a repeated cursor");
     seenCursors.add(cursor);
@@ -257,26 +326,20 @@ for (const result of furtherPools) {
   for (const item of result.items) if (idPattern.test(item.id)) poolItems.set(item.id, item);
 }
 const firstPartyIds = new Set(firstPartyPool.items.map((item) => item.id));
-const firstPartyPages = Array.from({ length: Math.max(0, Math.min(firstPartyPool.pageCount, 50) - 1) }, (_value, i) => i + 2);
-await batches(firstPartyPages, async (page) => {
-  const result = await get(`/api/site/pool?channel=firstParty&page=${page}`).then((r) => r.json() as Promise<Pool>);
-  for (const item of result.items) firstPartyIds.add(item.id);
-});
-const categoryPools = new Map<string, Pool>();
-await batches([...categories], async (category) => {
-  categoryPools.set(category, await get(`/api/site/pool?category=${encodeURIComponent(category)}`).then((r) => r.json() as Promise<Pool>));
-});
-const sectionPools = new Map<string, Pool>();
-await batches([...sections], async (section) => {
-  sectionPools.set(section, await get(`/api/site/pool?section=${encodeURIComponent(section)}`).then((r) => r.json() as Promise<Pool>));
-});
-const platformPools = new Map<string, Pool>();
-await batches([...exportedPlatforms], async (platform) => {
-  platformPools.set(platform, await get(`/api/site/pool?platform=${encodeURIComponent(platform)}`).then((r) => r.json() as Promise<Pool>));
-});
-
 const moduleRoutes = new Map(snapshots.flatMap(({ routes }) => Object.entries(routes)));
-const pages = new Map<string, string>();
+// Keep compressed SSR responses between passes. Parsing a page only materializes that page.
+const pages = new Map<string, Uint8Array>();
+let stagedBytes = 0;
+function stagePage(route: string, markup: string) {
+  const compressed = gzipSync(markup, { level: 1 });
+  stagedBytes += compressed.length - (pages.get(route)?.length ?? 0);
+  if (stagedBytes > LIMITS.stagedHtmlBytes) throw new Error("Pages staged HTML memory ceiling exceeded");
+  pages.set(route, compressed);
+}
+function pageMarkup(route: string) {
+  const compressed = pages.get(route);
+  return compressed ? gunzipSync(compressed).toString("utf8") : undefined;
+}
 const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "monthly/", "topics/", "starred/", "about/", "terms/", "privacy/", "changelog/", "more/", ...moduleRoutes.keys()];
 for (const section of ["selected", "all"]) {
   primary.push(`filtered/${section}/first-party/`);
@@ -284,39 +347,38 @@ for (const section of ["selected", "all"]) {
   for (const key of sections) primary.push(`filtered/${section}/s-${key}/`);
   for (const key of exportedPlatforms) primary.push(`filtered/${section}/p-${key}/`);
 }
+// L1 keeps only page 1 of every filter dimension; deeper filtering is served by the local search
+// page, so one crowded category can never multiply the snapshot.
 for (const page of furtherPoolPages) primary.push(`all/page/${page}/`);
-for (const page of firstPartyPages) primary.push(`filtered/all/first-party/page/${page}/`);
-for (const [category, filtered] of categoryPools) {
-  for (let page = 2; page <= Math.min(filtered.pageCount, 50); page++) primary.push(`filtered/all/${category}/page/${page}/`);
-}
-for (const [key, filtered] of sectionPools) {
-  for (let page = 2; page <= Math.min(filtered.pageCount, 50); page++) primary.push(`filtered/all/s-${key}/page/${page}/`);
-}
-for (const [key, filtered] of platformPools) {
-  for (let page = 2; page <= Math.min(filtered.pageCount, 50); page++) primary.push(`filtered/all/p-${key}/page/${page}/`);
-}
-await batches(primary, async (route) => { pages.set(route, await html(inputFor(route))); });
+checkRouteCapacity(primary);
+await batches(primary, async (route) => { stagePage(route, await html(inputFor(route))); });
 
 // The original home loads more while scrolling. Render those same cards with the
 // original components so the static edition also shows the later pages.
+// L1 is fixed: the newest 2,000 reports. Older cards live in the archive buckets, so a reader
+// scrolling the static snapshot never reaches past the same window the live site keeps.
+const LIVE_ITEMS = LIMITS.liveItems;
 const timelines = new Map<string, Timeline>([["", timeline]]);
 const groupRequests = new Map<string, string>();
 const groupReports = new Map<string, GroupReportsResponse>();
 const selectedFilters = primary.filter((route) => route.startsWith("filtered/selected/"));
 await batches(selectedFilters, async (route) => {
   const query = routeUrl(inputFor(route)).searchParams;
-  timelines.set(route, await readTimeline(query));
+  timelines.set(route, await readTimeline(query, 40));
 });
 // A grouped event keeps its first report's anchor, but its chosen representative
 // can be a genuinely newer selected report. Show that representative on its own
 // publication day rather than placing today's report under yesterday's heading.
-for (const current of timelines.values()) {
+for (const [route, current] of timelines) {
   current.cards = current.cards.map((card) => {
     const published = card.item.publishedAt;
     if (!card.group || !published || !Number.isFinite(Date.parse(published)) ||
         Date.parse(published) <= Date.parse(card.anchorAt) || beijingDate(published) === beijingDate(card.anchorAt)) return card;
     return { ...card, anchorAt: published };
-  }).sort((a, b) => Date.parse(b.anchorAt) - Date.parse(a.anchorAt));
+  }).sort((a, b) => Date.parse(b.anchorAt) - Date.parse(a.anchorAt)).slice(0, LIVE_ITEMS);
+  // A filter page is a page-1 view: its newest 40 cards are enough, and its deeper cards stay in
+  // the search page rather than being rendered (and re-rendered) for every dimension.
+  if (route !== "") current.cards = current.cards.slice(0, 40);
   current.dayCounts = {};
   for (const card of current.cards) {
     const day = beijingDate(card.anchorAt);
@@ -324,7 +386,7 @@ for (const current of timelines.values()) {
   }
 }
 for (const [route, currentTimeline] of timelines) {
-  const $ = load(pages.get(route)!);
+  const $ = load(pageMarkup(route)!);
   const first = $("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).first();
   if (first.length) {
     first.before('<span data-snapshot-timeline-anchor=""></span>');
@@ -363,9 +425,10 @@ for (const [route, currentTimeline] of timelines) {
       groupIndex++;
     }
     $("[data-snapshot-timeline-anchor]").remove();
-    pages.set(route, $.html());
+    stagePage(route, $.html());
   }
 }
+if (groupRequests.size > LIMITS.dimensions.groups.routes) throw new Error("Pages groups route ceiling exceeded");
 await batches([...groupRequests], async ([key, target]) => {
   try {
     const result = await get(target).then((r) => r.json() as Promise<GroupReportsResponse>);
@@ -382,12 +445,12 @@ if (hot?.entries.length && hot.entries.length < 3) {
     participants: entry.participants, participantCount: entry.participantCount,
   })));
   for (const route of ["", ...selectedFilters]) {
-    const $ = load(pages.get(route)!);
+    const $ = load(pageMarkup(route)!);
     if ($("#hot-topics").length) continue;
     const firstDay = $("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).first();
     if (firstDay.length) firstDay.parent().before(strip);
     else $("main .pb-6").first().append(strip);
-    pages.set(route, $.html());
+    stagePage(route, $.html());
   }
 }
 
@@ -436,10 +499,9 @@ const addLinks = (markup: string) => {
     if (!local) return;
     const dest = destination(local);
     addDetail(dest);
-    if (dest && /^filtered\/all\/[^/]+\/page\/\d+\/$/.test(dest) && !pages.has(dest)) pending.add(dest);
   });
 };
-for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) addLinks(markup);
+for (const route of [...pages.keys()].sort()) addLinks(pageMarkup(route)!);
 for (const item of items.values()) pending.add(`items/${item.id}/`);
 for (const item of poolItems.values()) pending.add(`items/${item.id}/`);
 for (const item of stats?.latest ?? []) if (idPattern.test(item.id)) pending.add(`items/${item.id}/`);
@@ -449,13 +511,14 @@ const detailRedirects = new Map<string, string>();
 while (pending.size) {
   const batch = [...pending].sort().filter((route) => !pages.has(route) && !failed.has(route));
   pending.clear();
+  checkRouteCapacity([...pages.keys(), ...batch]);
   if (!batch.length) break;
   const detailFailures: string[] = [];
   await batches(batch, async (route) => {
     const inputRoute = inputFor(route);
     try {
       const markup = await detailHtml(inputRoute);
-      pages.set(route, markup);
+      stagePage(route, markup);
       addLinks(markup);
     } catch (error) {
       if (error instanceof DetailUnavailableError) {
@@ -483,6 +546,24 @@ function resolveExportedDest(dest: string): string {
   }
   return current;
 }
+
+// L2: pure-data archive. The live layer stops at the newest pool page; older reports go into one
+// bucket per Beijing month, so a half-hourly publish rewrites only the month that moved.
+const liveByMonth = new Map<string, Set<string>>();
+for (const item of poolItems.values()) {
+  const month = beijingDate(item.timelineAt).slice(0, 7);
+  const ids = liveByMonth.get(month) ?? new Set<string>();
+  ids.add(item.id);
+  liveByMonth.set(month, ids);
+}
+const { months: archiveIndex } = await exportArchive({
+  json: (path) => get(path).then((r) => r.json() as Promise<unknown>),
+  emit,
+  readPrevious,
+  liveByMonth,
+  safeOriginal: original,
+  previous: Boolean(values.previous),
+});
 
 for (const [feedPath, $] of feedDocuments) {
   const rewriteReference = (raw: string) => {
@@ -537,8 +618,12 @@ await batches([...pages.keys()].filter((route) => /^story\/[a-zA-Z0-9_-]+\/$/.te
 // Gather only publicly exported editions; a calendar dot must never lead to a missing page.
 type ReportVisual = { kind: ReportKind; key: string; issueNumber: number; index: ReportLatestPage["index"] };
 const reportVisuals = new Map<string, ReportVisual>();
-const reportRoutes = [...pages].filter(([route, markup]) => /^(daily|weekly|monthly)\/(?:[0-9W-]+\/)?$/.test(route) && markup.includes('id="report-start"') && markup.includes("<canvas"));
-await batches(reportRoutes, async ([route]) => {
+const reportRoutes = [...pages.keys()].filter((route) => {
+  if (!/^(daily|weekly|monthly)\/(?:[0-9W-]+\/)?$/.test(route)) return false;
+  const markup = pageMarkup(route)!;
+  return markup.includes('id="report-start"') && markup.includes("<canvas");
+});
+await batches(reportRoutes, async (route) => {
   const [kindPart, key] = route.split("/");
   const kind = kindPart as ReportKind;
   try {
@@ -561,15 +646,15 @@ await batches(reportRoutes, async ([route]) => {
 });
 
 // Use the exact compiled CSS from the running site, including its desktop and phone layouts.
-const homeDocument = load(pages.get("")!);
+const homeDocument = load(pageMarkup("")!);
 const styleHref = homeDocument('link[rel="stylesheet"]').first().attr("href");
 if (!styleHref || !/^\/assets\/[a-zA-Z0-9_.-]+\.css$/.test(styleHref)) throw new Error("Original site stylesheet not found");
 await emit(styleHref.slice(1), new Uint8Array(await (await get(styleHref)).arrayBuffer()));
 // Newspaper mastheads use external SVG <use> references. Copy the original assets
 // and keep the fragment when converting them to the Pages subdirectory.
 const vectorRoutes = new Set<string>();
-for (const markup of pages.values()) {
-  const $ = load(markup);
+for (const route of pages.keys()) {
+  const $ = load(pageMarkup(route)!);
   $("use[href]").each((_i, el) => {
     const local = asLocal($(el).attr("href") ?? "");
     if (local && /^\/assets\/[a-zA-Z0-9_.-]+\.svg$/.test(local.pathname)) vectorRoutes.add(local.pathname);
@@ -598,8 +683,8 @@ const ogPageCardName = (raw: string | undefined): string | null => {
   return match ? match[1]! : null;
 };
 const ogPageNames = new Set<string>();
-for (const markup of pages.values()) {
-  const $ = load(markup);
+for (const route of pages.keys()) {
+  const $ = load(pageMarkup(route)!);
   const name = ogPageCardName($('meta[property="og:image"]').attr("content"));
   if (name) ogPageNames.add(name);
 }
@@ -617,6 +702,15 @@ await batches([...ogPageNames].sort(), async (name) => {
 // (search index, groups, report data) and the search/starred fallback card markup use the same map.
 const mediaRoutes = new Map<string, Set<string>>();
 const primaryMedia = new Set<string>();
+const previousMedia = new Set<string>();
+if (values.previous) {
+  try {
+    const history = JSON.parse((await readPrevious(".pages-asset-history.json")).toString("utf8"));
+    if (Array.isArray(history.current)) {
+      for (const file of history.current) if (typeof file === "string" && /^media\/[a-f0-9]+\.[a-z]+$/.test(file)) previousMedia.add(file);
+    }
+  } catch { /* A missing or malformed manifest leaves only the new-media admission limit. */ }
+}
 const collectMedia = (raw: string | null | undefined, primary = true) => {
   const local = raw ? asLocal(raw) : null;
   if (local && /^\/(?:api\/img-proxy|media\/)/.test(local.pathname)) {
@@ -652,8 +746,8 @@ const collectMediaTree = (value: unknown, maxWidth?: number, depth = 0, key = ""
   if (typeof value !== "object") return;
   for (const [name, child] of Object.entries(value)) collectMediaTree(child, maxWidth, depth + 1, name);
 };
-for (const [, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
-  const $ = load(markup);
+for (const route of [...pages.keys()].sort()) {
+  const $ = load(pageMarkup(route)!);
   $("img[src], video[poster]").each((_i, el) => { collectMedia($(el).attr("src")); collectMedia($(el).attr("poster")); });
   $("img[srcset], source[srcset]").each((_i, el) => { collectSrcset($(el).attr("srcset") ?? ""); });
 }
@@ -668,6 +762,7 @@ for (const group of groupReports.values()) for (const report of group.reports) c
 if (stats) for (const entry of stats.latest) collectMediaTree((entry as unknown as { image?: unknown }).image, 720);
 const media = new Map<string, string>();
 const mediaFailures: string[] = [];
+let mediaFailureCount = 0;
 async function fetchMedia(routes: Set<string>) {
   let bytes: Uint8Array | undefined;
   let type: string | undefined;
@@ -696,28 +791,32 @@ async function fetchMedia(routes: Set<string>) {
   if (!bytes) return { reason };
   const extensions: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif", "image/gif": "gif" };
   if (!type || !extensions[type]) return { reason: `unsupported content type ${type ?? "none"}` };
-  const file = `media/${createHash("sha256").update(bytes).digest("hex").slice(0, 20)}.${extensions[type]}`;
+  const file = `media/${createHash("sha256").update(bytes).digest("hex")}.${extensions[type]}`;
   return { file, bytes };
 }
 // Admit files in priority order even if downloads within a batch complete out of order.
 const orderedMedia = [...mediaRoutes].sort(([a], [b]) => Number(primaryMedia.has(b)) - Number(primaryMedia.has(a)));
-let mediaBytes = 0;
+let mediaBytes = BLOCK;
 let omittedMedia = 0;
 for (let i = 0; i < orderedMedia.length; i += 6) {
   const batch = orderedMedia.slice(i, i + 6);
   const downloads = await Promise.all(batch.map(async ([identity, routes]) => ({ identity, ...await fetchMedia(routes) })));
   for (const { identity, file, bytes, reason } of downloads) {
     if (!file || !bytes) {
-      mediaFailures.push(`${identity} (${reason})`);
+      mediaFailureCount++;
+      if (mediaFailures.length < 20) mediaFailures.push(`${identity} (${reason})`);
       continue;
     }
     if (!outputSizes.has(file)) {
-      if (mediaBytes + bytes.length > maxMediaBytes) {
+      // Reserve a band for existing/primary images. Optional new variants only enter below
+      // the low watermark; incumbents can stay until the hard cap.
+      const ceiling = primaryMedia.has(identity) || previousMedia.has(file) ? maxMediaBytes : Math.floor(maxMediaBytes * 0.9);
+      if (mediaBytes + allocatedFileBytes(bytes.length) > ceiling) {
         omittedMedia++;
         continue;
       }
       await emit(file, bytes);
-      mediaBytes += bytes.length;
+      mediaBytes += allocatedFileBytes(bytes.length);
     }
     media.set(identity, file);
   }
@@ -731,6 +830,7 @@ const externalMedia = (raw: string): string | null => {
   const safe = original(raw);
   if (!safe) return null;
   const url = new URL(safe);
+  if (url.protocol !== "https:") return null;
   if (url.pathname === "/api/img-proxy" || [...url.searchParams.keys()].some((key) => /^(?:sig|signature|exp|expires|x-amz-.+|x-goog-.+)$/i.test(key))) return null;
   return safe;
 };
@@ -740,7 +840,7 @@ const rewriteSrcset = (value: string, maxWidth?: number) => {
   const selected = kept.length ? kept : all.filter((c) => /^\d+w$/.test(c.descriptor)).sort((a, b) => Number.parseInt(a.descriptor, 10) - Number.parseInt(b.descriptor, 10)).slice(0, 1);
   return selected.flatMap(({ url, descriptor }) => {
     const file = mediaFile(url);
-    const rewritten = file ? publicUrl(file) : !asLocal(url) ? externalMedia(url) : null;
+    const rewritten = file ? mediaUrl(file) : !asLocal(url) ? externalMedia(url) : null;
     return rewritten ? [`${rewritten}${descriptor ? ` ${descriptor}` : ""}`] : [];
   }).join(", ");
 };
@@ -750,7 +850,7 @@ function rewriteMediaTree(value: unknown, maxWidth?: number, key = ""): unknown 
     const local = asLocal(value);
     if (local && /^\/(?:api\/img-proxy|media\/)/.test(local.pathname)) {
       const file = mediaFile(value);
-      return file ? publicUrl(file) : null;
+      return file ? mediaUrl(file) : null;
     }
     if (/^(?:url|src|poster|fullUrl|sourceUrl)$/i.test(key) && !local) return externalMedia(value);
     return value;
@@ -769,7 +869,7 @@ function mediaImage(source: unknown): { url: string; width?: number; height?: nu
   if (!file) return null;
   const candidates = typeof view.srcSet === "string" ? rewriteSrcset(view.srcSet, 720) : "";
   return {
-    url: publicUrl(file),
+    url: mediaUrl(file),
     ...(candidates ? { srcSet: candidates } : {}),
     ...(typeof view.width === "number" ? { width: view.width } : {}),
     ...(typeof view.height === "number" ? { height: view.height } : {}),
@@ -806,6 +906,9 @@ const clientSource = rawClientSource
 const clientHash = createHash("sha256").update(clientSource).digest("hex").slice(0, 12);
 const clientPath = `assets/snapshot-${clientHash}.js`;
 await emit(clientPath, clientSource);
+const archiveSource = await readFile(new URL("../deploy/pages/archive.js", import.meta.url), "utf8");
+const archiveScriptPath = `assets/archive-${createHash("sha256").update(archiveSource).digest("hex").slice(0, 12)}.js`;
+await emit(archiveScriptPath, archiveSource);
 const swSource = await readFile(new URL("../deploy/pages/sw.js", import.meta.url), "utf8");
 await emit("sw.js", swSource);
 // The shared brand config contains the development default URL, even though the
@@ -843,7 +946,7 @@ const extraCssPath = `assets/snapshot-${cssHash}.css`;
 await emit(extraCssPath, extraCss);
 const index = [...poolItems.values()].map((item) => {
   const v1 = items.get(item.id);
-  const detail = pages.get(`items/${item.id}/`);
+  const detail = pageMarkup(`items/${item.id}/`);
   let sourceLink = v1?.links.original ?? "";
   if (!sourceLink && detail) {
     const $ = load(detail);
@@ -890,12 +993,62 @@ const speculationRules = JSON.stringify({
     eagerness: "moderate",
   }],
 });
-for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b))) {
-  const $ = load(markup);
+// Move repeated line icons out of HTML while keeping the original SVG's sizing and ARIA.
+const iconShapes = new Map<string, string>();
+function useIcons($: ReturnType<typeof load>) {
+  $("svg[viewBox='0 0 24 24']").each((_i, node) => {
+    const svg = $(node);
+    if (!svg.children().length || svg.children().toArray().some((shape) => !/^(?:circle|ellipse|line|path|polygon|polyline|rect)$/.test(shape.tagName))) return;
+    const shape = svg.html()?.trim();
+    if (!shape || shape.length < 80 || /(?:id|style|href|class|on[a-z]+)=|url\(/i.test(shape)) return;
+    const key = `icon-${createHash("sha256").update(shape).digest("hex").slice(0, 20)}`;
+    iconShapes.set(key, shape);
+    svg.html(`<use href="__GAMEHOT_ICON_SPRITE__#${key}"></use>`);
+  });
+}
+for (const route of pages.keys()) {
+  const $ = load(pageMarkup(route)!);
+  useIcons($);
+  stagePage(route, $.html());
+}
+const spriteContent = '<svg xmlns="http://www.w3.org/2000/svg">' + [...iconShapes].sort(([a], [b]) => a.localeCompare(b))
+  .map(([key, shape]) => `<g id="${key}">${shape}</g>`).join("") + "</svg>";
+const spritePath = `assets/icons-${createHash("sha256").update(spriteContent).digest("hex").slice(0, 20)}.svg`;
+if (iconShapes.size) await emit(spritePath, spriteContent);
+
+for (const route of [...pages.keys()].sort()) {
+  const $ = load(pageMarkup(route)!.replaceAll("__GAMEHOT_ICON_SPRITE__", publicUrl(spritePath)));
   $("script, link[rel=modulepreload], link[rel=manifest], meta[name=aihot-release]").remove();
   $("html").attr("lang", "zh-CN");
   $("head").prepend(`<script>${themeInit}</script>`);
   $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script><script type="speculationrules">${speculationRules}</script>`);
+  if (mediaBase.href !== site.href) $("head").append($("<meta>").attr({ name: "snapshot-media-root", content: mediaBase.href }));
+  // The archive shelf only exists in the static snapshot, so it joins the sidebar here rather than in the
+  // shared navigation. Cloning the changelog row keeps the engine's own classes and icon sizing.
+  $('nav[aria-label="主导航"]').each((_i, el) => {
+    const nav = $(el);
+    if (nav.find("[data-snapshot-archive-link]").length) return;
+    const sample = nav.find("a").filter((_j, link) => $(link).text().trim() === "更新日志").first();
+    if (!sample.length) return;
+    const link = sample.clone();
+    link.attr("href", publicUrl("archive/")).removeAttr("aria-current").attr("data-snapshot-archive-link", "");
+    link.find('[aria-label="有新的更新"]').remove();
+    const label = link.find("span").last();
+    if (label.length) label.text("过刊架"); else link.text("过刊架");
+    sample.after(link);
+  });
+  if (route === "more/") {
+    const entry = $('main a[href="/changelog"]').first().closest("li");
+    if (entry.length) {
+      const archive = entry.clone();
+      const link = archive.find("a").first();
+      // The link rewriter below handles absolute public URLs separately from live reader URLs.
+      link.removeAttr("href").attr("data-snapshot-archive-link", "");
+      link.find('[aria-label="有新的更新"]').remove();
+      link.children("span").last().text("过刊架");
+      entry.before(archive);
+    }
+  }
   if (route === "about/") {
     const canvas = $("canvas[data-about-river]").first().length ? $("canvas[data-about-river]").first() : $('section[aria-labelledby="how"] canvas').first();
     const river = canvas.parent();
@@ -1096,6 +1249,24 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
       link.attr("href", publicUrl(dest) + (local.hash || ""));
       return;
     }
+    const deepFilter = dest?.match(/^filtered\/(all|selected)\/([^/]+)\/page\/(\d+)\/$/);
+    if (deepFilter) {
+      const params = new URLSearchParams();
+      if (deepFilter[1] === "selected") params.set("scope", "selected");
+      params.set("page", deepFilter[3]!);
+      const key = deepFilter[2]!;
+      if (key.startsWith("s-")) params.set("section", key.slice(2));
+      else if (key.startsWith("p-")) params.set("platform", key.slice(2));
+      else if (key === "first-party") params.set("channel", "firstParty");
+      else params.set("category", key);
+      link.attr("href", publicUrl(`search/?${params}`));
+      return;
+    }
+    const topicPage = dest?.match(/^topics\/([^/]+)\/page\/\d+\/$/);
+    if (topicPage && pages.has(`topics/${topicPage[1]}/`)) {
+      link.attr("href", publicUrl(`topics/${topicPage[1]}/`));
+      return;
+    }
     const missingId = local.pathname.match(/^\/items\/([a-zA-Z0-9_-]+)$/)?.[1];
     const fallback = missingId ? original(items.get(missingId)?.links.original ?? "") : null;
     if (fallback) link.attr({ href: fallback, target: "_blank", rel: "noopener noreferrer" });
@@ -1110,6 +1281,7 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     }
     else link.removeAttr("href");
   });
+  $("[data-snapshot-archive-link]").attr("href", publicUrl("archive/")).removeAttr("target rel");
   $("form[role=search]").attr({ action: publicUrl("search/"), method: "get" });
   $("button[title='更多操作'], button[aria-label='更多操作'], button[aria-label='导入文件'], button[data-starred-io]").remove();
   $("button").filter((_i, el) => ["导入文件", "导出"].includes($(el).text().trim())).remove();
@@ -1131,12 +1303,15 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
     const local = raw ? asLocal(raw) : null;
     if (local) {
       const file = media.get(mediaIdentity(local));
-      if (file) node.attr(attribute, publicUrl(file));
+      if (file) node.attr(attribute, mediaUrl(file));
       else { node.removeAttr(attribute); if (attribute === "src") node.attr("hidden", ""); }
     } else if (raw && !externalMedia(raw)) {
       node.removeAttr(attribute); if (attribute === "src") node.attr("hidden", "");
+    } else if (raw && attribute === "src") {
+      node.attr({ referrerpolicy: "no-referrer", onerror: "this.hidden=true" });
     }
   });
+  $("img").attr("referrerpolicy", "no-referrer");
   $("img[srcset], source[srcset]").each((_i, el) => {
     const node = $(el);
     const rewritten = rewriteSrcset(node.attr("srcset") ?? "");
@@ -1193,6 +1368,7 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   }
   $("use[href]").each((_i, el) => {
     const use = $(el);
+    if (use.attr("href")?.startsWith(publicUrl(spritePath) + "#")) return;
     const local = asLocal(use.attr("href") ?? "");
     if (local && vectors.has(local.pathname)) use.attr("href", publicUrl(local.pathname.slice(1)) + local.hash);
     else if (local) use.removeAttr("href");
@@ -1241,51 +1417,53 @@ for (const [route, markup] of [...pages].sort(([a], [b]) => a.localeCompare(b)))
   }
   await emit(`${route}index.html`, $.html());
 }
-// Keep the first screen small while letting the static selected feed load all
-// published timeline cards as the reader scrolls. Chunks contain the same
-// sanitized original components as the first page and are content-addressed.
+// Keep the first screen small while letting the static selected feed load later cards as the
+// reader scrolls. Each day's remaining cards live in a stable per-day file, so a half-hourly
+// publish rewrites only the days that changed instead of every content-addressed chunk.
 const firstChunkSize = 15;
-const nextChunkSize = 40;
-for (const route of ["", ...selectedFilters]) {
+for (const route of [""]) {
   const file = `${route}index.html`;
   const $ = load(await readFile(path.join(output, file), "utf8"));
   const sections = $("main section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? ""));
   const root = sections.first().parent();
-  const chunks: string[][] = [];
+  if (!root.length) continue;
+  const bucket = "assets/timeline/home/";
+  const days: string[] = [];
+  const dayHtml = new Map<string, string>();
   let seen = 0;
   sections.each((_i, el) => {
     const section = $(el);
+    const day = section.attr("aria-label")!;
     const slots = section.find("li[data-card-key]").toArray();
-    let pos = 0;
-    while (pos < slots.length) {
-      if (seen < firstChunkSize) {
-        const count = Math.min(firstChunkSize - seen, slots.length - pos);
-        seen += count; pos += count; continue;
-      }
-      const number = Math.floor((seen - firstChunkSize) / nextChunkSize);
-      const count = Math.min(nextChunkSize - ((seen - firstChunkSize) % nextChunkSize), slots.length - pos);
+    const keep = Math.max(0, firstChunkSize - seen);
+    const removed = slots.slice(keep);
+    if (removed.length) {
       const fragment = section.clone();
       fragment.find("li[data-card-key]").remove();
       const list = fragment.find("ol").first();
-      for (const slot of slots.slice(pos, pos + count)) list.append($.html(slot));
-      (chunks[number] ??= []).push($.html(fragment));
-      seen += count; pos += count;
+      for (const slot of removed) list.append($.html(slot));
+      dayHtml.set(day, $.html(fragment));
+      days.push(day);
     }
-    const keep = Math.max(0, firstChunkSize - (seen - slots.length));
-    slots.slice(keep).forEach((slot) => $(slot).remove());
+    seen += slots.length;
+    removed.forEach((slot) => $(slot).remove());
     if (!section.find("li[data-card-key]").length) section.remove();
   });
-  if (!chunks.length || !root.length) continue;
-  const paths: string[] = [];
-  for (const fragments of chunks) {
-    const data = JSON.stringify(fragments);
-    const hash = createHash("sha256").update(data).digest("hex").slice(0, 20);
-    const chunkPath = `assets/timeline-${hash}.json`;
-    await emit(chunkPath, data);
-    paths.push(chunkPath);
+  if (!days.length) continue;
+  const index: Array<{ day: string; path: string }> = [];
+  for (const day of days) {
+    const content = JSON.stringify([dayHtml.get(day)!]);
+    const hash = createHash("sha256").update(content).digest("hex").slice(0, 20);
+    const path = `${bucket}${day}-${hash}.json`;
+    await emit(path, content);
+    index.push({ day, path });
   }
+  const indexContent = JSON.stringify(index);
+  const indexHash = createHash("sha256").update(indexContent).digest("hex").slice(0, 20);
+  const indexPath = `${bucket}index-${indexHash}.json`;
+  await emit(indexPath, indexContent);
   const loader = $('<div class="snapshot-feed-loader" data-snapshot-feed=""><button type="button" data-snapshot-more="">加载更多</button><span role="status" aria-live="polite"></span></div>');
-  loader.attr("data-snapshot-chunks", JSON.stringify(paths));
+  loader.attr("data-snapshot-day-index", indexPath);
   root.append(loader);
   await emit(file, $.html());
 }
@@ -1378,10 +1556,74 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
   (feedPage.length ? feedPage.children("nav[aria-label='分页']") : $("main > div > div.pb-6 > nav[aria-label='分页']")).remove();
   await emit("search/index.html", $.html());
 }
+// The archive shelf lists every Beijing month as a printable-looking issue. Covers are deterministic
+// (a brand-teal gradient, noise and a month glyph), so rebuilding a quiet site changes no cover bytes.
+{
+  const $ = load(await readFile(path.join(output, "all/index.html"), "utf8"));
+  const title = `过刊架 · ${SITE.name}`;
+  const description = `${SITE.name} 的过刊架：按北京时间的月份翻阅更早的游戏资讯，每月一期，可搜索。`;
+  const archiveUrl = publicUrl("archive/");
+  const image = publicUrl("og/site.png");
+  const upsertHead = (selector: string, tag: string, attrs: Record<string, string>) => {
+    const existing = $(selector);
+    if (existing.length) existing.attr(attrs);
+    else $("head").append($(`<${tag}>`).attr(attrs));
+  };
+  $("body").attr("data-snapshot-view", "archive");
+  if ($("title").length) $("title").text(title); else $("head").append($("<title></title>").text(title));
+  upsertHead('link[rel="canonical"]', "link", { rel: "canonical", href: archiveUrl });
+  upsertHead('meta[name="description"]', "meta", { name: "description", content: description });
+  upsertHead('meta[property="og:title"]', "meta", { property: "og:title", content: title });
+  upsertHead('meta[property="og:description"]', "meta", { property: "og:description", content: description });
+  upsertHead('meta[property="og:url"]', "meta", { property: "og:url", content: archiveUrl });
+  upsertHead('meta[property="og:image"]', "meta", { property: "og:image", content: image });
+  upsertHead('meta[name="twitter:title"]', "meta", { name: "twitter:title", content: title });
+  upsertHead('meta[name="twitter:description"]', "meta", { name: "twitter:description", content: description });
+  upsertHead('meta[name="twitter:image"]', "meta", { name: "twitter:image", content: image });
+
+  const covers = archiveIndex.map((month) => {
+    const [year, index] = month.month.split("-");
+    const hue = 165 + (parseInt(createHash("sha256").update(month.month).digest("hex").slice(0, 4), 16) % 45);
+    return `<li><button type="button" class="snapshot-cover" style="--cover-h: ${hue}" data-archive-month="${month.month}" aria-pressed="false">
+      <span class="snapshot-cover-month">${year} 年</span>
+      <span class="snapshot-cover-year">${index} 月</span>
+      <span class="snapshot-cover-glyph" aria-hidden="true">${index}</span>
+      <span class="snapshot-cover-count">${month.count.toLocaleString("zh-CN")} 条</span>
+    </button></li>`;
+  }).join("");
+  const host = $("[data-feed-list]").first().length ? $("[data-feed-list]").first().parent() : $("main > div > div.pb-6").first();
+  const pagination = $("nav[aria-label='分页']");
+  pagination.remove();
+  host.empty().append(`<div class="snapshot-archive" data-archive data-archive-index="${publicUrl("archive/index.json")}" data-archive-timezone="${BEIJING_TIMEZONE}">
+    <div class="snapshot-archive-intro">
+      <h1 class="snapshot-title">过刊架</h1>
+      <p class="snapshot-archive-lead">精选和时间线只放最近的报道，往前的日子按月装订在这里。点开一期慢慢翻，或者直接搜标题、摘要和来源。</p>
+    </div>
+    <form class="snapshot-archive-search" role="search">
+      <input class="snapshot-search-input" type="search" name="q" placeholder="在过刊里搜标题、摘要或来源" aria-label="搜索过刊" data-archive-search>
+    </form>
+    <p class="snapshot-archive-status" role="status" aria-live="polite"></p>
+    <ul class="snapshot-archive-months" data-archive-months>${covers}</ul>
+    <div class="snapshot-archive-results" data-archive-results></div>
+  </div>`);
+  $("head").append(`<script defer src="${publicUrl(archiveScriptPath)}"></script>`);
+  await emit("archive/index.html", $.html());
+  $("[data-archive]").attr("data-archive-fallback", "true");
+  $("[data-archive-months], .snapshot-archive-intro, .snapshot-archive-search").remove();
+  $("[data-archive]").prepend($("<p>").text("网页已移至过刊或无法找到。"));
+  $("title").text(`阅读过刊 · ${SITE.name}`);
+  upsertHead('meta[name="robots"]', "meta", { name: "robots", content: "noindex" });
+  await emit("404.html", $.html());
+}
 await emit(".nojekyll", "");
 if (mediaFailures.length) {
-  console.warn(`Media not saved (${mediaFailures.length}):`);
+  console.warn(`Media not saved (${mediaFailureCount}, showing up to 20):`);
   for (const failure of mediaFailures.sort()) console.warn(`  ${failure}`);
 }
 if (omittedMedia) console.warn(`Omitted ${omittedMedia} image renditions to stay within the ${maxMediaBytes}-byte media budget.`);
-console.log(`Exported ${pages.size} original reader pages, ${timeline.cards.length} selected cards, ${index.length} searchable items, ${media.size} images (${failed.size} unavailable detail pages, ${mediaFailures.length} images not saved).`);
+console.log("Pages budget " + JSON.stringify({
+  files: outputSizes.size, bytes: outputBytes, stagedHtmlBytes: stagedBytes, allocated: outputAllocated, directories: outputDirectories.size + 1,
+  mediaAllocated: mediaBytes, limits: { files: LIMITS.totalRoutes, allocated: maxSnapshotBytes, mediaAllocated: maxMediaBytes },
+  dimensions: Object.fromEntries([...dimensionUsage].map(([key, { files, allocated }]) => [key, { files, allocated, limits: LIMITS.dimensions[key] }])),
+}));
+console.log(`Exported ${pages.size} original reader pages, ${timeline.cards.length} selected cards, ${index.length} searchable items, ${media.size} images (${failed.size} unavailable detail pages, ${mediaFailureCount} images not saved).`);
