@@ -3,7 +3,7 @@
 // rebuild one month's bucket without re-reading the rest of the archive.
 import type { ArchiveItem, ArchiveMonth, ArchivePageResponse } from "@aihot/contracts/site";
 import type { CategoryKey, ChannelKey } from "@aihot/contracts/taxonomy";
-import { beijingMidnight } from "@aihot/contracts/time";
+import { BEIJING_TIMEZONE, beijingMidnight } from "@aihot/contracts/time";
 import { QueryError } from "../http/respond.ts";
 import { one, sql } from "../db.ts";
 import { browsedCondition } from "./scope.ts";
@@ -120,12 +120,12 @@ export async function loadArchiveMonths(now: Date = new Date()): Promise<Archive
       ORDER BY p.timeline_at DESC, p.article_id DESC
       OFFSET ${ARCHIVE_MAX_ITEMS + 2_000 - 1} LIMIT 1
     ), eligible AS (
-      SELECT to_char(p.timeline_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM') AS month,
+      SELECT to_char(p.timeline_at AT TIME ZONE ${BEIJING_TIMEZONE}, 'YYYY-MM') AS month,
         p.article_id, p.updated_at, p.timeline_at, s.name
       FROM publications p JOIN sources s ON s.id = p.source_id
       WHERE ${browsedCondition(now)}
         AND p.timeline_at >= coalesce(
-          (SELECT date_trunc('month', timeline_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' FROM oldest),
+          (SELECT date_trunc('month', timeline_at AT TIME ZONE ${BEIJING_TIMEZONE}) AT TIME ZONE ${BEIJING_TIMEZONE} FROM oldest),
           '-infinity'::timestamptz)
     )
     SELECT month, count(*) AS count, max(updated_at) AS updated_at,

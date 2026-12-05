@@ -12,7 +12,7 @@ import { BLOCK, LIMITS, allocatedFileBytes, directoriesOf, type DimensionKey } f
 import { exportArchive } from "./pages-archive.ts";
 import { SITE } from "@aihot/site";
 import { PAGES_MODULES } from "@aihot/site/modules/pages";
-import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
+import { BEIJING_TIMEZONE, beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { isChannelKey } from "../packages/contracts/src/taxonomy.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
 import { isHardwareReport } from "../industry/discovery.ts";
@@ -1594,7 +1594,7 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
   const host = $("[data-feed-list]").first().length ? $("[data-feed-list]").first().parent() : $("main > div > div.pb-6").first();
   const pagination = $("nav[aria-label='分页']");
   pagination.remove();
-  host.empty().append(`<div class="snapshot-archive" data-archive data-archive-index="${publicUrl("archive/index.json")}">
+  host.empty().append(`<div class="snapshot-archive" data-archive data-archive-index="${publicUrl("archive/index.json")}" data-archive-timezone="${BEIJING_TIMEZONE}">
     <div class="snapshot-archive-intro">
       <h1 class="snapshot-title">过刊架</h1>
       <p class="snapshot-archive-lead">精选和时间线只放最近的报道，往前的日子按月装订在这里。点开一期慢慢翻，或者直接搜标题、摘要和来源。</p>

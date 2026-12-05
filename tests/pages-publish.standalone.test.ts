@@ -1373,12 +1373,14 @@ test("Pages degrades cleanly when search-feed.json fails, renders local starred 
     const page = await browser.newPage();
     page.setDefaultTimeout(3000);
     const imageUrl = `${published}media/abcdef12345678901234.png`;
+    const image = await sharp({ create: { width: 12, height: 8, channels: 3, background: "blue" } }).png().toBuffer();
     const entries = [{ id: "retry1", title: "降级搜索条目", summary: "索引降级摘要", available: true, day: "2026-11-20", image: { url: imageUrl, alt: "封面" } }];
     let failIndex = false;
     let indexHits = 0;
     const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div data-feed-page="" class="pb-6"><input id="site-search"><p data-search-status></p><div data-search-results></div></div></div></main></body>`;
     await page.route("https://example.invalid/**", async (route) => {
       const target = route.request().url();
+      if (target === imageUrl) { await route.fulfill({ contentType: "image/png", body: image }); return; }
       if (target.endsWith("search-feed.json")) { await route.fulfill({ status: 503, body: "unavailable" }); return; }
       if (target.endsWith("search-index.json")) {
         indexHits++;

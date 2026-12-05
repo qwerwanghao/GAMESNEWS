@@ -4,6 +4,7 @@
   const root = document.querySelector("[data-archive]");
   if (!(root instanceof HTMLElement)) return;
   const indexUrl = new URL(root.dataset.archiveIndex, document.baseURI);
+  const dateFormatter = new Intl.DateTimeFormat("zh-CN", { timeZone: root.dataset.archiveTimezone });
   const input = root.querySelector("[data-archive-search]");
   const status = root.querySelector("[role=status]");
   const results = root.querySelector("[data-archive-results]");
@@ -68,7 +69,7 @@
     const meta = document.createElement("p");
     meta.className = "snapshot-archive-meta";
     const date = new Date(item.publishedAt || item.timelineAt);
-    const stamp = Number.isNaN(date.getTime()) ? "" : new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai" }).format(date);
+    const stamp = Number.isNaN(date.getTime()) ? "" : dateFormatter.format(date);
     meta.textContent = [item.source, stamp, item.category].filter(Boolean).join(" · ");
     article.append(meta);
     if (typeof item.summary === "string" && item.summary.trim()) {
