@@ -161,7 +161,7 @@ rm -f -- "$scratch/push.pack"
 require_space "$scratch" "$((pack_kib + 128 * mib))" before-push
 
 # An unavailable repository size is a closed gate. No push has occurred at this point.
-repo_kib=$(curl --disable --fsS --max-time 10 "https://api.github.com/repos/$GAMEHOT_PAGES_REPO" \
+repo_kib=$(curl --disable -fsS --max-time 10 "https://api.github.com/repos/$GAMEHOT_PAGES_REPO" \
   | python3 -c 'import json, sys; n = json.load(sys.stdin)["size"]; assert type(n) is int and 0 <= n < 2**53; print(n)') || {
   printf '%s\n' 'Cannot verify the published repository size; refusing to push.' >&2
   exit 1

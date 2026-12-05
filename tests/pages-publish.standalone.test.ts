@@ -688,10 +688,17 @@ for arg in "$@"; do
 done
 exit 1
 DOCKER
+realcurl=$(command -v curl)
+printf '{"size":1}\n' > "$fixture/repository.json"
 cat > "$fixture/bin/curl" <<'CURL'
 #!/usr/bin/env bash
-echo '{"size":1}'
+set -euo pipefail
+args=("$@")
+[[ ${"$"}{args[-1]} == https://api.github.com/repos/example/test ]]
+args[-1]="file://__REPOSITORY_JSON__"
+exec "__REALCURL__" --proto '=file' "${"$"}{args[@]}"
 CURL
+sed -i "s|__REALCURL__|$realcurl|; s|__REPOSITORY_JSON__|$fixture/repository.json|" "$fixture/bin/curl"
 chmod +x "$fixture/bin/git" "$fixture/bin/docker" "$fixture/bin/curl"
 export PATH="$fixture/bin:$PATH"
 export HOME="$fixture/home"
