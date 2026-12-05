@@ -3,7 +3,7 @@
 //; its address from SITE_URL.
 import type { MetaDescriptor } from "react-router";
 import { REPORT_NAMES, reportDateLabel, type ReportDetail, type StoryDetail, type TimelineFilters } from "@aihot/contracts/site";
-import { isCategoryKey, isChannelKey, isPlatformKey, isSectionKey } from "@aihot/contracts/taxonomy";
+import { isCategoryKey, isChannelKey, isSectionKey } from "@aihot/contracts/taxonomy";
 import { SITE, subjectAfter, withSubject } from "@aihot/site";
 
 /**
@@ -48,29 +48,27 @@ export function listPath(path: string, params: Record<string, string | number | 
   return qs ? `${path}?${qs}` : path;
 }
 
-/** The feed filters an address asks for; an unknown channel, category, section or platform means none. */
+/** The feed filters an address asks for; an unknown channel, category or section means none. */
 export function readFilters(params: URLSearchParams): TimelineFilters {
   const channel = params.get("channel") ?? "all";
   const category = params.get("category");
   const section = params.get("section");
-  const platform = params.get("platform");
   return {
     channel: isChannelKey(channel) ? channel : "all",
     category: category && isCategoryKey(category) ? category : null,
     tag: params.get("tag")?.trim() || null,
     section: section && isSectionKey(section) ? section : null,
-    platform: platform && isPlatformKey(platform) ? platform : null,
   };
 }
 
 /** Feed filters as list address parameters: the default channel and unset filters are left out. */
 export function filterParams(f: TimelineFilters) {
-  return { channel: f.channel === "all" ? null : f.channel, category: f.category, tag: f.tag, section: f.section ?? null, platform: f.platform ?? null };
+  return { channel: f.channel === "all" ? null : f.channel, category: f.category, tag: f.tag, section: f.section ?? null };
 }
 
 /** Filter combinations are browsing views; the unfiltered feed and its archive pages remain indexable. */
 export function hasFeedFilters(filters: TimelineFilters | undefined): boolean {
-  return !!filters && (filters.channel !== "all" || !!filters.category || !!filters.tag || !!filters.section || !!filters.platform);
+  return !!filters && (filters.channel !== "all" || !!filters.category || !!filters.tag || !!filters.section);
 }
 
 /** "Title · Site". */

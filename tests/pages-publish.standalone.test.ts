@@ -10,7 +10,6 @@ import sharp from "sharp";
 import { load } from "cheerio";
 import { chromium } from "@playwright/test";
 import { SITE_ROOT_META } from "../deploy/pages/site-root.ts";
-import { HARDWARE_PLATFORM_GROUPS, INDUSTRY_PLATFORM_GROUPS, PLATFORM_GROUPS } from "../industry/platforms.ts";
 
 const published = "https://example.invalid/gamehot/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
@@ -49,7 +48,6 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
           : url.pathname === "/api/site/timeline" ? options.timeline ?? { cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } }
           : url.pathname === "/api/site/pool" ? { pageCount: 1, items: (url.searchParams.get("channel") === "firstParty" ? options.firstParty ?? options.pool : options.pool) ?? [] }
           : url.pathname === "/api/site/hot" ? { entries: [] }
-          : url.pathname === "/api/site/archive/months" ? []
           : url.pathname === "/api/site/stats" ? options.stats ?? { latest: [], sampleSources: [] }
           : url.pathname.startsWith("/api/site/groups/") ? options.group ?? { reports: [] }
           : url.pathname.includes("/navigation/") ? { items: [] }
@@ -98,60 +96,32 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
   return { output, requested, source, status, stdout, stderr, cleanup: () => rm(directory, { recursive: true, force: true }) };
 }
 
-test("Pages preserves combined filters, scope and page on desktop and mobile", async () => {
-  const combined = "/all?channel=firstParty&category=game-releases&section=releases&platform=steam";
+test("Pages preserves combined filters, scope, pagination, and folded pool groups on desktop and mobile", async () => {
+  const combined = "/all?channel=firstParty&category=game-releases&section=releases";
   const params = new URL(combined, published).searchParams;
   const date = "2026-11-20T10:00:00Z";
   const row = (id: string, extra = {}) => ({ id, title: `Steam 游戏 ${id}`, category: "game-releases", tags: ["Steam", "游戏发售"],
     publishedAt: date, timelineAt: date, source: { name: "信源" }, selected: true, channel: "news", ...extra });
-  const matching = Array.from({ length: 41 }, (_, i) => row(`game${i + 1}`, { selected: i === 0 }));
+  const matching = Array.from({ length: 41 }, (_, i) => row(`game${i + 1}`, {
+    selected: i === 0,
+    ...(i === 0 ? { group: { factId: "fact-pool-1", additionalSourceCount: 1, reportCount: 2 } } : {}),
+  }));
   const excluded = [
     row("review", { category: "opinion" }),
-    row("mobile", { title: "安卓游戏", tags: ["手游"] }),
-    row("eizo-monitor", {
-      title: "Samsung Display 向 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge CG3200X 专业显示器",
-      summary: "Samsung Display 宣布向日本专业显示器厂商 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge 系列首款自发光显示器 CG3200X，该机型计划 12 月初在日本发售。",
-      category: "platform-offers",
-      tags: ["平台动态", "游戏硬件"],
-      selected: false,
-    }),
-    row("eizo-industry", {
-      title: "TCL CSOT 展出 27 英寸 QHD 原生 1250 Hz 游戏面板原型",
-      summary: "TCL CSOT 展示高刷游戏面板技术。",
-      category: "industry",
-      tags: ["行业动态", "游戏硬件"],
-      selected: false,
-    }),
-    row("sw2-pad-neg", {
-      title: "任天堂 Switch 2 Pro 手柄明确不支持 PC",
-      summary: "官方确认只兼容 Switch 2。",
-      category: "platform-offers",
-      tags: ["平台动态", "游戏硬件"],
-      selected: false,
-    }),
-    row("sw2-pad-dual", {
-      title: "8BitDo Ultimate 2 手柄发布：支持 PC 与 Switch 2 双平台",
-      summary: "附带 2.4G 接收器。",
-      category: "platform-offers",
-      tags: ["平台动态", "游戏硬件"],
-      selected: false,
-    }),
-    row("wine-tech", {
-      title: "Wine 11.23 发布，新增 ARM64 macOS 支持并升级 vkd3d 2.2",
-      summary: "Wine 11.23 带来 ARM64 macOS 支持与 vkd3d 2.2 更新。",
-      category: "industry",
-      tags: ["行业动态", "PC"],
-      selected: false,
-    }),
+    row("mobile", { title: "安卓游戏更新", category: "game-updates", tags: ["手游"] }),
+    row("hardware-item", { title: "GeForce RTX 5090 显卡", category: "platform-offers", tags: ["游戏硬件"], selected: false }),
+    row("wine-tech", { title: "Wine 11.23 发布", category: "industry", tags: ["行业动态"], selected: false }),
   ];
+  const poolCard = (id: string, hasGroup = false) =>
+    `<section aria-label="2026-11-20"><ol><li><article data-item-id="${id}"><a href="/items/${id}">游戏 ${id}</a>${hasGroup ? '<button type="button" data-group-toggle="" aria-expanded="false">另外 1 家也报道了</button>' : ""}</article></li></ol></section>`;
   const fixture = await exportFixture({
     home: `<a href="${combined}&amp;page=2">组合第二页</a><a href="${combined.slice(4)}">精选组合</a>`,
     htmlByPath: {
-      "/all": '<h1>全部动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?section=releases">新作发售</a><a href="/all?channel=firstParty">官方公告</a></nav><nav aria-label="按平台找全部动态"><a href="/all?platform=pc" data-platform-group="pc">PC</a><div data-platform-children="pc" hidden><a href="/all?platform=steam">Steam</a></div></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button>',
-      "/all?platform=steam": '<button type="button" aria-label="筛选">筛选</button>',
+      "/all": `<h1>全部动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?section=releases">新作发售</a><a href="/all?channel=firstParty">官方公告</a></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button><div data-feed-list="" class="transition-opacity">${poolCard("game1", true)}</div>`,
     },
     pool: [...matching, ...excluded, row("unofficial")],
     firstParty: [...matching, ...excluded],
+    group: { reports: [{ id: "game1", title: "游戏 game1", source: { name: "信源" }, originalUrl: "https://example.org/1" }, { id: "game-dup", title: "同事件跟进报道", source: { name: "另一媒体" }, originalUrl: "https://example.org/2" }] },
   });
   try {
     assert.equal(fixture.status, 0, fixture.stderr);
@@ -162,6 +132,9 @@ test("Pages preserves combined filters, scope and page on desktop and mobile", a
     assert.deepEqual(Object.fromEntries(second.searchParams), { ...Object.fromEntries(params), page: "2" });
     const featured = new URL(lookup["精选组合"]!);
     assert.deepEqual(Object.fromEntries(featured.searchParams), { ...Object.fromEntries(params), scope: "selected" });
+
+    const $all = load(await readFile(path.join(fixture.output, "all/index.html"), "utf8"));
+    assert.ok($all('article[data-item-id="game1"] button[data-group-toggle]').attr("data-snapshot-group"), "pool card carries data-snapshot-group");
 
     const browser = await chromium.launch({ headless: true });
     try {
@@ -183,39 +156,23 @@ test("Pages preserves combined filters, scope and page on desktop and mobile", a
       await previous.click();
       await page.locator('article[data-item-id="game1"]').waitFor();
       assert.equal(await page.locator("article[data-item-id]").count(), 40);
-      const platform = page.getByRole("link", { name: "PC", exact: true });
-      assert.deepEqual(Object.fromEntries(new URL((await platform.getAttribute("href"))!).searchParams), { ...Object.fromEntries(params), platform: "pc" });
+      await page.locator('article[data-item-id="game1"] button[data-group-toggle]').click();
+      await page.getByText("同事件跟进报道").waitFor();
       await page.locator("#site-search").fill("game1");
       assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), { ...Object.fromEntries(params), q: "game1" });
-      assert.deepEqual(Object.fromEntries(new URL((await platform.getAttribute("href"))!).searchParams), { ...Object.fromEntries(params), q: "game1", platform: "pc" });
       await page.goto(featured.href);
       await page.locator('article[data-item-id="game1"]').waitFor();
       assert.equal(await page.locator("article[data-item-id]").count(), 1);
-      await page.goto(`${published}search/?q=game&platform=steam`);
+      await page.goto(`${published}search/?q=game&section=releases`);
       await page.getByRole("link", { name: "下一页" }).waitFor();
       await page.locator("#site-search").fill("");
       const next = new URL((await page.getByRole("link", { name: "下一页" }).getAttribute("href"))!);
-      assert.deepEqual(Object.fromEntries(next.searchParams), { platform: "steam", page: "2" });
-      const searchIndex = JSON.parse(await readFile(path.join(fixture.output, "search-index.json"), "utf8")) as Array<{ id: string; platforms?: string[] }>;
-      const eizoEntry = searchIndex.find((entry) => entry.id === "eizo-monitor");
-      assert.ok(eizoEntry?.platforms?.includes("hw-monitor"), "monitor item retains hw-monitor in exported search-index.json");
-      assert.ok(!eizoEntry?.platforms?.includes("ind-tech"), "monitor item is excluded from ind-tech in exported search-index.json");
-      const eizoIndustryEntry = searchIndex.find((entry) => entry.id === "eizo-industry");
-      assert.ok(!eizoIndustryEntry?.platforms?.some((p) => p.startsWith("hw-")), "non-hardware category is excluded from hw-* in exported search-index.json");
-      assert.ok(!eizoIndustryEntry?.platforms?.includes("ind-tech"), "display panel industry item is excluded from ind-tech in exported search-index.json");
-      const sw2PadNegEntry = searchIndex.find((entry) => entry.id === "sw2-pad-neg");
-      assert.ok(sw2PadNegEntry?.platforms?.includes("hw-switch2") && sw2PadNegEntry?.platforms?.includes("hw-handheld"));
-      assert.ok(!sw2PadNegEntry?.platforms?.includes("hw-controller") && !sw2PadNegEntry?.platforms?.includes("hw-pc"));
-      const sw2PadDualEntry = searchIndex.find((entry) => entry.id === "sw2-pad-dual");
-      assert.ok(sw2PadDualEntry?.platforms?.includes("hw-controller") && sw2PadDualEntry?.platforms?.includes("hw-pc"));
-      await page.goto(`${published}search/?section=industry&platform=ind-tech`);
-      await page.locator('article[data-item-id="wine-tech"]').waitFor();
-      assert.deepEqual(await page.locator("article[data-item-id]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-item-id"))), ["wine-tech"]);
+      assert.deepEqual(Object.fromEntries(next.searchParams), { section: "releases", page: "2" });
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.goto(`${published}filtered/all/p-steam/`);
+      await page.goto(`${published}filtered/all/s-releases/`);
       await page.getByRole("button", { name: "筛选" }).click();
       const official = page.getByRole("dialog").getByRole("link", { name: "官方公告" });
-      assert.deepEqual(Object.fromEntries(new URL((await official.getAttribute("href"))!).searchParams), { channel: "firstParty", platform: "steam" });
+      assert.equal(new URL((await official.getAttribute("href"))!).pathname, "/gamehot/filtered/all/first-party/");
     } finally { await browser.close(); }
   } finally { await fixture.cleanup(); }
 });
@@ -447,8 +404,15 @@ test("Pages saves all required outputs at the file boundary and yields optional 
 
     assert.equal(exact.status, 0, exact.stderr);
     assert.equal((await readdir(exact.output, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).length, required + 1);
-    for (const file of [...feedPaths, "search/index.html", "search-index.json", "search-feed.json", "archive/index.html", "404.html", "items/extra/index.html"]) {
+    for (const file of [...feedPaths, "search/index.html", "search-index.json", "search-feed.json", "items/extra/index.html"]) {
       assert.ok((await readFile(path.join(exact.output, file))).length > 0, file);
+    }
+    for (const removed of ["archive/index.html", "archive/index.json", "404.html"]) {
+      await assert.rejects(readFile(path.join(exact.output, removed)), { code: "ENOENT" }, removed);
+    }
+    for (const pageFile of ["index.html", "more/index.html"]) {
+      const content = await readFile(path.join(exact.output, pageFile), "utf8");
+      assert.ok(!content.includes("过刊架") && !content.includes("data-snapshot-archive-link"), pageFile);
     }
     await assert.rejects(readdir(path.join(exact.output, "media")), { code: "ENOENT" });
     assert.notEqual(overflow.status, 0);
@@ -742,8 +706,6 @@ for arg in "$@"; do
     snapshot=${"$"}{arg#type=bind,source=}
     snapshot=${"$"}{snapshot%,target=/snapshot}
     printf 'new site\n' > "$snapshot/index.html"
-    mkdir -p "$snapshot/archive"
-    printf '{"months":[],"total":0}\n' > "$snapshot/archive/index.json"
     if [[ ${"$"}{PUBLISH_FIXTURE_OVERFLOW:-0} == 1 ]]; then
       python3 -c 'import pathlib, sys; root = pathlib.Path(sys.argv[1]); [(root / str(i)).touch() for i in range(12000)]' "$snapshot"
     fi
@@ -989,11 +951,9 @@ test("Pages retains X post original URL via data-original-link when absent from 
   });
   try {
     assert.equal(fixture.status, 0, fixture.stderr);
-    const searchIndex = JSON.parse(await readFile(path.join(fixture.output, "search-index.json"), "utf8")) as Array<{ id: string; original: string | null; platforms: string[] }>;
+    const searchIndex = JSON.parse(await readFile(path.join(fixture.output, "search-index.json"), "utf8")) as Array<{ id: string; original: string | null }>;
     const byId = new Map(searchIndex.map((entry) => [entry.id, entry]));
     assert.equal(byId.get("xpost1")?.original, "https://store.steampowered.com/news/app/12345");
-    assert.ok(byId.get("xpost1")?.platforms.includes("steam"));
-    assert.ok(byId.get("xpost1")?.platforms.includes("pc"));
     assert.equal(byId.get("xpost2")?.original, "https://x.com/PlayStation/status/999");
   } finally { await fixture.cleanup(); }
 });
@@ -1117,28 +1077,8 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(3000);
-    const platformMeta = JSON.stringify(PLATFORM_GROUPS.flatMap((g) => [[g.label, g.key], ...g.platforms.map((p) => [p.label, p.key])])).replaceAll('"', "&quot;");
-    const hardwarePlatformMeta = JSON.stringify(HARDWARE_PLATFORM_GROUPS.map((g) => ({
-      key: g.key,
-      label: g.label,
-      children: g.platforms.filter((p) => p.key !== `${g.key}-other`).map((p) => [p.label, p.key]),
-      all: [[g.label, g.key], ...g.platforms.map((p) => [p.label, p.key])],
-    }))).replaceAll('"', "&quot;");
-    const industryPlatformMeta = JSON.stringify(INDUSTRY_PLATFORM_GROUPS.map((g) => ({
-      key: g.key,
-      label: g.label,
-      children: [],
-      all: [[g.label, g.key]],
-    }))).replaceAll('"', "&quot;");
-    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><meta name="snapshot-platforms" content="${platformMeta}"><meta name="snapshot-hardware-platforms" content="${hardwarePlatformMeta}"><meta name="snapshot-industry-platforms" content="${industryPlatformMeta}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
+    const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
       <nav aria-label="筛选"><a href="${published}all/">全部</a><a href="${published}filtered/all/s-releases/">新作发售</a></nav>
-      <nav aria-label="按平台找全部动态">
-        <a href="${published}filtered/all/p-pc/" data-platform-group="pc">PC</a>
-        <div data-platform-children="pc" hidden>
-          <a href="${published}filtered/all/p-steam/" class="text-ink-3">Steam</a>
-          <a href="${published}filtered/all/p-epic/" class="text-ink-3">Epic</a>
-        </div>
-      </nav>
       <input id="site-search"><p data-search-status></p><div data-search-results></div>
       <button type="button" aria-label="筛选（已选）">筛选</button>
       <button type="button" id="outside-btn">背景按钮</button>
@@ -1149,7 +1089,7 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
       else if (route.request().url().endsWith("search-feed.json")) await route.fulfill({ json: { cards: {}, days: {} } });
       else await route.fulfill({ contentType: "text/html", body: html });
     });
-    await page.goto(`${published}search/?section=releases&platform=steam`);
+    await page.goto(`${published}search/?section=releases`);
     await page.addScriptTag({ path: "deploy/pages/static.js" });
 
     const topButton = page.getByRole("button", { name: "回到顶部" });
@@ -1160,9 +1100,6 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     assert.ok(shownClass.includes("translate-y-0") && !shownClass.includes("pointer-events-none") && !shownClass.includes("opacity-0"));
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForFunction(() => document.querySelector('button[aria-label="回到顶部"]')?.classList.contains("opacity-0"));
-
-    const epicClass = (await page.locator('[data-platform-children="pc"] a', { hasText: "Epic" }).getAttribute("class")) ?? "";
-    assert.ok(epicClass.includes("text-ink-3") && !epicClass.includes("bg-well") && !epicClass.includes("text-ink-2"));
 
     const filterTrigger = page.getByRole("button", { name: "筛选（已选）" });
     await filterTrigger.focus();
@@ -1175,11 +1112,9 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     assert.ok(await dialog.evaluate((el) => el.contains(document.activeElement)));
     assert.equal(await dialog.getByRole("link", { name: "新作发售" }).getAttribute("aria-current"), "true");
     assert.equal(await dialog.getByRole("link", { name: "不限" }).count(), 1);
-    for (const label of ["PC", "主机", "PlayStation", "Xbox", "手游", "App Store", "掌机", "Switch", "VR"]) {
-      assert.equal(await dialog.getByRole("link", { name: label, exact: true }).count(), 1);
-    }
-    assert.equal(await dialog.getByRole("link", { name: "Apple Store", exact: true }).count(), 0);
-    assert.equal(await dialog.getByRole("link", { name: "Steam", exact: true }).getAttribute("aria-current"), "page");
+    assert.equal(await dialog.getByRole("link", { name: "游戏硬件" }).count(), 1);
+    assert.equal(await dialog.getByRole("link", { name: "平台与硬件" }).count(), 0);
+    assert.equal(await dialog.getByRole("link", { name: "PC", exact: true }).count(), 0);
 
     // Keyboard Tab and Shift+Tab must stay trapped inside the modal and wrap cleanly.
     await page.keyboard.press("Shift+Tab");
@@ -1199,45 +1134,6 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     await dialog.getByRole("button", { name: "关闭" }).click();
     assert.equal(await dialog.count(), 0);
     assert.equal(await filterTrigger.evaluate((el) => el === document.activeElement), true);
-
-    await page.goto(`${published}search/?section=platform&platform=hw-gpu`);
-    await page.addScriptTag({ path: "deploy/pages/static.js" });
-    const hwNav = page.getByRole("navigation", { name: "按平台找全部动态" });
-    for (const label of ["PC", "主机", "掌机", "VR", "显卡", "机箱", "音响耳机", "风扇"]) {
-      assert.equal(await hwNav.getByRole("link", { name: label, exact: true }).count(), 1, `hardware nav has ${label}`);
-    }
-    assert.equal(await hwNav.getByRole("link", { name: "手游", exact: true }).count(), 0);
-    assert.equal(await hwNav.getByRole("link", { name: "Steam", exact: true }).count(), 0);
-    assert.equal(await hwNav.getByRole("link", { name: "显卡", exact: true }).getAttribute("aria-current"), "page");
-    const gpuHref = await hwNav.getByRole("link", { name: "显卡", exact: true }).getAttribute("href");
-    assert.ok(gpuHref?.includes("/search/?") && !gpuHref.includes("/filtered/all/p-hw-"), `hw link uses search route: ${gpuHref}`);
-    const releasesHref = await page.getByRole("navigation", { name: "筛选" }).getByRole("link", { name: "新作发售" }).getAttribute("href");
-    assert.ok(releasesHref && !releasesHref.includes("hw-gpu"), `switching out of hardware clears hw-gpu: ${releasesHref}`);
-    await filterTrigger.click();
-    await dialog.waitFor();
-    assert.equal(await dialog.getByRole("link", { name: "游戏硬件" }).count(), 1);
-    assert.equal(await dialog.getByRole("link", { name: "平台与硬件" }).count(), 0);
-    assert.equal(await dialog.getByRole("link", { name: "显卡", exact: true }).getAttribute("aria-current"), "page");
-    assert.equal(await dialog.getByRole("link", { name: "手游", exact: true }).count(), 0);
-    await dialog.getByRole("button", { name: "关闭" }).click();
-
-    await page.goto(`${published}search/?section=industry&platform=ind-esports`);
-    await page.addScriptTag({ path: "deploy/pages/static.js" });
-    const indNav = page.getByRole("navigation", { name: "按平台找全部动态" });
-    for (const label of ["厂商与人事", "财报与销量", "政策与法务", "展会与奖项", "电竞赛事", "开发与技术"]) {
-      assert.equal(await indNav.getByRole("link", { name: label, exact: true }).count(), 1, `industry nav has ${label}`);
-    }
-    assert.equal(await indNav.getByRole("link", { name: "手游", exact: true }).count(), 0);
-    assert.equal(await indNav.getByRole("link", { name: "电竞赛事", exact: true }).getAttribute("aria-current"), "page");
-    const esportsHref = await indNav.getByRole("link", { name: "电竞赛事", exact: true }).getAttribute("href");
-    assert.ok(esportsHref?.includes("/search/?") && !esportsHref.includes("/filtered/all/p-ind-"), `industry link uses search route: ${esportsHref}`);
-    await filterTrigger.click();
-    await dialog.waitFor();
-    const sheetStudioHref = await dialog.getByRole("link", { name: "厂商与人事", exact: true }).getAttribute("href");
-    assert.ok(sheetStudioHref?.includes("/search/?") && !sheetStudioHref.includes("/filtered/all/p-ind-"), `sheet industry link uses search route: ${sheetStudioHref}`);
-    await dialog.getByRole("button", { name: "关闭" }).click();
-    const hwSwitchHref = await page.getByRole("navigation", { name: "筛选" }).getByRole("link", { name: "新作发售" }).getAttribute("href");
-    assert.ok(hwSwitchHref && !hwSwitchHref.includes("ind-esports"), `switching out of industry clears ind-esports: ${hwSwitchHref}`);
   } finally { await browser.close(); }
 });
 
@@ -1462,8 +1358,7 @@ test("Pages replaces media zoom buttons, isolates search SEO metadata, injects p
 
     const clientFile = new URL($home("script[src*='assets/snapshot-'][src$='.js']").attr("src")!).pathname.replace("/gamehot/", "");
     const clientCode = await readFile(path.join(fixture.output, clientFile), "utf8");
-    assert.ok(clientCode.includes('["App Store","apple-store"]'), "exported static.js injects platform options from industry/platforms.ts");
-    assert.ok(!clientCode.includes("/* __SNAPSHOT_PLATFORMS__ */ []"));
+    assert.ok(!clientCode.includes("__SNAPSHOT_PLATFORMS__") && !clientCode.includes("__SNAPSHOT_PLATFORM_MODES__"));
 
     const cssFile = new URL($home("link[href*='assets/snapshot-'][href$='.css']").attr("href")!).pathname.replace("/gamehot/", "");
     const cssCode = await readFile(path.join(fixture.output, cssFile), "utf8");

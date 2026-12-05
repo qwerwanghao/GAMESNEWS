@@ -7,7 +7,6 @@ import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { loadPool, publicMatchCondition, searchTerms } from "@aihot/backend/publication/pool";
 import { isHardwareReport } from "@aihot/industry/discovery";
-import { inPlatform, platformKeysOf, type PlatformKey } from "@aihot/industry/platforms";
 import { inSection, sectionOf } from "@aihot/industry/sections";
 
 const T = `relevance-${tag()}`;
@@ -129,80 +128,28 @@ test("one-level sections partition all editorial categories without overlap or e
   assert.equal(inSection("industry", { category: "platform-offers" }), false);
 });
 
-test("platform filters match store tags and titles, and a group is the union of its children", async () => {
-  await add("platform-steam", "zzplatform", "zzplatform", { title: "Steam 新品节下周开始", tags: ["Steam"] });
-  await add("platform-epic", "zzplatform", "zzplatform", { title: "Epic Games Store 本周免费游戏", tags: [] });
-  await add("platform-ps", "zzplatform", "zzplatform", { title: "PlayStation 公布新一期 State of Play", tags: ["PlayStation"] });
-  await add("platform-apple", "zzplatform", "zzplatform", { title: "App Store 本周游戏推荐", tags: [], url: "https://apps.apple.com/app/id1" });
-  await add("platform-quest", "zzplatform", "zzplatform", { title: "Meta Quest 3 新游发售", tags: ["Meta Quest"] });
-  await add("platform-psvr2", "zzplatform", "zzplatform", { title: "PS VR2 新增独占大作", tags: [] });
-  await add("platform-steamvr", "zzplatform", "zzplatform", { title: "SteamVR 2.19 更新发布", tags: [] });
-  await add("platform-pico", "zzplatform", "zzplatform", { title: "PICO 4 商店新增游戏", tags: [] });
-  await add("platform-uploadvr", "zzplatform", "zzplatform", { title: "Immersive Series Trailer", tags: [], url: "https://www.uploadvr.com/immersive-series/" });
-  await add("platform-dragon-quest", "zzplatform", "zzplatform", { title: "Dragon Quest XII 最新情报", tags: [] });
-  await add("platform-pico8", "zzplatform", "zzplatform", { title: "PICO-8 与 PICO PARK 联机更新", tags: [] });
-  await add("platform-vrr", "zzplatform", "zzplatform", { title: "显示器 VRR 与显存 VRAM 实测", category: "platform-offers", tags: [] });
-  await add("platform-hw-case", "zzplatform", "zzplatform", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市，强调全景视野与 GPU 散热", category: "platform-offers", tags: [] });
-  await add("platform-hw-laptop", "zzplatform", "zzplatform", { title: "TUXEDO 发布 InfinityBook Pro 15 Gen11 Linux 轻薄本，搭载 Ryzen AI 9 HX 470", category: "platform-offers", tags: [] });
-  await add("platform-hw-ps5-fw", "zzplatform", "zzplatform", { title: "索尼发布PS5 14.23固件更新，游玩《GTA6》前必须安装", category: "platform-offers", tags: [] });
-  await add("platform-ind-tga", "zzplatform", "zzplatform", { title: "TGA 2026 玩家之声投票开启", tags: ["电竞"] });
-  await add("platform-ind-pgc", "zzplatform", "zzplatform", { title: "《绝地求生》PGC 2026 世界冠军赛开战", tags: ["电竞"] });
-  await add("platform-ind-tech-wine", "zzplatform", "zzplatform", { title: "Wine 11.23 发布，新增 ARM64 macOS 支持并升级 vkd3d 2.2", tags: ["行业动态"] });
-  await add("platform-hw-monitor-eizo", "zzplatform", "zzplatform", { title: "Samsung Display 向 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge CG3200X 专业显示器", category: "platform-offers", tags: ["行业动态", "游戏硬件"] });
-  const ids = async (platform: PlatformKey) =>
-    (await loadPool({ ...query("zzplatform"), platform })).items.map((item) => item.id).sort();
-  assert.deepEqual(await ids("steam"), [id("platform-steam"), id("platform-steamvr")].sort());
-  assert.deepEqual(await ids("epic"), [id("platform-epic")]);
-  assert.deepEqual(await ids("pc"), [id("platform-epic"), id("platform-steam"), id("platform-steamvr")].sort());
-  assert.deepEqual(await ids("playstation"), [id("platform-hw-ps5-fw"), id("platform-ps")].sort());
-  assert.deepEqual(await ids("console"), [id("platform-hw-ps5-fw"), id("platform-ps")].sort());
-  assert.deepEqual(await ids("apple-store"), [id("platform-apple")]);
-  assert.deepEqual(await ids("mobile"), [id("platform-apple")]);
-  assert.deepEqual(await ids("meta-quest"), [id("platform-quest")]);
-  assert.deepEqual(await ids("ps-vr2"), [id("platform-psvr2")]);
-  assert.deepEqual(await ids("steamvr"), [id("platform-steamvr")]);
-  assert.deepEqual(await ids("pico"), [id("platform-pico")]);
-  assert.deepEqual(await ids("vr"), [id("platform-pico"), id("platform-psvr2"), id("platform-quest"), id("platform-steamvr"), id("platform-uploadvr")].sort());
-  assert.equal(inPlatform("vr", { title: "Dragon Quest XII 最新情报", tags: [] }), false);
-  assert.equal(inPlatform("vr", { title: "PICO-8 与 PICO PARK 联机更新", tags: [] }), false);
-  assert.equal(inPlatform("vr", { title: "显示器 VRR 与显存 VRAM 实测", tags: [] }), false);
-  assert.deepEqual(platformKeysOf({ title: "App Store 本周推荐", tags: [], url: "https://apps.apple.com/app/id1" }).sort(), ["apple-store", "mobile"]);
-  assert.equal(inPlatform("hw-gpu", { title: "GeForce RTX 5090 显卡发布", tags: [] }), true);
-  assert.equal(inPlatform("hw-fan", { title: "Thermaltake 机箱风扇发布", tags: [] }), true);
-  assert.equal(inPlatform("hw-case", { title: "Thermaltake 机箱风扇发布", tags: [] }), false);
-  assert.deepEqual(await ids("hw-case"), [id("platform-hw-case")]);
-  assert.deepEqual(await ids("hw-gpu"), [id("platform-vrr")]);
-  assert.deepEqual(await ids("hw-cooler"), []);
-  assert.deepEqual(await ids("hw-laptop"), [id("platform-hw-laptop")]);
-  assert.deepEqual(await ids("hw-cpu"), []);
-  assert.deepEqual(await ids("hw-console"), [id("platform-hw-ps5-fw")]);
-  assert.deepEqual(await ids("ind-events"), [id("platform-ind-tga"), id("platform-ps"), id("platform-steam")].sort());
-  assert.deepEqual(await ids("ind-esports"), [id("platform-ind-pgc")]);
-  assert.deepEqual(await ids("ind-tech"), [id("platform-hw-laptop"), id("platform-ind-tech-wine")].sort());
-  assert.deepEqual(await ids("hw-monitor"), [id("platform-hw-monitor-eizo"), id("platform-vrr")].sort());
-});
+test("loadPool folds same-fact duplicate reports into one card with group counts across browse and search", async () => {
+  const storyId = Number((await sql<{ id: number }[]>`INSERT INTO stories (public_id, title) VALUES (${`fold-story-${T}`}, 'Folded') RETURNING id`)[0]!.id);
+  const factId = Number((await sql<{ id: number }[]>`INSERT INTO facts (public_id, story_id, title) VALUES (${`fold-fact-${T}`}, ${storyId}, 'Folded fact') RETURNING id`)[0]!.id);
+  await add("fold-a", "zzfold shared", "zzfold", { title: "同一新闻报道 A", category: "game-releases", tags: ["zzfold-tag"] });
+  await add("fold-b", "zzfold shared", "zzfold", { title: "同一新闻报道 B", category: "game-releases", tags: ["zzfold-tag"], age: 30 });
+  await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${factId}, ${id("fold-a")}, 'primary'), (${factId}, ${id("fold-b")}, 'report')`;
+  await sql`UPDATE publications SET fact_id = ${factId}, selected = (article_id = ${id("fold-a")}), seat = (article_id = ${id("fold-a")}) WHERE article_id IN (${id("fold-a")}, ${id("fold-b")})`;
 
-test("section and platform SQL filters exclude monitor panel news from ind-tech and route it to hw-monitor once hardware-categorized", async () => {
-  await add("mon-eizo", "zzmonreg", "zzmonreg", {
-    title: "Samsung Display 向 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge CG3200X 专业显示器",
-    category: "industry",
-    tags: ["行业动态", "游戏硬件"],
-    url: "https://www.techpowerup.com/355363/samsung-display-to-supply-qd-oled-panels-to-eizo",
-  });
-  await add("mon-wine", "zzmonreg", "zzmonreg", {
-    title: "Wine 11.23 发布，新增 ARM64 macOS 支持并升级 vkd3d 2.2",
-    category: "industry",
-    tags: ["行业动态", "PC"],
-  });
-  const browse = async (section: "industry" | "platform", platform: PlatformKey) =>
-    (await loadPool({ ...query("zzmonreg"), section, platform })).items.map((item) => item.id).sort();
+  const browsed = await loadPool({ channel: "all", category: null, tag: "zzfold-tag", now });
+  assert.deepEqual(browsed.items.map((i) => i.id), [id("fold-a")]);
+  assert.equal(browsed.total, 1);
+  assert.equal(browsed.items[0]?.group?.reportCount, 2);
 
-  assert.deepEqual(await browse("industry", "ind-tech"), [id("mon-wine")]);
-  assert.deepEqual(await browse("platform", "hw-monitor"), []);
+  const timeSearch = await loadPool({ channel: "all", category: null, tag: null, q: "zzfold", tab: "time", now });
+  assert.deepEqual(timeSearch.items.map((i) => i.id), [id("fold-a")]);
+  assert.equal(timeSearch.total, 1);
+  assert.equal(timeSearch.items[0]?.group?.reportCount, 2);
 
-  await sql`UPDATE publications SET category = 'platform-offers', tags = ${["平台动态", "游戏硬件"]}::text[] WHERE article_id = ${id("mon-eizo")}`;
-  assert.deepEqual(await browse("platform", "hw-monitor"), [id("mon-eizo")]);
-  assert.deepEqual(await browse("industry", "ind-tech"), [id("mon-wine")]);
+  const relSearch = await loadPool(query("zzfold"));
+  assert.deepEqual(relSearch.items.map((i) => i.id), [id("fold-a")]);
+  assert.equal(relSearch.total, 1);
+  assert.equal(relSearch.items[0]?.group?.reportCount, 2);
 });
 
 test("search terms split where Han meets a Latin word, not before digits", () => {
@@ -237,7 +184,7 @@ test("equal relevance ranks a seated selected item, then the higher score, then 
   assert.equal(result.total, 4);
 });
 
-test("offers section isolates promos while hw-* and hardware tag exclude requirements, Verified and console-only peripherals", async () => {
+test("offers section isolates promos and hardware tag excludes requirements, Verified and console-only peripherals", async () => {
   await add("scope-b2g1", "zzscope", "zzscope", { title: "Amazon 开启黑五买二送一游戏促销", category: "game-offers", tags: ["优惠", "PC"] });
   await add("scope-exodus", "zzscope", "zzscope", { title: "《Exodus》公布 PC 最低配置要求：需 RTX 2060 与 RTX 5080", category: "game-releases", tags: ["新作公布", "PC"] });
   await add("scope-verified", "zzscope", "zzscope", { title: "《空洞骑士》新增 Steam Deck Verified 认证", category: "game-updates", tags: ["游戏更新", "掌机"] });
@@ -246,64 +193,12 @@ test("offers section isolates promos while hw-* and hardware tag exclude require
   await add("scope-mini-ai", "zzscope", "zzscope", { title: "零刻发布新款迷你 AI 主机", category: "platform-offers", tags: ["平台动态", "游戏硬件"] });
   await add("scope-rtx5090", "zzscope", "zzscope", { title: "GeForce RTX 5090 显卡正式发布", category: "platform-offers", tags: ["平台动态", "游戏硬件"] });
 
-  const by = async (opts: { section?: "offers" | "platform"; platform?: PlatformKey; tag?: string }) =>
+  const by = async (opts: { section?: "offers" | "platform"; tag?: string }) =>
     (await loadPool({ ...query("zzscope"), ...opts })).items.map((item) => item.id).sort();
 
   assert.deepEqual(await by({ section: "offers" }), [id("scope-b2g1")]);
-  assert.deepEqual(await by({ platform: "hw-pc-other" }), []);
-  assert.deepEqual(await by({ platform: "hw-gpu" }), [id("scope-rtx5090")]);
-  assert.deepEqual(await by({ platform: "hw-controller" }), [id("scope-dual-pad")]);
-  assert.deepEqual(await by({ platform: "hw-switch2" }), [id("scope-dual-pad"), id("scope-sw2-pad")].sort());
-  assert.deepEqual(await by({ platform: "hw-desktop" }), [id("scope-mini-ai")]);
-  assert.deepEqual(await by({ platform: "hw-console-other" }), []);
   assert.deepEqual(
     await by({ tag: "游戏硬件" }),
     [id("scope-dual-pad"), id("scope-mini-ai"), id("scope-rtx5090"), id("scope-sw2-pad")].sort(),
-  );
-});
-
-test("PostgreSQL platformCondition matches JS platformKeysOf for PC rescue and negation rules", async () => {
-  const cases = [
-    { key: "pcneg-pad-media", title: "PC Gamer 实测 Switch 2 Pro 手柄", summary: "仅适用于 Nintendo Switch 2。" },
-    { key: "pcneg-pad-no-pc", title: "任天堂 Switch 2 Pro 手柄明确不支持 PC", summary: "官方确认只兼容 Switch 2。" },
-    { key: "pcneg-pad-deck", title: "Steam Deck 专用手柄发布", summary: "适用于 Steam Deck。" },
-    { key: "pcneg-sd-media", title: "PC Gamer 实测 Switch 2 MicroSD Express 存储卡", summary: "仅适用于 Nintendo Switch 2。" },
-    { key: "pcneg-sd-no-pc", title: "任天堂 Switch 2 MicroSD Express 存储卡明确不支持 PC", summary: "官方确认只兼容 Switch 2。" },
-    { key: "pcneg-sd-deck", title: "Steam Deck 专用 MicroSD 存储卡发布", summary: "适用于 Steam Deck。" },
-    { key: "pcneg-pad-sum", title: "任天堂 Switch 2 Pro 手柄固件更新", summary: "官方确认仅支持主机，不再支持 PC 连接。" },
-    { key: "pcpos-pad-title", title: "8BitDo Ultimate 2 手柄发布：支持 PC 与 Switch 2 双平台", summary: "附带 2.4G 接收器。" },
-    { key: "pcpos-pad-sum", title: "任天堂 Switch 2 Pro 手柄固件更新", summary: "本次更新新增支持 PC 端有线与蓝牙连接。" },
-    { key: "pcpos-sd-title", title: "三星 990 EVO Plus 固态硬盘评测：支持 PC 与 PS5 双平台", summary: "读写速度实测。" },
-    { key: "pcpos-sd-sum", title: "三星 P9 MicroSD Express 存储卡发布：适配 Switch 2", summary: "同时支持 PC 读卡器高速传输。" },
-  ];
-  for (const c of cases) {
-    await add(c.key, "zzpcrescue", c.summary, {
-      title: c.title,
-      summary: c.summary,
-      category: "platform-offers",
-      tags: ["游戏硬件"],
-    });
-  }
-
-  for (const platform of ["hw-controller", "hw-storage", "hw-pc", "hw-switch2", "hw-steam-deck"] as const) {
-    const sqlIds = (await loadPool({ ...query("zzpcrescue"), platform })).items.map((item) => item.id).sort();
-    const jsIds = cases
-      .filter((c) => inPlatform(platform, { title: c.title, summary: c.summary, category: "platform-offers", tags: ["游戏硬件"] }))
-      .map((c) => id(c.key))
-      .sort();
-    assert.deepEqual(sqlIds, jsIds, `SQL vs JS mismatch for ${platform}`);
-  }
-
-  assert.deepEqual(
-    (await loadPool({ ...query("zzpcrescue"), platform: "hw-controller" })).items.map((i) => i.id).sort(),
-    [id("pcpos-pad-sum"), id("pcpos-pad-title")].sort(),
-  );
-  assert.deepEqual(
-    (await loadPool({ ...query("zzpcrescue"), platform: "hw-storage" })).items.map((i) => i.id).sort(),
-    [id("pcpos-sd-sum"), id("pcpos-sd-title")].sort(),
-  );
-  assert.deepEqual(
-    (await loadPool({ ...query("zzpcrescue"), platform: "hw-pc" })).items.map((i) => i.id).sort(),
-    [id("pcpos-pad-sum"), id("pcpos-pad-title"), id("pcpos-sd-sum"), id("pcpos-sd-title")].sort(),
   );
 });

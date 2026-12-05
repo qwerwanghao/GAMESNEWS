@@ -16,7 +16,6 @@ import { extractFromUrl, pageRules } from "@aihot/backend/content/extract";
 import { sanitizeBody, trimTrailingChrome } from "@aihot/backend/content/sanitize";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
 import { isHardwareReport } from "@aihot/industry/discovery";
-import { HARDWARE_PC_GROUP, HARDWARE_PLATFORM_GROUPS, INDUSTRY_PLATFORM_GROUPS, inPlatform, platformKeysOf } from "@aihot/industry/platforms";
 import { sectionOf, SECTIONS } from "@aihot/industry/sections";
 import { SELECTION } from "@aihot/industry/selection";
 import { TAG_SYNONYMS } from "@aihot/industry/taxonomy";
@@ -354,105 +353,12 @@ test("industry/sources.json uses only supported configs and platform rules cover
     "https://www.techspot.com/downloads/drivers/essentials/nvidia-geforce-hotfix/",
   ]);
 
-  assert.deepEqual(platformKeysOf({ title: "App Store 周末新游上架", tags: [], url: "https://apps.apple.com/app/id1" }).sort(), ["apple-store", "mobile"]);
-  assert.equal(inPlatform("apple-store", { title: "Apple Arcade 新增两款游戏", tags: [] }), true);
-  assert.equal(inPlatform("apple-store", { title: "Steam 新品节开启", tags: ["Steam"] }), false);
-
-  assert.equal(inPlatform("meta-quest", { title: "The First $100 You Should Spend on Meta Quest Games", tags: [], url: "https://roadtovr.com/top-oculus-quest-games-100/" }), true);
-  assert.equal(inPlatform("vr", { title: "New Trailer Reveals First Look At Coltrane, A New Immersive VR Series", tags: [], url: "https://www.uploadvr.com/new-trailer-coltrane-a-new-immersive-vr-series/" }), true);
-  assert.equal(inPlatform("steamvr", { title: "SteamVR Beta Updated - 2.19.3", tags: [] }), true);
-  assert.equal(inPlatform("ps-vr2", { title: "PS VR2 游戏阵容更新", tags: [] }), true);
-  assert.equal(inPlatform("pico", { title: "PICO 4 Ultra 游戏商店更新", tags: [] }), true);
-
-  for (const title of ["Dragon Quest XII 最新情报", "泰坦之旅 Titan Quest II 发售", "PICO-8 与 PICO PARK 联机更新", "显示器 VRR 与显存 VRAM 实测"]) {
-    assert.equal(inPlatform("vr", { title, tags: [] }), false, title);
-  }
-  assert.equal(inPlatform("pc", { title: "PC 游戏性能实测", tags: [] }), true);
   assert.equal(isHardwareReport("新一代 VR 头显正式发布", []), true);
   assert.equal(sectionOf({ title: "节奏光剑登陆 PS VR2 平台", tags: ["VR"], category: "game-releases" }), "releases");
   assert.equal(sectionOf({ category: "tip" }), "reviews");
   assert.equal(sectionOf({ category: "platform-offers" }), "platform");
 
-  assert.deepEqual(HARDWARE_PLATFORM_GROUPS.map((g) => g.key), ["hw-pc", "hw-console", "hw-handheld", "hw-vr"]);
-  assert.deepEqual(
-    HARDWARE_PC_GROUP.platforms.filter((p) => p.key !== "hw-pc-other").map((p) => p.label),
-    ["显卡", "CPU", "主板", "内存", "硬盘", "电源", "机箱", "散热", "风扇", "显示器", "笔记本", "整机", "键盘", "鼠标", "音响耳机", "手柄"],
-  );
-  assert.equal(inPlatform("hw-gpu", { title: "技嘉推出 AMD Radeon RX 9060 Gaming OC 8 GB 显卡，三风扇工厂超频设计", tags: [] }), true);
-  assert.equal(inPlatform("hw-fan", { title: "技嘉推出 AMD Radeon RX 9060 Gaming OC 8 GB 显卡，三风扇工厂超频设计", tags: [] }), false);
-  assert.equal(inPlatform("hw-fan", { title: "Thermaltake 推出带 4 英寸小屏幕的 Swafan Ultra 120 机箱风扇", tags: [] }), true);
-  assert.equal(inPlatform("hw-case", { title: "Thermaltake 推出带 4 英寸小屏幕的 Swafan Ultra 120 机箱风扇", tags: [] }), false);
-  assert.equal(inPlatform("hw-case", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市，强调全景视野与 GPU 散热", tags: [] }), true);
-  assert.equal(inPlatform("hw-gpu", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市，强调全景视野与 GPU 散热", tags: [] }), false);
-  assert.equal(inPlatform("hw-cooler", { title: "NZXT S5 RGB Deluxe 机壳 12 月 1 日在台上市，强调全景视野与 GPU 散热", tags: [] }), false);
-  assert.equal(inPlatform("hw-laptop", { title: "TUXEDO 发布 InfinityBook Pro 15 Gen11 Linux 轻薄本，搭载 Ryzen AI 9 HX 470", tags: [] }), true);
-  assert.equal(inPlatform("hw-cpu", { title: "TUXEDO 发布 InfinityBook Pro 15 Gen11 Linux 轻薄本，搭载 Ryzen AI 9 HX 470", tags: [] }), false);
-  assert.equal(inPlatform("hw-laptop", { title: "Lenovo 推出 IdeaPad Vibe 14 新款：搭载 AMD Ryzen 200 系列处理器与 120 Hz 屏幕", tags: [] }), true);
-  assert.equal(inPlatform("hw-cpu", { title: "Lenovo 推出 IdeaPad Vibe 14 新款：搭载 AMD Ryzen 200 系列处理器与 120 Hz 屏幕", tags: [] }), false);
-  assert.equal(inPlatform("hw-desktop", { title: "黑五促销：HyperX Omen RTX 5080 游戏台式机在 Walmart 降价至 2700 美元", tags: [] }), true);
-  assert.equal(inPlatform("hw-gpu", { title: "黑五促销：HyperX Omen RTX 5080 游戏台式机在 Walmart 降价至 2700 美元", tags: [] }), false);
-  assert.equal(inPlatform("hw-memory", { title: "Origin Code 发布 Vortex EVO DDR5 内存：48 GB 套装、AMD EXPO ULL 认证、三风扇主动散热", tags: [] }), true);
-  assert.equal(inPlatform("hw-cooler", { title: "Origin Code 发布 Vortex EVO DDR5 内存：48 GB 套装、AMD EXPO ULL 认证、三风扇主动散热", tags: [] }), false);
-  assert.equal(inPlatform("hw-gpu", { title: "Nvidia 发布 621.40 驱动，修复反复刷写日志损耗 SSD 的 bug", tags: [] }), true);
-  assert.equal(inPlatform("hw-storage", { title: "Nvidia 发布 621.40 驱动，修复反复刷写日志损耗 SSD 的 bug", tags: [] }), false);
-  assert.equal(inPlatform("hw-storage", { title: "JSAUX GAMING 推出适用于 Steam Machine 的 M.2 SSD 扩展底座，售价 35.99 美元", tags: [] }), true);
-  assert.equal(inPlatform("hw-desktop", { title: "JSAUX GAMING 推出适用于 Steam Machine 的 M.2 SSD 扩展底座，售价 35.99 美元", tags: [] }), false);
-  assert.equal(inPlatform("hw-motherboard", { title: "铭瑄推出 MS-Terminator Z890-C WIFI 主板", tags: [] }), true);
-  assert.equal(inPlatform("hw-memory", { title: "DDR5-8000 游戏内存套装上市", tags: [] }), true);
-  assert.equal(inPlatform("hw-storage", { title: "PCIe 5.0 NVMe 固态硬盘实测", tags: [] }), true);
-  assert.equal(inPlatform("hw-cooler", { title: "华擎推出旗舰一体式水冷 Taichi AQUA 360 LCD", tags: [] }), true);
-  assert.equal(inPlatform("hw-keyboard", { title: "CHERRY 推出 PIXIU 68 磁轴游戏键盘", tags: [] }), true);
-  assert.equal(inPlatform("hw-mouse", { title: "Zowie 公布 EW 系列电竞鼠标", tags: [] }), true);
-  assert.equal(inPlatform("hw-audio", { title: "SteelSeries Arctis Nova 7 无线游戏耳机降价", tags: [] }), true);
-  assert.equal(inPlatform("hw-controller", { title: "8BitDo Ultimate 2 无线手柄发售", tags: [] }), true);
-  assert.ok(platformKeysOf({ title: "GeForce RTX 5090 显卡发布", tags: [] }).includes("hw-gpu"));
-
-  // Dedicated hardware console/handheld/VR rules keep games, subscriptions, awards and plushies out.
-  assert.equal(inPlatform("hw-playstation", { title: "索尼发布PS5 14.23固件更新，游玩《GTA6》前必须安装", tags: [] }), true);
-  assert.equal(inPlatform("hw-playstation", { title: "2026年12月PS Plus Essential会员免费游戏已开放领取", tags: [] }), false);
-  assert.equal(inPlatform("hw-playstation", { title: "PlayStation Blog 公布 2026 年度游戏奖项提名，投票现已开启", tags: [] }), false);
-  assert.equal(inPlatform("hw-xbox", { title: "XBOX Elite 无线控制器 Series 3 原型机上手影片曝光", tags: [] }), true);
-  assert.equal(inPlatform("hw-xbox", { title: "亚马逊英国黑五促销：ASUS ROG Xbox Ally 掌机降价 £120 至 £379.99", tags: [] }), false);
-  assert.equal(inPlatform("hw-handheld-other", { title: "亚马逊英国黑五促销：ASUS ROG Xbox Ally 掌机降价 £120 至 £379.99", tags: [] }), true);
-  assert.equal(inPlatform("hw-switch2", { title: "iFixit 拆解欧洲修订版 Switch 2，电池更换不再需要专用工具", tags: [] }), true);
-  assert.equal(inPlatform("hw-switch2", { title: "任天堂 Switch 2 Pro 手柄网络星期一降至 71.99 美元", tags: [] }), true);
-  assert.equal(inPlatform("hw-switch2", { title: "《Final Fantasy 7 Remake Intergrade》Switch 2 实体版迎来亚马逊英国黑五历史最低价", tags: [] }), false);
-  assert.equal(inPlatform("hw-switch", { title: "NS会员限定试玩同乐会开启，《绘图方块 PICROSS S》可免费游玩至12月6日", tags: [] }), false);
-  assert.equal(inPlatform("hw-switch", { title: "《宝可梦 风与波》御三家首批周边玩偶 12 月 5 日开卖", tags: [] }), false);
-  assert.equal(inPlatform("hw-steam-deck", { title: "Valve 发布 Steam Frame 专用 SteamOS 0.5.10 Beta", tags: [] }), true);
-  assert.equal(inPlatform("hw-pico", { title: "Pico 新款 VR 头显 Space Pro 再度泄露，预计 12 月发售", tags: [] }), true);
-  assert.equal(inPlatform("hw-meta-quest", { title: "Meta Quest TV 应用开放 3D 电影租赁与购买", tags: [] }), false);
-  assert.equal(inPlatform("hw-steamvr", { title: "VR Forever Awards 十二月回归，同步举办 SteamVR 节", tags: [] }), false);
-  assert.equal(inPlatform("hw-ps-vr2", { title: "PlayStation 黑五促销开启，PS5 配件与 PSVR2 最高立减 100 美元", tags: [] }), true);
-
-  // 6 flat industry filters partition studio/sales/policy/events/esports/tech without TGA polluting esports.
-  assert.deepEqual(INDUSTRY_PLATFORM_GROUPS.map((g) => g.key), ["ind-studio", "ind-sales", "ind-policy", "ind-events", "ind-esports", "ind-tech"]);
-  assert.equal(inPlatform("ind-studio", { title: "Quantic Dream 裁员约100人，《星球大战：日蚀》部分开发人员遭解雇", tags: [] }), true);
-  assert.equal(inPlatform("ind-sales", { title: "Circana 数据显示 GTA 6 上线首周占美区 PS5 与全球 Xbox Series 总游玩时长超 40%", tags: [] }), true);
-  assert.equal(inPlatform("ind-policy", { title: "米哈游诉《原神》私服案二审定谳，4名被告合计赔偿人民币230万元", tags: [] }), true);
-  assert.equal(inPlatform("ind-events", { title: "TGA 2026「玩家之声」投票开启，《原神》《影之刃零》入围", tags: ["电竞"] }), true);
-  assert.equal(inPlatform("ind-esports", { title: "TGA 2026「玩家之声」投票开启，《原神》《影之刃零》入围", tags: ["电竞"] }), false);
-  assert.equal(inPlatform("ind-esports", { title: "《绝地求生》PGC 2026 世界冠军赛开战，32 支战队角逐 150 万美元总奖金", tags: ["电竞"] }), true);
-  assert.equal(inPlatform("ind-tech", { title: "Wine 11.23 发布，新增 ARM64 macOS 支持并升级 vkd3d 2.2", tags: [] }), true);
-  assert.equal(inPlatform("ind-tech", { title: "Epic 公布 Unreal Engine 6 将不再支持 Blueprints 与 Actor Gameplay Framework", tags: ["行业动态", "开发工具", "Epic Games"] }), true);
-  assert.equal(inPlatform("ind-tech", { title: "开源 Rust 版 NVIDIA Linux 内核驱动 Nvdriver 公布，性能最高较官方驱动快 23%", tags: ["行业动态", "PC", "NVIDIA"] }), true);
-  assert.equal(inPlatform("ind-tech", { title: "AMD 公布 RT-MLAS 技术，可在开放世界中扩展可复用的光线追踪加速结构", tags: ["行业动态", "游戏硬件", "AMD", "PC"] }), true);
-
-  // Monitor and display-panel hardware news must not leak into industry ind-tech, while matching hw-monitor.
-  const eizoMonitor = {
-    title: "Samsung Display 向 EIZO 供应 31.5 英寸 QD-OLED 面板，用于 ColorEdge CG3200X 专业显示器",
-    tags: ["行业动态", "游戏硬件"],
-    url: "https://www.techpowerup.com/355363/samsung-display-to-supply-qd-oled-panels-to-eizo",
-  };
-  assert.equal(inPlatform("ind-tech", eizoMonitor), false);
-  assert.equal(inPlatform("hw-monitor", eizoMonitor), true);
-  assert.equal(inPlatform("hw-pc", eizoMonitor), true);
-  assert.ok(!platformKeysOf(eizoMonitor).includes("ind-tech"));
-  assert.equal(inPlatform("ind-tech", { title: "LG UltraGear 25G590B 千Hz 面板来自 TCL CSOT，双方或合作喷墨 OLED 显示器", tags: ["行业动态", "游戏硬件"] }), false);
-  assert.equal(inPlatform("ind-tech", { title: "TCL CSOT 展出 27 英寸 QHD 原生 1250 Hz 游戏面板原型", tags: ["行业动态", "游戏硬件", "其他"] }), false);
-  assert.equal(inPlatform("ind-tech", { title: "TCL CSOT 在 DTC 2026 宣布实现超高通氧化物面板量产", tags: ["行业动态", "其他", "游戏硬件"] }), false);
-
-  // Offers section & strict recommendation/hardware/platform-scoping boundaries.
+  // Offers section & strict recommendation/hardware boundaries.
   assert.equal(sectionOf({ category: "game-offers" }), "offers");
   assert.ok(SECTIONS.some((s) => s.key === "offers" && s.label === "优惠与订阅"));
   for (const noisyKey of ["推荐", "盘点", "必玩", "游戏清单", "合集"]) {
@@ -464,125 +370,4 @@ test("industry/sources.json uses only supported configs and platform rules cover
   assert.equal(isHardwareReport("《Exodus》公布 PC 最低与推荐配置要求：RTX 2060 起，4K 需 RTX 5080", []), false);
   assert.equal(isHardwareReport("Steam Deck 最常玩游戏排行榜 Top 20 公布", []), false);
   assert.equal(isHardwareReport("25 款即将推出且已获 Steam Deck Verified 认证的重点新作盘点", []), false);
-
-  const b2g1Platforms = platformKeysOf({
-    title: "Amazon 开启黑五买二送一游戏促销：包含多款 PC 与主机游戏",
-    tags: ["优惠", "PC"],
-    category: "game-offers",
-  });
-  assert.deepEqual(b2g1Platforms.filter((k) => k.startsWith("hw-")), []);
-  assert.ok(b2g1Platforms.includes("pc"));
-  assert.ok(b2g1Platforms.includes("console"));
-  assert.equal(
-    inPlatform("hw-gpu", { title: "《Exodus》公布 PC 配置要求：RTX 5080 与 SSD", tags: ["新作公布", "PC"], category: "game-releases" }),
-    false,
-  );
-  assert.equal(inPlatform("hw-pc-other", { title: "PC Gamer 评选 2026 年度游戏大奖", tags: ["行业动态"] }), false);
-  assert.equal(inPlatform("hw-pc-other", { title: "英伟达 GeForce NOW 新增五款游戏", tags: ["平台动态"] }), false);
-  assert.equal(inPlatform("hw-pc-other", { title: "任天堂 Switch 2 实体版而非 PC 版降价", tags: ["优惠"] }), false);
-  assert.equal(inPlatform("hw-pc-other", { title: "Elgato 发布 4K X PC 外置采集卡", tags: [] }), true);
-
-  assert.equal(inPlatform("hw-controller", { title: "任天堂 Switch 2 Pro 手柄网络星期一降至 71.99 美元", tags: [] }), false);
-  assert.equal(inPlatform("hw-controller", { title: "索尼推出 PS5 DualSense 无线手柄限定版", tags: [] }), false);
-  assert.equal(
-    inPlatform("hw-controller", {
-      title: "任天堂 Switch 2 Pro 手柄固件更新",
-      summary: "本次更新新增支持 PC 端有线与蓝牙连接。",
-      tags: [],
-      category: "platform-offers",
-    }),
-    true,
-  );
-  assert.equal(inPlatform("hw-storage", { title: "Switch 2 专用 MicroSD Express 存储卡发布", tags: [] }), false);
-  assert.equal(inPlatform("hw-storage", { title: "三星 990 EVO Plus 固态硬盘评测：支持 PC 与 PS5 双平台", tags: [] }), true);
-  assert.equal(inPlatform("hw-desktop", { title: "某厂商发布迷你 AI 主机，搭载锐龙 AI Max+ 395", tags: [] }), true);
-  assert.equal(inPlatform("hw-console-other", { title: "某厂商发布迷你 AI 主机，搭载锐龙 AI Max+ 395", tags: [] }), false);
-
-  // PC rescue & negation alignment: media names, explicit negations, handheld-only and non-PC dual-platform stay out of hw-pc.
-  const hwBase = { category: "platform-offers", tags: ["游戏硬件"] } as const;
-  for (const c of [
-    {
-      title: "PC Gamer 实测 Switch 2 Pro 手柄",
-      summary: "仅适用于 Nintendo Switch 2。",
-      want: ["hw-switch2", "hw-handheld"],
-      forbid: ["hw-controller", "hw-pc"],
-    },
-    {
-      title: "任天堂 Switch 2 Pro 手柄明确不支持 PC",
-      summary: "官方确认只兼容 Switch 2。",
-      want: ["hw-switch2", "hw-handheld"],
-      forbid: ["hw-controller", "hw-pc"],
-    },
-    {
-      title: "Steam Deck 专用手柄发布",
-      summary: "适用于 Steam Deck。",
-      want: ["hw-steam-deck", "hw-handheld"],
-      forbid: ["hw-controller", "hw-pc"],
-    },
-    {
-      title: "PC Gamer 实测 Switch 2 MicroSD Express 存储卡",
-      summary: "仅适用于 Nintendo Switch 2。",
-      want: ["hw-switch2", "hw-handheld"],
-      forbid: ["hw-storage", "hw-pc"],
-    },
-    {
-      title: "任天堂 Switch 2 MicroSD Express 存储卡明确不支持 PC",
-      summary: "官方确认只兼容 Switch 2。",
-      want: ["hw-switch2", "hw-handheld"],
-      forbid: ["hw-storage", "hw-pc"],
-    },
-    {
-      title: "Steam Deck 专用 MicroSD 存储卡发布",
-      summary: "适用于 Steam Deck。",
-      want: ["hw-steam-deck", "hw-handheld"],
-      forbid: ["hw-storage", "hw-pc"],
-    },
-    {
-      title: "任天堂 Switch 2 Pro 手柄固件更新",
-      summary: "官方确认仅支持主机，不再支持 PC 连接。",
-      want: ["hw-switch2", "hw-handheld"],
-      forbid: ["hw-controller", "hw-pc"],
-    },
-    {
-      title: "PS5 与 Switch 2 双平台手柄发布",
-      summary: "专为双主机打造。",
-      want: ["hw-playstation", "hw-console", "hw-switch2", "hw-handheld"],
-      forbid: ["hw-controller", "hw-pc"],
-    },
-  ]) {
-    const keys: string[] = platformKeysOf({ ...hwBase, title: c.title, summary: c.summary });
-    for (const k of c.want) assert.ok(keys.includes(k), `${c.title} should include ${k}, got ${keys.join(",")}`);
-    for (const k of c.forbid) assert.ok(!keys.includes(k), `${c.title} should exclude ${k}, got ${keys.join(",")}`);
-  }
-
-  for (const pos of [
-    {
-      title: "8BitDo Ultimate 2 手柄发布：支持 PC 与 Switch 2 双平台",
-      summary: "附带 2.4G 接收器。",
-      want: ["hw-controller", "hw-pc", "hw-switch2", "hw-handheld"],
-    },
-    {
-      title: "PC Gamer 实测 8BitDo 手柄：支持 PC 与 Switch 2 双平台",
-      summary: "支持 PC 无线连接。",
-      want: ["hw-controller", "hw-pc"],
-    },
-    {
-      title: "任天堂 Switch 2 Pro 手柄固件更新",
-      summary: "本次更新新增支持 PC 端有线与蓝牙连接。",
-      want: ["hw-controller", "hw-pc", "hw-switch2", "hw-handheld"],
-    },
-    {
-      title: "三星 990 EVO Plus 固态硬盘评测：支持 PC 与 PS5 双平台",
-      summary: undefined,
-      want: ["hw-storage", "hw-pc"],
-    },
-    {
-      title: "三星 P9 MicroSD Express 存储卡发布：适配 Switch 2",
-      summary: "同时支持 PC 读卡器高速传输。",
-      want: ["hw-storage", "hw-pc", "hw-switch2", "hw-handheld"],
-    },
-  ]) {
-    const keys: string[] = platformKeysOf({ ...hwBase, title: pos.title, ...(pos.summary !== undefined ? { summary: pos.summary } : {}) });
-    for (const k of pos.want) assert.ok(keys.includes(k), `${pos.title} should include ${k}, got ${keys.join(",")}`);
-  }
 });

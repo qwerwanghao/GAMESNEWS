@@ -10,6 +10,7 @@ import { closeDb, sql } from "@aihot/backend/db";
 import { MODELS } from "@aihot/backend/providers/llm";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { groupArticle } from "@aihot/backend/events/group";
+import { consolidate } from "@aihot/backend/events/consolidate";
 import { BatchSchema, PairSchema, verdictsByFact, type CandidateView } from "@aihot/backend/events/relate";
 import { detachFromFact, requestRegroup } from "@aihot/backend/events/corrections";
 import { settleNonEditorial } from "@aihot/backend/jobs/content";
@@ -331,4 +332,36 @@ for (const change of ["revision", "regroup"] as const) test(`${change} withdraws
   }
   const [current] = await sql`SELECT a.grouping_status,p.selected FROM articles a JOIN publications p ON p.article_id=a.id WHERE a.id=${id}`;
   assert.deepEqual({ ...current }, { grouping_status: "pending", selected: false });
+});
+
+test("groupArticle and consolidate merge duplicate SAME_OCCURRENCE facts into the older fact", async () => {
+  const first = await report("dup-fact-a");
+  const second = await report("dup-fact-b");
+  const third = await report("dup-fact-c");
+  const [s1] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title,origin) VALUES (${`dup-s1-${T}`},'Dup story 1','model') RETURNING id`;
+  const [s2] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title,origin) VALUES (${`dup-s2-${T}`},'Dup story 2','model') RETURNING id`;
+  const [f1] = await sql<{ id: number }[]>`INSERT INTO facts (public_id,story_id,title) VALUES (${`dup-f1-${T}`},${s1!.id},'Dup fact 1') RETURNING id`;
+  const [f2] = await sql<{ id: number }[]>`INSERT INTO facts (public_id,story_id,title) VALUES (${`dup-f2-${T}`},${s2!.id},'Dup fact 2') RETURNING id`;
+  await sql`INSERT INTO fact_articles (fact_id,article_id,role) VALUES (${f1!.id},${first},'primary'),(${f2!.id},${second},'primary')`;
+  await sql`UPDATE articles SET grouped_at=now(),grouping_status='complete' WHERE id IN (${first},${second})`;
+  await publishArticle(first);
+  await publishArticle(second);
+
+  // Consolidating two stories whose roots are SAME_OCCURRENCE merges both the root fact and the story.
+  const consolidated = await consolidate([Number(s1!.id), Number(s2!.id)]);
+  assert.equal(consolidated.length, 1);
+  assert.equal(consolidated[0]?.merge, true);
+  assert.equal((await sql`SELECT 1 FROM fact_articles WHERE fact_id=${f1!.id} AND article_id=${second}`).length, 1);
+
+  // When a third article matches two unmerged SAME_OCCURRENCE candidate facts, groupArticle merges the newer fact into the older one.
+  const [s3] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title,origin) VALUES (${`dup-s3-${T}`},'Dup story 3','model') RETURNING id`;
+  const [f3] = await sql<{ id: number }[]>`INSERT INTO facts (public_id,story_id,title) VALUES (${`dup-f3-${T}`},${s3!.id},'Dup fact 3') RETURNING id`;
+  const fourth = await report("dup-fact-d");
+  await sql`INSERT INTO fact_articles (fact_id,article_id,role) VALUES (${f3!.id},${fourth},'primary')`;
+  await sql`UPDATE articles SET grouped_at=now(),grouping_status='complete' WHERE id=${fourth}`;
+  await publishArticle(fourth);
+  const res = await groupArticle(third);
+  assert.ok(res.factId && res.factId < Number(f3!.id));
+  assert.equal((await sql`SELECT 1 FROM fact_articles WHERE fact_id=${res.factId} AND article_id=${fourth}`).length, 1);
+  assert.equal((await sql`SELECT 1 FROM fact_articles WHERE fact_id=${f3!.id}`).length, 0);
 });

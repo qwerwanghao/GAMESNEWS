@@ -2,7 +2,7 @@
 // (全部动态, topics, search results).
 import { IntentLink } from "../../components/ui/IntentLink";
 import { useMemo } from "react";
-import type { FeedItemSummary } from "@aihot/contracts/site";
+import type { FeedItemSummary, TimelineFilters } from "@aihot/contracts/site";
 import { IconChevronRight } from "../../components/icons";
 import { beijingDate } from "@aihot/contracts/time";
 import { byBeijingDay } from "../../lib/format";
@@ -10,7 +10,7 @@ import { markRead, useReadSet } from "../../lib/local-state";
 import { DayHeader, TimelineSlot } from "./Timeline";
 import { FeedItem } from "./FeedItem";
 
-export function DayList({ items, todayCount = null, headerAside }: { items: FeedItemSummary[]; todayCount?: number | null; headerAside?: React.ReactNode }) {
+export function DayList({ items, todayCount = null, headerAside, filters }: { items: FeedItemSummary[]; todayCount?: number | null; headerAside?: React.ReactNode; filters?: TimelineFilters }) {
   const readSet = useReadSet();
   const today = beijingDate(Date.now());
   const days = useMemo(() => byBeijingDay(items, (it) => it.timelineAt), [items]);
@@ -27,7 +27,7 @@ export function DayList({ items, todayCount = null, headerAside }: { items: Feed
               if (isPictured) pictured++;
               return (
                 <TimelineSlot key={it.id} at={it.timelineAt}>
-                  <FeedItem item={it} read={readSet.has(it.id)} onOpen={markRead} showTags at={it.timelineAt} imagePriority={imagePriority} />
+                  <FeedItem item={it} group={it.group} filters={filters} read={readSet.has(it.id)} onOpen={markRead} showTags at={it.timelineAt} imagePriority={imagePriority} />
                 </TimelineSlot>
               );
             })}

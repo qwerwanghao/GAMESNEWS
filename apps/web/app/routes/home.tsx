@@ -9,7 +9,7 @@ import { inNav } from "../components/shell/nav";
 import type { Screen } from "../components/shell/screens";
 import { Timeline } from "../features/feed/Timeline";
 import { HotTopics } from "../features/feed/HotTopics";
-import { ActiveFilters, FeedBar, FIRST_PARTY_LABEL, PlatformLinks, SearchField, SectionTabs } from "../features/feed/Filters";
+import { ActiveFilters, FeedBar, FIRST_PARTY_LABEL, SearchField, SectionTabs } from "../features/feed/Filters";
 import { sectionRule } from "@aihot/industry/sections";
 
 export const handle: Screen = { tab: "featured", name: "精选" };
@@ -44,7 +44,7 @@ export default function Home() {
     <div data-feed-page="" className="pb-6">
       {/* Phones: the bar (精选 | 全部, filter, search), the filter in use, today's hot topics, the feed. */}
       <FeedBar base="/" section={filters.section ?? null} channel={filters.channel} />
-      <ActiveFilters base="/" category={filters.category} channel={filters.channel} section={filters.section ?? null} platform={filters.platform ?? null} tag={filters.tag} />
+      <ActiveFilters base="/" category={filters.category} channel={filters.channel} section={filters.section ?? null} tag={filters.tag} />
       <div className="hidden lg:block">
         <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">{title}</h1>
         <div className="mb-5 mt-4 flex items-center justify-between gap-4">
@@ -54,7 +54,6 @@ export default function Home() {
         {filters.tag && <p className="-mt-3 mb-4 text-[13px] text-ink-3">当前标签：#{filters.tag} · <Link to={listPath("/", { ...filterParams(filters), tag: null })} className="text-accent hover:underline">取消标签</Link></p>}
       </div>
 
-      <PlatformLinks />
       {data.hot && inNav("/hot") && <HotTopics entries={data.hot} />}
 
       <Timeline initial={data} filters={data.filters} />

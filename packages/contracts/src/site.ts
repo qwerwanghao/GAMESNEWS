@@ -1,7 +1,7 @@
 // First-party site API (/api/site/*). Not a public API: it may evolve with the website,
 // but it is served from the same public read layer as v1, RSS and MCP.
 import type { MentionTarget } from "./mentions.ts";
-import type { CategoryKey, ChannelKey, PlatformKey, SectionKey } from "./taxonomy.ts";
+import type { CategoryKey, ChannelKey, SectionKey } from "./taxonomy.ts";
 import { isoWeekRange, monthDay } from "./time.ts";
 
 export interface SourceRef {
@@ -102,6 +102,8 @@ export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "sum
    * so the card can say "同一件事，精选收录的是《…》" instead of claiming a seat of its own.
    */
   sameEvent?: { id: string; title: string } | null;
+  /** Other public reports folded under this fact in 全部动态 / search. */
+  group?: GroupInfo | null;
 }
 
 export interface GroupInfo {
@@ -142,8 +144,6 @@ export interface TimelineFilters {
   tag: string | null;
   /** 全部动态的一级标签（网站自己的浏览视图，不是公开 API 的分类契约）。旧调用可省略。 */
   section?: SectionKey | null;
-  /** 按平台找的筛选（五组两级）。旧调用可省略。 */
-  platform?: PlatformKey | null;
 }
 
 export interface TimelineResponse {
@@ -162,40 +162,6 @@ export interface PoolResponse {
   total: number;
   todayCount: number;
   freshness: string;
-}
-
-/** One archived report, compact enough for a static month bucket. */
-export interface ArchiveItem {
-  id: string;
-  title: string;
-  summary: string | null;
-  source: string;
-  category: CategoryKey | null;
-  tags: string[];
-  publishedAt: string | null;
-  timelineAt: string;
-  selected: boolean;
-  channel: ChannelKey;
-  original: string | null;
-}
-
-export interface ArchivePageResponse {
-  items: ArchiveItem[];
-  /** Keyset cursor for the next, older page; null at the end of the archive. */
-  nextCursor: string | null;
-  /** Total listed items, counted up to the archive read cap; absent after the first page. */
-  total?: number;
-}
-
-/** A month of the archive as the exporter sees it: what changed since the last publish. */
-export interface ArchiveMonth {
-  /** Beijing month, `YYYY-MM`. */
-  month: string;
-  count: number;
-  /** Newest publication update in the month. */
-  updatedAt: string;
-  /** Fingerprint of the ordered public month membership and publication revisions. */
-  revision: string;
 }
 
 export interface OutlineEntry {

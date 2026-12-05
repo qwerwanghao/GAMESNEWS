@@ -102,14 +102,12 @@ export interface BudgetLimits {
   liveItems: number;
   /** Compressed SSR staging in memory before HTML sanitization and rewriting. */
   stagedHtmlBytes: number;
-  /** Largest number of archived items one L2 bucket set may describe. */
-  archiveItems: number;
   /** Budget for `media/`, measured as allocation. */
   mediaBytes: number;
 }
 
 /** Every filter/collection family that can multiply the snapshot. New ones must be added here. */
-export const DIMENSION_KEYS = ["categories", "sections", "platforms", "firstParty", "topics", "stories", "reports", "groups", "archive"] as const;
+export const DIMENSION_KEYS = ["categories", "sections", "firstParty", "topics", "stories", "reports", "groups"] as const;
 export type DimensionKey = (typeof DIMENSION_KEYS)[number];
 
 /**
@@ -123,16 +121,13 @@ export const LIMITS: BudgetLimits = {
   dimensions: {
     categories: { routes: 120, bytes: 36 * 1024 * 1024 },
     sections: { routes: 80, bytes: 24 * 1024 * 1024 },
-    platforms: { routes: 120, bytes: 36 * 1024 * 1024 },
     firstParty: { routes: 40, bytes: 12 * 1024 * 1024 },
     topics: { routes: 600, bytes: 90 * 1024 * 1024 },
     stories: { routes: 600, bytes: 90 * 1024 * 1024 },
     reports: { routes: 400, bytes: 60 * 1024 * 1024 },
     groups: { routes: 4_000, bytes: 40 * 1024 * 1024 },
-    archive: { routes: 1_200, bytes: 120 * 1024 * 1024 },
   },
   liveItems: 2_000,
   stagedHtmlBytes: 192 * 1024 * 1024,
-  archiveItems: 200_000,
   mediaBytes: 160 * 1024 * 1024,
 };

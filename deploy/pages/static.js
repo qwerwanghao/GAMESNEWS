@@ -13,7 +13,6 @@
  *   source?: string;
  *   category?: string;
  *   section?: string | null;
- *   platforms?: string[];
  *   tags?: string[];
  *   channel?: string;
  *   firstParty?: boolean;
@@ -24,8 +23,6 @@
  *   image?: SnapshotImage | null;
  * }} SnapshotItem
  * @typedef {{ cards: Record<string, { html?: string }>; days: Record<string, string> }} SearchFeed
- * @typedef {{ key: string; label: string; children: Array<[string, string]>; all: Array<[string, string]> }} PlatformModeGroup
- * @typedef {{ game: PlatformModeGroup[]; hardware: PlatformModeGroup[]; industry: PlatformModeGroup[] }} PlatformModes
  * @typedef {{ id: string; title: string; source: string; original?: string | null; available?: boolean }} GroupReport
  * @typedef {{ reports: GroupReport[] }} GroupReportsData
  */
@@ -54,10 +51,6 @@
   const MAX_SAVED = 500;
   /** @type {Record<string, "dark" | "system" | "light">} */
   const modes = { "深色": "dark", "跟随系统": "system", "浅色": "light" };
-  /** @type {Array<[string, string]>} */
-  const injectedPlatforms = /* __SNAPSHOT_PLATFORMS__ */ [];
-  /** @type {PlatformModes | null} */
-  const injectedPlatformModes = /* __SNAPSHOT_PLATFORM_MODES__ */ null;
   /** @param {unknown} raw @returns {string} */
   const safeHttpUrl = (raw) => {
     if (typeof raw !== "string" || !raw.trim()) return "";
@@ -177,7 +170,6 @@
   function filterParam(key) {
     if (key === "first-party") return { name: "channel", value: "firstParty" };
     if (key.startsWith("s-")) return { name: "section", value: key.slice(2) };
-    if (key.startsWith("p-")) return { name: "platform", value: key.slice(2) };
     return { name: "category", value: key };
   }
   /** @param {URL} current */
@@ -185,7 +177,7 @@
     const path = current.pathname.slice(new URL(root).pathname.length);
     const filtered = path.match(/^filtered\/(all|selected)\/([^/]+)\//);
     const params = new URLSearchParams();
-    for (const name of ["channel", "category", "section", "platform", "tag", "q"]) {
+    for (const name of ["channel", "category", "section", "tag", "q"]) {
       const value = current.searchParams.get(name)?.trim();
       if (value && (name !== "channel" || value !== "all")) params.set(name, value);
     }
@@ -196,75 +188,6 @@
     const scope = filtered?.[1] || (!path || current.searchParams.get("scope") === "selected" ? "selected" : "all");
     return { params, scope };
   }
-  /** @returns {Array<[string, string]>} */
-  function platformFilterOptions() {
-    if (injectedPlatforms.length) return injectedPlatforms;
-    const meta = document.querySelector('meta[name="snapshot-platforms"]')?.getAttribute("content");
-    if (meta) {
-      try {
-        const parsed = JSON.parse(meta);
-        if (Array.isArray(parsed)) {
-          /** @type {Array<[string, string]>} */
-          const valid = [];
-          for (const entry of parsed) {
-            if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string") {
-              valid.push([entry[0], entry[1]]);
-            }
-          }
-          if (valid.length) return valid;
-        }
-      } catch { /* Fall back to links rendered in the page. */ }
-    }
-    /** @type {Array<[string, string]>} */
-    const fromDom = [];
-    /** @type {Set<string>} */
-    const seen = new Set();
-    document.querySelectorAll('nav[aria-label="按平台找全部动态"] a[href]').forEach((el) => {
-      if (!(el instanceof HTMLAnchorElement)) return;
-      const key = feedLocation(new URL(el.href)).params.get("platform") || "";
-      const label = el.textContent?.trim() || "";
-      if (key && label && !seen.has(key)) {
-        seen.add(key);
-        fromDom.push([label, key]);
-      }
-    });
-    return fromDom;
-  }
-  /** @param {URLSearchParams} params @returns {"hardware" | "industry" | "game"} */
-  function platformMode(params) {
-    if (params.get("section") === "platform" || params.get("category") === "platform-offers") return "hardware";
-    if (params.get("section") === "industry" || params.get("category") === "industry") return "industry";
-    return "game";
-  }
-  /** @param {"hardware" | "industry" | "game"} mode @returns {PlatformModeGroup[] | null} */
-  function modePlatformGroups(mode) {
-    if (injectedPlatformModes?.[mode]?.length) return injectedPlatformModes[mode];
-    const metaName = mode === "hardware" ? "snapshot-hardware-platforms" : mode === "industry" ? "snapshot-industry-platforms" : "";
-    if (!metaName) return null;
-    const meta = document.querySelector(`meta[name="${metaName}"]`)?.getAttribute("content");
-    if (meta) {
-      try {
-        const parsed = JSON.parse(meta);
-        if (Array.isArray(parsed) && parsed.length) return parsed;
-      } catch { /* Ignore invalid test meta. */ }
-    }
-    return null;
-  }
-  /** @param {URLSearchParams} params @returns {Array<[string, string]>} */
-  function platformFilterOptionsFor(params) {
-    const mode = platformMode(params);
-    const groups = modePlatformGroups(mode);
-    if (groups) return groups.flatMap((g) => g.all);
-    return platformFilterOptions();
-  }
-  /** @param {string} key @param {"hardware" | "industry" | "game"} mode */
-  function isPlatformCompatible(key, mode) {
-    const groups = modePlatformGroups(mode);
-    if (groups?.length) return groups.some((g) => g.all.some(([, k]) => k === key));
-    if (mode === "hardware") return key.startsWith("hw-");
-    if (mode === "industry") return key.startsWith("ind-");
-    return !key.startsWith("hw-") && !key.startsWith("ind-");
-  }
   /**
    * @param {string} scope
    * @param {URLSearchParams} params
@@ -272,15 +195,13 @@
    */
   function feedHref(scope, params, page) {
     const channel = params.get("channel");
-    const platform = params.get("platform") || "";
-    const searchOnlyPlatform = platform.startsWith("hw-") || platform.startsWith("ind-");
-    if (page !== undefined || params.has("q") || params.has("tag") || params.size > 1 || channel === "news" || channel === "x" || searchOnlyPlatform) {
+    if (page !== undefined || params.has("q") || params.has("tag") || params.size > 1 || channel === "news" || channel === "x") {
       const query = new URLSearchParams(params);
       if (scope === "selected") query.set("scope", scope);
       if (page !== undefined && page > 1) query.set("page", String(page));
       return url(`search/?${query}`);
     }
-    const slug = params.has("section") ? `s-${params.get("section")}` : params.has("platform") ? `p-${params.get("platform")}`
+    const slug = params.has("section") ? `s-${params.get("section")}`
       : params.get("category") || (channel === "firstParty" ? "first-party" : "");
     return url(slug ? `filtered/${scope}/${encodeURIComponent(slug)}/` : scope === "selected" ? "" : "all/");
   }
@@ -296,8 +217,6 @@
       const { name, value } = filterParam(key);
       next.set(name, value);
     }
-    const activePlatform = next.get("platform");
-    if (activePlatform && !isPlatformCompatible(activePlatform, platformMode(next))) next.delete("platform");
     return feedHref(scope, next);
   }
   /**
@@ -396,7 +315,6 @@
     const tag = params.get("tag") || "";
     const category = params.get("category") || "";
     const section = params.get("section") || "";
-    const platform = params.get("platform") || "";
     const channel = params.get("channel") || "";
     const heading = page.querySelector("h1");
     /** @type {HTMLAnchorElement | null} */
@@ -413,48 +331,6 @@
         const match = new URL(link.href).pathname.match(/\/filtered\/(?:all|selected)\/([^/]+)\//);
         return { link, key: match?.[1] || "" };
       });
-    const mode = platformMode(params);
-    const platformNav = page.querySelector('nav[aria-label="按平台找全部动态"]');
-    if (mode !== "game" && platformNav) {
-      const groups = modePlatformGroups(mode);
-      if (groups) {
-        const chip = "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12.5px] font-medium transition-colors";
-        const topRow = node("div", "flex flex-wrap items-center gap-1.5");
-        topRow.append(node("span", "mr-1 text-[13px] font-semibold text-ink", mode === "hardware" ? "按硬件：" : "按领域："));
-        for (const g of groups) {
-          const link = node("a", `${chip} bg-well text-ink-2 hover:text-accent`, g.label);
-          link.dataset.platformGroup = g.key;
-          link.href = url(`search/?platform=${encodeURIComponent(g.key)}`);
-          topRow.append(link);
-        }
-        const rows = [topRow];
-        for (const g of groups) {
-          if (!g.children.length) continue;
-          const row = node("div", "hidden");
-          row.dataset.platformChildren = g.key;
-          row.hidden = true;
-          row.append(node("span", "mr-0.5 text-[12px] text-ink-4", `${g.label} 细分：`));
-          for (const [label, key] of g.children) {
-            const link = node("a", `${chip} text-ink-3 hover:bg-well hover:text-ink`, label);
-            link.href = url(`search/?platform=${encodeURIComponent(key)}`);
-            row.append(link);
-          }
-          rows.push(row);
-        }
-        platformNav.replaceChildren(...rows);
-      }
-    }
-    const platformLinks = [...(platformNav?.querySelectorAll("a[href]") || [])]
-      .filter((el) => el instanceof HTMLAnchorElement)
-      .map((link) => ({ link, key: feedLocation(new URL(link.href)).params.get("platform") || "" }));
-    if (platform && platformNav && !platformLinks.some(({ key }) => !key)) {
-      const clearLabel = mode === "hardware" ? "全部硬件" : mode === "industry" ? "全部领域" : "全部平台";
-      const clear = node("a", "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12px] text-ink-3", clearLabel);
-      (platformNav.querySelector("[data-platform-group]")?.parentElement || platformNav).append(clear);
-      platformLinks.push({ link: clear, key: "" });
-    }
-    const selectedPlatformHolder = platformLinks.find(({ key }) => key === platform)?.link.closest("[data-platform-children]");
-    const selectedPlatformGroup = selectedPlatformHolder instanceof HTMLElement ? selectedPlatformHolder.dataset.platformChildren : undefined;
     const scopeLinks = [...page.querySelectorAll('nav[aria-label="看精选或全部"] a[href]')]
       .filter((el) => el instanceof HTMLAnchorElement)
       .map((link) => ({ link, key: feedLocation(new URL(link.href)).scope }));
@@ -492,44 +368,14 @@
       desktop.value = mobile.value = query;
       // Set each tab's href and current state before reading the active one for the heading.
       updateLinks();
-      for (const { link, key } of platformLinks) {
-        const next = new URLSearchParams(params);
-        if (key) next.set("platform", key); else next.delete("platform");
-        link.href = feedHref(scope, next);
-        if (!key) continue;
-        const active = key === platform;
-        const group = link.dataset.platformGroup;
-        const isChild = !!link.closest("[data-platform-children]");
-        const highlighted = active || (!!group && group === selectedPlatformGroup);
-        if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
-        link.classList.toggle("bg-accent-soft", !!highlighted);
-        link.classList.toggle("text-accent", !!highlighted);
-        if (isChild) {
-          link.classList.toggle("text-ink-3", !highlighted);
-          link.classList.remove("bg-well", "text-ink-2");
-        } else {
-          link.classList.toggle("bg-well", !highlighted);
-          link.classList.toggle("text-ink-2", !highlighted);
-        }
-      }
-      page.querySelectorAll("[data-platform-children]").forEach((row) => {
-        if (!(row instanceof HTMLElement)) return;
-        const groupKey = row.getAttribute("data-platform-children") || "";
-        const open = !!platform && (groupKey === platform || !!row.querySelector('a[aria-current="page"]'));
-        row.hidden = !open;
-        row.className = open ? "mt-2 flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-2" : "hidden";
-      });
       const currentTab = filterLinks.find(({ link, key }) => key && link.getAttribute("aria-current") === "page")?.link;
-      const activePlatform = page.querySelector('nav[aria-label="按平台找全部动态"] a[aria-current="page"]')?.textContent?.trim();
-      const headingPrefix = mode === "hardware" ? "硬件" : mode === "industry" ? "领域" : "平台";
-      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : tag ? `#${tag}` : currentTab?.textContent?.trim() || (activePlatform ? `${headingPrefix}：${activePlatform}` : "搜索");
+      if (heading) heading.textContent = query.trim() ? `搜索“${query.trim()}”` : tag ? `#${tag}` : currentTab?.textContent?.trim() || "搜索";
       const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-      const hasFilters = words.length || tag || category || channel || section || platform;
+      const hasFilters = words.length || tag || category || channel || section;
       const matched = hasFilters ? entries.filter((item) => {
         if (scope === "selected" && !item.selected) return false;
         if (category && item.category !== category) return false;
         if (section && item.section !== section) return false;
-        if (platform && !(item.platforms || []).includes(platform)) return false;
         if (channel && (channel === "firstParty" ? !item.firstParty : item.channel !== channel)) return false;
         if (tag && !(item.tags || []).includes(tag)) return false;
         const text = [item.title, item.summary, item.source, item.reason, ...(item.tags || [])].filter(Boolean).join(" ").toLocaleLowerCase();
@@ -780,7 +626,6 @@
       const group = node("div", "snapshot-filter-list");
       const { params, scope } = feedLocation(new URL(location.href));
       const activeFilter = params.get("channel") === "firstParty" ? "first-party" : params.get("section") ? `s-${params.get("section")}` : params.get("category") || "";
-      const activePlatform = params.get("platform") || "";
       /** @type {Array<[string, string]>} */
       const sectionFilters = [
         ["不限", ""],
@@ -796,28 +641,6 @@
         group.append(link);
       }
       panel.append(group);
-      const mode = platformMode(params);
-      const sheetHeading = mode === "hardware" ? "按硬件" : mode === "industry" ? "按领域" : "按平台";
-      const clearLabel = mode === "hardware" ? "全部硬件" : mode === "industry" ? "全部领域" : "全部平台";
-      panel.append(node("p", "snapshot-filter-heading", sheetHeading));
-      const platforms = node("div", "snapshot-filter-platforms");
-      if (activePlatform) {
-        const clearParams = new URLSearchParams(params);
-        clearParams.delete("platform");
-        const clear = node("a", "inline-flex min-h-9 items-center rounded-full bg-well px-3 text-[13px] font-medium text-ink-3", clearLabel);
-        clear.href = feedHref(scope, clearParams);
-        platforms.append(clear);
-      }
-      for (const [label, key] of platformFilterOptionsFor(params)) {
-        const on = key === activePlatform;
-        const next = new URLSearchParams(params);
-        next.set("platform", key);
-        const link = node("a", `inline-flex min-h-9 items-center rounded-full px-3 text-[13px] font-medium ${on ? "bg-accent-soft text-accent" : "bg-well text-ink-2"}`, label);
-        link.href = feedHref("all", next);
-        if (on) link.setAttribute("aria-current", "page");
-        platforms.append(link);
-      }
-      panel.append(platforms);
     } else panel.append(node("p", "snapshot-caption", kind === "participants" ? (detail || "暂无来源名单") : "热度按近期不同来源对同一事件的报道计算，较新的报道权重更高。"));
     close.addEventListener("click", () => closeModal());
     overlay.addEventListener("click", (event) => { if (event.target === overlay) closeModal(); });

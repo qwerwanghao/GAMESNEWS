@@ -2,8 +2,7 @@
 // button on phones), the phone bar of 精选 and 全部, and search.
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
-import { CATEGORY_LABELS, type CategoryKey, type ChannelKey, type PlatformKey, type SectionKey } from "@aihot/contracts/taxonomy";
-import { hasPlatformInGroups, platformGroupsFor, platformLabelOf, platformViewMode } from "@aihot/industry/platforms";
+import { CATEGORY_LABELS, type CategoryKey, type ChannelKey, type SectionKey } from "@aihot/contracts/taxonomy";
 import { SECTIONS, sectionRule } from "@aihot/industry/sections";
 import { SITE } from "@aihot/site";
 import { IconClose, IconFilter, IconSearch } from "../../components/icons";
@@ -33,12 +32,10 @@ export const FIRST_PARTY_LABEL = "官方公告";
  * Old category links still filter; the choice then shows as none.
  */
 function filterOptions(base: string, params: URLSearchParams, noneLabel: string) {
-  const activePlatform = params.get("platform");
   const patchFor = (targetSection: string | null) => ({
     section: targetSection,
     category: null,
     channel: null as string | null,
-    ...(activePlatform && !hasPlatformInGroups(activePlatform, platformGroupsFor(targetSection, null)) ? { platform: null } : {}),
   });
   return [
     { key: "all", label: noneLabel, to: hrefWith(base, params, patchFor(null)) },
@@ -49,59 +46,6 @@ function filterOptions(base: string, params: URLSearchParams, noneLabel: string)
 
 function filterKey(section: SectionKey | null, channel: ChannelKey): string {
   return channel === "firstParty" ? "firstParty" : (section ?? "all");
-}
-
-/** Two-level filter bar: game platforms, hardware devices, or 6 flat industry domains depending on the active section. */
-export function PlatformLinks() {
-  const [params] = useSearchParams();
-  const active = params.get("platform");
-  const section = params.get("section");
-  const category = params.get("category");
-  const mode = platformViewMode(section, category);
-  const groups = platformGroupsFor(section, category);
-  const barLabel = mode === "hardware" ? "按硬件：" : mode === "industry" ? "按领域：" : "按平台：";
-  const clearLabel = mode === "hardware" ? "全部硬件" : mode === "industry" ? "全部领域" : "全部平台";
-  const chip = "inline-flex min-h-8 items-center rounded-full px-2.5 text-[12.5px] font-medium transition-colors";
-  return (
-    <nav aria-label="按平台找全部动态" className="mb-4 rounded-card border border-line-soft bg-surface px-3 py-2.5 lg:px-4">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-[13px] font-semibold text-ink">{barLabel}</span>
-        {groups.map((group) => {
-          const childActive = group.platforms.some((p) => p.key === active);
-          const on = active === group.key || childActive;
-          return (
-            <Link key={group.key} to={hrefWith("/all", params, { platform: group.key })} aria-current={active === group.key ? "page" : undefined}
-              data-platform-group={group.key}
-              className={`${chip} ${on ? "bg-accent-soft text-accent" : "bg-well text-ink-2 hover:text-accent"}`}>
-              {group.label}
-            </Link>
-          );
-        })}
-        {active && (
-          <Link to={hrefWith("/all", params, { platform: null })} className="inline-flex min-h-8 items-center rounded-full px-2.5 text-[12px] text-ink-3 hover:bg-well hover:text-ink">
-            {clearLabel}
-          </Link>
-        )}
-      </div>
-      {groups.map((group) => {
-        const children = group.platforms.filter((p) => p.key !== `${group.key}-other`);
-        if (children.length === 0) return null;
-        const open = active === group.key || children.some((p) => p.key === active);
-        return (
-          <div key={group.key} data-platform-children={group.key} hidden={!open}
-            className={open ? "mt-2 flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-2" : "hidden"}>
-            <span className="mr-0.5 text-[12px] text-ink-4">{group.label} 细分：</span>
-            {children.map((p) => (
-              <Link key={p.key} to={hrefWith("/all", params, { platform: p.key })} aria-current={active === p.key ? "page" : undefined}
-                className={`${chip} ${active === p.key ? "bg-accent-soft text-accent" : "text-ink-3 hover:bg-well hover:text-ink"}`}>
-                {p.label}
-              </Link>
-            ))}
-          </div>
-        );
-      })}
-    </nav>
-  );
 }
 
 /** Desktop: the one-level tabs beside the search field. */
@@ -157,12 +101,6 @@ export function FeedBar({ base, section, channel }: { base: "/" | "/all"; sectio
 /** Phones: the filter as a sheet of options, the one in use ticked; choosing one applies it. */
 function FilterSheet({ open, onClose, base, active }: { open: boolean; onClose: () => void; base: string; active: string }) {
   const [params] = useSearchParams();
-  const platform = params.get("platform");
-  const section = params.get("section");
-  const category = params.get("category");
-  const mode = platformViewMode(section, category);
-  const groups = platformGroupsFor(section, category);
-  const sheetHeading = mode === "hardware" ? "按硬件" : mode === "industry" ? "按领域" : "按平台";
   return (
     <Sheet open={open} onClose={onClose} title="筛选">
       <ul className="mx-4 divide-y divide-line-soft">
@@ -183,42 +121,24 @@ function FilterSheet({ open, onClose, base, active }: { open: boolean; onClose: 
           );
         })}
       </ul>
-      <p className="mb-2 mt-5 px-4 text-[12px] font-semibold text-ink-4">{sheetHeading}</p>
-      <div className="flex flex-wrap gap-2 px-4 pb-2">
-        {groups.flatMap((g) => (g.platforms.some((p) => p.key !== `${g.key}-other`) ? [g, ...g.platforms] : [g])).map((p) => (
-          <Link key={p.key} to={hrefWith("/all", params, { platform: p.key })} onClick={onClose} aria-current={platform === p.key ? "page" : undefined}
-            className={`inline-flex min-h-9 items-center rounded-full px-3 text-[13px] font-medium ${platform === p.key ? "bg-accent-soft text-accent" : "bg-well text-ink-2"}`}>
-            {p.label}
-          </Link>
-        ))}
-      </div>
     </Sheet>
   );
 }
 
-/** Phones: the section, platform, category or tag in use as chips under the bar; each one clears itself when tapped. */
-export function ActiveFilters({ base, category, channel, section, platform, tag }: {
-  base: string; category: CategoryKey | null; channel: ChannelKey; section: SectionKey | null; platform: PlatformKey | null; tag: string | null;
+/** Phones: the section, category or tag in use as chips under the bar; each one clears itself when tapped. */
+export function ActiveFilters({ base, category, channel, section, tag }: {
+  base: string; category: CategoryKey | null; channel: ChannelKey; section: SectionKey | null; tag: string | null;
 }) {
   const [params] = useSearchParams();
   const sectionLabel = section ? sectionRule(section).title : null;
   const label = channel === "firstParty" ? FIRST_PARTY_LABEL : sectionLabel ?? (category ? CATEGORY_LABELS[category] : null);
-  const platformLabel = platform ? platformLabelOf(platform) ?? platform : null;
-  const mode = platformViewMode(section, category);
-  const platformPrefix = mode === "hardware" ? "硬件" : mode === "industry" ? "领域" : "平台";
-  if (!label && !platformLabel && !tag) return null;
+  if (!label && !tag) return null;
   const chip = "inline-flex min-h-11 max-w-full items-center gap-1 rounded-full bg-accent-soft pl-3 pr-2 text-[13px] font-medium text-accent transition-opacity active:opacity-60";
   return (
     <div className="flex flex-wrap gap-2 pb-3 pt-1 lg:hidden">
       {label && (
         <Link to={hrefWith(base, params, { category: null, section: null, channel: null })} aria-label={`取消筛选：${label}`} className={chip}>
           只看{label}
-          <IconClose size={14} strokeWidth={2} />
-        </Link>
-      )}
-      {platformLabel && (
-        <Link to={hrefWith(base, params, { platform: null })} aria-label={`取消${platformPrefix}：${platformLabel}`} className={chip}>
-          {platformPrefix}：{platformLabel}
           <IconClose size={14} strokeWidth={2} />
         </Link>
       )}

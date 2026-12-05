@@ -21,7 +21,6 @@ import { itemFeed } from "@aihot/backend/publication/feeds";
 import { loadPool } from "@aihot/backend/publication/pool";
 import { v1Items } from "@aihot/backend/publication/v1";
 import { SELECTION } from "@aihot/industry/selection";
-import { inPlatform, type PlatformKey } from "@aihot/industry/platforms";
 import { loadItemShare } from "@aihot/backend/publication/og";
 import { buildApp } from "../apps/api/src/app.ts";
 
@@ -681,36 +680,4 @@ test("browsing 全部动态 on every exit leaves out items below the floor, whic
   assert.deepEqual(ours(found.items.map((i) => i.id)), [id("low")], "web search");
   const searched = await v1Items({ mode: "all", window: "24h", by: "timeline", category: null, q: id("low"), limit: 100, cursor: null }, now);
   assert.deepEqual(ours(searched.items.map((i) => i.id)), [id("low")], "v1 search");
-});
-
-test("platform filters agree on actual hosts and require evidence for a specific handheld", async () => {
-  const at = new Date(Date.now() - 3600_000);
-  const tag = `${T}-device-filter`;
-  const fixtures = [
-    { key: "cs2", title: "CS2 更新", url: "https://store.steampowered.com/news/app/730", tags: [] },
-    { key: "media", title: "每周游戏消息", url: "https://example.org/news/steampowered.com", tags: [] },
-    { key: "media-suffix", title: "每周游戏产业", url: "https://notsteampowered.com/", tags: [] },
-    { key: "nintendo", title: "宝可梦赛事", url: "https://www.nintendo.com/news/tournament", tags: [] },
-    { key: "switch2", title: "Switch 2 新作", url: "https://example.org/new", tags: [] },
-    { key: "rog", title: "ROG Ally 固件", url: "https://example.org/rog", tags: ["掌机"] },
-    { key: "deck", title: "便携设备更新", url: "https://www.steamdeck.com/en/news", tags: [] },
-  ];
-  for (const row of fixtures) {
-    const id = `${tag}-${row.key}`;
-    await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at, published_at)
-      VALUES (${id}, ${SOURCE}, ${id}, ${row.url}, ${row.title}, ${at}, ${at}, ${at})`;
-    await sql`INSERT INTO publications (article_id, title, summary, source_id, channel, url, discovered_at, timeline_at, published_at, sort_at,
-        eligible, selected, visibility, tags, score, search_text)
-      VALUES (${id}, ${row.title}, 'fixture summary', ${SOURCE}, 'news', ${row.url}, ${at}, ${at}, ${at}, ${at},
-        true, false, 'public', ${[tag, ...row.tags]}, 85, ${row.title})`;
-  }
-  const cases: Array<[PlatformKey, string[]]> = [
-    ["steam", ["cs2"]], ["steam-deck", ["deck"]], ["switch2", ["switch2"]],
-    ["handheld", ["deck", "rog", "switch2"]],
-  ];
-  for (const [platform, expected] of cases) {
-    const pool = await loadPool({ channel: "all", category: null, platform, tag });
-    assert.deepEqual(pool.items.map((item) => item.id.slice(tag.length + 1)).sort(), expected, `${platform} pool`);
-    assert.deepEqual(fixtures.filter((row) => inPlatform(platform, row)).map((row) => row.key).sort(), expected, `${platform} snapshot`);
-  }
 });

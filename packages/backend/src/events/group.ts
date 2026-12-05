@@ -37,7 +37,7 @@ import { HEAT_WINDOW_HOURS } from "./hot.ts";
 import { mergeFactInto, mergeStoryInto } from "./merge.ts";
 import { bestPerFact, candidateViews, cosine32, RECALL_DAYS, recallFacts, recallFactsByPosts, recallSelectedBackground, relatedPosts, vectorsFor, type Recalled, type CardRow } from "./recall.ts";
 import {
-  BATCH_SYSTEM, BATCH_PROMPT_VERSION, BatchSchema, PAIR_SYSTEM, PairSchema, RELATE_PROMPT_VERSION, SIGNAL_SYSTEM, SignalSchema, TIE_MIN_CONFIDENCE,
+  BATCH_SYSTEM, BATCH_PROMPT_VERSION, BatchSchema, PAIR_SYSTEM, PairSchema, RELATE_PROMPT_VERSION, SIGNAL_SYSTEM, SignalSchema, STORY_REVIEW_MIN_CONFIDENCE, TIE_MIN_CONFIDENCE,
   batchUser, completeDecisions, firmlyTied, pairUser, reportText, sameOccurrence, signalTarget, signalText, storyForDevelopment, verdictsByFact,
   type CandidateView, type ReadingContext, type Relation, type ReportView, type SelectionValue, type Verdict,
 } from "./relate.ts";
@@ -542,6 +542,49 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
   });
   if (written.manual) return { verdict: "manual", factId: written.manual.factId };
   const result: GroupResult & { replaces?: { ids: string[]; title: string } } = { verdict, factId: written.factId!, storyId: written.storyId!, replaces, ...(absorbed === undefined ? {} : { absorbed }) };
+
+  // When one report identifies multiple candidate facts as SAME_OCCURRENCE, confirm with the review
+  // model and merge duplicate facts into the older one so they fold onto one card.
+  if (verdict === "same-fact" || verdict === "same-card" || verdict === "same-url") {
+    let survivingFactId = written.factId!;
+    let survivingReport = cands.find((c) => c.factId === survivingFactId)?.report ?? query;
+    const duplicateCands = cands.filter(
+      (c) => c.factId !== survivingFactId && verdicts.get(c.factId)?.relation === "SAME_OCCURRENCE" && (verdicts.get(c.factId)?.confidence ?? 0) >= TIE_MIN_CONFIDENCE,
+    );
+    for (const other of duplicateCands) {
+      if (other.factId === survivingFactId) continue;
+      const olderIsSurviving = survivingFactId < other.factId;
+      const olderId = olderIsSurviving ? survivingFactId : other.factId;
+      const newerId = olderIsSurviving ? other.factId : survivingFactId;
+      const olderReport = olderIsSurviving ? survivingReport : other.report;
+      const newerReport = olderIsSurviving ? other.report : survivingReport;
+      try {
+        const review = await chatJson({
+          ...await modelRoute("groupReview"),
+          purpose: "group_fact_review",
+          subject: `fact:${olderId}:${newerId}`,
+          promptVersion: RELATE_PROMPT_VERSION,
+          system: PAIR_SYSTEM,
+          user: pairUser(olderReport, newerReport),
+          schema: PairSchema,
+          temperature: 0,
+          maxTokens: 400,
+        });
+        await completeReceipt(sql, review.receiptId);
+        if (review.data.relation === "SAME_OCCURRENCE" && review.data.confidence >= STORY_REVIEW_MIN_CONFIDENCE) {
+          const merged = await mergeFactInto(newerId, olderId, `同一报道同时命中两个重复事实（报道 ${articleId}）`, "grouping");
+          if (merged) {
+            survivingFactId = olderId;
+            survivingReport = olderReport;
+            result.factId = olderId;
+            result.storyId = (await liveStory(result.storyId!)) ?? result.storyId!;
+          }
+        }
+      } catch {
+        // Best-effort fact deduplication; the report's committed decision remains intact.
+      }
+    }
+  }
 
   // Other stories this report is firmly tied to: one story may have grown two roots. Best effort:
   // the report's own decision is written; a failed comparison is reported in the job's result.

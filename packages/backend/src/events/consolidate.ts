@@ -8,7 +8,7 @@ import { sql } from "../db.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
 import { groupingEvidenceCondition } from "../publication/scope.ts";
-import { mergeStoryInto } from "./merge.ts";
+import { mergeFactInto, mergeStoryInto } from "./merge.ts";
 import { RECALL_DAYS, rootFactOf } from "./recall.ts";
 import { firmTie, latestJudgements, RELATED_MIN_REPORTS } from "./related.ts";
 import {
@@ -18,6 +18,7 @@ import {
 
 interface StoryRoot {
   storyId: number;
+  rootFactId: number;
   at: Date;
   /** The story started as a multi-topic digest: never merged. */
   roundup: boolean;
@@ -27,10 +28,11 @@ interface StoryRoot {
 /** A model-managed story's root; editor-confirmed identities are excluded before paid comparison. */
 async function storyRoot(storyId: number): Promise<StoryRoot | null> {
   const [row] = await sql<{
+    fact_id: number;
     subject: string | null; action: string | null; object: string | null; occurred_at: Date | null;
     title: string; summary: string | null; source: string; first_party: boolean; at: Date | null; publicationTime: string | null; started_at: Date; roundup: boolean;
   }[]>`
-    SELECT f.subject, f.action, f.object, f.occurred_at, p.title, p.summary, s.name AS source, (s.tier = 'T1') AS first_party,
+    SELECT f.id AS fact_id, f.subject, f.action, f.object, f.occurred_at, p.title, p.summary, s.name AS source, (s.tier = 'T1') AS first_party,
            p.published_at AS at, a.publication_time AS "publicationTime",
            (SELECT min(coalesce(q.published_at, q.discovered_at)) FROM fact_articles z JOIN publications q ON q.article_id = z.article_id
             WHERE z.fact_id = f.id AND z.role IN ('primary', 'report') AND ${groupingEvidenceCondition(sql`z.article_id`)}) AS started_at,
@@ -46,7 +48,7 @@ async function storyRoot(storyId: number): Promise<StoryRoot | null> {
     LIMIT 1`;
   if (!row) return null;
   return {
-    storyId, at: row.started_at, roundup: row.roundup,
+    storyId, rootFactId: Number(row.fact_id), at: row.started_at, roundup: row.roundup,
     report: {
       title: row.title, source: row.source, firstParty: row.first_party, at: row.at, publicationTime: row.publicationTime, summary: row.summary,
       frame: { subject: row.subject, action: row.action, object: row.object, occurredAt: row.occurred_at ? beijingDate(row.occurred_at) : null },
@@ -114,8 +116,24 @@ export async function consolidate(storyIds: number[]): Promise<Consolidation[]> 
     // The review model reads the pair the other way round.
     const second = await judgeStories("groupReview", other, anchor);
     await completeReceipt(sql, second.receiptId);
-    const merge = firmlyTied(second.relation, second.confidence, STORY_REVIEW_MIN_CONFIDENCE)
-      && !!await mergeStoryInto(other.storyId, anchor.storyId, `同一事件（${first.relation}，复核 ${second.relation}）：${other.report.title}｜${anchor.report.title}`, "grouping");
+    let merge = false;
+    if (firmlyTied(second.relation, second.confidence, STORY_REVIEW_MIN_CONFIDENCE)) {
+      if (first.relation === "SAME_OCCURRENCE" && second.relation === "SAME_OCCURRENCE" && other.rootFactId !== anchor.rootFactId) {
+        const factMerged = await mergeFactInto(
+          other.rootFactId,
+          anchor.rootFactId,
+          `同一事件重复事实（${first.relation}，复核 ${second.relation}）：${other.report.title}｜${anchor.report.title}`,
+          "grouping",
+        );
+        const stillLive = await liveStory(other.storyId);
+        const storyMerged = stillLive === other.storyId
+          ? await mergeStoryInto(other.storyId, anchor.storyId, `同一事件（${first.relation}，复核 ${second.relation}）：${other.report.title}｜${anchor.report.title}`, "grouping")
+          : null;
+        merge = Boolean(factMerged || storyMerged);
+      } else {
+        merge = !!await mergeStoryInto(other.storyId, anchor.storyId, `同一事件（${first.relation}，复核 ${second.relation}）：${other.report.title}｜${anchor.report.title}`, "grouping");
+      }
+    }
     out.push({ ...base, merge, first: first.relation, second: second.relation, difference: first.difference || second.difference });
   }
   return out;

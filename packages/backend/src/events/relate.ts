@@ -199,15 +199,60 @@ export function reportText(title: string, summary: string | null | undefined): s
 /** The text a discussion post is embedded with: its title and the start of its body. */
 export const signalText = (a: { title: string; body_text: string | null }) => reportText(a.title, a.body_text?.slice(0, 300) ?? null);
 
-/** Lexical stand-in for cosine when embeddings are off (no embedding key): shared character bigrams. */
+const GENERIC_LATIN = new Set([
+  "steam", "playstation", "nintendo", "switch", "xbox", "android", "iphone", "apple", "google", "microsoft", "sony", "valve", "nvidia", "intel",
+  "games", "gaming", "game", "studio", "studios", "series", "update", "updates", "trailer", "review", "reviews", "release", "releases", "edition",
+  "official", "online", "mobile", "version", "launch", "launches", "digital", "action", "world", "first", "video", "guide", "store", "multiplayer",
+  "download", "preview", "platform", "platforms", "console", "support", "global", "player", "players", "developer", "publisher", "franchise",
+  "announced", "available", "exclusive", "content", "feature", "features", "gameplay", "character", "characters", "season", "chapter", "episode",
+  "expansion", "remake", "remaster", "sequel", "bundle", "discount", "percent", "million", "billion", "second", "third", "early", "access",
+  "april", "march", "august", "october", "november", "december", "january", "february", "summer", "winter", "spring", "autumn", "today", "tomorrow",
+  "steamvr", "quest", "direct", "showcase", "awards", "next", "fest", "demo", "beta", "alpha", "patch", "hotfix", "driver", "drivers", "linux", "windows", "macos",
+]);
+
+function normalizeLexical(s: string): string {
+  return s.toLowerCase().replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function quotedTitles(s: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of s.matchAll(/《([^《》]{2,40})》/g)) {
+    const t = normalizeLexical(m[1]!).replace(/\s+/g, "");
+    if (t.length >= 2) out.add(t);
+  }
+  return out;
+}
+
+function distinctiveLatinTokens(s: string): Set<string> {
+  const out = new Set<string>();
+  const cleaned = s.toLowerCase().replace(/['’`]/g, "");
+  for (const m of cleaned.matchAll(/[a-z][a-z0-9]{4,}/g)) {
+    if (!GENERIC_LATIN.has(m[0])) out.add(m[0]);
+  }
+  return out;
+}
+
+/** Lexical stand-in for cosine when embeddings are off (no embedding key): normalized bigrams plus shared work titles/tokens. */
 export function lexicalSimilarity(a: string, b: string): number {
   const grams = (s: string) => {
-    const chars = [...s.replace(/\s+/g, "")];
+    const chars = [...normalizeLexical(s).replace(/\s+/g, "")];
     return new Set(chars.map((_c, i) => chars.slice(i, i + 2).join("")).filter((g) => g.length === 2));
   };
-  const g = grams(a), h = grams(b);
-  if (!g.size || !h.size) return 0;
-  let inter = 0;
-  for (const x of g) if (h.has(x)) inter++;
-  return inter / Math.min(g.size, h.size);
+  const overlap = (x: Set<string>, y: Set<string>) => {
+    if (!x.size || !y.size) return 0;
+    let inter = 0;
+    for (const item of x) if (y.has(item)) inter++;
+    return inter / Math.min(x.size, y.size);
+  };
+  const fullScore = overlap(grams(a), grams(b));
+  const titleScore = overlap(grams(a.split("。")[0] ?? a), grams(b.split("。")[0] ?? b));
+  let score = Math.max(fullScore, titleScore * 0.9);
+  const qa = quotedTitles(a), qb = quotedTitles(b);
+  for (const t of qa) if (qb.has(t)) score = Math.max(score, 0.35);
+  const la = distinctiveLatinTokens(a), lb = distinctiveLatinTokens(b);
+  let sharedLatin = 0;
+  for (const t of la) if (lb.has(t)) sharedLatin++;
+  if (sharedLatin >= 1 && score >= 0.12) score = Math.max(score, 0.30);
+  if (sharedLatin >= 2) score = Math.max(score, 0.35);
+  return Math.min(1, score);
 }

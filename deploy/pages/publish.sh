@@ -84,8 +84,8 @@ old_kib=$(du -sk --exclude=.git "$checkout" | awk '{print $1}')
 require_space "$scratch" "$((site_limit + old_kib + 128 * mib))" before-export
 
 # The exporter and the bundles it reads come from the verified release image, never from the checkout this
-# script happens to live in. The previous snapshot is mounted read-only so unchanged archive months are
-# copied instead of rebuilt.
+# script happens to live in. The previous snapshot is mounted read-only so export-pages.ts can read
+# .pages-asset-history.json for media retention hysteresis.
 runtime_args=(
   --rm --read-only --cap-drop ALL --security-opt no-new-privileges
   --env MEDIA_BASE_URL
@@ -96,7 +96,6 @@ runtime_args=(
 docker run "${runtime_args[@]}" gamehot-app node scripts/export-pages.ts \
   --source http://web:3000 --url "$GAMEHOT_PAGES_URL" --output /snapshot --previous /previous
 test -s "$scratch/site/index.html"
-test -s "$scratch/site/archive/index.json"
 cp "$project/deploy/pages/output-README.md" "$scratch/site/README.md"
 
 python3 "$project/deploy/pages/retain-assets.py" "$scratch/site" "$checkout"

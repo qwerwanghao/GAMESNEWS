@@ -7,8 +7,7 @@ import { beijingTime } from "@aihot/contracts/time";
 import { cachedPage, loadOr404 } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters } from "../lib/seo";
-import { ActiveFilters, FeedBar, FIRST_PARTY_LABEL, PlatformLinks, SearchField, SectionTabs } from "../features/feed/Filters";
-import { platformLabelOf, platformViewMode } from "@aihot/industry/platforms";
+import { ActiveFilters, FeedBar, FIRST_PARTY_LABEL, SearchField, SectionTabs } from "../features/feed/Filters";
 import { sectionRule } from "@aihot/industry/sections";
 import { PillTabs } from "../components/ui/Tabs";
 import { DayList, Pagination } from "../features/feed/DayList";
@@ -88,10 +87,7 @@ export default function AllPage() {
     else sp.delete("tab");
     return `/all?${sp}`;
   };
-  const platformLabel = platformLabelOf(f.platform);
-  const mode = platformViewMode(f.section, f.category);
-  const platformPrefix = mode === "hardware" ? "硬件" : mode === "industry" ? "领域" : "平台";
-  const title = f.q ? `搜索“${f.q}”` : f.tag ? `#${f.tag}` : f.section ? sectionRule(f.section).title : f.channel === "firstParty" ? FIRST_PARTY_LABEL : platformLabel ? `${platformPrefix}：${platformLabel}` : null;
+  const title = f.q ? `搜索“${f.q}”` : f.tag ? `#${f.tag}` : f.section ? sectionRule(f.section).title : f.channel === "firstParty" ? FIRST_PARTY_LABEL : null;
   const updated = beijingTime(data.freshness);
   // Searches are remembered in this browser for the phone search (listed in the privacy notice).
   useEffect(() => {
@@ -118,7 +114,7 @@ export default function AllPage() {
       ) : (
         <FeedBar base="/all" section={f.section ?? null} channel={f.channel} />
       )}
-      <ActiveFilters base="/all" category={f.category} channel={f.channel} section={f.section ?? null} platform={f.platform ?? null} tag={f.tag} />
+      <ActiveFilters base="/all" category={f.category} channel={f.channel} section={f.section ?? null} tag={f.tag} />
 
       {/* Desktop, as on 精选: the title, then one filter row with the search field aligned on the right. */}
       <div className="hidden lg:block">
@@ -130,7 +126,6 @@ export default function AllPage() {
         {f.tag && <p className="-mt-3 mb-4 text-[13px] text-ink-3">当前标签：#{f.tag} · <Link to={`/all?${withoutTag}`} className="text-accent hover:underline">取消标签</Link></p>}
       </div>
 
-      {!f.q && <PlatformLinks />}
       {f.q && (
         <div className="mb-3 mt-1 flex flex-wrap items-center justify-between gap-2 lg:mt-0">
           <PillTabs
@@ -163,7 +158,7 @@ export default function AllPage() {
             </EmptyState>
           </div>
         ) : (
-          <DayList items={data.items} todayCount={f.q ? null : data.todayCount} />
+          <DayList items={data.items} todayCount={f.q ? null : data.todayCount} filters={f} />
         )}
       </div>
       <Pagination page={data.page} pageCount={data.pageCount} href={(p) => pageHref(params, p)} />

@@ -84,12 +84,12 @@ test("one fact holds one selected seat on v1, RSS and the sync ledger", async ()
   assert.equal(net.get(official), "upsert");
   assert.equal(net.get(first), "remove");
   assert.ok(!net.has(second) || net.get(second) === "remove");
-  // 全部动态 and the item page list every report; the ones that yield the seat say which report stands
-  // for the fact, and the recommendation reason goes with the seat.
-  const pool = (await get(`/api/site/pool?q=${T}`)).json.items as Array<{ id: string; reason: string | null; sameEvent?: { id: string } | null }>;
-  assert.equal(pool.find((i) => i.id === first)?.sameEvent?.id, official);
-  assert.equal(pool.find((i) => i.id === first)?.reason, null);
-  assert.equal(pool.find((i) => i.id === official)?.sameEvent ?? null, null);
+  // 全部动态 folds duplicate reports of one fact to its representative and carries group counts;
+  // /api/v1/items?mode=all and item detail still expose every report.
+  const pool = (await get(`/api/site/pool?q=${T}`)).json.items as Array<{ id: string; reason: string | null; sameEvent?: { id: string } | null; group?: { reportCount: number } | null }>;
+  assert.deepEqual(pool.map((i) => i.id), [official]);
+  assert.equal(pool[0]?.group?.reportCount, 3);
+  assert.equal(pool[0]?.sameEvent ?? null, null);
   const detail = (await get(`/api/site/items/${first}`)).json as { reason: string | null; sameEvent?: { id: string } | null };
   assert.equal(detail.sameEvent?.id, official);
   assert.equal(detail.reason, null);

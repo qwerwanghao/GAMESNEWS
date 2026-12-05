@@ -9,14 +9,12 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { load } from "cheerio";
 import { mediaIdentity } from "./pages-media.ts";
 import { BLOCK, LIMITS, SnapshotFileReservations, allocatedFileBytes, directoriesOf, type DimensionKey } from "./pages-budget.ts";
-import { exportArchive } from "./pages-archive.ts";
 import { SITE } from "@aihot/site";
 import { PAGES_MODULES } from "@aihot/site/modules/pages";
-import { BEIJING_TIMEZONE, beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
+import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { isChannelKey } from "../packages/contracts/src/taxonomy.ts";
 import { CATEGORIES } from "../industry/taxonomy.ts";
 import { isHardwareReport } from "../industry/discovery.ts";
-import { HARDWARE_PLATFORM_GROUPS, INDUSTRY_PLATFORM_GROUPS, PLATFORM_GROUPS, PLATFORM_KEYS, platformKeysOf } from "../industry/platforms.ts";
 import { SECTION_KEYS, sectionOf } from "../industry/sections.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
@@ -27,7 +25,7 @@ import type { V1ItemsResult } from "../packages/backend/src/publication/v1.ts";
 
 type Item = V1ItemsResult["items"][number];
 type Timeline = TimelineResponse;
-type PoolItem = Pick<Item, "id" | "title" | "summary" | "reason" | "category" | "source" | "score" | "selected" | "publishedAt"> & { timelineAt: string; tags: string[]; channel: "news" | "x"; image?: unknown };
+type PoolItem = Pick<Item, "id" | "title" | "summary" | "reason" | "category" | "source" | "score" | "selected" | "publishedAt"> & { timelineAt: string; tags: string[]; channel: "news" | "x"; image?: unknown; group?: Timeline["cards"][number]["group"] };
 type Pool = { pageCount: number; items: PoolItem[] };
 
 const { values } = parseArgs({ options: {
@@ -36,7 +34,7 @@ const { values } = parseArgs({ options: {
   output: { type: "string" },
   "max-snapshot-bytes": { type: "string" },
   "max-media-bytes": { type: "string" },
-  // Previous published checkout: unchanged archive months are copied instead of rebuilt.
+  // Previous published checkout: reads .pages-asset-history.json so already-published media can stay up to the hard cap.
   previous: { type: "string" },
 } });
 if (!values.url || !values.output) throw new Error("Use --url <published HTTPS URL> --output <empty directory> [--source <local site URL>]");
@@ -66,13 +64,12 @@ let outputBytes = 0;
 let outputAllocated = BLOCK;
 
 function dimensionOf(file: string): DimensionKey | undefined {
-  if (file.startsWith("archive/")) return "archive";
   if (file.startsWith("groups/")) return "groups";
   if (file.startsWith("topics/")) return "topics";
   if (file.startsWith("story/")) return "stories";
   if (/^(daily|weekly|monthly|report-data)\//.test(file)) return "reports";
   const filter = file.match(/^filtered\/(?:all|selected)\/([^/]+)\//)?.[1];
-  if (filter) return filter === "first-party" ? "firstParty" : filter.startsWith("s-") ? "sections" : filter.startsWith("p-") ? "platforms" : "categories";
+  if (filter) return filter === "first-party" ? "firstParty" : filter.startsWith("s-") ? "sections" : "categories";
 }
 
 function checkRouteCapacity(routes: Iterable<string>) {
@@ -94,9 +91,6 @@ function checkRouteCapacity(routes: Iterable<string>) {
 const origin = source.origin;
 const categories: ReadonlySet<string> = new Set(CATEGORIES.map((c) => c.key));
 const sections: ReadonlySet<string> = new Set(SECTION_KEYS);
-const allPlatforms: ReadonlySet<string> = new Set(PLATFORM_KEYS);
-// Hardware (hw-*) and industry (ind-*) keys are section-scoped filters handled via search/; only pre-export game platform pages.
-const exportedPlatforms: ReadonlySet<string> = new Set(PLATFORM_GROUPS.flatMap((g) => [g.key, ...g.platforms.map((p) => p.key)]));
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const topicPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const backRoutes: Record<string, string> = Object.assign(
@@ -232,24 +226,22 @@ function destination(url: URL): string | null {
     const category = url.searchParams.get("category");
     const channel = url.searchParams.get("channel");
     const section = url.searchParams.get("section");
-    const platform = url.searchParams.get("platform");
     if (isChannelKey(channel) && channel !== "all") filters.set("channel", channel);
     if (category && categories.has(category)) filters.set("category", category);
     if (section && sections.has(section)) filters.set("section", section);
-    if (platform && allPlatforms.has(platform)) filters.set("platform", platform);
     const q = url.searchParams.get("q")?.trim();
     const tag = url.searchParams.get("tag")?.trim();
     const scope = pathname === "/" ? "selected" : "all";
     const page = scope === "all" ? Math.min(Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1, 50) : 1;
-    // The snapshot index handles conjunctions (and hardware/industry sub-filters) without pre-exporting every combination.
-    if (q || tag || filters.size > 1 || channel === "news" || channel === "x" || (platform && filters.has("platform") && !exportedPlatforms.has(platform))) {
+    // The snapshot index handles conjunctions without pre-exporting every combination.
+    if (q || tag || filters.size > 1 || channel === "news" || channel === "x") {
       if (q) filters.set("q", q);
       if (tag) filters.set("tag", tag);
       if (scope === "selected") filters.set("scope", scope);
       if (page > 1) filters.set("page", String(page));
       return `search/?${filters}`;
     }
-    const filter = filters.has("section") ? `s-${section}` : filters.has("platform") ? `p-${platform}`
+    const filter = filters.has("section") ? `s-${section}`
       : filters.has("category") ? category : filters.has("channel") ? "first-party" : null;
     const base = filter ? `filtered/${scope}/${filter}/` : scope === "all" ? "all/" : "";
     return page > 1 ? `${base}page/${page}/` : base;
@@ -281,7 +273,6 @@ function inputFor(outputRoute: string): string {
     const query = new URLSearchParams();
     if (bits[2] === "first-party") query.set("channel", "firstParty");
     else if (bits[2]!.startsWith("s-")) query.set("section", bits[2]!.slice(2));
-    else if (bits[2]!.startsWith("p-")) query.set("platform", bits[2]!.slice(2));
     else query.set("category", bits[2]!);
     if (bits[3] === "page") query.set("page", bits[4]!);
     return `${section}?${query}`;
@@ -357,7 +348,6 @@ for (const section of ["selected", "all"]) {
   primary.push(`filtered/${section}/first-party/`);
   for (const category of categories) primary.push(`filtered/${section}/${category}/`);
   for (const key of sections) primary.push(`filtered/${section}/s-${key}/`);
-  for (const key of exportedPlatforms) primary.push(`filtered/${section}/p-${key}/`);
 }
 // L1 keeps only page 1 of every filter dimension; deeper filtering is served by the local search
 // page, so one crowded category can never multiply the snapshot.
@@ -367,8 +357,8 @@ await batches(primary, async (route) => { stagePage(route, await html(inputFor(r
 
 // The original home loads more while scrolling. Render those same cards with the
 // original components so the static edition also shows the later pages.
-// L1 is fixed: the newest 2,000 reports. Older cards live in the archive buckets, so a reader
-// scrolling the static snapshot never reaches past the same window the live site keeps.
+// L1 is fixed: the newest 2,000 reports. Older items outside the live window are dropped from the
+// static snapshot, so a reader scrolling the snapshot never reaches past the same window the live site keeps.
 const LIVE_ITEMS = LIMITS.liveItems;
 const timelines = new Map<string, Timeline>([["", timeline]]);
 const groupRequests = new Map<string, string>();
@@ -439,6 +429,30 @@ for (const [route, currentTimeline] of timelines) {
     $("[data-snapshot-timeline-anchor]").remove();
     stagePage(route, $.html());
   }
+}
+for (const route of [...pages.keys()].filter((r) => r === "all/" || r.startsWith("all/page/") || r.startsWith("filtered/all/"))) {
+  const markup = pageMarkup(route);
+  if (!markup) continue;
+  const $ = load(markup);
+  let changed = false;
+  const query = routeUrl(inputFor(route)).searchParams;
+  query.delete("page");
+  $("article[data-item-id]").each((_i, el) => {
+    const article = $(el);
+    const id = article.attr("data-item-id") ?? "";
+    const group = poolItems.get(id)?.group;
+    if (!group || !idPattern.test(group.factId) || (group.additionalSourceCount <= 0 && group.reportCount <= 1)) return;
+    const buttons = article.find("button[data-group-toggle]");
+    const toggle = buttons.length ? buttons : article.find("button[aria-expanded]").filter((_j, btn) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test($(btn).text().trim()));
+    if (!toggle.length) return;
+    const target = `/api/site/groups/${encodeURIComponent(group.factId)}/reports${query.size ? `?${query}` : ""}`;
+    const groupKey = createHash("sha256").update(target).digest("hex").slice(0, 20);
+    if (!groupRequests.has(groupKey) && groupRequests.size >= LIMITS.dimensions.groups.routes) return;
+    groupRequests.set(groupKey, target);
+    toggle.attr("data-snapshot-group", groupKey).removeAttr("aria-haspopup");
+    changed = true;
+  });
+  if (changed) stagePage(route, $.html());
 }
 if (groupRequests.size > LIMITS.dimensions.groups.routes) throw new Error("Pages groups route ceiling exceeded");
 await batches([...groupRequests], async ([key, target]) => {
@@ -559,24 +573,6 @@ function resolveExportedDest(dest: string): string {
   return current;
 }
 
-// L2: pure-data archive. The live layer stops at the newest pool page; older reports go into one
-// bucket per Beijing month, so a half-hourly publish rewrites only the month that moved.
-const liveByMonth = new Map<string, Set<string>>();
-for (const item of poolItems.values()) {
-  const month = beijingDate(item.timelineAt).slice(0, 7);
-  const ids = liveByMonth.get(month) ?? new Set<string>();
-  ids.add(item.id);
-  liveByMonth.set(month, ids);
-}
-const { months: archiveIndex } = await exportArchive({
-  json: (path) => get(path).then((r) => r.json() as Promise<unknown>),
-  emit,
-  readPrevious,
-  liveByMonth,
-  safeOriginal: original,
-  previous: Boolean(values.previous),
-});
-
 for (const [feedPath, $] of feedDocuments) {
   const rewriteReference = (raw: string) => {
     const local = feedSourceUrl(raw.trim());
@@ -683,39 +679,10 @@ await batches([...vectorRoutes], async (route) => {
 });
 const shareImage = await (await get("/og/site.png")).arrayBuffer();
 await emit("og/site.png", new Uint8Array(shareImage));
-const platformFilterOptions: Array<[string, string]> = PLATFORM_GROUPS.flatMap((group) => [
-  [group.label, group.key],
-  ...group.platforms.map((platform): [string, string] => [platform.label, platform.key]),
-]);
-const toModeGroups = (groups: readonly { key: string; label: string; platforms: readonly { key: string; label: string }[] }[]) => groups.map((group) => {
-  const children = group.platforms.filter((p) => p.key !== `${group.key}-other`).map((p): [string, string] => [p.label, p.key]);
-  return {
-    key: group.key,
-    label: group.label,
-    children,
-    all: children.length > 0
-      ? [[group.label, group.key] as [string, string], ...group.platforms.map((p): [string, string] => [p.label, p.key])]
-      : [[group.label, group.key] as [string, string]],
-  };
-});
-const rawClientSource = await readFile(new URL("../deploy/pages/static.js", import.meta.url), "utf8");
-const platformPlaceholder = "/* __SNAPSHOT_PLATFORMS__ */ []";
-const platformModesPlaceholder = "/* __SNAPSHOT_PLATFORM_MODES__ */ null";
-if (!rawClientSource.includes(platformPlaceholder)) throw new Error("deploy/pages/static.js is missing platform filter placeholder");
-if (!rawClientSource.includes(platformModesPlaceholder)) throw new Error("deploy/pages/static.js is missing platform modes placeholder");
-const clientSource = rawClientSource
-  .replace(platformPlaceholder, () => JSON.stringify(platformFilterOptions))
-  .replace(platformModesPlaceholder, () => JSON.stringify({
-    game: toModeGroups(PLATFORM_GROUPS),
-    hardware: toModeGroups(HARDWARE_PLATFORM_GROUPS),
-    industry: toModeGroups(INDUSTRY_PLATFORM_GROUPS),
-  }));
+const clientSource = await readFile(new URL("../deploy/pages/static.js", import.meta.url), "utf8");
 const clientHash = createHash("sha256").update(clientSource).digest("hex").slice(0, 12);
 const clientPath = `assets/snapshot-${clientHash}.js`;
 await emit(clientPath, clientSource);
-const archiveSource = await readFile(new URL("../deploy/pages/archive.js", import.meta.url), "utf8");
-const archiveScriptPath = `assets/archive-${createHash("sha256").update(archiveSource).digest("hex").slice(0, 12)}.js`;
-await emit(archiveScriptPath, archiveSource);
 const swSource = await readFile(new URL("../deploy/pages/sw.js", import.meta.url), "utf8");
 await emit("sw.js", swSource);
 // The shared brand config contains the development default URL, even though the
@@ -790,7 +757,7 @@ const homeChunkSlots = homeTimelineParts(load(pageMarkup("")!)).parts
   .filter(({ removed }) => removed.length).map(({ day }) => homeTimelineBucket + day);
 fileReservations.reserve([
   ...[...pages.keys()].map((route) => `${route}index.html`),
-  "about-data.json", "search-index.json", "search-feed.json", "search/index.html", "archive/index.html", "404.html", ".nojekyll",
+  "about-data.json", "search-index.json", "search-feed.json", "search/index.html", ".nojekyll",
   ...homeChunkSlots, ...(homeChunkSlots.length ? [homeTimelineBucket + "index"] : []),
 ]);
 const optionalFileSlots = fileReservations.available;
@@ -1031,7 +998,6 @@ const index = [...poolItems.values()].map((item) => {
     id: item.id, title: item.title, summary: item.summary, reason: item.reason, category: item.category,
     tags,
     section,
-    platforms: platformKeysOf({ title: item.title, summary: item.summary, tags, url: sourceLink, category: item.category, section }),
     source: item.source.name, score: item.score, selected: item.selected, channel: item.channel, firstParty: firstPartyIds.has(item.id),
     time: beijingStamp(item.publishedAt ?? item.timelineAt), day: beijingDate(item.timelineAt), original: original(sourceLink),
     image,
@@ -1067,32 +1033,6 @@ for (const route of [...pages.keys()].sort()) {
   $("head").prepend(`<script>${themeInit}</script>`);
   $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script><script type="speculationrules">${speculationRules}</script>`);
   if (mediaBase.href !== site.href) $("head").append($("<meta>").attr({ name: "snapshot-media-root", content: mediaBase.href }));
-  // The archive shelf only exists in the static snapshot, so it joins the sidebar here rather than in the
-  // shared navigation. Cloning the changelog row keeps the engine's own classes and icon sizing.
-  $('nav[aria-label="主导航"]').each((_i, el) => {
-    const nav = $(el);
-    if (nav.find("[data-snapshot-archive-link]").length) return;
-    const sample = nav.find("a").filter((_j, link) => $(link).text().trim() === "更新日志").first();
-    if (!sample.length) return;
-    const link = sample.clone();
-    link.attr("href", publicUrl("archive/")).removeAttr("aria-current").attr("data-snapshot-archive-link", "");
-    link.find('[aria-label="有新的更新"]').remove();
-    const label = link.find("span").last();
-    if (label.length) label.text("过刊架"); else link.text("过刊架");
-    sample.after(link);
-  });
-  if (route === "more/") {
-    const entry = $('main a[href="/changelog"]').first().closest("li");
-    if (entry.length) {
-      const archive = entry.clone();
-      const link = archive.find("a").first();
-      // The link rewriter below handles absolute public URLs separately from live reader URLs.
-      link.removeAttr("href").attr("data-snapshot-archive-link", "");
-      link.find('[aria-label="有新的更新"]').remove();
-      link.children("span").last().text("过刊架");
-      entry.before(archive);
-    }
-  }
   if (route === "about/") {
     const canvas = $("canvas[data-about-river]").first().length ? $("canvas[data-about-river]").first() : $('section[aria-labelledby="how"] canvas').first();
     const river = canvas.parent();
@@ -1325,7 +1265,6 @@ for (const route of [...pages.keys()].sort()) {
     }
     else link.removeAttr("href");
   });
-  $("[data-snapshot-archive-link]").attr("href", publicUrl("archive/")).removeAttr("target rel");
   $("form[role=search]").attr({ action: publicUrl("search/"), method: "get" });
   $("button[title='更多操作'], button[aria-label='更多操作'], button[aria-label='导入文件'], button[data-starred-io]").remove();
   $("button").filter((_i, el) => ["导入文件", "导出"].includes($(el).text().trim())).remove();
@@ -1560,7 +1499,7 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
 {
   const $ = load(await readFile(path.join(output, "all/index.html"), "utf8"));
   const searchTitle = `搜索 · ${SITE.name}`;
-  const searchDescription = `搜索 ${SITE.name} 静态快照已收录的游戏资讯、标签与平台筛选结果。`;
+  const searchDescription = `搜索 ${SITE.name} 静态快照已收录的游戏资讯、分类与标签筛选结果。`;
   const searchUrl = publicUrl("search/");
   const searchImage = publicUrl("og/site.png");
   const upsertHead = (selector: string, tag: string, attrs: Record<string, string>) => {
@@ -1588,65 +1527,6 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
   (feedPage.length ? feedPage.children("nav[aria-label='分页']") : $("main > div > div.pb-6 > nav[aria-label='分页']")).remove();
   await emit("search/index.html", $.html());
 }
-// The archive shelf lists every Beijing month as a printable-looking issue. Covers are deterministic
-// (a brand-teal gradient, noise and a month glyph), so rebuilding a quiet site changes no cover bytes.
-{
-  const $ = load(await readFile(path.join(output, "all/index.html"), "utf8"));
-  const title = `过刊架 · ${SITE.name}`;
-  const description = `${SITE.name} 的过刊架：按北京时间的月份翻阅更早的游戏资讯，每月一期，可搜索。`;
-  const archiveUrl = publicUrl("archive/");
-  const image = publicUrl("og/site.png");
-  const upsertHead = (selector: string, tag: string, attrs: Record<string, string>) => {
-    const existing = $(selector);
-    if (existing.length) existing.attr(attrs);
-    else $("head").append($(`<${tag}>`).attr(attrs));
-  };
-  $("body").attr("data-snapshot-view", "archive");
-  if ($("title").length) $("title").text(title); else $("head").append($("<title></title>").text(title));
-  upsertHead('link[rel="canonical"]', "link", { rel: "canonical", href: archiveUrl });
-  upsertHead('meta[name="description"]', "meta", { name: "description", content: description });
-  upsertHead('meta[property="og:title"]', "meta", { property: "og:title", content: title });
-  upsertHead('meta[property="og:description"]', "meta", { property: "og:description", content: description });
-  upsertHead('meta[property="og:url"]', "meta", { property: "og:url", content: archiveUrl });
-  upsertHead('meta[property="og:image"]', "meta", { property: "og:image", content: image });
-  upsertHead('meta[name="twitter:title"]', "meta", { name: "twitter:title", content: title });
-  upsertHead('meta[name="twitter:description"]', "meta", { name: "twitter:description", content: description });
-  upsertHead('meta[name="twitter:image"]', "meta", { name: "twitter:image", content: image });
-
-  const covers = archiveIndex.map((month) => {
-    const [year, index] = month.month.split("-");
-    const hue = 165 + (parseInt(createHash("sha256").update(month.month).digest("hex").slice(0, 4), 16) % 45);
-    return `<li><button type="button" class="snapshot-cover" style="--cover-h: ${hue}" data-archive-month="${month.month}" aria-pressed="false">
-      <span class="snapshot-cover-month">${year} 年</span>
-      <span class="snapshot-cover-year">${index} 月</span>
-      <span class="snapshot-cover-glyph" aria-hidden="true">${index}</span>
-      <span class="snapshot-cover-count">${month.count.toLocaleString("zh-CN")} 条</span>
-    </button></li>`;
-  }).join("");
-  const host = $("[data-feed-list]").first().length ? $("[data-feed-list]").first().parent() : $("main > div > div.pb-6").first();
-  const pagination = $("nav[aria-label='分页']");
-  pagination.remove();
-  host.empty().append(`<div class="snapshot-archive" data-archive data-archive-index="${publicUrl("archive/index.json")}" data-archive-timezone="${BEIJING_TIMEZONE}">
-    <div class="snapshot-archive-intro">
-      <h1 class="snapshot-title">过刊架</h1>
-      <p class="snapshot-archive-lead">精选和时间线只放最近的报道，往前的日子按月装订在这里。点开一期慢慢翻，或者直接搜标题、摘要和来源。</p>
-    </div>
-    <form class="snapshot-archive-search" role="search">
-      <input class="snapshot-search-input" type="search" name="q" placeholder="在过刊里搜标题、摘要或来源" aria-label="搜索过刊" data-archive-search>
-    </form>
-    <p class="snapshot-archive-status" role="status" aria-live="polite"></p>
-    <ul class="snapshot-archive-months" data-archive-months>${covers}</ul>
-    <div class="snapshot-archive-results" data-archive-results></div>
-  </div>`);
-  $("head").append(`<script defer src="${publicUrl(archiveScriptPath)}"></script>`);
-  await emit("archive/index.html", $.html());
-  $("[data-archive]").attr("data-archive-fallback", "true");
-  $("[data-archive-months], .snapshot-archive-intro, .snapshot-archive-search").remove();
-  $("[data-archive]").prepend($("<p>").text("网页已移至过刊或无法找到。"));
-  $("title").text(`阅读过刊 · ${SITE.name}`);
-  upsertHead('meta[name="robots"]', "meta", { name: "robots", content: "noindex" });
-  await emit("404.html", $.html());
-}
 await emit(".nojekyll", "");
 fileReservations.verifyComplete();
 if (mediaFailures.length) {
@@ -1655,14 +1535,13 @@ if (mediaFailures.length) {
 }
 if (omittedMedia) console.warn(`Omitted ${omittedMedia} image renditions to stay within the ${maxMediaBytes}-byte media budget.`);
 if (omittedMediaFiles) console.warn(`Omitted ${omittedMediaFiles} image renditions to reserve required snapshot files.`);
-const outputFiles = { readerPages: 0, readerData: 0, rss: 0, search: 0, archive: 0, timeline: 0, staticAssets: 0, pageAssets: 0, media: 0 };
+const outputFiles = { readerPages: 0, readerData: 0, rss: 0, search: 0, timeline: 0, staticAssets: 0, pageAssets: 0, media: 0 };
 for (const file of outputSizes.keys()) {
   if (file.startsWith("media/")) outputFiles.media++;
   else if (file.startsWith("og/pages/") || ["favicon.ico", "icon.png", "apple-icon.png"].includes(file)) outputFiles.pageAssets++;
   else if (file.startsWith(homeTimelineBucket)) outputFiles.timeline++;
   else if (/^feed(?:\.xml$|\/)/.test(file)) outputFiles.rss++;
   else if (file.startsWith("search")) outputFiles.search++;
-  else if (file.startsWith("archive/") || file === "404.html") outputFiles.archive++;
   else if (file.endsWith(".html")) outputFiles.readerPages++;
   else if (file.endsWith(".json")) outputFiles.readerData++;
   else outputFiles.staticAssets++;

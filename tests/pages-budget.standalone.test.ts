@@ -32,7 +32,7 @@ test("the full snapshot limit leaves required paths and content-named chunks ahe
   }
   slots.verifyComplete();
   assert.equal(writable.size, 10_498);
-  assert.throws(() => slots.reserve(["404.html"]), /Required Pages files exceed/);
+  assert.throws(() => slots.reserve(["extra/index.html"]), /Required Pages files exceed/);
 });
 
 test("directoriesOf lists every ancestor but the root", () => {

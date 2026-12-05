@@ -46,8 +46,7 @@ const api=fakeApi((url,res,req)=>{
     res.setHeader('X-Accel-Expires','@'+(Math.floor(Date.now()/1000)+ttl));
     const category=url.searchParams.get('category');
     const section=url.searchParams.get('section');
-    const platform=url.searchParams.get('platform');
-    const shown={...item,title:section?'分类 '+section:platform?'平台 '+platform:category?'分类 '+category:'性能检查文章'};
+    const shown={...item,title:section?'分类 '+section:category?'分类 '+category:'性能检查文章'};
     if(url.searchParams.get('tag')==='long-reading'){
       const cards=Array.from({length:180},(_,i)=>({key:'long-'+i,anchorAt:i<60?at:'2026-10-03T08:00:00.000Z',item:{...item,id:'long-'+i,title:'长列表文章 '+i,summary:'用于核实深处阅读返回的固定摘要。'.repeat(3)},group:null}));
       return {filters:{channel:'all',category:null,tag:'long-reading'},cards,nextCursor:null,hot:null,dayCounts:{'2026-10-04':60,'2026-10-03':120}};
@@ -90,11 +89,7 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
     const context=await browser.newContext({viewport});const page=await context.newPage();
     try{
       await visit(page,origin+'/');
-      const platforms=page.getByRole('navigation',{name:'按平台找全部动态'});
-      for(const label of ['PC','主机','手游','掌机','VR'])
-        await expect(platforms.getByRole('link',{name:label,exact:true})).toBeVisible();
-      for(const hiddenChild of ['Steam','PlayStation','App Store','Meta Quest'])
-        await expect(platforms.getByRole('link',{name:hiddenChild,exact:true})).toBeHidden();
+      await expect(page.getByRole('navigation',{name:'按平台找全部动态'})).toHaveCount(0);
       if(viewport.width>=1024){
         const sections=page.getByRole('navigation',{name:'筛选'});
         for(const label of ['全部','新作发售','版本更新','优惠与订阅','游戏硬件','行业与赛事','评测与深度','官方公告'])
@@ -106,27 +101,10 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
         const sheet=page.getByRole('dialog');
         for(const label of ['不限','新作发售','版本更新','优惠与订阅','游戏硬件','行业与赛事','评测与深度','官方公告'])
           await expect(sheet.getByRole('link',{name:label,exact:true})).toBeVisible();
-        for(const removed of ['大厂新作','游戏推荐','游戏攻略','一手'])
+        for(const removed of ['大厂新作','游戏推荐','游戏攻略','一手','PC'])
           await expect(sheet.getByRole('link',{name:removed,exact:true})).toHaveCount(0);
         await sheet.getByRole('button',{name:'关闭'}).click();
       }
-      await platforms.getByRole('link',{name:'PC',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('pc');
-      await expect(platforms.getByRole('link',{name:'Steam',exact:true})).toBeVisible();
-      await expect(platforms.getByRole('link',{name:'PlayStation',exact:true})).toBeHidden();
-      await platforms.getByRole('link',{name:'Steam',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('steam');
-      await expect(platforms.getByRole('link',{name:'Steam',exact:true})).toHaveAttribute('aria-current','page');
-      await platforms.getByRole('link',{name:'手游',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('mobile');
-      await platforms.getByRole('link',{name:'App Store',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('apple-store');
-      await expect(platforms.getByRole('link',{name:'App Store',exact:true})).toHaveAttribute('aria-current','page');
-      await platforms.getByRole('link',{name:'VR',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('vr');
-      await expect(platforms.getByRole('link',{name:'VR',exact:true})).toHaveAttribute('aria-current','page');
-      for(const vrChild of ['Meta Quest','PS VR2','SteamVR','PICO'])
-        await expect(platforms.getByRole('link',{name:vrChild,exact:true})).toBeVisible();
       if(viewport.width>=1024){
         await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'游戏硬件',exact:true}).click();
       }else{
@@ -134,17 +112,6 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
         await page.getByRole('dialog').getByRole('link',{name:'游戏硬件',exact:true}).click();
       }
       await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('platform');
-      for(const label of ['PC','主机','掌机','VR'])
-        await expect(platforms.getByRole('link',{name:label,exact:true})).toBeVisible();
-      await expect(platforms.getByRole('link',{name:'手游',exact:true})).toHaveCount(0);
-      await platforms.getByRole('link',{name:'PC',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('hw-pc');
-      await expect(platforms.getByRole('link',{name:'Steam',exact:true})).toHaveCount(0);
-      for(const hwChild of ['显卡','CPU','主板','内存','硬盘','电源','机箱','散热','风扇','显示器','笔记本','整机','键盘','鼠标','音响耳机','手柄'])
-        await expect(platforms.getByRole('link',{name:hwChild,exact:true})).toBeVisible();
-      await platforms.getByRole('link',{name:'显卡',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('hw-gpu');
-      assert.equal(new URL(page.url()).searchParams.get('section'),'platform');
       if(viewport.width>=1024){
         await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'行业与赛事',exact:true}).click();
       }else{
@@ -152,13 +119,6 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
         await page.getByRole('dialog').getByRole('link',{name:'行业与赛事',exact:true}).click();
       }
       await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('industry');
-      assert.equal(new URL(page.url()).searchParams.get('platform'),null);
-      for(const indGroup of ['厂商与人事','财报与销量','政策与法务','展会与奖项','电竞赛事','开发与技术'])
-        await expect(platforms.getByRole('link',{name:indGroup,exact:true})).toBeVisible();
-      await expect(platforms.getByRole('link',{name:'手游',exact:true})).toHaveCount(0);
-      await platforms.getByRole('link',{name:'电竞赛事',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).searchParams.get('platform')).toBe('ind-esports');
-      assert.equal(new URL(page.url()).searchParams.get('section'),'industry');
       if(viewport.width>=1024){
         await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'新作发售',exact:true}).click();
       }else{
@@ -166,8 +126,6 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
         await page.getByRole('dialog').getByRole('link',{name:'新作发售',exact:true}).click();
       }
       await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('releases');
-      assert.equal(new URL(page.url()).searchParams.get('platform'),null);
-      await expect(platforms.getByRole('link',{name:'手游',exact:true})).toBeVisible();
     }finally{await context.close();}
   }
 });
@@ -211,16 +169,13 @@ test('static tag browsing keeps exact tags while combining categories and search
   <body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
     <header data-phone-bar><button type="button" aria-label="筛选">筛选</button><button type="button" aria-label="搜索">搜索</button></header>
     <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/s-offers/">优惠与订阅</a><a href="/filtered/all/s-platform/">游戏硬件</a></nav>
-    <nav aria-label="按平台找全部动态"><a href="/search/?platform=steam">Steam</a><a href="/search/?platform=pc">PC</a><a href="/search/?platform=apple-store">App Store</a><a href="/search/?platform=vr">VR</a></nav>
     <form role="search"><input id="site-search"></form><p data-search-status></p><div data-search-results></div>
   </div></div></main><script charset="utf-8" src="/static.js"></script></body></html>`;
   const rows=[
-    {id:'hardware',title:'显卡驱动更新',summary:'更新',category:'platform-offers',tags:['游戏硬件'],section:'platform',platforms:['pc'],day:'2026-10-04',available:true},
-    {id:'offers-b2g1',title:'Amazon 买二送一游戏促销',summary:'条件优惠',category:'game-offers',tags:['优惠','PC'],section:'offers',platforms:['pc'],day:'2026-10-04',available:true},
-    {id:'offer',title:'游戏限免',summary:'限时免费',category:'game-releases',tags:['限时免费'],section:'releases',platforms:['steam','pc'],day:'2026-10-04',available:true},
-    {id:'not-tagged',title:'限时免费试玩',summary:'仅标题提及',category:'game-releases',tags:[],section:'releases',platforms:['epic','pc'],day:'2026-10-04',available:true},
-    {id:'ios',title:'App Store 周末精选',summary:'iOS 游戏特惠',category:'platform-offers',tags:['App Store'],section:null,platforms:['apple-store','mobile'],day:'2026-10-04',available:true},
-    {id:'vr-game',title:'Meta Quest 3 新作上线',summary:'VR 更新',category:'game-releases',tags:['VR'],section:null,platforms:['meta-quest','vr'],day:'2026-10-04',available:true},
+    {id:'hardware',title:'显卡驱动更新',summary:'更新',category:'platform-offers',tags:['游戏硬件'],section:'platform',day:'2026-10-04',available:true},
+    {id:'offers-b2g1',title:'Amazon 买二送一游戏促销',summary:'条件优惠',category:'game-offers',tags:['优惠','PC'],section:'offers',day:'2026-10-04',available:true},
+    {id:'offer',title:'游戏限免',summary:'限时免费',category:'game-releases',tags:['限时免费'],section:'releases',day:'2026-10-04',available:true},
+    {id:'not-tagged',title:'限时免费试玩',summary:'仅标题提及',category:'game-releases',tags:[],section:'releases',day:'2026-10-04',available:true},
   ];
   for(const [browser,viewport] of [[chrome,{width:1440,height:900}],[safari,{width:390,height:844}]] as const){
     const context=await browser.newContext({viewport});const page=await context.newPage();
@@ -267,20 +222,9 @@ test('static tag browsing keeps exact tags while combining categories and search
       await expect.poll(()=>new URL(page.url()).searchParams.has('tag')).toBe(false);
       assert.equal(new URL(page.url()).searchParams.get('q'),'显卡');
       assert.equal(new URL(page.url()).searchParams.get('section'),'platform');
-      await page.goto('http://snapshot.invalid/search/?platform=pc');
-      await expect(page.locator('[data-search-status]')).toContainText('找到 4 条');
-      await expect(page.getByRole('link',{name:'PC',exact:true})).toHaveAttribute('aria-current','page');
       await page.goto('http://snapshot.invalid/search/?section=offers');
       await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
       await expect(results.getByRole('link',{name:'Amazon 买二送一游戏促销'})).toBeVisible();
-      await page.goto('http://snapshot.invalid/search/?platform=apple-store');
-      await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
-      await expect(results.getByRole('link',{name:'App Store 周末精选'})).toBeVisible();
-      await expect(page.getByRole('link',{name:'App Store',exact:true})).toHaveAttribute('aria-current','page');
-      await page.goto('http://snapshot.invalid/search/?platform=vr');
-      await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
-      await expect(results.getByRole('link',{name:'Meta Quest 3 新作上线'})).toBeVisible();
-      await expect(page.getByRole('link',{name:'VR',exact:true})).toHaveAttribute('aria-current','page');
       if(viewport.width<500){
         await page.goto('http://snapshot.invalid/filtered/all/s-platform/');
         await page.getByRole('button',{name:'搜索',exact:true}).click();

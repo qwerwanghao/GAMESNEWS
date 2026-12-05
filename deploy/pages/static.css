@@ -44,8 +44,6 @@ main > div .snapshot-page { padding-inline: 0; }
 .snapshot-filter-link { border-radius: var(--radius-tile, 10px); padding: 10px 8px; background: var(--bg-sunk); color: var(--ink); text-align: center; text-decoration: none; }
 .snapshot-filter-link:hover { color: var(--accent); }
 .snapshot-filter-link[aria-current="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.snapshot-filter-heading { margin: 18px 0 8px; color: var(--ink-4); font-size: 12px; font-weight: 600; }
-.snapshot-filter-platforms { display: flex; flex-wrap: wrap; gap: 8px; }
 .snapshot-group-panel { position: relative; z-index: 10; margin-top: 8px; border-radius: var(--radius-control, 8px); padding: 4px 12px; background: var(--well); }
 .snapshot-group-row { display: flex; align-items: baseline; gap: 8px; padding: 7px 0; font-size: 13px; }
 .snapshot-group-row + .snapshot-group-row { border-top: 1px solid var(--line-soft); }
@@ -59,34 +57,3 @@ main > div .snapshot-page { padding-inline: 0; }
 @media (max-width: 699px) { .snapshot-page { padding-top: 20px; } .snapshot-result-card { padding: 14px 0; border-width: 0 0 1px; border-radius: 0; background: transparent; } }
 @media (max-width: 699px) { .snapshot-mobile-search { display: block; margin: 12px 0; } }
 
-/* 过刊架: the archive's month covers and progressive search. */
-.snapshot-archive { max-width: 960px; margin: 0 auto; padding: 8px var(--gutter-r) 64px var(--gutter-l); }
-.snapshot-archive-intro { max-width: 66ch; }
-.snapshot-archive-lead { margin: 10px 0 0; color: var(--ink-3); font-size: 15px; line-height: 1.85; }
-.snapshot-archive-search { display: flex; gap: 10px; margin: 22px 0 6px; max-width: 66ch; }
-.snapshot-archive-months { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 14px; margin: 18px 0 0; padding: 0; list-style: none; }
-.snapshot-cover { position: relative; display: block; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; border: 1px solid rgb(255 255 255 / .14); border-radius: 14px; padding: 14px; background: linear-gradient(152deg, hsl(var(--cover-h) 58% 34%), hsl(calc(var(--cover-h) + 46) 52% 18%)); color: #fff; text-align: left; cursor: pointer; }
-.snapshot-cover::after { content: ""; position: absolute; inset: 0; background-image: repeating-radial-gradient(circle at 22% 18%, rgb(255 255 255 / .16) 0 1px, transparent 1px 7px), repeating-radial-gradient(circle at 78% 74%, rgb(0 0 0 / .18) 0 1px, transparent 1px 9px); opacity: .55; pointer-events: none; }
-.snapshot-cover-glyph { position: absolute; right: 10px; bottom: -12px; color: rgb(255 255 255 / .16); font-size: 74px; font-weight: 750; line-height: 1; letter-spacing: -.04em; }
-.snapshot-cover-month { position: relative; z-index: 1; font-size: 12px; letter-spacing: .16em; opacity: .82; }
-.snapshot-cover-year { position: relative; z-index: 1; margin-top: 6px; font-size: 27px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.snapshot-cover-count { position: absolute; z-index: 1; left: 14px; bottom: 12px; font-size: 12px; opacity: .85; }
-.snapshot-cover[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
-.snapshot-archive-status { margin: 16px 0 0; color: var(--ink-4); font-size: 12.5px; line-height: 1.7; }
-.snapshot-archive-results { display: grid; gap: 12px; margin-top: 14px; max-width: 66ch; }
-.snapshot-archive-result { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.snapshot-archive-result h3 { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.55; }
-.snapshot-archive-result h3 a { color: var(--ink); text-decoration: none; }
-.snapshot-archive-result h3 a:hover { color: var(--accent); }
-.snapshot-archive-meta { margin-top: 6px; color: var(--ink-4); font-size: 12px; }
-.snapshot-archive-summary { margin: 8px 0 0; color: var(--ink-3); font-size: 14px; line-height: 1.8; }
-.snapshot-archive-thumb { float: right; width: 84px; height: 56px; margin: 0 0 8px 12px; border-radius: 8px; object-fit: cover; background: var(--well); }
-.snapshot-skeleton { height: 86px; border-radius: 12px; background: linear-gradient(90deg, var(--well) 0%, var(--line-soft) 45%, var(--well) 90%); background-size: 220% 100%; animation: snapshot-skeleton 1.25s ease-in-out infinite; }
-@keyframes snapshot-skeleton { to { background-position: -120% 0; } }
-@media (prefers-reduced-motion: reduce) { .snapshot-skeleton { animation: none; } }
-@media (max-width: 699px) {
-  .snapshot-archive { padding-inline: 0; }
-  .snapshot-archive-months { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .snapshot-cover { border-radius: 12px; padding: 12px; }
-  .snapshot-cover-glyph { font-size: 58px; }
-}
