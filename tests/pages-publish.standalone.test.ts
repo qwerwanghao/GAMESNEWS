@@ -16,7 +16,7 @@ const published = "https://example.invalid/gamehot/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
 const documentHtml = (body = "") => `<html><head><meta charset="utf-8"><title>GAMEHOT</title><meta name="description" content="默认描述"><meta property="og:title" content="默认OG"><meta property="og:description" content="默认OG描述"><meta name="twitter:title" content="默认TW"><meta name="twitter:description" content="默认TW描述"><link rel="canonical" href="http://127.0.0.1:3000/"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`;
 
-async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; statusByPath?: Record<string, number>; redirects?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; firstParty?: unknown[]; feeds?: Record<string, string>; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; mediaBudget?: number; mediaBase?: string; padding?: number } = {}) {
+async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; statusByPath?: Record<string, number>; redirects?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; firstParty?: unknown[]; feeds?: Record<string, string>; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; fileLimit?: number; mediaBudget?: number; mediaBase?: string; padding?: number } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "gamehot-pages-media-"));
   const output = path.join(directory, "snapshot");
   const requested: string[] = [];
@@ -83,6 +83,10 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
   const cliArgs = ["scripts/export-pages.ts", "--source", source, "--url", published, "--output", output];
   if (options.budget !== undefined) cliArgs.push("--max-snapshot-bytes", String(options.budget));
   if (options.mediaBudget !== undefined) cliArgs.push("--max-media-bytes", String(options.mediaBudget));
+  if (options.fileLimit !== undefined) {
+    const preload = `import { LIMITS } from ${JSON.stringify(new URL("../scripts/pages-budget.ts", import.meta.url).href)}; LIMITS.totalRoutes = ${options.fileLimit};`;
+    cliArgs.unshift("--import", `data:text/javascript,${encodeURIComponent(preload)}`);
+  }
   const child = spawn(process.execPath, cliArgs, {
     env: { ...process.env, MEDIA_BASE_URL: options.mediaBase ?? "" },
     stdio: ["ignore", "pipe", "pipe"],
@@ -388,12 +392,69 @@ test("Pages omits external signed proxies and private image references from HTML
 });
 
 test("Pages aborts immediately when an image exceeds the snapshot budget", async () => {
-  const fixture = await exportFixture({ home: Array.from({ length: 7 }, (_, i) => `<img src="${proxy(String(i + 70))}">`).join(""), budget: 128 * 1024, padding: 30 * 1024 });
+  const baseline = await exportFixture();
+  let budget: number;
+  try {
+    assert.equal(baseline.status, 0, baseline.stderr);
+    budget = Number(baseline.stdout.match(/"allocated":(\d+)/)?.[1]);
+    assert.ok(budget > 0);
+  } finally { await baseline.cleanup(); }
+  const fixture = await exportFixture({ home: Array.from({ length: 7 }, (_, i) => `<img src="${proxy(String(i + 70))}">`).join(""), budget, padding: 900 * 1024 });
   try {
     assert.notEqual(fixture.status, 0);
     assert.match(fixture.stderr, /Snapshot exceeds its publishing budget/);
     assert.ok(fixture.requested.length > 0 && fixture.requested.length <= 6, `later media batch must not run: ${fixture.requested.length} downloads`);
   } finally { await fixture.cleanup(); }
+});
+
+test("Pages saves all required outputs at the file boundary and yields optional files as reader pages grow", async () => {
+  const dates = ["2026-11-22", "2026-11-21", "2026-11-20"];
+  const cards = Array.from({ length: 18 }, (_, i) => {
+    const anchorAt = dates[i < 16 ? 0 : i - 15] + "T09:00:00Z";
+    const id = `budget-${i}`;
+    return { key: id, anchorAt, group: null, item: { id, title: id, summary: null, reason: null, source: { name: "Test" },
+      publishedAt: anchorAt, timelineAt: anchorAt, category: null, tags: [], score: null, selected: true, channel: "news", image: null, x: null } };
+  });
+  const feedPaths = ["feed.xml", "feed/all.xml", "feed/daily.xml", "feed/weekly.xml", "feed/monthly.xml"];
+  const home = `<img alt="first" src="${proxy("21")}" srcset="${proxy("22")} 720w"><img alt="duplicate" src="${proxy("276")}">
+    <section aria-label="${dates[0]}"><ol></ol></section>`;
+  const options = {
+    home, timeline: { cards, nextCursor: null, dayCounts: {}, filters: { channel: "all", category: null, tag: null } },
+    feeds: Object.fromEntries(feedPaths.map((file) => ["/" + file, '<rss version="2.0"><channel><title>Test</title><item><guid>fixture</guid></item></channel></rss>'])),
+  };
+  const baseline = await exportFixture(options);
+  let required: number;
+  try {
+    assert.equal(baseline.status, 0, baseline.stderr);
+    required = Number(baseline.stdout.match(/"required":(\d+)/)?.[1]);
+    assert.ok(required > 0);
+  } finally { await baseline.cleanup(); }
+
+  const atLimit = await exportFixture({ ...options, fileLimit: required + 4 });
+  const growing = { ...options, home: home + '<a href="/items/extra">Extra report</a>' };
+  const exact = await exportFixture({ ...growing, fileLimit: required + 1 });
+  const overflow = await exportFixture({ ...growing, fileLimit: required });
+  try {
+    assert.equal(atLimit.status, 0, atLimit.stderr);
+    assert.equal((await readdir(path.join(atLimit.output, "media"))).length, 1);
+    const html = load(await readFile(path.join(atLimit.output, "index.html"), "utf8"));
+    assert.ok(html('img[alt="first"]').attr("src"));
+    assert.equal(html('img[alt="duplicate"]').attr("src"), html('img[alt="first"]').attr("src"));
+    assert.equal(html('img[alt="first"]').attr("srcset"), undefined);
+    const chunks = JSON.parse(await readFile(path.join(atLimit.output, html("[data-snapshot-day-index]").attr("data-snapshot-day-index")!), "utf8")) as { path: string }[];
+    assert.equal(chunks.length, 3);
+    for (const chunk of chunks) assert.ok((await readFile(path.join(atLimit.output, chunk.path), "utf8")).length > 0);
+
+    assert.equal(exact.status, 0, exact.stderr);
+    assert.equal((await readdir(exact.output, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).length, required + 1);
+    for (const file of [...feedPaths, "search/index.html", "search-index.json", "search-feed.json", "archive/index.html", "404.html", "items/extra/index.html"]) {
+      assert.ok((await readFile(path.join(exact.output, file))).length > 0, file);
+    }
+    await assert.rejects(readdir(path.join(exact.output, "media")), { code: "ENOENT" });
+    assert.notEqual(overflow.status, 0);
+    assert.match(overflow.stderr, /Required Pages files exceed the publishing budget/);
+    assert.equal(overflow.requested.length, 0);
+  } finally { await Promise.all([atLimit.cleanup(), exact.cleanup(), overflow.cleanup()]); }
 });
 
 test("Pages keeps reader pages and primary images when responsive variants exhaust the media budget", async () => {
@@ -683,6 +744,9 @@ for arg in "$@"; do
     printf 'new site\n' > "$snapshot/index.html"
     mkdir -p "$snapshot/archive"
     printf '{"months":[],"total":0}\n' > "$snapshot/archive/index.json"
+    if [[ ${"$"}{PUBLISH_FIXTURE_OVERFLOW:-0} == 1 ]]; then
+      python3 -c 'import pathlib, sys; root = pathlib.Path(sys.argv[1]); [(root / str(i)).touch() for i in range(12000)]' "$snapshot"
+    fi
     exit 0
   fi
 done
@@ -739,6 +803,13 @@ if [[ $count -ne 2 ]]; then
   exit 1
 fi
 test "$(ls -1 "$fixture/home/.local/state/gamehot/backups"/pages-*.bundle | wc -l)" -ge 1
+published=$(git -C "$fixture/remote.git" rev-parse main)
+if PUBLISH_FIXTURE_OVERFLOW=1 bash "$fixture/project/deploy/pages/publish.sh" > "$fixture/overflow.log" 2>&1; then
+  printf 'Publisher accepted a site whose required files exceed the final limit\n' >&2
+  exit 1
+fi
+grep -F 'Snapshot and retained assets exceed the publishing ceiling' "$fixture/overflow.log"
+test "$(git -C "$fixture/remote.git" rev-parse main)" = "$published"
 `;
   const result = spawnSync(process.env.PAGES_TEST_BASH ?? "bash", ["-c", script], { encoding: "utf8" });
   assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stdout}\n${result.stderr}`);
@@ -1235,6 +1306,38 @@ test("retain-assets.py retains from a single root commit with no asset manifest 
   } finally {
     await rm(fixture, { recursive: true, force: true });
   }
+});
+
+test("retention fills 12,000 slots without displacing either cached timeline format", async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-retention-count-"));
+  try {
+    const snapshot = path.join(fixture, "new");
+    const previous = path.join(fixture, "old");
+    const required = ["assets/snapshot-previous.js", "assets/timeline-flat.json", "assets/timeline/home/index-previous.json"];
+    execFileSync("python3", ["-c", `
+from pathlib import Path
+import sys
+new, old = map(Path, sys.argv[1:3])
+new.mkdir()
+(new / "README.md").write_text("publisher metadata")
+for i in range(10498):
+    (new / f"reader-{i}.html").touch()
+for name in sys.argv[3:]:
+    target = old / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(name)
+(old / "media").mkdir()
+for i in range(1499):
+    (old / "media" / f"{i:04}.png").write_bytes(b"x")
+`, snapshot, previous, ...required]);
+    const result = spawnSync("python3", ["deploy/pages/retain-assets.py", snapshot, previous], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    for (const file of required) assert.equal(await readFile(path.join(snapshot, file), "utf8"), file);
+    const originals = await readdir(path.join(snapshot, "media"));
+    assert.equal(originals.length, 1497);
+    assert.ok(originals.includes("0000.png") && !originals.includes("1498.png"));
+    assert.equal((await readdir(snapshot, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).length, 12_000);
+  } finally { await rm(fixture, { recursive: true, force: true }); }
 });
 
 test("retain-assets.py keeps old scripts before images when the retention byte cap is reached", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
