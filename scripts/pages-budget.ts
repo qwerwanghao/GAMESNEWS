@@ -50,6 +50,40 @@ export function allocateTree(files: Iterable<MeasuredFile>): Allocation {
   return { files: count, directories: directories.size + 1, bytes, allocated: allocated + (directories.size + 1) * BLOCK };
 }
 
+/** Reserve logical output paths before admitting files which may be omitted. */
+export class SnapshotFileReservations {
+  private readonly pending = new Set<string>();
+  private readonly written: ReadonlyMap<string, number>;
+  private readonly limit: number;
+
+  constructor(written: ReadonlyMap<string, number>, limit: number) {
+    this.written = written;
+    this.limit = limit;
+  }
+
+  reserve(paths: Iterable<string>): void {
+    for (const file of paths) if (!this.written.has(file)) this.pending.add(file);
+    const required = this.written.size + this.pending.size;
+    if (required > this.limit) throw new Error(`Required Pages files exceed the publishing budget (${required}/${this.limit} files)`);
+  }
+
+  get available(): number {
+    return this.limit - this.written.size - this.pending.size;
+  }
+
+  fits(file: string, reservation = file): boolean {
+    return this.written.has(file) || this.pending.has(reservation) || this.available > 0;
+  }
+
+  writtenFile(reservation: string): void {
+    this.pending.delete(reservation);
+  }
+
+  verifyComplete(): void {
+    if (this.pending.size) throw new Error(`Pages required outputs were not written: ${[...this.pending].slice(0, 8).join(", ")}`);
+  }
+}
+
 /** A budget for one filter dimension, applied to every page it exports. */
 export interface DimensionBudget {
   /** Routes (HTML files) this dimension may publish, across both scopes and all page numbers. */

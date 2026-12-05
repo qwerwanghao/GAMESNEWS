@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { load } from "cheerio";
 import { mediaIdentity } from "./pages-media.ts";
-import { BLOCK, LIMITS, allocatedFileBytes, directoriesOf, type DimensionKey } from "./pages-budget.ts";
+import { BLOCK, LIMITS, SnapshotFileReservations, allocatedFileBytes, directoriesOf, type DimensionKey } from "./pages-budget.ts";
 import { exportArchive } from "./pages-archive.ts";
 import { SITE } from "@aihot/site";
 import { PAGES_MODULES } from "@aihot/site/modules/pages";
@@ -59,6 +59,7 @@ const maxSnapshotBytes = parseByteLimit(values["max-snapshot-bytes"], LIMITS.tot
 // The windowed media layer keeps old renditions for cached pages, so the live copy stays small.
 const maxMediaBytes = parseByteLimit(values["max-media-bytes"], LIMITS.mediaBytes, "--max-media-bytes");
 const outputSizes = new Map<string, number>();
+const fileReservations = new SnapshotFileReservations(outputSizes, LIMITS.totalRoutes);
 const outputDirectories = new Set<string>();
 const dimensionUsage = new Map<DimensionKey, { files: number; allocated: number; directories: Set<string> }>();
 let outputBytes = 0;
@@ -177,7 +178,7 @@ async function detailHtml(route: string): Promise<string> {
   if (!content.includes('id="main"')) throw new Error(`${route}: no reader page`);
   return content;
 }
-async function emit(file: string, content: string | Uint8Array) {
+async function emit(file: string, content: string | Uint8Array, reservation = file) {
   const destination = path.join(output, file);
   if (path.relative(output, destination).startsWith("..")) throw new Error("Unsafe output path");
   if (typeof content === "string" && [origin, "http://localhost:3000", "http://127.0.0.1:3000"].some((address) => content.includes(address))) {
@@ -189,7 +190,7 @@ async function emit(file: string, content: string | Uint8Array) {
   const directories = directoriesOf(file);
   const fileDelta = allocatedFileBytes(size) - allocatedFileBytes(previous ?? 0);
   const updated = outputAllocated + fileDelta + directories.filter((dir) => !outputDirectories.has(dir)).length * BLOCK;
-  if (files > LIMITS.totalRoutes || updated > maxSnapshotBytes) {
+  if (files > LIMITS.totalRoutes || !fileReservations.fits(file, reservation) || updated > maxSnapshotBytes) {
     throw new Error(`Snapshot exceeds its publishing budget (${files} files, ${updated} allocated bytes); the previous site remains published`);
   }
   const dimension = dimensionOf(file);
@@ -208,8 +209,19 @@ async function emit(file: string, content: string | Uint8Array) {
   outputAllocated = updated;
   directories.forEach((dir) => outputDirectories.add(dir));
   outputSizes.set(file, size);
+  fileReservations.writtenFile(reservation);
   await mkdir(path.dirname(destination), { recursive: true });
   await writeFile(destination, content);
+}
+
+let omittedPageAssets = 0;
+async function emitPageAsset(file: string, content: Uint8Array): Promise<boolean> {
+  if (!fileReservations.fits(file)) {
+    omittedPageAssets++;
+    return false;
+  }
+  await emit(file, content);
+  return true;
 }
 
 /** A stable static path for a reader URL, or null for a route the snapshot cannot serve. */
@@ -669,14 +681,125 @@ await batches([...vectorRoutes], async (route) => {
   await emit(route.slice(1), bytes);
   vectors.add(route);
 });
+const shareImage = await (await get("/og/site.png")).arrayBuffer();
+await emit("og/site.png", new Uint8Array(shareImage));
+const platformFilterOptions: Array<[string, string]> = PLATFORM_GROUPS.flatMap((group) => [
+  [group.label, group.key],
+  ...group.platforms.map((platform): [string, string] => [platform.label, platform.key]),
+]);
+const toModeGroups = (groups: readonly { key: string; label: string; platforms: readonly { key: string; label: string }[] }[]) => groups.map((group) => {
+  const children = group.platforms.filter((p) => p.key !== `${group.key}-other`).map((p): [string, string] => [p.label, p.key]);
+  return {
+    key: group.key,
+    label: group.label,
+    children,
+    all: children.length > 0
+      ? [[group.label, group.key] as [string, string], ...group.platforms.map((p): [string, string] => [p.label, p.key])]
+      : [[group.label, group.key] as [string, string]],
+  };
+});
+const rawClientSource = await readFile(new URL("../deploy/pages/static.js", import.meta.url), "utf8");
+const platformPlaceholder = "/* __SNAPSHOT_PLATFORMS__ */ []";
+const platformModesPlaceholder = "/* __SNAPSHOT_PLATFORM_MODES__ */ null";
+if (!rawClientSource.includes(platformPlaceholder)) throw new Error("deploy/pages/static.js is missing platform filter placeholder");
+if (!rawClientSource.includes(platformModesPlaceholder)) throw new Error("deploy/pages/static.js is missing platform modes placeholder");
+const clientSource = rawClientSource
+  .replace(platformPlaceholder, () => JSON.stringify(platformFilterOptions))
+  .replace(platformModesPlaceholder, () => JSON.stringify({
+    game: toModeGroups(PLATFORM_GROUPS),
+    hardware: toModeGroups(HARDWARE_PLATFORM_GROUPS),
+    industry: toModeGroups(INDUSTRY_PLATFORM_GROUPS),
+  }));
+const clientHash = createHash("sha256").update(clientSource).digest("hex").slice(0, 12);
+const clientPath = `assets/snapshot-${clientHash}.js`;
+await emit(clientPath, clientSource);
+const archiveSource = await readFile(new URL("../deploy/pages/archive.js", import.meta.url), "utf8");
+const archiveScriptPath = `assets/archive-${createHash("sha256").update(archiveSource).digest("hex").slice(0, 12)}.js`;
+await emit(archiveScriptPath, archiveSource);
+const swSource = await readFile(new URL("../deploy/pages/sw.js", import.meta.url), "utf8");
+await emit("sw.js", swSource);
+// The shared brand config contains the development default URL, even though the
+// illustration does not use it. Keep the published bundle entirely public-facing.
+const riverSource = (await readFile(new URL("../deploy/pages/river.bundle.js", import.meta.url), "utf8"))
+  .replaceAll("http://localhost:3000", publicUrl().replace(/\/$/, ""));
+const riverPath = `assets/river-${createHash("sha256").update(riverSource).digest("hex").slice(0, 12)}.js`;
+await emit(riverPath, riverSource);
+const reportSource = (await readFile(new URL("../deploy/pages/report.bundle.js", import.meta.url), "utf8"))
+  .replaceAll("http://localhost:3000", publicUrl().replace(/\/$/, ""));
+const reportPath = `assets/report-${createHash("sha256").update(reportSource).digest("hex").slice(0, 12)}.js`;
+await emit(reportPath, reportSource);
+const storySource = (await readFile(new URL("../deploy/pages/story.bundle.js", import.meta.url), "utf8"))
+  .replaceAll("http://localhost:3000", publicUrl().replace(/\/$/, ""));
+const storyPath = `assets/story-${createHash("sha256").update(storySource).digest("hex").slice(0, 12)}.js`;
+await emit(storyPath, storySource);
+for (const route of [...reportVisuals.keys()].sort()) {
+  const visual = reportVisuals.get(route)!;
+  await emit(`report-data/${visual.kind}-${visual.key}.json`, JSON.stringify(visual));
+}
+for (const [key, group] of groupReports) {
+  await emit(`groups/${key}.json`, JSON.stringify({ reports: group.reports.flatMap((report) => {
+    if (!idPattern.test(report.id)) return [];
+    const external = original(report.originalUrl);
+    const available = pages.has(`items/${report.id}/`);
+    return available || external ? [{ id: report.id, title: report.title, source: report.source.name, original: external, available }] : [];
+  }) }));
+}
+const extraCss = await readFile(new URL("../deploy/pages/static.css", import.meta.url), "utf8");
+const cssHash = createHash("sha256").update(extraCss).digest("hex").slice(0, 12);
+const extraCssPath = `assets/snapshot-${cssHash}.css`;
+await emit(extraCssPath, extraCss);
+// Move repeated line icons out of HTML while keeping the original SVG's sizing and ARIA.
+const iconShapes = new Map<string, string>();
+function useIcons($: ReturnType<typeof load>) {
+  $("svg[viewBox='0 0 24 24']").each((_i, node) => {
+    const svg = $(node);
+    if (!svg.children().length || svg.children().toArray().some((shape) => !/^(?:circle|ellipse|line|path|polygon|polyline|rect)$/.test(shape.tagName))) return;
+    const shape = svg.html()?.trim();
+    if (!shape || shape.length < 80 || /(?:id|style|href|class|on[a-z]+)=|url\(/i.test(shape)) return;
+    const key = `icon-${createHash("sha256").update(shape).digest("hex").slice(0, 20)}`;
+    iconShapes.set(key, shape);
+    svg.html(`<use href="__GAMEHOT_ICON_SPRITE__#${key}"></use>`);
+  });
+}
+for (const route of pages.keys()) {
+  const $ = load(pageMarkup(route)!);
+  useIcons($);
+  stagePage(route, $.html());
+}
+const spriteContent = '<svg xmlns="http://www.w3.org/2000/svg">' + [...iconShapes].sort(([a], [b]) => a.localeCompare(b))
+  .map(([key, shape]) => `<g id="${key}">${shape}</g>`).join("") + "</svg>";
+const spritePath = `assets/icons-${createHash("sha256").update(spriteContent).digest("hex").slice(0, 20)}.svg`;
+if (iconShapes.size) await emit(spritePath, spriteContent);
+
+// Required HTML and data are rendered after media remapping. Reserve their exact file slots now.
+const homeTimelineBucket = "assets/timeline/home/";
+const firstChunkSize = 15;
+function homeTimelineParts($: ReturnType<typeof load>) {
+  const sections = $("main section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? ""));
+  let seen = 0;
+  const parts = sections.toArray().map((el) => {
+    const section = $(el);
+    const slots = section.find("li[data-card-key]").toArray();
+    const removed = slots.slice(Math.max(0, firstChunkSize - seen));
+    seen += slots.length;
+    return { section, day: section.attr("aria-label")!, removed };
+  });
+  return { root: sections.first().parent(), parts };
+}
+const homeChunkSlots = homeTimelineParts(load(pageMarkup("")!)).parts
+  .filter(({ removed }) => removed.length).map(({ day }) => homeTimelineBucket + day);
+fileReservations.reserve([
+  ...[...pages.keys()].map((route) => `${route}index.html`),
+  "about-data.json", "search-index.json", "search-feed.json", "search/index.html", "archive/index.html", "404.html", ".nojekyll",
+  ...homeChunkSlots, ...(homeChunkSlots.length ? [homeTimelineBucket + "index"] : []),
+]);
+const optionalFileSlots = fileReservations.available;
 for (const asset of ["/favicon.ico", "/icon.png", "/apple-icon.png"]) {
   let bytes: Uint8Array;
   try { bytes = new Uint8Array(await (await get(asset)).arrayBuffer()); }
   catch { continue; /* An optional icon can be absent. */ }
-  await emit(asset.slice(1), bytes);
+  await emitPageAsset(asset.slice(1), bytes);
 }
-const shareImage = await (await get("/og/site.png")).arrayBuffer();
-await emit("og/site.png", new Uint8Array(shareImage));
 const ogPageCardName = (raw: string | undefined): string | null => {
   const parsed = raw ? URL.parse(raw, origin) : null;
   const match = parsed?.pathname.match(/^\/og\/pages\/([a-z0-9-]+)\.png$/);
@@ -689,14 +812,15 @@ for (const route of pages.keys()) {
   if (name) ogPageNames.add(name);
 }
 const exportedOgPages = new Set<string>();
-await batches([...ogPageNames].sort(), async (name) => {
+for (const name of [...ogPageNames].sort()) {
+  let bytes: Uint8Array;
   try {
     const response = await get(`/og/pages/${name}.png`);
-    if (!response.headers.get("content-type")?.toLowerCase().startsWith("image/png")) return;
-    await emit(`og/pages/${name}.png`, new Uint8Array(await response.arrayBuffer()));
-    exportedOgPages.add(name);
-  } catch { /* Missing or unavailable optional page share cards fall back to og/site.png. */ }
-});
+    if (!response.headers.get("content-type")?.toLowerCase().startsWith("image/png")) continue;
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch { continue; /* Missing share cards fall back to og/site.png. */ }
+  if (await emitPageAsset(`og/pages/${name}.png`, bytes)) exportedOgPages.add(name);
+}
 // Cache the original site's public image proxies so the static reader never points visitors back to
 // the private server. Collection covers every snapshot surface, not only initial HTML: emitted JSON
 // (search index, groups, report data) and the search/starred fallback card markup use the same map.
@@ -758,7 +882,9 @@ for (const snapshot of snapshots) {
   for (const { image, maxWidth } of snapshot.media) collectMediaTree(image, maxWidth);
 }
 for (const entry of hot?.entries ?? []) { collectMediaTree(entry.image, 1200); collectMediaTree((entry as unknown as { cover?: unknown }).cover, 1200); }
-for (const group of groupReports.values()) for (const report of group.reports) collectMediaTree(report.image, 336);
+for (const key of [...groupReports.keys()].sort()) {
+  for (const report of groupReports.get(key)!.reports) collectMediaTree(report.image, 336);
+}
 if (stats) for (const entry of stats.latest) collectMediaTree((entry as unknown as { image?: unknown }).image, 720);
 const media = new Map<string, string>();
 const mediaFailures: string[] = [];
@@ -798,6 +924,7 @@ async function fetchMedia(routes: Set<string>) {
 const orderedMedia = [...mediaRoutes].sort(([a], [b]) => Number(primaryMedia.has(b)) - Number(primaryMedia.has(a)));
 let mediaBytes = BLOCK;
 let omittedMedia = 0;
+let omittedMediaFiles = 0;
 for (let i = 0; i < orderedMedia.length; i += 6) {
   const batch = orderedMedia.slice(i, i + 6);
   const downloads = await Promise.all(batch.map(async ([identity, routes]) => ({ identity, ...await fetchMedia(routes) })));
@@ -808,6 +935,10 @@ for (let i = 0; i < orderedMedia.length; i += 6) {
       continue;
     }
     if (!outputSizes.has(file)) {
+      if (!fileReservations.fits(file)) {
+        omittedMediaFiles++;
+        continue;
+      }
       // Reserve a band for existing/primary images. Optional new variants only enter below
       // the low watermark; incumbents can stay until the hard cap.
       const ceiling = primaryMedia.has(identity) || previousMedia.has(file) ? maxMediaBytes : Math.floor(maxMediaBytes * 0.9);
@@ -876,74 +1007,10 @@ function mediaImage(source: unknown): { url: string; width?: number; height?: nu
     ...(typeof view.alt === "string" && view.alt.trim() ? { alt: view.alt.trim() } : {}),
   };
 }
-const platformFilterOptions: Array<[string, string]> = PLATFORM_GROUPS.flatMap((group) => [
-  [group.label, group.key],
-  ...group.platforms.map((platform): [string, string] => [platform.label, platform.key]),
-]);
-const toModeGroups = (groups: readonly { key: string; label: string; platforms: readonly { key: string; label: string }[] }[]) => groups.map((group) => {
-  const children = group.platforms.filter((p) => p.key !== `${group.key}-other`).map((p): [string, string] => [p.label, p.key]);
-  return {
-    key: group.key,
-    label: group.label,
-    children,
-    all: children.length > 0
-      ? [[group.label, group.key] as [string, string], ...group.platforms.map((p): [string, string] => [p.label, p.key])]
-      : [[group.label, group.key] as [string, string]],
-  };
-});
-const rawClientSource = await readFile(new URL("../deploy/pages/static.js", import.meta.url), "utf8");
-const platformPlaceholder = "/* __SNAPSHOT_PLATFORMS__ */ []";
-const platformModesPlaceholder = "/* __SNAPSHOT_PLATFORM_MODES__ */ null";
-if (!rawClientSource.includes(platformPlaceholder)) throw new Error("deploy/pages/static.js is missing platform filter placeholder");
-if (!rawClientSource.includes(platformModesPlaceholder)) throw new Error("deploy/pages/static.js is missing platform modes placeholder");
-const clientSource = rawClientSource
-  .replace(platformPlaceholder, () => JSON.stringify(platformFilterOptions))
-  .replace(platformModesPlaceholder, () => JSON.stringify({
-    game: toModeGroups(PLATFORM_GROUPS),
-    hardware: toModeGroups(HARDWARE_PLATFORM_GROUPS),
-    industry: toModeGroups(INDUSTRY_PLATFORM_GROUPS),
-  }));
-const clientHash = createHash("sha256").update(clientSource).digest("hex").slice(0, 12);
-const clientPath = `assets/snapshot-${clientHash}.js`;
-await emit(clientPath, clientSource);
-const archiveSource = await readFile(new URL("../deploy/pages/archive.js", import.meta.url), "utf8");
-const archiveScriptPath = `assets/archive-${createHash("sha256").update(archiveSource).digest("hex").slice(0, 12)}.js`;
-await emit(archiveScriptPath, archiveSource);
-const swSource = await readFile(new URL("../deploy/pages/sw.js", import.meta.url), "utf8");
-await emit("sw.js", swSource);
-// The shared brand config contains the development default URL, even though the
-// illustration does not use it. Keep the published bundle entirely public-facing.
-const riverSource = (await readFile(new URL("../deploy/pages/river.bundle.js", import.meta.url), "utf8"))
-  .replaceAll("http://localhost:3000", publicUrl().replace(/\/$/, ""));
-const riverPath = `assets/river-${createHash("sha256").update(riverSource).digest("hex").slice(0, 12)}.js`;
-await emit(riverPath, riverSource);
-const reportSource = (await readFile(new URL("../deploy/pages/report.bundle.js", import.meta.url), "utf8"))
-  .replaceAll("http://localhost:3000", publicUrl().replace(/\/$/, ""));
-const reportPath = `assets/report-${createHash("sha256").update(reportSource).digest("hex").slice(0, 12)}.js`;
-await emit(reportPath, reportSource);
-const storySource = (await readFile(new URL("../deploy/pages/story.bundle.js", import.meta.url), "utf8"))
-  .replaceAll("http://localhost:3000", publicUrl().replace(/\/$/, ""));
-const storyPath = `assets/story-${createHash("sha256").update(storySource).digest("hex").slice(0, 12)}.js`;
-await emit(storyPath, storySource);
-for (const visual of reportVisuals.values()) {
-  await emit(`report-data/${visual.kind}-${visual.key}.json`, JSON.stringify(visual));
-}
 await emit("about-data.json", JSON.stringify({
   sources: stats?.sampleSources ?? [],
   latest: (stats?.latest ?? []).filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`)).map((item) => rewriteMediaTree(item, 720)),
 }));
-for (const [key, group] of groupReports) {
-  await emit(`groups/${key}.json`, JSON.stringify({ reports: group.reports.flatMap((report) => {
-    if (!idPattern.test(report.id)) return [];
-    const external = original(report.originalUrl);
-    const available = pages.has(`items/${report.id}/`);
-    return available || external ? [{ id: report.id, title: report.title, source: report.source.name, original: external, available }] : [];
-  }) }));
-}
-const extraCss = await readFile(new URL("../deploy/pages/static.css", import.meta.url), "utf8");
-const cssHash = createHash("sha256").update(extraCss).digest("hex").slice(0, 12);
-const extraCssPath = `assets/snapshot-${cssHash}.css`;
-await emit(extraCssPath, extraCss);
 const index = [...poolItems.values()].map((item) => {
   const v1 = items.get(item.id);
   const detail = pageMarkup(`items/${item.id}/`);
@@ -993,29 +1060,6 @@ const speculationRules = JSON.stringify({
     eagerness: "moderate",
   }],
 });
-// Move repeated line icons out of HTML while keeping the original SVG's sizing and ARIA.
-const iconShapes = new Map<string, string>();
-function useIcons($: ReturnType<typeof load>) {
-  $("svg[viewBox='0 0 24 24']").each((_i, node) => {
-    const svg = $(node);
-    if (!svg.children().length || svg.children().toArray().some((shape) => !/^(?:circle|ellipse|line|path|polygon|polyline|rect)$/.test(shape.tagName))) return;
-    const shape = svg.html()?.trim();
-    if (!shape || shape.length < 80 || /(?:id|style|href|class|on[a-z]+)=|url\(/i.test(shape)) return;
-    const key = `icon-${createHash("sha256").update(shape).digest("hex").slice(0, 20)}`;
-    iconShapes.set(key, shape);
-    svg.html(`<use href="__GAMEHOT_ICON_SPRITE__#${key}"></use>`);
-  });
-}
-for (const route of pages.keys()) {
-  const $ = load(pageMarkup(route)!);
-  useIcons($);
-  stagePage(route, $.html());
-}
-const spriteContent = '<svg xmlns="http://www.w3.org/2000/svg">' + [...iconShapes].sort(([a], [b]) => a.localeCompare(b))
-  .map(([key, shape]) => `<g id="${key}">${shape}</g>`).join("") + "</svg>";
-const spritePath = `assets/icons-${createHash("sha256").update(spriteContent).digest("hex").slice(0, 20)}.svg`;
-if (iconShapes.size) await emit(spritePath, spriteContent);
-
 for (const route of [...pages.keys()].sort()) {
   const $ = load(pageMarkup(route)!.replaceAll("__GAMEHOT_ICON_SPRITE__", publicUrl(spritePath)));
   $("script, link[rel=modulepreload], link[rel=manifest], meta[name=aihot-release]").remove();
@@ -1420,52 +1464,40 @@ for (const route of [...pages.keys()].sort()) {
 // Keep the first screen small while letting the static selected feed load later cards as the
 // reader scrolls. Each day's remaining cards live in a stable per-day file, so a half-hourly
 // publish rewrites only the days that changed instead of every content-addressed chunk.
-const firstChunkSize = 15;
-for (const route of [""]) {
-  const file = `${route}index.html`;
+{
+  const file = "index.html";
   const $ = load(await readFile(path.join(output, file), "utf8"));
-  const sections = $("main section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? ""));
-  const root = sections.first().parent();
-  if (!root.length) continue;
-  const bucket = "assets/timeline/home/";
-  const days: string[] = [];
+  const { root, parts } = homeTimelineParts($);
   const dayHtml = new Map<string, string>();
-  let seen = 0;
-  sections.each((_i, el) => {
-    const section = $(el);
-    const day = section.attr("aria-label")!;
-    const slots = section.find("li[data-card-key]").toArray();
-    const keep = Math.max(0, firstChunkSize - seen);
-    const removed = slots.slice(keep);
+  for (const { section, day, removed } of parts) {
     if (removed.length) {
       const fragment = section.clone();
       fragment.find("li[data-card-key]").remove();
       const list = fragment.find("ol").first();
       for (const slot of removed) list.append($.html(slot));
       dayHtml.set(day, $.html(fragment));
-      days.push(day);
+      removed.forEach((slot) => $(slot).remove());
     }
-    seen += slots.length;
-    removed.forEach((slot) => $(slot).remove());
     if (!section.find("li[data-card-key]").length) section.remove();
-  });
-  if (!days.length) continue;
-  const index: Array<{ day: string; path: string }> = [];
-  for (const day of days) {
-    const content = JSON.stringify([dayHtml.get(day)!]);
-    const hash = createHash("sha256").update(content).digest("hex").slice(0, 20);
-    const path = `${bucket}${day}-${hash}.json`;
-    await emit(path, content);
-    index.push({ day, path });
   }
-  const indexContent = JSON.stringify(index);
-  const indexHash = createHash("sha256").update(indexContent).digest("hex").slice(0, 20);
-  const indexPath = `${bucket}index-${indexHash}.json`;
-  await emit(indexPath, indexContent);
-  const loader = $('<div class="snapshot-feed-loader" data-snapshot-feed=""><button type="button" data-snapshot-more="">加载更多</button><span role="status" aria-live="polite"></span></div>');
-  loader.attr("data-snapshot-day-index", indexPath);
-  root.append(loader);
-  await emit(file, $.html());
+  if (dayHtml.size) {
+    const index: Array<{ day: string; path: string }> = [];
+    for (const [day, markup] of dayHtml) {
+      const content = JSON.stringify([markup]);
+      const hash = createHash("sha256").update(content).digest("hex").slice(0, 20);
+      const path = `${homeTimelineBucket}${day}-${hash}.json`;
+      await emit(path, content, homeTimelineBucket + day);
+      index.push({ day, path });
+    }
+    const indexContent = JSON.stringify(index);
+    const indexHash = createHash("sha256").update(indexContent).digest("hex").slice(0, 20);
+    const indexPath = `${homeTimelineBucket}index-${indexHash}.json`;
+    await emit(indexPath, indexContent, homeTimelineBucket + "index");
+    const loader = $("<div class=\"snapshot-feed-loader\" data-snapshot-feed=\"\"><button type=\"button\" data-snapshot-more=\"\">加载更多</button><span role=\"status\" aria-live=\"polite\"></span></div>");
+    loader.attr("data-snapshot-day-index", indexPath);
+    root.append(loader);
+    await emit(file, $.html());
+  }
 }
 // A quiet selection day must not look like a frozen site. When there are no
 // selected stories today, show a clearly labelled sample of today's public
@@ -1616,14 +1648,30 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
   await emit("404.html", $.html());
 }
 await emit(".nojekyll", "");
+fileReservations.verifyComplete();
 if (mediaFailures.length) {
   console.warn(`Media not saved (${mediaFailureCount}, showing up to 20):`);
   for (const failure of mediaFailures.sort()) console.warn(`  ${failure}`);
 }
 if (omittedMedia) console.warn(`Omitted ${omittedMedia} image renditions to stay within the ${maxMediaBytes}-byte media budget.`);
+if (omittedMediaFiles) console.warn(`Omitted ${omittedMediaFiles} image renditions to reserve required snapshot files.`);
+const outputFiles = { readerPages: 0, readerData: 0, rss: 0, search: 0, archive: 0, timeline: 0, staticAssets: 0, pageAssets: 0, media: 0 };
+for (const file of outputSizes.keys()) {
+  if (file.startsWith("media/")) outputFiles.media++;
+  else if (file.startsWith("og/pages/") || ["favicon.ico", "icon.png", "apple-icon.png"].includes(file)) outputFiles.pageAssets++;
+  else if (file.startsWith(homeTimelineBucket)) outputFiles.timeline++;
+  else if (/^feed(?:\.xml$|\/)/.test(file)) outputFiles.rss++;
+  else if (file.startsWith("search")) outputFiles.search++;
+  else if (file.startsWith("archive/") || file === "404.html") outputFiles.archive++;
+  else if (file.endsWith(".html")) outputFiles.readerPages++;
+  else if (file.endsWith(".json")) outputFiles.readerData++;
+  else outputFiles.staticAssets++;
+}
 console.log("Pages budget " + JSON.stringify({
   files: outputSizes.size, bytes: outputBytes, stagedHtmlBytes: stagedBytes, allocated: outputAllocated, directories: outputDirectories.size + 1,
   mediaAllocated: mediaBytes, limits: { files: LIMITS.totalRoutes, allocated: maxSnapshotBytes, mediaAllocated: maxMediaBytes },
+  fileBudget: { outputFiles, required: LIMITS.totalRoutes - optionalFileSlots, optionalSlots: optionalFileSlots,
+    remaining: fileReservations.available, omittedPageAssets, omittedMediaFiles },
   dimensions: Object.fromEntries([...dimensionUsage].map(([key, { files, allocated }]) => [key, { files, allocated, limits: LIMITS.dimensions[key] }])),
 }));
 console.log(`Exported ${pages.size} original reader pages, ${timeline.cards.length} selected cards, ${index.length} searchable items, ${media.size} images (${failed.size} unavailable detail pages, ${mediaFailureCount} images not saved).`);
