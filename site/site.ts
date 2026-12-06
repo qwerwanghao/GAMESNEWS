@@ -227,7 +227,12 @@ export const REPORTS = {
   /** 报告分享图上“共几条”的说法。 */
   shareUnit: "件大事",
   /** 日报时段内有资料经过评判、但没有新大事时的标题与导语。 */
-  quiet: { title: "本期暂无重要游戏动态", paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。` },
+  quiet: {
+    title: "本期暂无重要游戏动态",
+    titleEn: "No Major Gaming News Today",
+    paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。`,
+    paragraphEn: "No major gaming developments were published between {start} and {end} (UTC+8).",
+  },
 };
 
 /** 运维告警（只发给站长）里随部署而变的几处说法。 */

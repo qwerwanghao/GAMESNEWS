@@ -11,24 +11,27 @@ export interface StoredGenreGame extends Omit<GenreRankingGame, "image"> {
 export interface StoredGenreBucket {
   fetchedAt: string | null;
   items: StoredGenreGame[];
+  fetchedAtEn?: string | null;
+  itemsEn?: StoredGenreGame[];
 }
 
 export interface RankingsSnapshot {
   fetchedAt: string | null;
+  fetchedAtEn?: string | null;
   genres: Record<string, StoredGenreBucket>;
 }
 
 const SETTINGS_KEY = "rankings.snapshot";
 
 export function emptyRankingsSnapshot(): RankingsSnapshot {
-  return { fetchedAt: null, genres: {} };
+  return { fetchedAt: null, fetchedAtEn: null, genres: {} };
 }
 
 function validTimestamp(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value));
 }
 
-function validGame(entry: unknown): entry is StoredGenreGame {
+function validGame(entry: unknown, expectedCurrency: "CNY" | "USD" = "CNY"): entry is StoredGenreGame {
   if (!entry || typeof entry !== "object") return false;
   const g = entry as Partial<StoredGenreGame>;
   if (!Number.isSafeInteger(g.rank) || (g.rank ?? 0) < 1 || (g.rank ?? 0) > RANKINGS_SOURCE.topLimit) return false;
@@ -37,7 +40,7 @@ function validGame(entry: unknown): entry is StoredGenreGame {
   const url = typeof g.url === "string" ? URL.parse(g.url) : null;
   if (!url || url.protocol !== "https:" || url.hostname !== "store.steampowered.com" || url.username || url.password
     || !url.pathname.startsWith(`/app/${g.appid}`)) return false;
-  if (typeof g.isFree !== "boolean" || g.currency !== "CNY") return false;
+  if (typeof g.isFree !== "boolean" || g.currency !== expectedCurrency) return false;
   if (g.isFree) {
     if (g.finalPrice !== null || g.normalPrice !== null || g.discountPercent !== 0) return false;
   } else {
@@ -52,20 +55,29 @@ function normalizeSnapshot(raw: unknown): RankingsSnapshot {
   if (!raw || typeof raw !== "object") return emptyRankingsSnapshot();
   const data = raw as Partial<RankingsSnapshot>;
   const fetchedAt = validTimestamp(data.fetchedAt) ? data.fetchedAt : null;
+  const fetchedAtEn = validTimestamp(data.fetchedAtEn) ? data.fetchedAtEn : null;
   const genres: Record<string, StoredGenreBucket> = {};
   if (data.genres && typeof data.genres === "object") {
     for (const cfg of GENRE_RANKINGS) {
       const bucket = data.genres[cfg.slug];
-      if (!bucket || typeof bucket !== "object" || !Array.isArray(bucket.items)) continue;
-      const items = bucket.items.filter(validGame).slice(0, RANKINGS_SOURCE.topLimit)
+      if (!bucket || typeof bucket !== "object" || (!Array.isArray(bucket.items) && !Array.isArray(bucket.itemsEn))) continue;
+      const items = (Array.isArray(bucket.items) ? bucket.items : []).filter((entry) => validGame(entry, "CNY")).slice(0, RANKINGS_SOURCE.topLimit)
+        .map((item, idx) => ({ ...item, rank: idx + 1 }));
+      const itemsEn = (Array.isArray(bucket.itemsEn) ? bucket.itemsEn : []).filter((entry) => validGame(entry, "USD")).slice(0, RANKINGS_SOURCE.topLimit)
         .map((item, idx) => ({ ...item, rank: idx + 1 }));
       genres[cfg.slug] = {
         fetchedAt: validTimestamp(bucket.fetchedAt) ? bucket.fetchedAt : null,
         items,
+        ...(bucket.fetchedAtEn !== undefined || itemsEn.length > 0
+          ? {
+            fetchedAtEn: validTimestamp(bucket.fetchedAtEn) ? bucket.fetchedAtEn : null,
+            itemsEn,
+          }
+          : {}),
       };
     }
   }
-  return { fetchedAt, genres };
+  return { fetchedAt, ...(fetchedAtEn ? { fetchedAtEn } : {}), genres };
 }
 
 export async function loadRankingsSnapshot(): Promise<RankingsSnapshot> {
@@ -75,25 +87,35 @@ export async function loadRankingsSnapshot(): Promise<RankingsSnapshot> {
 
 export async function loadRankings(): Promise<RankingsResponse> {
   const snapshot = await loadRankingsSnapshot();
+  const projectItems = (list: StoredGenreGame[] | undefined): GenreRankingGame[] => (list ?? []).map((item) => ({
+    ...item,
+    image: item.image ? imageView(item.image, item.url) : null,
+  }));
   const genres: GenreRankingView[] = GENRE_RANKINGS.map((cfg) => {
     const bucket = snapshot.genres[cfg.slug];
-    const items: GenreRankingGame[] = (bucket?.items ?? []).map((item) => ({
-      ...item,
-      image: item.image ? imageView(item.image, item.url) : null,
-    }));
+    const items = projectItems(bucket?.items);
+    const itemsEn = projectItems(bucket?.itemsEn);
     return {
       slug: cfg.slug,
       label: cfg.label,
+      labelEn: cfg.labelEn,
       title: cfg.title,
+      titleEn: cfg.titleEn,
       group: cfg.group,
       description: cfg.description,
+      descriptionEn: cfg.descriptionEn,
       sourceUrl: cfg.sourceUrl,
+      sourceUrlEn: cfg.sourceUrlEn,
       fetchedAt: bucket?.fetchedAt ?? null,
+      fetchedAtEn: bucket?.fetchedAtEn ?? null,
       items,
+      itemsEn,
+      itemsByLang: { en: itemsEn, zh: items },
     };
   });
   return {
     fetchedAt: snapshot.fetchedAt,
+    fetchedAtEn: snapshot.fetchedAtEn ?? null,
     groups: [...RANKING_GROUPS],
     genres,
   };
@@ -103,7 +125,7 @@ export async function loadRanking(slug: string): Promise<RankingResponse | null>
   if (!genreBySlug(slug)) return null;
   const all = await loadRankings();
   const genre = all.genres.find((g) => g.slug === slug);
-  return genre ? { fetchedAt: all.fetchedAt, genre } : null;
+  return genre ? { fetchedAt: all.fetchedAt, fetchedAtEn: all.fetchedAtEn ?? null, genre } : null;
 }
 
 /** Lock and update the rankings snapshot atomically inside a transaction. */

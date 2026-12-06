@@ -1,13 +1,13 @@
 // GAMEHOT 的类别、标签和主体词表。类别 key 同时用于网页、RSS、API 和 MCP。
 export const CATEGORIES = [
-  { key: "game-releases", tagColor: "indigo", label: "新作", feedLabel: "新作与发售", section: "新作与发售", guide: "新游戏的正式公布、发售日期、公开试玩、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段；游戏官方公布的最低/推荐 PC 配置要求或掌机兼容认证也按正文所处阶段归入新作或更新，不归游戏硬件；新作发售附带首发折扣时保留新作分类并加“优惠”标签。旧作新增内容归更新。" },
-  { key: "game-updates", tagColor: "turquoise", label: "更新", feedLabel: "更新与 DLC", section: "更新与 DLC", guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进、配合更新开启的免费周末/试玩或附带折扣、已有游戏新增掌机兼容认证与画质档位，以及游戏服务的重大变更。" },
-  { key: "game-offers", tagColor: "blue", label: "优惠与订阅", feedLabel: "优惠与订阅", section: "优惠与订阅", guide: "专门报道游戏折扣促销、条件优惠（买二送一、满减、游戏捆绑包）、数字商店大促、限时免费领取/免费游戏、Game Pass/PS Plus/Switch Online 等游戏订阅阵容增减，以及黑五/网一等零售商临时硬件优惠。附带于新作发售或版本更新的折扣/免费周末保留新作或更新分类并加“优惠”标签；非优惠类的设备新品、硬件实测、官方定价调价、系统固件与驱动归游戏硬件；订阅涨价或商店规则变更归行业。" },
-  { key: "platform-offers", tagColor: "violet", label: "游戏硬件", feedLabel: "游戏硬件", section: "游戏硬件", guide: "仅限游戏主机、掌机、VR 头显及 PC 游戏硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键盘、鼠标、音响耳机、手柄等）的设备新品发布、硬件评测/实测、官方定价/官方调价、系统固件、驱动与游戏图形技术更新。单作 PC 配置要求、Steam Deck Verified 等兼容认证、单款游戏免费周末/试玩/打折促销、条件优惠、订阅阵容及零售商临时硬件优惠不归此类。" },
-  { key: "industry", tagColor: "orange", label: "行业", feedLabel: "行业动态", section: "行业动态", guide: "已发生的工作室裁员/重组/并购/破产与高管人事变动、公司财报与销量/在线数据、诉讼/监管与商店/订阅平台规则变更、行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与底层技术动态。设备新品、硬件实测、官方定价与驱动固件归游戏硬件，具体新作公布与设定情报归新作，周边玩偶、模型、衍生动画与主播花边不收。" },
-  { key: "tip", tagColor: "green", label: "攻略", section: "攻略与评测", guide: "有清楚前提和可复现方法的玩法、性能或无障碍指南，重点是解决具体问题。例行攻略、兑换码和刷榜合集不收。", commentary: true },
-  { key: "opinion", tagColor: "purple", label: "评测与分析", section: "攻略与评测", guide: "提供实测信息的独立评测、有事实支持的行业分析和访谈。只写个人反应、预测或复述公告的文章不收。", commentary: true },
-] as const satisfies ReadonlyArray<{ key: string; tagColor: string; label: string; feedLabel?: string; section: string; guide: string; commentary?: true }>;
+  { key: "game-releases", tagColor: "indigo", label: "新作", labelEn: "Releases", feedLabel: "新作与发售", feedLabelEn: "New Releases", section: "新作与发售", sectionEn: "New Releases", guide: "新游戏的正式公布、发售日期、公开试玩、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段；游戏官方公布的最低/推荐 PC 配置要求或掌机兼容认证也按正文所处阶段归入新作或更新，不归游戏硬件；新作发售附带首发折扣时保留新作分类并加“优惠”标签。旧作新增内容归更新。" },
+  { key: "game-updates", tagColor: "turquoise", label: "更新", labelEn: "Updates", feedLabel: "更新与 DLC", feedLabelEn: "Updates & DLC", section: "更新与 DLC", sectionEn: "Updates & DLC", guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进、配合更新开启的免费周末/试玩或附带折扣、已有游戏新增掌机兼容认证与画质档位，以及游戏服务的重大变更。" },
+  { key: "game-offers", tagColor: "blue", label: "优惠与订阅", labelEn: "Deals & Subs", feedLabel: "优惠与订阅", feedLabelEn: "Deals & Subscriptions", section: "优惠与订阅", sectionEn: "Deals & Subscriptions", guide: "专门报道游戏折扣促销、条件优惠（买二送一、满减、游戏捆绑包）、数字商店大促、限时免费领取/免费游戏、Game Pass/PS Plus/Switch Online 等游戏订阅阵容增减，以及黑五/网一等零售商临时硬件优惠。附带于新作发售或版本更新的折扣/免费周末保留新作或更新分类并加“优惠”标签；非优惠类的设备新品、硬件实测、官方定价调价、系统固件与驱动归游戏硬件；订阅涨价或商店规则变更归行业。" },
+  { key: "platform-offers", tagColor: "violet", label: "游戏硬件", labelEn: "Hardware", feedLabel: "游戏硬件", feedLabelEn: "Gaming Hardware", section: "游戏硬件", sectionEn: "Gaming Hardware", guide: "仅限游戏主机、掌机、VR 头显及 PC 游戏硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键盘、鼠标、音响耳机、手柄等）的设备新品发布、硬件评测/实测、官方定价/官方调价、系统固件、驱动与游戏图形技术更新。单作 PC 配置要求、Steam Deck Verified 等兼容认证、单款游戏免费周末/试玩/打折促销、条件优惠、订阅阵容及零售商临时硬件优惠不归此类。" },
+  { key: "industry", tagColor: "orange", label: "行业", labelEn: "Industry", feedLabel: "行业动态", feedLabelEn: "Industry", section: "行业动态", sectionEn: "Industry", guide: "已发生的工作室裁员/重组/并购/破产与高管人事变动、公司财报与销量/在线数据、诉讼/监管与商店/订阅平台规则变更、行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与底层技术动态。设备新品、硬件实测、官方定价与驱动固件归游戏硬件，具体新作公布与设定情报归新作，周边玩偶、模型、衍生动画与主播花边不收。" },
+  { key: "tip", tagColor: "green", label: "攻略", labelEn: "Guides", section: "攻略与评测", sectionEn: "Guides & Reviews", guide: "有清楚前提和可复现方法的玩法、性能或无障碍指南，重点是解决具体问题。例行攻略、兑换码和刷榜合集不收。", commentary: true },
+  { key: "opinion", tagColor: "purple", label: "评测与分析", labelEn: "Reviews & Analysis", section: "攻略与评测", sectionEn: "Guides & Reviews", guide: "提供实测信息的独立评测、有事实支持的行业分析和访谈。只写个人反应、预测或复述公告的文章不收。", commentary: true },
+] as const satisfies ReadonlyArray<{ key: string; tagColor: string; label: string; labelEn?: string; feedLabel?: string; feedLabelEn?: string; section: string; sectionEn?: string; guide: string; commentary?: true }>;
 
 // 只有实际发售或正式开启抢先体验的条目计入报头，公告、预约和试玩不计。
 export const RELEASE: { category: string; tag: string; unit: string } | null = { category: "game-releases", tag: "游戏发售", unit: "款新作" };
@@ -24,6 +24,53 @@ export const CATEGORY_TAGS = [
 export const TOPIC_TAGS = [
   "PC", "主机", "手游", "掌机", "VR", "Switch", "游戏硬件", "独立游戏", "RPG", "动作游戏", "策略游戏", "多人联机", "跨平台", "抢先体验", "游戏订阅", "限时免费", "游戏推荐", "电竞", "无障碍", "开发工具",
 ] as const;
+
+export const TAG_LABELS_EN: Readonly<Record<string, string>> = {
+  新作公布: "Announcement",
+  游戏发售: "Release",
+  游戏更新: "Update",
+  DLC: "DLC",
+  平台动态: "Platform",
+  优惠: "Deals",
+  行业动态: "Industry",
+  "政策/监管": "Policy",
+  "测试/试玩": "Playtest",
+  评测: "Review",
+  攻略: "Guide",
+  其他: "Other",
+  PC: "PC",
+  主机: "Console",
+  手游: "Mobile",
+  掌机: "Handheld",
+  VR: "VR",
+  Switch: "Switch",
+  游戏硬件: "Hardware",
+  独立游戏: "Indie",
+  RPG: "RPG",
+  动作游戏: "Action",
+  策略游戏: "Strategy",
+  多人联机: "Multiplayer",
+  跨平台: "Cross-Platform",
+  抢先体验: "Early Access",
+  游戏订阅: "Subscription",
+  限时免费: "Free Giveaway",
+  游戏推荐: "Game Picks",
+  电竞: "Esports",
+  无障碍: "Accessibility",
+  开发工具: "Dev Tools",
+  任天堂: "Nintendo",
+  拳头游戏: "Riot Games",
+  米哈游: "HoYoverse",
+  腾讯游戏: "Tencent Games",
+  网易游戏: "NetEase Games",
+  暴雪: "Blizzard",
+  卡普空: "Capcom",
+  世嘉: "SEGA",
+  万代南梦宫: "Bandai Namco",
+  育碧: "Ubisoft",
+  拉瑞安: "Larian Studios",
+  游戏科学: "Game Science",
+};
 
 export const TAG_SYNONYMS: Readonly<Record<string, string>> = {
   新作: "新作公布", 游戏公布: "新作公布", 发售: "游戏发售", 已发售: "游戏发售", 更新: "游戏更新", 补丁: "游戏更新", 赛季更新: "游戏更新",

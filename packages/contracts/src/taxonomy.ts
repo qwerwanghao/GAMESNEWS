@@ -4,6 +4,7 @@
 import { CATEGORIES } from "@aihot/industry/taxonomy";
 import { SECTION_KEYS, isSectionKey, type SectionKey } from "@aihot/industry/sections";
 import { PUBLIC_CATEGORIES } from "@aihot/site";
+import type { SiteLang } from "./locale.ts";
 
 export { isSectionKey, SECTION_KEYS };
 export type { SectionKey };
@@ -15,6 +16,12 @@ export const CATEGORY_KEYS = CATEGORIES.map((c) => c.key) as unknown as readonly
 
 /** Website tab labels. */
 export const CATEGORY_LABELS = Object.fromEntries(CATEGORIES.map((c) => [c.key, c.label])) as Record<CategoryKey, string>;
+export const CATEGORY_LABELS_EN = Object.fromEntries(
+  CATEGORIES.map((c: { key: string; label: string; labelEn?: string }) => [c.key, c.labelEn || c.label]),
+) as Record<CategoryKey, string>;
+export const SECTION_LABELS_EN: Record<string, string> = Object.fromEntries(
+  CATEGORIES.map((c: { section: string; sectionEn?: string }) => [c.section, c.sectionEn || c.section]),
+);
 
 const MERGE: Partial<Record<string, string>> = PUBLIC_CATEGORIES.merge;
 const FEED_LABELS: Partial<Record<string, string>> = PUBLIC_CATEGORIES.feedLabels;
@@ -30,8 +37,9 @@ export function toPublicApiCategory(category: string | null): PublicApiCategoryK
 }
 
 /** A public category's name in feeds (<category>, a category feed's title): the site's, else the pack's feed label, else its website label. */
-export function feedCategoryLabel(key: PublicApiCategoryKey): string {
-  const c: { label: string; feedLabel?: string } = CATEGORIES.find((x) => x.key === key)!;
+export function feedCategoryLabel(key: PublicApiCategoryKey, lang: SiteLang = "zh"): string {
+  const c: { label: string; labelEn?: string; feedLabel?: string; feedLabelEn?: string } = CATEGORIES.find((x) => x.key === key)!;
+  if (lang === "en") return c.feedLabelEn ?? c.labelEn ?? c.feedLabel ?? c.label;
   return FEED_LABELS[key] ?? c.feedLabel ?? c.label;
 }
 

@@ -12,6 +12,7 @@ export interface HotEntry {
   storyId: number;
   storyPublicId: string;
   title: string;
+  titleEn?: string | null;
   heat: number;
   /** "unknown": the earlier participants' sources were behind on collection, so there is no comparison. */
   trend: "up" | "down" | "flat" | "new" | "unknown";
@@ -64,6 +65,7 @@ interface HeatRow {
   story_id: number;
   public_id: string;
   title: string;
+  title_en: string | null;
   first_report_at: Date | null;
   latest_at: Date | null;
   participants: number;
@@ -171,7 +173,7 @@ export async function heatRows(at: Date, behind: string[] = [], storyIds?: numbe
       FROM obs GROUP BY story_id
       HAVING count(*) FILTER (WHERE last_at IS NOT NULL) > 0
     )
-    SELECT a.story_id, st.public_id::text AS public_id, st.title, st.first_report_at, st.latest_at,
+    SELECT a.story_id, st.public_id::text AS public_id, st.title, st.title_en, st.first_report_at, st.latest_at,
            a.participants, a.heat, a.heat_prev, a.heat_obs, a.heat_prev_obs, a.behind_participants, a.uncomparable, a.recent6h, a.editorial_participants, a.signal_participants
     FROM agg a JOIN stories st ON st.id = a.story_id
     WHERE st.merged_into IS NULL`;
@@ -234,6 +236,7 @@ export async function computeHotRanking(at = new Date()): Promise<{ id: number; 
       storyId: r.story_id,
       storyPublicId: r.public_id,
       title: r.title,
+      ...(r.title_en ? { titleEn: r.title_en } : {}),
       heat,
       trend: prevAll <= 0 ? "new" : pct === null ? "unknown" : pct > 0.1 ? "up" : pct < -0.1 ? "down" : "flat",
       trendPct: pct === null ? null : Math.round(pct * 1000) / 10,

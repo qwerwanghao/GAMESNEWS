@@ -23,7 +23,13 @@ export async function hotSearchLinks() {
   const ranking = await latestHotRanking();
   if (!ranking) return [];
   const images = await rankingImages(ranking);
-  return ranking.entries.slice(0, 5).map(e => ({ rank: e.rank, title: e.title, to: `/story/${e.storyPublicId}`, image: images.get(e.storyId) ?? null }));
+  return ranking.entries.slice(0, 5).map((e) => ({
+    rank: e.rank,
+    title: e.title,
+    ...(e.titleEn ? { titleEn: e.titleEn } : {}),
+    to: `/story/${e.storyPublicId}`,
+    image: images.get(e.storyId) ?? null,
+  }));
 }
 
 async function queryLatestHotRanking(): Promise<HotRanking | null> {
@@ -31,8 +37,8 @@ async function queryLatestHotRanking(): Promise<HotRanking | null> {
   if (!row) return null;
   const now = new Date();
   const entries = row.entries;
-  const current = entries.length ? await sql<{ story_id: number; article_id: string; story_title: string; url: string; source_name: string; latest_at: Date }[]>`
-    SELECT DISTINCT ON (f.story_id, p.article_id) f.story_id, p.article_id, st.title AS story_title, p.url, s.name AS source_name,
+  const current = entries.length ? await sql<{ story_id: number; article_id: string; story_title: string; story_title_en: string | null; url: string; source_name: string; latest_at: Date }[]>`
+    SELECT DISTINCT ON (f.story_id, p.article_id) f.story_id, p.article_id, st.title AS story_title, st.title_en AS story_title_en, p.url, s.name AS source_name,
       latest.at AS latest_at
     FROM facts f JOIN stories st ON st.id = f.story_id JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
     JOIN sources s ON s.id = p.source_id
@@ -49,14 +55,23 @@ async function queryLatestHotRanking(): Promise<HotRanking | null> {
   // event to a report it no longer holds; the next normal ranking can choose its replacement.
   const visible = entries.flatMap((entry) => {
     const report = valid.get(`${entry.storyId}:${entry.representativeItemId}`);
-    return report ? [{ ...entry, title: report.story_title, latestAt: report.latest_at.toISOString(), representativeUrl: report.url, representativeSource: report.source_name }] : [];
+    return report
+      ? [{
+        ...entry,
+        title: report.story_title,
+        ...(report.story_title_en ? { titleEn: report.story_title_en } : {}),
+        latestAt: report.latest_at.toISOString(),
+        representativeUrl: report.url,
+        representativeSource: report.source_name,
+      }]
+      : [];
   });
   return { ...row, entries: visible };
 }
 
 interface Extras {
   faces: Map<string, string | null>;
-  texts: Map<number, { summary: string | null; latest: string | null }>;
+  texts: Map<number, { summary: string | null; summaryEn: string | null; latest: string | null; latestEn: string | null }>;
 }
 
 const readExtras = shared((ranking: HotRanking) => String(ranking.id), queryExtras);
@@ -76,7 +91,15 @@ async function queryExtras(ranking: HotRanking): Promise<Extras> {
   ]);
   return {
     faces: new Map(faces.map((f) => [f.name, f.icon_url ?? f.avatar])),
-    texts: new Map([...texts].map(([id, t]) => [id, { summary: t.digest ?? t.summary, latest: t.latest?.title ?? null }])),
+    texts: new Map([...texts].map(([id, t]) => [
+      id,
+      {
+        summary: t.digest ?? t.summary,
+        summaryEn: t.digestEn ?? t.summaryEn,
+        latest: t.latest?.title ?? null,
+        latestEn: t.latest?.titleEn ?? null,
+      },
+    ])),
   };
 }
 
@@ -108,7 +131,7 @@ export async function rankingExtras(ranking: HotRanking) {
         return person;
       });
     },
-    text: (e: HotEntry) => texts.get(e.storyId) ?? { summary: null, latest: null },
+    text: (e: HotEntry) => texts.get(e.storyId) ?? { summary: null, summaryEn: null, latest: null, latestEn: null },
   };
 }
 
@@ -137,6 +160,7 @@ export async function loadHotStrip(): Promise<HotStripEntry[] | null> {
     image: images.get(e.storyId) ?? null,
     rank: e.rank,
     title: e.title,
+    titleEn: e.titleEn ?? null,
     heat: e.heat,
     trend: e.trend,
     storyPublicId: e.storyPublicId,

@@ -1,5 +1,6 @@
 // Duplicate reports of one news fact ("另外 N 家也报道了"). Members must pass the same visibility, pool
 // eligibility and parent-page filters as the card they open under.
+import { detectSourceLanguage } from "@aihot/contracts/locale";
 import type { CategoryKey, ChannelKey, SectionKey } from "@aihot/contracts/taxonomy";
 import type { GroupReportsResponse } from "@aihot/contracts/site";
 import { sql } from "../db.ts";
@@ -21,8 +22,8 @@ const MAX_REPORTS = 100;
 
 /** The fact's public reports under the filters, newest first; null when it has none. */
 export async function loadGroupReports(q: GroupReportsQuery, now = new Date()): Promise<GroupReportsResponse | null> {
-  const members = await sql<{ id: string; title: string; timeline_at: Date; url: string; source_name: string; card_image: unknown }[]>`
-    SELECT p.article_id AS id, p.title, p.timeline_at, p.url, s.name AS source_name,
+  const members = await sql<{ id: string; title: string; title_en: string | null; original_title: string | null; language: string | null; timeline_at: Date; url: string; source_name: string; card_image: unknown }[]>`
+    SELECT p.article_id AS id, p.title, p.title_en, p.original_title, a.language, p.timeline_at, p.url, s.name AS source_name,
       a.card_image
     FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
     JOIN sources s ON s.id = p.source_id LEFT JOIN articles a ON a.id = p.article_id
@@ -37,6 +38,8 @@ export async function loadGroupReports(q: GroupReportsQuery, now = new Date()): 
     reports: members.map((m) => ({
       id: m.id,
       title: m.title,
+      titleEn: m.title_en ?? null,
+      sourceLanguage: detectSourceLanguage({ language: m.language, title: m.original_title ?? m.title, url: m.url }),
       source: { name: publicSourceName(m.source_name) },
       timelineAt: m.timeline_at.toISOString(),
       originalUrl: m.url,

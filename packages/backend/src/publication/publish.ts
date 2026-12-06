@@ -1,11 +1,13 @@
 // Publishing: derive the public projection of one article from its material, the latest judgement,
 // manual overrides and grouping, then record selected-set changes in the sync ledger.
 // Rebuilding only re-reads stored results; it never calls a model.
-import { toPublicApiCategory } from "@aihot/contracts/taxonomy";
+import { CATEGORY_LABELS_EN, feedCategoryLabel, isCategoryKey, toPublicApiCategory } from "@aihot/contracts/taxonomy";
+import { ENTITIES, TAG_LABELS_EN } from "@aihot/industry/taxonomy";
 import { SITE } from "@aihot/site";
 import { one, sql, type Tx } from "../db.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { collapseWhitespace, isChineseText } from "../lib/text.ts";
+import { entityNames } from "../editorial/vocabulary.ts";
 import type { XPostData } from "../content/materials.ts";
 import { originalPostCopy } from "../content/posts.ts";
 import { itemUrl } from "./links.ts";
@@ -45,6 +47,9 @@ interface AnalysisRow {
   title_zh: string | null;
   summary_zh: string | null;
   reason_zh: string | null;
+  title_en: string | null;
+  summary_en: string | null;
+  reason_en: string | null;
   score: number | null;
   selected: boolean | null;
 }
@@ -64,9 +69,12 @@ interface PublicationRow {
   selected: boolean;
   selection_candidate: boolean;
   title: string;
+  title_en: string | null;
   original_title: string | null;
   summary: string | null;
+  summary_en: string | null;
   reason: string | null;
+  reason_en: string | null;
   category: string | null;
   tags: string[];
   score: number | null;
@@ -252,7 +260,7 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
     SELECT id, name, kind, tier, participation_mode, first_party, site_fulltext, syndicate_fulltext FROM sources WHERE id = ${article.source_id}`;
   if (!source) return null;
   const [analysis] = await tx<AnalysisRow[]>`
-    SELECT id, relevance, category, tags, subjects, title_zh, summary_zh, reason_zh, score, selected
+    SELECT id, relevance, category, tags, subjects, title_zh, summary_zh, reason_zh, title_en, summary_en, reason_en, score, selected
     FROM analyses WHERE article_id = ${articleId} ORDER BY input_revision DESC, id DESC LIMIT 1`;
   const [override] = await tx<OverrideRow[]>`SELECT fields, visibility FROM editorial_overrides WHERE article_id = ${articleId}`;
   const [membership] = await tx<{ fact_id: number; story_id: number | null }[]>`
@@ -278,6 +286,10 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   const original = originalPostCopy(article.x_post, article.url, article.x_article);
   const title = pickString(f.title, original?.title ?? zhTitle ?? (isChineseTitle || article.x_post ? collapseWhitespace(article.title) : null));
   const summary = pickString(f.summary, original ? original.summary : analysis?.summary_zh ?? null);
+  const analysisTitleEn = analysis?.title_en?.trim() ? collapseWhitespace(analysis.title_en) : null;
+  const fallbackTitleEn = !isChineseTitle ? collapseWhitespace(article.title) : null;
+  const titleEn = pickString(f.titleEn, analysisTitleEn ?? fallbackTitleEn);
+  const summaryEn = pickString(f.summaryEn, analysis?.summary_en?.trim() ? analysis.summary_en.trim() : null);
   const category = pickString(f.category, analysis?.category ?? null);
   const tags = Array.isArray(f.tags) ? (f.tags as string[]) : [...new Set([...(analysis?.tags ?? []), ...(analysis?.subjects ?? []).map((s) => `entity:${s}`)])];
   const score = f.score === null || typeof f.score === "number" ? f.score : analysis?.score ?? null;
@@ -298,6 +310,7 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   const selected = selectionCandidate && article.grouping_status === "complete"
     && (f.selected === true || article.selection_adds_value !== false);
   const reason = selected ? pickString(f.reason, original ? null : analysis?.reason_zh ?? null) : null;
+  const reasonEn = selected ? pickString(f.reasonEn, original ? null : analysis?.reason_en?.trim() || null) : null;
   const hasXPost = !!article.x_post;
   const channel = channelOf(source.kind, hasXPost);
   const hasBody = !!article.body_text || !!article.x_post?.text || !!article.x_post?.media?.length || !!article.x_post?.quoted?.text;
@@ -313,8 +326,26 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   const indexable = isIndexable({
     visibility, sourceMode: source.participation_mode, hasSummary: !!summary, selected, seoIndexedAt: previous?.seo_indexed_at ?? null, seoExcludedAt: previous?.seo_excluded_at ?? null,
   });
+  const publicCategory = toPublicApiCategory(category);
+  const categoryEnTerms = [
+    category && isCategoryKey(category) ? CATEGORY_LABELS_EN[category] : null,
+    publicCategory ? feedCategoryLabel(publicCategory, "en") : null,
+  ];
+  const tagEnTerms = displayTags(tags).map((tag) => TAG_LABELS_EN[tag] ?? null);
+  const subjectTerms = (analysis?.subjects ?? []).flatMap((s) => (ENTITIES[s] ? [s, ...entityNames(ENTITIES[s]!)] : [s]));
   const searchText = collapseWhitespace(
-    [title, originalTitle, summary, publicSourceName(source.name), ...displayTags(tags), ...(analysis?.subjects ?? [])].filter(Boolean).join(" "),
+    [
+      title,
+      titleEn,
+      originalTitle,
+      summary,
+      summaryEn,
+      publicSourceName(source.name),
+      ...displayTags(tags),
+      ...tagEnTerms,
+      ...categoryEnTerms,
+      ...subjectTerms,
+    ].filter(Boolean).join(" "),
   ).toLowerCase();
 
   // Ordinary selected reports share their reading group's first arrival; independent articles keep
@@ -330,7 +361,9 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
 
   const next = {
     source_id: source.id, first_party: source.tier === "T1",
-    visibility, eligible, selected, selection_candidate: selectionCandidate, title: title ?? collapseWhitespace(article.title), original_title: originalTitle, summary, reason,
+    visibility, eligible, selected, selection_candidate: selectionCandidate,
+    title: title ?? collapseWhitespace(article.title), title_en: titleEn,
+    original_title: originalTitle, summary, summary_en: summaryEn, reason, reason_en: reasonEn,
     category, tags, score: round1(score), body_mode: bodyMode, story_id: membership?.story_id ?? null, fact_id: membership?.fact_id ?? null,
     indexable, url: article.url, channel, syndicate, published_at: article.published_at, discovered_at: article.discovered_at,
     timeline_at: article.timeline_at, backfill: article.backfill, sort_at: sortAt, visible_after: visibleAfter,
@@ -339,12 +372,12 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   const after = { ...next, tags: [...next.tags].sort() };
   const changedFields = (Object.keys(after) as Array<keyof typeof after>).filter((key) => !before || stableJson(after[key]) !== stableJson(before[key]));
   const changed = changedFields.length > 0;
-  const admissionFields = new Set<keyof typeof after>(["selected", "reason", "indexable", "story_id", "fact_id", "sort_at", "visible_after"]);
+  const admissionFields = new Set<keyof typeof after>(["selected", "reason", "reason_en", "indexable", "story_id", "fact_id", "sort_at", "visible_after"]);
   const admission = previous && !previous.selected && selected
     && (previous.story_id === null || previous.story_id === next.story_id)
     && (previous.fact_id === null || previous.fact_id === next.fact_id)
     && changedFields.every((key) => admissionFields.has(key));
-  const firstAnalysisFields = new Set<keyof typeof after>([...admissionFields, "eligible", "selection_candidate", "title", "original_title", "summary", "category", "tags", "score"]);
+  const firstAnalysisFields = new Set<keyof typeof after>([...admissionFields, "eligible", "selection_candidate", "title", "title_en", "original_title", "summary", "summary_en", "category", "tags", "score"]);
   const firstAnalysis = previous && !previous.eligible && !previous.summary && previous.visibility === "public" && visibility === "public" && eligible
     && (previous.story_id === null || previous.story_id === next.story_id)
     && (previous.fact_id === null || previous.fact_id === next.fact_id)
@@ -359,17 +392,17 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   const revision = previous ? previous.revision + (changed ? 1 : 0) : 1;
 
   await tx`
-    INSERT INTO publications (article_id, analysis_id, revision, visibility, eligible, selected, selection_candidate, title, original_title, summary,
-      reason, category, tags, score, source_id, channel, first_party, url, published_at, discovered_at, timeline_at, backfill,
+    INSERT INTO publications (article_id, analysis_id, revision, visibility, eligible, selected, selection_candidate, title, title_en, original_title, summary, summary_en,
+      reason, reason_en, category, tags, score, source_id, channel, first_party, url, published_at, discovered_at, timeline_at, backfill,
       selected_ready_at, visible_after, body_mode, syndicate, indexable, story_id, fact_id, search_text, sort_at, updated_at)
-    VALUES (${articleId}, ${analysis?.id ?? null}, ${revision}, ${visibility}, ${eligible}, ${selected}, ${selectionCandidate}, ${next.title},
-      ${originalTitle}, ${summary}, ${reason}, ${category}, ${tags}, ${next.score}, ${source.id}, ${channel}, ${source.tier === "T1"},
+    VALUES (${articleId}, ${analysis?.id ?? null}, ${revision}, ${visibility}, ${eligible}, ${selected}, ${selectionCandidate}, ${next.title}, ${titleEn},
+      ${originalTitle}, ${summary}, ${summaryEn}, ${reason}, ${reasonEn}, ${category}, ${tags}, ${next.score}, ${source.id}, ${channel}, ${source.tier === "T1"},
       ${article.url}, ${article.published_at}, ${article.discovered_at}, ${article.timeline_at}, ${article.backfill},
       ${selectedReadyAt}, ${visibleAfter}, ${bodyMode}, ${syndicate}, ${indexable}, ${next.story_id}, ${next.fact_id}, ${searchText}, ${sortAt}, now())
     ON CONFLICT (article_id) DO UPDATE SET
       analysis_id = EXCLUDED.analysis_id, revision = EXCLUDED.revision, visibility = EXCLUDED.visibility,
-      eligible = EXCLUDED.eligible, selected = EXCLUDED.selected, selection_candidate = EXCLUDED.selection_candidate, title = EXCLUDED.title, original_title = EXCLUDED.original_title,
-      summary = EXCLUDED.summary, reason = EXCLUDED.reason, category = EXCLUDED.category, tags = EXCLUDED.tags,
+      eligible = EXCLUDED.eligible, selected = EXCLUDED.selected, selection_candidate = EXCLUDED.selection_candidate, title = EXCLUDED.title, title_en = EXCLUDED.title_en, original_title = EXCLUDED.original_title,
+      summary = EXCLUDED.summary, summary_en = EXCLUDED.summary_en, reason = EXCLUDED.reason, reason_en = EXCLUDED.reason_en, category = EXCLUDED.category, tags = EXCLUDED.tags,
       score = EXCLUDED.score, source_id = EXCLUDED.source_id, channel = EXCLUDED.channel, first_party = EXCLUDED.first_party,
       url = EXCLUDED.url, published_at = EXCLUDED.published_at, discovered_at = EXCLUDED.discovered_at,
       timeline_at = EXCLUDED.timeline_at, backfill = EXCLUDED.backfill, selected_ready_at = EXCLUDED.selected_ready_at,
@@ -377,16 +410,16 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
       indexable = EXCLUDED.indexable, story_id = EXCLUDED.story_id, fact_id = EXCLUDED.fact_id,
       search_text = EXCLUDED.search_text, sort_at = EXCLUDED.sort_at, updated_at = now()
     WHERE (publications.analysis_id, publications.revision, publications.visibility, publications.eligible,
-        publications.selected, publications.selection_candidate, publications.title, publications.original_title, publications.summary,
-        publications.reason, publications.category, publications.tags, publications.score,
+        publications.selected, publications.selection_candidate, publications.title, publications.title_en, publications.original_title, publications.summary, publications.summary_en,
+        publications.reason, publications.reason_en, publications.category, publications.tags, publications.score,
         publications.source_id, publications.channel, publications.first_party, publications.url,
         publications.published_at, publications.discovered_at, publications.timeline_at, publications.backfill,
         publications.selected_ready_at, publications.visible_after, publications.body_mode, publications.syndicate,
         publications.indexable, publications.story_id, publications.fact_id, publications.search_text,
         publications.sort_at)
       IS DISTINCT FROM (EXCLUDED.analysis_id, EXCLUDED.revision, EXCLUDED.visibility, EXCLUDED.eligible,
-        EXCLUDED.selected, EXCLUDED.selection_candidate, EXCLUDED.title, EXCLUDED.original_title, EXCLUDED.summary,
-        EXCLUDED.reason, EXCLUDED.category, EXCLUDED.tags, EXCLUDED.score,
+        EXCLUDED.selected, EXCLUDED.selection_candidate, EXCLUDED.title, EXCLUDED.title_en, EXCLUDED.original_title, EXCLUDED.summary, EXCLUDED.summary_en,
+        EXCLUDED.reason, EXCLUDED.reason_en, EXCLUDED.category, EXCLUDED.tags, EXCLUDED.score,
         EXCLUDED.source_id, EXCLUDED.channel, EXCLUDED.first_party, EXCLUDED.url,
         EXCLUDED.published_at, EXCLUDED.discovered_at, EXCLUDED.timeline_at, EXCLUDED.backfill,
         EXCLUDED.selected_ready_at, EXCLUDED.visible_after, EXCLUDED.body_mode, EXCLUDED.syndicate,

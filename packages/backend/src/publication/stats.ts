@@ -50,8 +50,8 @@ async function queryCounts(now: Date): Promise<SiteCounts> {
 
 /** The latest 精选 as they are now: the same public scope its readers see, read for this answer. */
 async function queryLatest(now: Date): Promise<SiteStats["latest"]> {
-  const rows = await sql<{ id: string; title: string; source: string }[]>`
-    SELECT p.article_id AS id, p.title, s.name AS source FROM publications p JOIN sources s ON s.id = p.source_id
+  const rows = await sql<{ id: string; title: string; title_en: string | null; source: string }[]>`
+    SELECT p.article_id AS id, p.title, p.title_en, s.name AS source FROM publications p JOIN sources s ON s.id = p.source_id
     WHERE ${selectedCondition(now)} ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT 8`;
-  return rows.map((item) => ({ ...item, source: publicSourceName(item.source) }));
+  return rows.map((item) => ({ id: item.id, title: item.title, titleEn: item.title_en, source: publicSourceName(item.source) }));
 }

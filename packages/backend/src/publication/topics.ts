@@ -63,7 +63,9 @@ export const TOPICS: Topic[] = file.topics.map((t) => ({
   entityId: t.entityId ?? null,
   tags: t.entityId ? [`entity:${t.entityId}`] : (t.tags ?? []),
   pattern: t.entityId ? titlePattern(t.name, t.entityId) : null,
-  aliases: t.entityId ? [t.slug, t.name, ...nameParts(t.name), ...(t.aliases ?? [])] : [],
+  aliases: t.entityId
+    ? [...new Set([t.slug, t.name, ...nameParts(t.name), ...(t.aliases ?? []), ...(ENTITIES[t.entityId] ? entityNames(ENTITIES[t.entityId]!) : [])])]
+    : [],
 }));
 
 const BY_SLUG = new Map(TOPICS.map((t, position) => [t.slug, { topic: t, position }]));
@@ -99,7 +101,7 @@ export function topicBrowseLinks() {
 
 /** One membership rule for topic discovery and a single topic's page and count. */
 function topicMatch(tags: ReturnType<typeof sql>, pattern: ReturnType<typeof sql>) {
-  return sql`p.tags && ${tags} AND (${pattern} IS NULL OR p.title ~* ${pattern} OR coalesce(p.original_title, '') ~* ${pattern}
+  return sql`p.tags && ${tags} AND (${pattern} IS NULL OR p.title ~* ${pattern} OR coalesce(p.title_en, '') ~* ${pattern} OR coalesce(p.original_title, '') ~* ${pattern}
     OR (SELECT count(*) FROM unnest(p.tags) AS e(tag) WHERE e.tag LIKE 'entity:%') = 1)`;
 }
 
@@ -134,6 +136,7 @@ export interface TopicMember {
   /** When the selected report became visible. */
   released: Date;
   title: string;
+  titleEn?: string | null;
   /** The topics it belongs to, in topic order. */
   topics: string[];
   originalTitle: string | null;
@@ -162,6 +165,7 @@ interface SeatRow {
   at: Date;
   released: Date;
   title: string;
+  title_en: string | null;
   original_title: string | null;
   published_at: Date | null;
   fact_published_at: Date | null;
@@ -190,7 +194,7 @@ interface TopicIndex {
 async function readSeats(now: Date, ids?: string[], topics: Topic[] = TOPICS): Promise<TopicMember[]> {
   const rows = await sql<SeatRow[]>`
     WITH seats AS (
-      SELECT p.article_id AS id, p.revision, p.timeline_at AS at, p.visible_after AS released, p.title, p.score, (s.tier = 'T1') AS first_party,
+      SELECT p.article_id AS id, p.revision, p.timeline_at AS at, p.visible_after AS released, p.title, p.title_en, p.score, (s.tier = 'T1') AS first_party,
         p.category, p.original_title, p.published_at, p.tags, p.fact_id,
         f.subject AS fact_subject, f.action AS fact_action, f.occurred_at AS fact_occurred_at, a.output->>'scope' AS scope,
         st.public_id::text AS story, ${topicMembership(topics)} AS topics
@@ -209,7 +213,7 @@ async function readSeats(now: Date, ids?: string[], topics: Topic[] = TOPICS): P
     SELECT seats.*, dates.fact_published_at FROM seats LEFT JOIN dates ON dates.fact_id = seats.fact_id
     ORDER BY seats.at DESC, seats.id DESC`;
   return rows.map((r) => ({
-    id: r.id, revision: r.revision, at: r.at, released: r.released, title: r.title, topics: r.topics,
+    id: r.id, revision: r.revision, at: r.at, released: r.released, title: r.title, titleEn: r.title_en, topics: r.topics,
     score: r.score, firstParty: r.first_party, category: r.category, factId: r.fact_id, story: r.story,
     originalTitle: r.original_title, publishedAt: r.published_at, factPublishedAt: r.fact_published_at, tags: r.tags,
     factSubject: r.fact_subject, factAction: r.fact_action, factOccurredAt: r.fact_occurred_at, scope: r.scope,
@@ -277,7 +281,7 @@ function summarize(t: Topic, seats: TopicMember[], now: Date, brands: Map<string
     total: seats.length,
     recent,
     indexable: isIndexable(seats.length, recent),
-    latest: latest ? { title: latest.title, at: latest.at.toISOString() } : null,
+    latest: latest ? { title: latest.title, titleEn: latest.titleEn ?? null, at: latest.at.toISOString() } : null,
   };
 }
 

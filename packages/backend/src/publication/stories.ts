@@ -1,5 +1,6 @@
 // Stories (events) and the hot ranking through the public read layer. The website sees heat values;
 // v1 and MCP only see ranks and counts.
+import { detectSourceLanguage } from "@aihot/contracts/locale";
 import { FULL_BODY_CONDITION } from "./items.ts";
 import type { HeatPoint, HotResponse, StoryDetail, StoryReportView } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
@@ -57,7 +58,11 @@ interface ReportRow extends RepresentativeIdentity {
   timeline_at: Date;
   id: string;
   title: string;
+  title_en: string | null;
+  original_title: string | null;
+  language: string | null;
   summary: string | null;
+  summary_en: string | null;
   url: string;
   selected: boolean;
   at: Date;
@@ -76,7 +81,7 @@ interface ReportRow extends RepresentativeIdentity {
  */
 async function storyReports(storyId: number, now: Date): Promise<ReportRow[]> {
   return sql<ReportRow[]>`
-    SELECT DISTINCT ON (p.article_id) p.article_id AS id, p.title, p.summary, p.url, p.selected, a.card_image,
+    SELECT DISTINCT ON (p.article_id) p.article_id AS id, p.title, p.title_en, p.original_title, a.language, p.summary, p.summary_en, p.url, p.selected, a.card_image,
       coalesce(p.published_at, p.discovered_at) AS at, s.id AS source_id, s.name AS source_name,
       (s.tier = 'T1') AS first_party, f.id AS fact_id,
       CASE WHEN ${compositeCondition()} THEN 'mention' ELSE fa.role END AS role, p.body_mode, p.score, p.timeline_at, ${REPRESENTATIVE_COLUMNS}
@@ -91,7 +96,10 @@ function reportView(r: ReportRow): StoryReportView {
     id: r.id,
     image: imageView(r.card_image, r.url),
     title: r.title,
+    titleEn: r.title_en ?? null,
     summary: r.summary,
+    summaryEn: r.summary_en ?? null,
+    sourceLanguage: detectSourceLanguage({ language: r.language, title: r.original_title ?? r.title, url: r.url }),
     source: { name: publicSourceName(r.source_name), firstParty: r.first_party },
     publishedAt: r.at.toISOString(),
     selected: r.selected,
@@ -100,7 +108,7 @@ function reportView(r: ReportRow): StoryReportView {
 
 /** The story's reports newest first, its developments, and its latest and first non-mention reports. */
 async function storyContent(storyId: number, now: Date) {
-  const [s] = await sql<{ public_id: string; title: string }[]>`SELECT public_id::text, title FROM stories WHERE id = ${storyId}`;
+  const [s] = await sql<{ public_id: string; title: string; title_en: string | null }[]>`SELECT public_id::text, title, title_en FROM stories WHERE id = ${storyId}`;
   if (!s) return null;
   const reports = await storyReports(storyId, now);
   if (reports.length === 0) return null;
@@ -109,8 +117,8 @@ async function storyContent(storyId: number, now: Date) {
   const primaryReports = reports.filter((r) => r.role !== "mention");
   const byFact = new Map<number, ReportRow[]>();
   for (const r of primaryReports) byFact.set(r.fact_id, [...(byFact.get(r.fact_id) ?? []), r]);
-  const facts = await sql<{ id: number; public_id: string; title: string }[]>`
-    SELECT id, public_id, title FROM facts WHERE story_id = ${storyId}`;
+  const facts = await sql<{ id: number; public_id: string; title: string; title_en: string | null }[]>`
+    SELECT id, public_id, title, title_en FROM facts WHERE story_id = ${storyId}`;
   const developments = facts
     .filter((f) => byFact.has(f.id))
     .map((f) => {
@@ -118,7 +126,7 @@ async function storyContent(storyId: number, now: Date) {
       const selected = members.filter((r) => r.selected);
       const rep = pickRepresentative(selected.length ? selected : members);
       const first = members.reduce((m, r) => (r.at < m ? r.at : m), members[0]!.at);
-      return { factId: f.public_id, title: f.title, firstReportAt: first.toISOString(), reportCount: members.length, representative: rep };
+      return { factId: f.public_id, title: f.title, titleEn: f.title_en ?? null, firstReportAt: first.toISOString(), reportCount: members.length, representative: rep };
     })
     .sort((a, b) => Date.parse(b.firstReportAt) - Date.parse(a.firstReportAt));
 
@@ -129,8 +137,8 @@ async function storyContent(storyId: number, now: Date) {
 }
 
 async function relatedStories(storyId: number, now: Date) {
-  return sql<{ public_id: string; title: string; relation: "storyline" | "related" }[]>`
-    SELECT st.public_id::text, st.title, l.relation FROM story_links l JOIN stories st ON st.id = l.other_id
+  return sql<{ public_id: string; title: string; title_en: string | null; relation: "storyline" | "related" }[]>`
+    SELECT st.public_id::text, st.title, st.title_en, l.relation FROM story_links l JOIN stories st ON st.id = l.other_id
     LEFT JOIN LATERAL (
       SELECT count(*) FILTER (WHERE valid) AS reports, bool_and(valid) AS unchanged
       FROM ${relatedEvidence(sql`l.story_id`, sql`l.other_id`, now)} evidence
@@ -168,24 +176,30 @@ export async function loadStoryDetail(storyId: number, now = new Date()): Promis
   const [related, topics, texts] = await Promise.all([relatedStories(storyId, now), topicsOfStory(storyId, now), storyTexts([storyId], now)]);
   const text = texts.get(storyId)!;
   // Historical stories without listed evidence retain their latest readable report.
-  const latest = text.latest ?? latestReport;
+  const latest = text.latest ?? { ...latestReport, titleEn: latestReport.title_en ?? latestReport.original_title };
   const latestAt = latest.at;
   // Without a digest or a summary of its own, the story opens with its first development's representative report.
   const origin = developments[developments.length - 1]?.representative;
   const excerpt = !text.digest && !text.summary && origin?.summary ? { text: origin.summary, sourceName: publicSourceName(origin.source_name) } : null;
+  const excerptEn = !text.digestEn && !text.summaryEn && origin?.summary_en ? { text: origin.summary_en, sourceName: publicSourceName(origin.source_name) } : null;
   return {
     publicId: s.public_id,
     title: s.title,
+    titleEn: s.title_en ?? null,
     status: storyStatusFor(latestAt, now.getTime()),
     reportCount: reports.length,
     sourceCount: new Set(reports.map((r) => r.source_id)).size,
     firstReportAt: firstReportAt.toISOString(),
     latestAt: latestAt.toISOString(),
     digest: text.digest,
+    digestEn: text.digestEn,
     digestUpdatedAt: text.digestUpdatedAt?.toISOString() ?? null,
     summary: text.summary,
+    summaryEn: text.summaryEn,
     excerpt,
+    excerptEn,
     latest: latest.title,
+    latestEn: latest.titleEn ?? null,
     latestReport: { id: latest.id },
     whyHot: {
       participants48h: Number(why?.p48 ?? 0),
@@ -198,7 +212,7 @@ export async function loadStoryDetail(storyId: number, now = new Date()): Promis
     officialReports: reports.filter((r) => r.role !== "mention" && r.first_party).slice(0, 12).map(reportView),
     timeline: reports.slice(0, 100).map(reportView),
     heat: heat.map((h): HeatPoint => ({ hour: h.hour.toISOString(), heat: Number(h.heat), participants: h.participants })),
-    related: related.map((r) => ({ publicId: r.public_id, title: r.title, relation: r.relation })),
+    related: related.map((r) => ({ publicId: r.public_id, title: r.title, titleEn: r.title_en ?? null, relation: r.relation })),
     topics,
     mentions: await mentionsIn([text.digest ?? text.summary ?? excerpt?.text]),
   };
@@ -269,9 +283,10 @@ export async function loadHot(): Promise<HotResponse> {
       const text = extras.text(e);
       // The card clips its text to a few lines; complete public words belong to the event page.
       const summary = text.summary ? Array.from(text.summary) : null;
+      const summaryEn = text.summaryEn ? text.summaryEn : null;
       return {
         rank: e.rank,
-        story: { publicId: e.storyPublicId, title: e.title },
+        story: { publicId: e.storyPublicId, title: e.title, ...(e.titleEn ? { titleEn: e.titleEn } : {}) },
         image: images.get(e.storyId) ?? null,
         heat: e.heat,
         trend: e.trend,
@@ -283,7 +298,9 @@ export async function loadHot(): Promise<HotResponse> {
         participants: extras.participants(e),
         spark: sparks.get(e.storyId) ?? [],
         summary: summary && summary.length > 480 ? summary.slice(0, 480).join('') + '…' : text.summary,
+        summaryEn: summaryEn && summaryEn.length > 600 ? summaryEn.slice(0, 600).trimEnd() + '…' : summaryEn,
         latest: text.latest,
+        latestEn: text.latestEn,
         cover: picture && coverUrl ? { url: coverUrl, srcSet: proxiedImageSet(picture.url, "hero") ?? undefined, width: picture.width, height: picture.height } : null,
       };
     }),

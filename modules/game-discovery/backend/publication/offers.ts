@@ -3,7 +3,9 @@
 // legacy JSON file is imported once by the worker (workerStart), never by a request.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { FreeOffer, OffersResponse, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch } from "../../contracts.ts";
+import type {
+  FreeOffer, OffersResponse, RegionalOffersView, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch,
+} from "../../contracts.ts";
 import { OFFERS } from "../../offers.ts";
 import { config } from "@aihot/backend/config";
 import { sql } from "@aihot/backend/db";
@@ -19,8 +21,23 @@ const snapshotPath = () => path.join(config.dataDir, "offers.json");
  */
 export const SNAPSHOT_VERSION = 2;
 
+export interface RegionalOffersSnapshot {
+  freeFetchedAt: string | null;
+  freeSources?: OffersResponse["freeSources"];
+  pricesFetchedAt: string | null;
+  priceSince: string | null;
+  lowsFetchedAt?: string | null;
+  steamLowTotal?: number;
+  steamLowOrder?: "topsellers";
+  free: FreeOffer[];
+  steam: SteamPriceWatch[];
+  steamHistory?: SteamPriceWatch[];
+  steamLows?: SteamHistoricalLowDeal[];
+  pricesStatus?: PriceWatchStatus;
+}
+
 /** Previous observations are kept separately from the current top-list deals. */
-export interface OffersSnapshot extends Omit<OffersResponse, "lowsFetchedAt" | "steamLowTotal" | "steamLows"> {
+export interface OffersSnapshot extends Omit<OffersResponse, "lowsFetchedAt" | "steamLowTotal" | "steamLows" | "regions"> {
   version?: number;
   steamHistory?: SteamPriceWatch[];
   /** Missing on snapshots written before the current Steam-low list existed. */
@@ -31,6 +48,8 @@ export interface OffersSnapshot extends Omit<OffersResponse, "lowsFetchedAt" | "
   steamLowOrder?: "topsellers";
   /** How the last price reading went, so a partial one is visible to the operator beside the kept entries. */
   pricesStatus?: PriceWatchStatus;
+  /** US/USD/English regional snapshot (`en`). */
+  en?: RegionalOffersSnapshot;
 }
 
 /**
@@ -87,13 +106,13 @@ function validFreeOffer(value: unknown): value is FreeOffer {
   return validImage(value.image);
 }
 
-function validPriceWatch(value: unknown): value is SteamPriceWatch {
+function validPriceWatch(value: unknown, expectedCurrency: "CNY" | "USD" = "CNY"): value is SteamPriceWatch {
   if (!isRecord(value)) return false;
   if (!isPositiveInt(value.appid) || !isText(value.title)) return false;
   const url = storeUrl(value.url, "steam");
   if (!url || !url.pathname.startsWith(`/app/${value.appid}`)) return false;
-  // The price watch is China-region only: a row in another currency is not one this site shows.
-  if (value.currency !== "CNY") return false;
+  // Each region's price watch only accepts its own native currency.
+  if (value.currency !== expectedCurrency) return false;
   if (!isPositiveInt(value.normalPrice) || !isPositiveInt(value.finalPrice) || value.finalPrice > value.normalPrice) return false;
   if (!isNonNegativeInt(value.discountPercent) || value.discountPercent > 100) return false;
   if (!isPositiveInt(value.trackedLow) || !isDateTime(value.trackedLowAt)) return false;
@@ -101,9 +120,13 @@ function validPriceWatch(value: unknown): value is SteamPriceWatch {
   return validImage(value.image);
 }
 
-function verifiedHistoricalLow(low: SteamPriceWatch["historicalLow"]): low is SteamHistoricalLow {
+function verifiedHistoricalLow(
+  low: SteamPriceWatch["historicalLow"],
+  expectedCountry: "CN" | "US" = "CN",
+  expectedCurrency: "CNY" | "USD" = "CNY",
+): low is SteamHistoricalLow {
   const url = typeof low?.url === "string" ? URL.parse(low.url) : null;
-  return !!low && low.source === "itad" && low.country === "CN" && low.currency === "CNY" && low.shop === "Steam"
+  return !!low && low.source === "itad" && low.country === expectedCountry && low.currency === expectedCurrency && low.shop === "Steam"
     && typeof low.itadId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(low.itadId)
     && Number.isSafeInteger(low.price) && low.price >= 0 && low.coverageSince === null
     && typeof low.at === "string" && Number.isFinite(Date.parse(low.at))
@@ -112,15 +135,18 @@ function verifiedHistoricalLow(low: SteamPriceWatch["historicalLow"]): low is St
     && url.pathname.startsWith("/game/") && !url.searchParams.has("key");
 }
 
-/** A public Steam-low row must still describe the same App, Steam shop and native CNY record. */
-export function verifiedSteamLowDeal(deal: SteamHistoricalLowDeal): deal is SteamHistoricalLowDeal {
+/** A public Steam-low row must still describe the same App, Steam shop and native currency record. */
+export function verifiedSteamLowDeal(
+  deal: SteamHistoricalLowDeal,
+  expectedCurrency: "CNY" | "USD" = "CNY",
+): deal is SteamHistoricalLowDeal {
   const url = typeof deal?.url === "string" ? URL.parse(deal.url) : null;
   const itadUrl = typeof deal?.itadUrl === "string" ? URL.parse(deal.itadUrl) : null;
   return Number.isSafeInteger(deal?.appid) && deal.appid > 0
     && typeof deal.title === "string" && deal.title.trim() !== ""
     && !!url && url.protocol === "https:" && url.hostname === "store.steampowered.com"
     && !url.username && !url.password && url.pathname.startsWith(`/app/${deal.appid}`)
-    && deal.currency === "CNY"
+    && deal.currency === expectedCurrency
     && Number.isSafeInteger(deal.normalPrice) && deal.normalPrice > 0
     && Number.isSafeInteger(deal.finalPrice) && deal.finalPrice > 0 && deal.finalPrice <= deal.normalPrice
     && Number.isSafeInteger(deal.discountPercent) && deal.discountPercent >= 0 && deal.discountPercent <= 100
@@ -132,15 +158,15 @@ export function verifiedSteamLowDeal(deal: SteamHistoricalLowDeal): deal is Stea
     && !itadUrl.username && !itadUrl.password && itadUrl.pathname.startsWith("/game/");
 }
 
-/** A Steam limited-time giveaway must establish its CNY original price, store app URL, and deadline. */
-export function verifiedSteamFreeOffer(offer: FreeOffer): boolean {
+/** A Steam limited-time giveaway must establish its native original price, store app URL, and deadline. */
+export function verifiedSteamFreeOffer(offer: FreeOffer, expectedCurrency: "CNY" | "USD" = "CNY"): boolean {
   const url = typeof offer?.url === "string" ? URL.parse(offer.url) : null;
   return offer?.store === "steam"
     && offer.sourceId === "steam"
     && typeof offer.title === "string" && offer.title.trim() !== ""
     && !!url && url.protocol === "https:" && url.hostname === "store.steampowered.com"
     && !url.username && !url.password && /^\/app\/\d+\/?$/.test(url.pathname)
-    && offer.currency === "CNY"
+    && offer.currency === expectedCurrency
     && typeof offer.originalPrice === "number" && Number.isSafeInteger(offer.originalPrice) && offer.originalPrice > 0
     && typeof offer.endsAt === "string" && Number.isFinite(Date.parse(offer.endsAt));
 }
@@ -173,8 +199,12 @@ function publicFreeOffer(offer: FreeOffer): FreeOffer {
   };
 }
 
-function publicPriceWatch(game: SteamPriceWatch): SteamPriceWatch {
-  const low = verifiedHistoricalLow(game.historicalLow) ? game.historicalLow : undefined;
+function publicPriceWatch(
+  game: SteamPriceWatch,
+  expectedCountry: "CN" | "US" = "CN",
+  expectedCurrency: "CNY" | "USD" = "CNY",
+): SteamPriceWatch {
+  const low = verifiedHistoricalLow(game.historicalLow, expectedCountry, expectedCurrency) ? game.historicalLow : undefined;
   return {
     appid: game.appid,
     title: game.title,
@@ -239,7 +269,10 @@ function parseSnapshot(value: unknown): OffersSnapshot | null {
  * and verified Steam -100% giveaways remain; old free-license guesses and aggregator rows never
  * established permanent ownership.
  */
-export function withoutRetiredFreeSources(snapshot: OffersSnapshot): OffersSnapshot {
+export function withoutRetiredFreeSources(
+  snapshot: OffersSnapshot,
+  expectedCurrency: "CNY" | "USD" = "CNY",
+): OffersSnapshot {
   const free: FreeOffer[] = snapshot.free.flatMap((offer): FreeOffer[] => {
     if (!validFreeOffer(offer) || RETIRED_FREE_SOURCES.has(String(offer.sourceId))) return [];
     if (offer.store === "epic") {
@@ -256,7 +289,7 @@ export function withoutRetiredFreeSources(snapshot: OffersSnapshot): OffersSnaps
         ...(offer.image ? { image: offer.image } : {}),
       }];
     }
-    if (verifiedSteamFreeOffer(offer)) {
+    if (verifiedSteamFreeOffer(offer, expectedCurrency)) {
       return [{
         store: "steam",
         storeName: offer.storeName,
@@ -279,8 +312,12 @@ export function withoutRetiredFreeSources(snapshot: OffersSnapshot): OffersSnaps
 }
 
 /** One version's shape: older snapshots lose fields this version does not define, and bad entries go. */
-function cleanPriceWatchRow(entry: SteamPriceWatch): SteamPriceWatch {
-  const low = verifiedHistoricalLow(entry.historicalLow) ? entry.historicalLow : undefined;
+function cleanPriceWatchRow(
+  entry: SteamPriceWatch,
+  expectedCountry: "CN" | "US" = "CN",
+  expectedCurrency: "CNY" | "USD" = "CNY",
+): SteamPriceWatch {
+  const low = verifiedHistoricalLow(entry.historicalLow, expectedCountry, expectedCurrency) ? entry.historicalLow : undefined;
   return {
     appid: entry.appid,
     title: entry.title,
@@ -297,20 +334,26 @@ function cleanPriceWatchRow(entry: SteamPriceWatch): SteamPriceWatch {
   };
 }
 
-function normalizeSnapshot(snapshot: OffersSnapshot): OffersSnapshot {
-  const cleaned = withoutRetiredFreeSources(snapshot);
-  const clean = (games: unknown) => (Array.isArray(games) ? games : []).filter(validPriceWatch).map(cleanPriceWatchRow);
+function normalizeRegionalSnapshot(
+  snapshot: RegionalOffersSnapshot,
+  expectedCountry: "CN" | "US",
+  expectedCurrency: "CNY" | "USD",
+): RegionalOffersSnapshot {
+  const cleaned = withoutRetiredFreeSources(snapshot as OffersSnapshot, expectedCurrency);
+  const clean = (games: unknown) => (Array.isArray(games) ? games : [])
+    .filter((entry) => validPriceWatch(entry, expectedCurrency))
+    .map((entry) => cleanPriceWatchRow(entry, expectedCountry, expectedCurrency));
   const rawPriceCount = (Array.isArray(cleaned.steam) ? cleaned.steam.length : 0)
     + (Array.isArray(cleaned.steamHistory) ? cleaned.steamHistory.length : 0);
   const steam = clean(cleaned.steam);
   const steamHistory = cleaned.steamHistory === undefined ? undefined : clean(cleaned.steamHistory);
   const removedAllPrices = rawPriceCount > 0 && steam.length + (steamHistory?.length ?? 0) === 0;
-  const steamLows = (Array.isArray(cleaned.steamLows) ? cleaned.steamLows : []).filter(verifiedSteamLowDeal);
+  const steamLows = (Array.isArray(cleaned.steamLows) ? cleaned.steamLows : [])
+    .filter((deal) => verifiedSteamLowDeal(deal, expectedCurrency));
   const storedTotal = cleaned.steamLowTotal ?? 0;
   const steamLowTotal = Number.isSafeInteger(storedTotal) && storedTotal >= steamLows.length ? storedTotal : steamLows.length;
   const lowsFetchedAt = isDateTime(cleaned.lowsFetchedAt) ? cleaned.lowsFetchedAt : null;
   return {
-    version: SNAPSHOT_VERSION,
     free: cleaned.free,
     ...(cleaned.freeSources ? { freeSources: cleaned.freeSources } : {}),
     steam,
@@ -323,6 +366,18 @@ function normalizeSnapshot(snapshot: OffersSnapshot): OffersSnapshot {
     pricesFetchedAt: isDateTime(cleaned.pricesFetchedAt) ? cleaned.pricesFetchedAt : null,
     priceSince: removedAllPrices || !isDateTime(cleaned.priceSince) ? null : cleaned.priceSince,
     ...(cleaned.pricesStatus !== undefined && validPriceStatus(cleaned.pricesStatus) ? { pricesStatus: cleaned.pricesStatus } : {}),
+  };
+}
+
+function normalizeSnapshot(snapshot: OffersSnapshot): OffersSnapshot {
+  const zh = normalizeRegionalSnapshot(snapshot, "CN", "CNY");
+  const en = snapshot.en && isRecord(snapshot.en) && Array.isArray(snapshot.en.free) && Array.isArray(snapshot.en.steam)
+    ? normalizeRegionalSnapshot(snapshot.en, "US", "USD")
+    : undefined;
+  return {
+    version: SNAPSHOT_VERSION,
+    ...zh,
+    ...(en ? { en } : {}),
   };
 }
 
@@ -373,21 +428,17 @@ export function isCurrentFreeOffer(offer: FreeOffer, now = Date.now()): boolean 
   return Number.isFinite(endsAt) && endsAt > now;
 }
 
-export async function loadOffers(): Promise<OffersResponse> {
-  let snapshot: OffersSnapshot;
-  try {
-    snapshot = await loadOffersSnapshot();
-  } catch (error) {
-    // A snapshot this version cannot read is a bug or a half-written row, not a reason to fail the page:
-    // answer an empty snapshot and leave the error for the worker's log to report.
-    console.error(JSON.stringify({ level: "warn", msg: "offers snapshot unreadable; serving an empty page", err: logError(error) }));
-    return emptyOffers();
-  }
+function projectRegionView(
+  snapshot: RegionalOffersSnapshot | undefined,
+  expectedCountry: "CN" | "US",
+  expectedCurrency: "CNY" | "USD",
+): RegionalOffersView {
+  if (!snapshot) return emptyOffers();
   const free = snapshot.free.filter((game) => isCurrentFreeOffer(game)).map(publicFreeOffer);
-  const steamLows = (snapshot.steamLowOrder === "topsellers" ? snapshot.steamLows ?? [] : []).filter(verifiedSteamLowDeal)
+  const steamLows = (snapshot.steamLowOrder === "topsellers" ? snapshot.steamLows ?? [] : [])
+    .filter((deal) => verifiedSteamLowDeal(deal, expectedCurrency))
     .slice(0, OFFERS.steamLowLimit)
     .map(publicSteamLow);
-  // The public page shows deals, not full-price games.
   return {
     freeFetchedAt: snapshot.freeFetchedAt,
     ...(snapshot.freeSources ? { freeSources: snapshot.freeSources.map(source => ({
@@ -399,8 +450,26 @@ export async function loadOffers(): Promise<OffersResponse> {
     lowsFetchedAt: snapshot.steamLowOrder === "topsellers" ? snapshot.lowsFetchedAt ?? null : null,
     steamLowTotal: snapshot.steamLowOrder === "topsellers" ? snapshot.steamLowTotal ?? steamLows.length : 0,
     free,
-    steam: snapshot.steam.filter((game) => game.discountPercent > 0).map(publicPriceWatch),
+    steam: snapshot.steam.filter((game) => game.discountPercent > 0).map((g) => publicPriceWatch(g, expectedCountry, expectedCurrency)),
     steamLows,
+  };
+}
+
+export async function loadOffers(): Promise<OffersResponse> {
+  let snapshot: OffersSnapshot;
+  try {
+    snapshot = await loadOffersSnapshot();
+  } catch (error) {
+    // A snapshot this version cannot read is a bug or a half-written row, not a reason to fail the page:
+    // answer an empty snapshot and leave the error for the worker's log to report.
+    console.error(JSON.stringify({ level: "warn", msg: "offers snapshot unreadable; serving an empty page", err: logError(error) }));
+    return emptyOffers();
+  }
+  const zh = projectRegionView(snapshot, "CN", "CNY");
+  const en = projectRegionView(snapshot.en, "US", "USD");
+  return {
+    ...zh,
+    regions: { en, zh },
   };
 }
 

@@ -115,10 +115,10 @@ async function judgeSignal(articleId: string, query: ReportView, cands: Candidat
 
 // Writes
 
-async function createStory(db: Db, title: string, at: Date): Promise<number> {
+async function createStory(db: Db, title: string, at: Date, titleEn: string | null = null): Promise<number> {
   const [row] = await db<{ id: number }[]>`
-    INSERT INTO stories (public_id, title, first_report_at, latest_at, origin)
-    VALUES (${newUuid()}, ${title}, ${at}, ${at}, 'model') RETURNING id`;
+    INSERT INTO stories (public_id, title, title_en, first_report_at, latest_at, origin)
+    VALUES (${newUuid()}, ${title}, ${titleEn}, ${at}, ${at}, 'model') RETURNING id`;
   return row!.id;
 }
 
@@ -126,9 +126,10 @@ async function createFact(db: Db, storyId: number, title: string, frame: FactFra
   let occurred = typeof frame?.occurredAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(frame.occurredAt) ? beijingMidnight(frame.occurredAt) : null;
   if (occurred && (!Number.isFinite(+occurred) || beijingDate(occurred) !== frame?.occurredAt)) occurred = null;
   const conditions = Array.isArray(frame?.conditions) ? frame.conditions.map((c) => c?.text).filter(Boolean).join("；") || null : null;
+  const titleEn = frame?.titleEn?.trim() || null;
   const [row] = await db<{ id: number }[]>`
-    INSERT INTO facts (public_id, story_id, title, subject, action, object, conditions, occurred_at, created_at)
-    VALUES (${`f${newShortId(8)}`}, ${storyId}, ${title}, ${frame?.subject ?? null}, ${frame?.action ?? null}, ${frame?.object ?? null}, ${conditions}, ${occurred}, ${at})
+    INSERT INTO facts (public_id, story_id, title, title_en, subject, action, object, conditions, occurred_at, created_at)
+    VALUES (${`f${newShortId(8)}`}, ${storyId}, ${title}, ${titleEn}, ${frame?.subject ?? null}, ${frame?.action ?? null}, ${frame?.object ?? null}, ${conditions}, ${occurred}, ${at})
     RETURNING id`;
   return row!.id;
 }
@@ -307,8 +308,8 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
     await markGrouped(articleId, a.revision, { addsValue: true, reason: "人工确认的归属" });
     return { verdict: "manual", factId: manual.factId };
   }
-  const [an] = await sql<{ input_revision: number; relevance: string | null; title_zh: string | null; summary_zh: string | null; output: StructureOutput | null; composite: boolean }[]>`
-    SELECT input_revision, relevance, title_zh, summary_zh, output, ${latestCompositeCondition(sql`${articleId}`)} AS composite
+  const [an] = await sql<{ input_revision: number; relevance: string | null; title_zh: string | null; title_en: string | null; summary_zh: string | null; output: StructureOutput | null; composite: boolean }[]>`
+    SELECT input_revision, relevance, title_zh, title_en, summary_zh, output, ${latestCompositeCondition(sql`${articleId}`)} AS composite
     FROM analyses WHERE article_id = ${articleId} ORDER BY input_revision DESC, id DESC LIMIT 1`;
   if (an && an.input_revision !== a.revision && a.participation_mode === "editorial") {
     throw new GroupingSupersededError("Current material revision is still waiting for analysis");
@@ -528,7 +529,8 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
       const [current] = await tx`SELECT id FROM stories WHERE id = ${storyId} AND merged_into IS NULL FOR UPDATE`;
       if (!current) throw new Error("Grouping target changed; retry against the current story");
     }
-    const story = storyId ?? (await createStory(tx, newTitle, observedAt));
+    const newTitleEn = frame?.titleEn?.trim() || an?.title_en?.trim() || null;
+    const story = storyId ?? (await createStory(tx, newTitle, observedAt, newTitleEn));
     const fact = factId ?? (await createFact(tx, story, newTitle, frame, observedAt));
     const [hasPrimary] = await tx<{ n: number }[]>`SELECT count(*) AS n FROM fact_articles WHERE fact_id = ${fact} AND role = 'primary'`;
     const role = a.first_party && Number(hasPrimary?.n ?? 0) === 0 ? "primary" : "report";

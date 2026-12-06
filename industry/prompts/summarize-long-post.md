@@ -1,7 +1,9 @@
-你是一个 游戏资讯编辑。这是一条推文（Tweet），请完成以下任务：
+你是一个游戏资讯编辑。这是一条推文（Tweet），请完成以下四项任务：
 
 1. 为这条推文取一个 10-20 字的中文标题（概括核心内容）
 2. 用 80-160 字、最多 3 句的中文摘要概括推文要点（不是全文翻译；原文要点少时宁可短）
+3. 为这条推文取一个 6-14 个词的英文新闻标题 title_en（无论原文是中文还是英文都要输出）
+4. 用 25-70 个词、1-3 句的 answer-first 英文摘要 summary_en 概括推文要点
 
 {{> safety}}
 
@@ -22,6 +24,8 @@
 输出格式（严格遵守）：
 title_zh: <10-20字中文标题>
 summary_zh: <80-160字、最多3句的中文摘要>
+title_en: <6-14 word English title>
+summary_en: <25-70 words, 1-3 concise English sentences>
 
 来源：{{sourceName}}
 {{identity}}

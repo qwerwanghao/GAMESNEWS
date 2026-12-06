@@ -169,14 +169,17 @@ test("R03: every list projection retains the item without unlicensed X content",
 test("R04: revoking only site fulltext keeps editorial summaries after republishing", hidesPosts, async () => {
   const f = await fixture({ full: true });
   assert.ok((await get(`/api/site/items/${f.id}/original`)).body.includes(f.main));
-  assert.ok((await feedItem("/feed/full.xml", f)).includes(f.zh));
+  assert.ok((await feedItem("/feed/full.xml", f)).includes(f.main));
+  assert.ok((await feedItem("/feed/zh/full.xml", f)).includes(f.zh));
   await revoke(f, { site_fulltext: false });
   await summaryDetail(f);
   await summaryMarkdown(f);
   await summaryLists(f);
-  const feed = await feedItem("/feed/full.xml", f);
-  noContent(feed, f);
-  assert.ok(!feed.includes("content:encoded"));
+  for (const path of ["/feed/full.xml", "/feed/zh/full.xml"]) {
+    const feed = await feedItem(path, f);
+    noContent(feed, f);
+    assert.ok(!feed.includes("content:encoded"));
+  }
 });
 
 test("R05: revoking only syndication preserves licensed site reading and Markdown", async () => {
@@ -185,9 +188,11 @@ test("R05: revoking only syndication preserves licensed site reading and Markdow
   assert.ok((await get(`/api/site/items/${f.id}`)).body.includes(f.zh));
   assert.ok((await get(`/api/site/items/${f.id}/original`)).body.includes(f.main));
   assert.ok((await get(`/items/${f.id}/markdown`, 200, /text\/markdown/)).body.includes(f.main));
-  const feed = await feedItem("/feed/full.xml", f);
-  noContent(feed, f);
-  assert.ok(!feed.includes("content:encoded"));
+  for (const path of ["/feed/full.xml", "/feed/zh/full.xml"]) {
+    const feed = await feedItem(path, f);
+    noContent(feed, f);
+    assert.ok(!feed.includes("content:encoded"));
+  }
 });
 
 for (const kind of ["x_search", "rss"] as const) {
@@ -218,11 +223,15 @@ for (const kind of ["x_search", "rss"] as const) {
         await summaryDetail(f);
         await summaryMarkdown(f);
       }
-      const fullFeed = await feedItem("/feed/full.xml", f);
-      assert.equal(fullFeed.includes("content:encoded"), full && syndicate);
-      if (full && syndicate) assert.ok(fullFeed.includes(f.zh));
-      else noContent(fullFeed, f);
-      for (const path of ["/feed.xml", "/feed/all.xml"]) noContent(await feedItem(path, f), f);
+      const fullFeedEn = await feedItem("/feed/full.xml", f);
+      assert.equal(fullFeedEn.includes("content:encoded"), full && syndicate);
+      if (full && syndicate) assert.ok(fullFeedEn.includes(f.main));
+      else noContent(fullFeedEn, f);
+      const fullFeedZh = await feedItem("/feed/zh/full.xml", f);
+      assert.equal(fullFeedZh.includes("content:encoded"), full && syndicate);
+      if (full && syndicate) assert.ok(fullFeedZh.includes(f.zh));
+      else noContent(fullFeedZh, f);
+      for (const path of ["/feed.xml", "/feed/all.xml", "/feed/zh.xml", "/feed/zh/all.xml"]) noContent(await feedItem(path, f), f);
       const v1 = await get(`/api/v1/items?mode=selected&q=${f.key}`);
       assert.ok(v1.body.includes(f.id));
       noContent(v1.body, f);

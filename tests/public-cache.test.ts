@@ -45,6 +45,7 @@ test('mutable content never authorizes a reader to reuse stale data beyond the w
     '/api/v1/weeklies/2099-W40','/api/v1/monthlies/2099-10','/api/v1/selected/snapshot',
     '/api/v1/agent/daily/2099-10-04','/api/v1/agent/weekly/2099-W40',
     '/feed.xml','/feed/full.xml','/feed/all.xml','/feed/daily.xml','/feed/weekly.xml','/feed/monthly.xml',
+    '/feed/zh.xml','/feed/zh/full.xml','/feed/zh/all.xml','/feed/zh/daily.xml','/feed/zh/weekly.xml','/feed/zh/monthly.xml',
     `/items/${id}/markdown`, `/og/items/${id}.png`, `/og/posters/${id}.png`,
     '/og/reports/daily/2099-10-04.png','/og/reports/weekly/2099-W40.png','/og/reports/monthly/2099-10.png'];
   const failures:string[]=[];

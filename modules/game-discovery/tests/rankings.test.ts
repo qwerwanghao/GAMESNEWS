@@ -93,11 +93,12 @@ test("public rankings read stays pure read-only when snapshot is empty and answe
   }
 });
 
-test("refreshGenreRankings parses top-10 Steam games, filters noise, and persists snapshot", async () => {
+test("refreshGenreRankings parses top-10 Steam games in both CN/CNY and US/USD, filters noise, and persists snapshot", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input) => {
     const parsed = new URL(String(input));
     const query = JSON.parse(parsed.searchParams.get("input_json")!);
+    const isUs = query.context?.country_code === "US";
     const firstGroup = query.query.filters.tagids_must_match[0].tagids as number[];
     const genre = GENRE_RANKINGS.find((g) => g.mustTagIds[0]!.every((t, idx) => firstGroup[idx] === t))!;
     const primary = genre.primaryTagIds[0]!;
@@ -108,34 +109,35 @@ test("refreshGenreRankings parses top-10 Steam games, filters noise, and persist
       {
         appid: 1289670, type: 0, name: "EA Play", tagids: [primary],
         release: { is_coming_soon: false },
-        best_purchase_option: { final_price_in_cents: "3800", formatted_final_price: "¥38.00", package_group: "subscriptions", recurrence_info: { packageid: 1 } },
+        best_purchase_option: { final_price_in_cents: "3800", formatted_final_price: isUs ? "$38.00" : "¥38.00", package_group: "subscriptions", recurrence_info: { packageid: 1 } },
       },
       // Filtered out: adult tag in top 3
       { appid: 9002, type: 0, name: "Adult", tagids: [12095, primary], release: { is_coming_soon: false }, is_free: true },
-      // Filtered out: non-CNY price
+      // Filtered out: wrong-region currency
       {
-        appid: 9003, type: 0, name: "USD Game", tagids: [primary], release: { is_coming_soon: false },
-        best_purchase_option: { final_price_in_cents: "1999", formatted_final_price: "$19.99" },
+        appid: 9003, type: 0, name: "Wrong Currency Game", tagids: [primary], release: { is_coming_soon: false },
+        best_purchase_option: { final_price_in_cents: "1999", formatted_final_price: isUs ? "¥19.99" : "$19.99" },
       },
       // Filtered out: primary tag outside primaryTopN
       { appid: 9004, type: 0, name: "Off Genre", tagids: [1, 2, 3, 4, 5, 6, 7, 8, primary], release: { is_coming_soon: false }, is_free: true },
       // Valid #1 free game
       {
-        appid: 730, type: 0, name: `${genre.label} Free Top`, tagids: [primary],
+        appid: 730, type: 0, name: `${isUs ? genre.labelEn : genre.label} Free Top`, tagids: [primary],
         release: { is_coming_soon: false, steam_release_date: 1700000000 }, is_free: true,
-        assets: { asset_url_format: "steam/apps/730/${FILENAME}", header: "header_schinese.jpg" },
-        reviews: { summary_filtered: { review_count: 12000, percent_positive: 94, review_score_label: "特别好评" } },
+        assets: { asset_url_format: "steam/apps/730/${FILENAME}", header: isUs ? "header.jpg" : "header_schinese.jpg" },
+        reviews: { summary_filtered: { review_count: 12000, percent_positive: 94, review_score_label: isUs ? "Very Positive" : "特别好评" } },
       },
-      // Valid #2..#12 paid discounted CNY games
+      // Valid #2..#12 paid discounted native-currency games
       ...Array.from({ length: 11 }, (_, idx) => {
         const appid = 10000 + idx;
+        const price = isUs ? 1500 + idx * 100 : 5000 + idx * 100;
         return {
-          appid, type: 0, name: `${genre.label} Game ${idx + 2}`, tagids: [primary],
+          appid, type: 0, name: `${isUs ? genre.labelEn : genre.label} Game ${idx + 2}`, tagids: [primary],
           release: { is_coming_soon: false, steam_release_date: 1750000000 },
           best_purchase_option: {
-            final_price_in_cents: String(5000 + idx * 100),
+            final_price_in_cents: String(price),
             original_price_in_cents: "10000",
-            formatted_final_price: `¥${((5000 + idx * 100) / 100).toFixed(2)}`,
+            formatted_final_price: `${isUs ? "$" : "¥"}${(price / 100).toFixed(2)}`,
             discount_pct: 50 - idx,
             package_group: "default",
           },
@@ -152,6 +154,7 @@ test("refreshGenreRankings parses top-10 Steam games, filters noise, and persist
   try {
     const snap = await refreshGenreRankings({ pauseMs: 0, retryDelayMs: 0 });
     assert.ok(snap.fetchedAt);
+    assert.ok(snap.fetchedAtEn);
     assert.equal(Object.keys(snap.genres).length, 20);
     const action = snap.genres.action!;
     assert.equal(action.items.length, 10);
@@ -160,15 +163,24 @@ test("refreshGenreRankings parses top-10 Steam games, filters noise, and persist
     assert.equal(action.items[0]!.finalPrice, null);
     assert.equal(action.items[1]!.rank, 2);
     assert.equal(action.items[1]!.isFree, false);
+    assert.equal(action.items[1]!.currency, "CNY");
     assert.equal(action.items[1]!.finalPrice, 5000);
     assert.equal(action.items[1]!.normalPrice, 10000);
     assert.equal(action.items[1]!.discountPercent, 50);
+    assert.equal(action.itemsEn?.length, 10);
+    assert.equal(action.itemsEn?.[1]?.currency, "USD");
+    assert.equal(action.itemsEn?.[1]?.finalPrice, 1500);
+    assert.equal(action.itemsEn?.[1]?.reviewLabel, "Very Positive");
 
     // Public API returns signed image proxies without touching fetch
     globalThis.fetch = async () => { throw new Error("public reads must not fetch"); };
     const apiAction = await loadRanking("action");
     assert.ok(apiAction);
     assert.equal(apiAction.genre.items.length, 10);
+    assert.equal(apiAction.genre.itemsEn?.length, 10);
+    assert.equal(apiAction.genre.itemsByLang?.en.length, 10);
+    assert.equal(apiAction.genre.itemsByLang?.zh.length, 10);
+    assert.equal(apiAction.genre.labelEn, "Action");
     assert.match(apiAction.genre.items[0]!.image?.url ?? "", /\/api\/img-proxy\?/);
 
     const detail = await app.inject({ url: "/api/site/rankings/rpg" });
@@ -212,6 +224,53 @@ test("partial Steam failures preserve prior genre snapshot and report error", as
     const saved = await loadRankingsSnapshot();
     assert.equal(saved.genres.rpg?.items[0]?.title, "Initial 角色扮演", "failed genre keeps previous snapshot");
     assert.equal(saved.genres.action?.items[0]?.title, "Initial 动作", "healthy genres still updated");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("single-region rankings failure preserves failed region snapshot while updating healthy region", async () => {
+  const originalFetch = globalThis.fetch;
+  let failUs = false;
+  let failCn = false;
+  let pass = 1;
+  globalThis.fetch = async (input) => {
+    const parsed = new URL(String(input));
+    const query = JSON.parse(parsed.searchParams.get("input_json")!);
+    const isUs = query.context?.country_code === "US";
+    if ((isUs && failUs) || (!isUs && failCn)) return new Response("region down", { status: 503 });
+    const firstGroup = query.query.filters.tagids_must_match[0].tagids as number[];
+    const genre = GENRE_RANKINGS.find((g) => g.mustTagIds[0]!.every((t, idx) => firstGroup[idx] === t))!;
+    const primary = genre.primaryTagIds[0]!;
+    return Response.json({
+      response: {
+        store_items: [{
+          appid: 20000 + pass,
+          type: 0,
+          name: `${isUs ? "US" : "CN"} ${genre.slug} p${pass}`,
+          tagids: [primary],
+          release: { is_coming_soon: false },
+          is_free: true,
+        }],
+      },
+    });
+  };
+  try {
+    await refreshGenreRankings({ pauseMs: 0, retryDelayMs: 0 });
+    pass = 2;
+    failUs = true;
+    await refreshGenreRankings({ pauseMs: 0, retryDelayMs: 0 });
+    const afterUsFail = await loadRankingsSnapshot();
+    assert.equal(afterUsFail.genres.action?.items[0]?.title, "CN action p2");
+    assert.equal(afterUsFail.genres.action?.itemsEn?.[0]?.title, "US action p1");
+
+    pass = 3;
+    failUs = false;
+    failCn = true;
+    await refreshGenreRankings({ pauseMs: 0, retryDelayMs: 0 });
+    const afterCnFail = await loadRankingsSnapshot();
+    assert.equal(afterCnFail.genres.action?.items[0]?.title, "CN action p2");
+    assert.equal(afterCnFail.genres.action?.itemsEn?.[0]?.title, "US action p3");
   } finally {
     globalThis.fetch = originalFetch;
   }

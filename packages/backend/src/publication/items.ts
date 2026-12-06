@@ -1,5 +1,6 @@
 // Public read layer, item level. Every exit (site API, v1, RSS, MCP, sitemap) reads
 // items through these columns and views; which rows are public is decided by scope.ts.
+import { detectSourceLanguage } from "@aihot/contracts/locale";
 import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PublicApiCategoryKey, type SectionKey } from "@aihot/contracts/taxonomy";
 import { HARDWARE_EXCLUDE_PATTERN, HARDWARE_TITLE_PATTERN, isHardwareReport } from "@aihot/industry/discovery";
 import { isSectionKey, sectionRule } from "@aihot/industry/sections";
@@ -18,9 +19,12 @@ import { imageView, type ImageSource } from "./images.ts";
 export interface ItemRow {
   id: string;
   title: string;
+  title_en: string | null;
   original_title: string | null;
   summary: string | null;
+  summary_en: string | null;
   reason: string | null;
+  reason_en: string | null;
   category: string | null;
   tags: string[];
   score: number | null;
@@ -48,6 +52,7 @@ export interface ItemRow {
   language: string | null;
   story_public_id: string | null;
   story_title: string | null;
+  story_title_en: string | null;
   zh_text: string | null;
   /** Chinese translation of the post an X post quotes. */
   quoted_zh: string | null;
@@ -59,13 +64,13 @@ export const FULL_BODY_CONDITION = sql`p.body_mode = 'full' AND s.site_fulltext`
 
 /** Columns every item listing selects. Internal judgement details never leave this layer. */
 export const ITEM_COLUMNS = sql`
-  p.article_id AS id, p.title, p.original_title, p.summary, p.reason, p.category, p.tags, p.score,
+  p.article_id AS id, p.title, p.title_en, p.original_title, p.summary, p.summary_en, p.reason, p.reason_en, p.category, p.tags, p.score,
   p.selected, p.seat, p.channel, p.url, p.published_at, p.discovered_at, p.timeline_at, p.visibility,
   CASE WHEN ${FULL_BODY_CONDITION} THEN 'full' ELSE 'summary' END AS body_mode,
   p.indexable, p.fact_id, s.name AS source_name, s.participation_mode AS source_mode,
   a.x_post, CASE WHEN ${FULL_BODY_CONDITION} THEN a.x_article - 'html' END AS x_article, a.author, a.language, a.card_image,
   CASE WHEN s.kind = 'x_search' AND ${sourceOwnsPost(sql`s.config`, sql`a.x_post->>'handle'`)} THEN s.icon_url END AS author_avatar_url,
-  st.public_id::text AS story_public_id, st.title AS story_title,
+  st.public_id::text AS story_public_id, st.title AS story_title, st.title_en AS story_title_en,
   CASE WHEN p.channel = 'x' THEN tr.body_text END AS zh_text, qt.text_zh AS quoted_zh`;
 
 /** Public API listings never render article bodies, X media or story metadata. */
@@ -206,12 +211,17 @@ export function eventPageCondition(now: Date) {
 
 /** The shared public article; its X post is added as each answer shows it. */
 export function toItemSummary(row: ItemRow): ItemSummary {
+  const sourceLanguage = detectSourceLanguage({ language: row.language, title: row.original_title ?? row.title, url: row.url });
   return {
     id: row.id,
     title: row.title,
+    titleEn: row.title_en ?? null,
     originalTitle: row.original_title,
     summary: row.summary,
+    summaryEn: row.summary_en ?? null,
     reason: row.selected ? row.reason : null,
+    reasonEn: row.selected ? (row.reason_en ?? null) : null,
+    sourceLanguage,
     source: { name: publicSourceName(row.source_name) },
     links: { original: row.url },
     publishedAt: row.published_at?.toISOString() ?? null,
@@ -223,7 +233,7 @@ export function toItemSummary(row: ItemRow): ItemSummary {
     score: row.score === null ? null : Math.round(Number(row.score)),
     selected: row.selected,
     channel: row.channel,
-    story: row.story_public_id ? { publicId: row.story_public_id, title: row.story_title ?? "" } : null,
+    story: row.story_public_id ? { publicId: row.story_public_id, title: row.story_title ?? "", titleEn: row.story_title_en ?? null } : null,
     image: imageView(row.card_image, row.url),
   };
 }
@@ -233,7 +243,9 @@ export function toFeedItemSummary(row: ItemRow): FeedItemSummary {
   const item = toItemSummary(row);
   const x = showsPost(row) ? xView(row, true) : null;
   return {
-    id: item.id, title: item.title, summary: item.summary ?? (x?.text || null), reason: item.reason,
+    id: item.id, title: item.title, titleEn: item.titleEn, originalTitle: item.originalTitle,
+    summary: item.summary ?? (x?.text || null), summaryEn: item.summaryEn ?? (x?.text || null),
+    reason: item.reason, reasonEn: item.reasonEn, sourceLanguage: item.sourceLanguage,
     source: item.source, publishedAt: item.publishedAt, timelineAt: item.timelineAt,
     category: item.category, tags: item.tags, score: item.score, selected: item.selected, channel: item.channel,
     image: item.image,
@@ -261,12 +273,12 @@ export function exportTranslation(a: { language?: string | null; body_text?: str
  * For listed rows that are selected but yield their fact's seat: the report holding it, by row id.
  * (The home timeline folds these into reading groups; flat lists say which report stands for them.)
  */
-export async function seatHolders(rows: ItemRow[], now: Date, db: Db = sql): Promise<Map<string, { id: string; title: string }>> {
+export async function seatHolders(rows: ItemRow[], now: Date, db: Db = sql): Promise<Map<string, { id: string; title: string; titleEn?: string | null }>> {
   const yielding = rows.filter((r) => r.selected && !r.seat && r.fact_id !== null);
   if (!yielding.length) return new Map();
-  const holders = await db<{ fact_id: number; id: string; title: string }[]>`
-    SELECT p.fact_id, p.article_id AS id, p.title FROM publications p
+  const holders = await db<{ fact_id: number; id: string; title: string; title_en: string | null }[]>`
+    SELECT p.fact_id, p.article_id AS id, p.title, p.title_en FROM publications p
     WHERE p.fact_id IN ${db([...new Set(yielding.map((r) => r.fact_id!))])} AND ${seatedCondition(now)} AND ${foldableSelectionCondition()}`;
-  const byFact = new Map(holders.map((h) => [Number(h.fact_id), { id: h.id, title: h.title }]));
+  const byFact = new Map(holders.map((h) => [Number(h.fact_id), { id: h.id, title: h.title, titleEn: h.title_en }]));
   return new Map(yielding.flatMap((r) => (byFact.has(Number(r.fact_id)) ? [[r.id, byFact.get(Number(r.fact_id))!] as const] : [])));
 }

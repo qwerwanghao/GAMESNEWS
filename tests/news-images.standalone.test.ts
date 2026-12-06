@@ -12,12 +12,12 @@ import { toFeedItemSummary, toItemSummary, type ItemRow } from "@aihot/backend/p
 
 const at = new Date("2026-11-17T00:00:00Z");
 const row = {
-  id: "pictured-news", title: "A game update", original_title: null, summary: "An update is available.",
-  reason: null, category: "game-updates", tags: [], score: 80, selected: false, channel: "news",
+  id: "pictured-news", title: "A game update", title_en: null, original_title: null, summary: "An update is available.", summary_en: null,
+  reason: null, reason_en: null, category: "game-updates", tags: [], score: 80, selected: false, channel: "news",
   url: "https://publisher.example/news/update", published_at: at, discovered_at: at, timeline_at: at,
   seat: false, visibility: "public", body_mode: "summary", indexable: false, fact_id: null,
   source_name: "Publisher", source_mode: "editorial", x_post: null, x_article: null,
-  author: null, language: "en", story_public_id: null, story_title: null, zh_text: null, quoted_zh: null,
+  author: null, language: "en", story_public_id: null, story_title: null, story_title_en: null, zh_text: null, quoted_zh: null,
   card_image: { url: "https://publisher.example/images/update.jpg", width: 1200, height: 675, alt: "Update artwork", sourceUrl: "https://publisher.example/news/update", type: "article" },
 } satisfies ItemRow & { card_image: object };
 

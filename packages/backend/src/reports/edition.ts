@@ -8,6 +8,7 @@
 // (industry/taxonomy.ts CATEGORIES). A thin issue's highlights are filled from the window's best reports it
 // left out (dailyPicks).
 import { addDays } from "@aihot/contracts/time";
+import { SECTION_LABELS_EN } from "@aihot/contracts/taxonomy";
 import { SELECTION } from "@aihot/industry/selection";
 import { CATEGORIES } from "@aihot/industry/taxonomy";
 import { sql } from "../db.ts";
@@ -22,6 +23,7 @@ export const SECTION_ORDER: readonly string[] = [...new Set(CATEGORIES.map((c) =
 /** An item without a category goes into the section of the industry category, else into the last one. */
 const DEFAULT_SECTION = SECTION_OF.industry ?? SECTION_ORDER.at(-1)!;
 export const sectionOf = (category: string | null) => SECTION_OF[category ?? ""] ?? DEFAULT_SECTION;
+export const sectionEnOf = (label: string) => SECTION_LABELS_EN[label] ?? label;
 
 /** A daily's size: the entries readers get in full, and the one-line flashes after them. */
 export const MAIN_ENTRIES = 12;
@@ -40,7 +42,9 @@ export interface ReportEntry {
   factId: string | null;
   storyPublicId: string | null;
   title: string;
+  titleEn?: string | null;
   summary: string;
+  summaryEn?: string | null;
   sourceName: string;
   sourceUrl: string;
   sourceId: string;
@@ -56,7 +60,7 @@ export interface Candidate extends ReportEntry {
 }
 
 /** Another development of an entry's event, or a report of the launch it was merged with. */
-export type RelatedReport = Pick<ReportEntry, "itemId" | "factId" | "storyPublicId" | "title" | "sourceName" | "sourceUrl" | "sourceId">;
+export type RelatedReport = Pick<ReportEntry, "itemId" | "factId" | "storyPublicId" | "title" | "titleEn" | "sourceName" | "sourceUrl" | "sourceId">;
 
 /** One event of a daily as stored. */
 export interface DailyEntry extends ReportEntry {
@@ -77,7 +81,9 @@ export interface DailyEntry extends ReportEntry {
 export interface StoredCitation {
   itemId: string;
   title: string;
+  titleEn?: string | null;
   summary?: string;
+  summaryEn?: string | null;
   factId?: string | null;
   storyPublicId?: string | null;
   sourceId?: string;
@@ -98,18 +104,21 @@ export interface StoredCitation {
 
 /** A report's stored `content` (reports/compose.ts writes it): a daily's sections and flashes, a period's themes. */
 export interface StoredContent {
-  lead?: { title: string; leadParagraph: string } | null;
+  lead?: { title: string; leadParagraph: string; titleEn?: string | null; leadParagraphEn?: string | null } | null;
   leadItemId?: string | null;
   highlights?: string[];
   picks?: StoredCitation[];
-  sections?: Array<{ label: string; items?: StoredCitation[] }>;
+  sections?: Array<{ label: string; labelEn?: string | null; items?: StoredCitation[] }>;
   flashes?: StoredCitation[];
-  themes?: Array<{ heading: string; summary?: string | null; storyRefs?: StoredCitation[] }>;
+  themes?: Array<{ heading: string; headingEn?: string | null; summary?: string | null; summaryEn?: string | null; storyRefs?: StoredCitation[] }>;
   storyOrder?: string[];
   headline?: string;
+  headlineEn?: string | null;
   /** A period's issue name, "<site name> 周报 · 2026-W38"; a daily has none. */
   title?: string;
+  titleEn?: string | null;
   overview?: string | null;
+  overviewEn?: string | null;
   metrics?: Record<string, number>;
 }
 
@@ -130,13 +139,13 @@ export interface EditionEntry {
 }
 
 type ReportRow = RepresentativeIdentity & {
-  id: string; title: string; summary: string | null; url: string; category: string | null; tags: string[]; score: number | null;
+  id: string; title: string; title_en: string | null; summary: string | null; summary_en: string | null; url: string; category: string | null; tags: string[]; score: number | null;
   first_party: boolean; body_mode: "full" | "summary"; timeline_at: Date;
   source_id: string; source_name: string; source_kind: string;
   fact_id: number | null; fact_public_id: string | null; story_id: number | null; story_public_id: string | null;
 };
 
-const REPORT_FIELDS = sql`p.article_id AS id, p.title, p.summary, p.url, p.category, p.tags, p.score, (s.tier = 'T1') AS first_party, p.body_mode, p.timeline_at,
+const REPORT_FIELDS = sql`p.article_id AS id, p.title, p.title_en, p.summary, p.summary_en, p.url, p.category, p.tags, p.score, (s.tier = 'T1') AS first_party, p.body_mode, p.timeline_at,
   ${REPRESENTATIVE_COLUMNS}, s.id AS source_id, s.name AS source_name, s.kind AS source_kind,
   f.id AS fact_id, f.public_id AS fact_public_id, st.id AS story_id, st.public_id::text AS story_public_id`;
 
@@ -175,14 +184,19 @@ function roleOf(kind: string, official: boolean): string {
 
 function reportEntry(r: ReportRow): ReportEntry {
   return {
-    itemId: r.id, factId: r.fact_public_id, storyPublicId: r.story_public_id, title: r.title, summary: r.summary ?? "",
+    itemId: r.id, factId: r.fact_public_id, storyPublicId: r.story_public_id, title: r.title,
+    ...(r.title_en ? { titleEn: r.title_en } : {}),
+    summary: r.summary ?? "",
+    ...(r.summary_en ? { summaryEn: r.summary_en } : {}),
     sourceName: r.source_name, sourceUrl: r.url, sourceId: r.source_id, firstParty: r.first_party,
     role: roleOf(r.source_kind, representativePriority(r) < 3), score: r.score, publishedAt: r.timeline_at.toISOString(),
   };
 }
 
 const asRelated = (e: ReportEntry): RelatedReport => ({
-  itemId: e.itemId, factId: e.factId, storyPublicId: e.storyPublicId, title: e.title, sourceName: e.sourceName, sourceUrl: e.sourceUrl, sourceId: e.sourceId,
+  itemId: e.itemId, factId: e.factId, storyPublicId: e.storyPublicId, title: e.title,
+  ...(e.titleEn ? { titleEn: e.titleEn } : {}),
+  sourceName: e.sourceName, sourceUrl: e.sourceUrl, sourceId: e.sourceId,
 });
 
 const factKeyOf = (r: ReportRow) => r.fact_public_id ?? `a:${r.id}`;

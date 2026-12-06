@@ -1,5 +1,6 @@
 // Reports through the public read layer: website DTOs and the v1 shapes. Only real reports are
 // listed; a missing date is a 404, never another day. Withdrawn citations are marked, not shown.
+import { detectSourceLanguage, isChineseSource } from "@aihot/contracts/locale";
 import { FULL_BODY_CONDITION } from "./items.ts";
 import type { ReportCitation, ReportDetail, ReportIndexEntry, ReportNavigationEntry, ReportKind } from "@aihot/contracts/site";
 import { REPORTS, SITE, withSubject } from "@aihot/site";
@@ -12,7 +13,7 @@ import { publicSourceName } from "./rules.ts";
 import { listedCondition } from "./scope.ts";
 import { mentionsIn } from "./mentions.ts";
 import { imageView } from "./images.ts";
-import type { StoredCitation, StoredContent } from "../reports/edition.ts";
+import { sectionEnOf, type StoredCitation, type StoredContent } from "../reports/edition.ts";
 
 export type { ReportKind };
 
@@ -27,8 +28,12 @@ interface ReportRow {
 
 interface Availability {
   available: boolean;
+  titleEn: string | null;
+  originalTitle: string | null;
+  language: string | null;
   /** The article's public summary, for issues saved before summaries were frozen into them. */
   summary: string | null;
+  summaryEn: string | null;
   firstParty: boolean;
   sourceId: string | null;
   sourceName: string | null;
@@ -41,8 +46,13 @@ interface Availability {
 async function availability(ids: string[]): Promise<Map<string, Availability>> {
   const out = new Map<string, Availability>();
   if (ids.length === 0) return out;
-  const rows = await sql<{ id: string; available: boolean; summary: string | null; first_party: boolean; source_id: string; source_name: string | null; icon_url: string | null; story_id: string | null; at: Date | null; url: string; card_image: unknown }[]>`
-    SELECT p.article_id AS id, (${listedCondition(new Date())}) AS available, p.summary, (s.tier = 'T1') AS first_party, p.source_id, s.name AS source_name, s.icon_url,
+  const rows = await sql<{
+    id: string; available: boolean; title_en: string | null; original_title: string | null; language: string | null;
+    summary: string | null; summary_en: string | null; first_party: boolean; source_id: string; source_name: string | null;
+    icon_url: string | null; story_id: string | null; at: Date | null; url: string; card_image: unknown;
+  }[]>`
+    SELECT p.article_id AS id, (${listedCondition(new Date())}) AS available, p.title_en, p.original_title, a.language,
+      p.summary, p.summary_en, (s.tier = 'T1') AS first_party, p.source_id, s.name AS source_name, s.icon_url,
       st.public_id::text AS story_id, coalesce(p.published_at, p.discovered_at) AS at, p.url,
       -- A prepared thumbnail is separate from body access; withdrawn or unreleased reports lend neither.
       CASE WHEN (${listedCondition(new Date())}) THEN a.card_image END AS card_image
@@ -52,7 +62,11 @@ async function availability(ids: string[]): Promise<Map<string, Availability>> {
   for (const r of rows) {
     out.set(r.id, {
       available: r.available,
+      titleEn: r.title_en,
+      originalTitle: r.original_title,
+      language: r.language,
       summary: r.summary,
+      summaryEn: r.summary_en,
       firstParty: r.first_party,
       sourceId: r.source_id,
       sourceName: r.source_name,
@@ -83,11 +97,12 @@ async function unavailableIds(ids: string[]): Promise<Set<string>> {
 export async function reportIndexRows(kind: ReportKind, limit: number) {
   return sql<{ key: string; issue_number: number; content: StoredContent; generated_at: Date }[]>`
     SELECT key, generated_at, (row_number() OVER (ORDER BY key))::int AS issue_number, jsonb_build_object(
-      'lead', content->'lead', 'headline', content->'headline', 'title', content->'title',
+      'lead', content->'lead', 'headline', content->'headline', 'headlineEn', content->'headlineEn',
+      'title', content->'title', 'titleEn', content->'titleEn',
       'leadItemId', content->'leadItemId', 'highlights', content->'highlights',
       CASE WHEN kind = 'daily' THEN 'sections' ELSE 'themes' END,
       jsonb_build_array(jsonb_build_object(CASE WHEN kind = 'daily' THEN 'items' ELSE 'storyRefs' END,
-        (SELECT coalesce(jsonb_agg(jsonb_build_object('itemId', item->'itemId', 'title', item->'title') ORDER BY ord), '[]'::jsonb)
+        (SELECT coalesce(jsonb_agg(jsonb_build_object('itemId', item->'itemId', 'title', item->'title', 'titleEn', item->'titleEn') ORDER BY ord), '[]'::jsonb)
          FROM jsonb_array_elements(jsonb_path_query_array(content,
            CASE WHEN kind = 'daily' THEN '$.sections[*].items[*]'::jsonpath ELSE '$.themes[*].storyRefs[*]'::jsonpath END
          )) WITH ORDINALITY AS cited(item, ord))))) AS content
@@ -114,7 +129,7 @@ function leadCandidates(content: StoredContent, kind: "daily" | "periodic"): Sto
   return [...order].map((id) => byId.get(id)).filter((e): e is StoredCitation => !!e);
 }
 
-export interface IssueLead { itemId: string | null; title: string; leadParagraph: string | null }
+export interface IssueLead { itemId: string | null; title: string; titleEn?: string | null; leadParagraph: string | null; leadParagraphEn?: string | null }
 
 /** A written lead's citation, using the same title match as a daily's front-page picture. */
 function writtenLeadId(content: StoredContent, kind: "daily" | "periodic", entries = entriesOf(content, kind)): string | null {
@@ -136,20 +151,47 @@ export function issueLead(content: StoredContent, kind: "daily" | "periodic", go
   const candidates = leadCandidates(content, kind);
   if (!candidates.length) {
     const title = kind === "daily" ? content.lead?.title : periodicHeadline(content);
-    return title ? { itemId: null, title: String(title), leadParagraph: kind === "daily" ? content.lead?.leadParagraph ?? null : null } : null;
+    const titleEn = kind === "daily" ? content.lead?.titleEn : content.headlineEn;
+    return title
+      ? {
+        itemId: null,
+        title: String(title),
+        ...(titleEn ? { titleEn: String(titleEn) } : {}),
+        leadParagraph: kind === "daily" ? content.lead?.leadParagraph ?? null : null,
+        ...(kind === "daily" && content.lead?.leadParagraphEn ? { leadParagraphEn: content.lead.leadParagraphEn } : {}),
+      }
+      : null;
   }
   const first = candidates.find((e) => !e.itemId || !gone.has(String(e.itemId)));
   if (!first) return null;
-  const lead = { itemId: first.itemId ? String(first.itemId) : null, title: String(first.title ?? "") };
+  const lead: Omit<IssueLead, "leadParagraph"> = {
+    itemId: first.itemId ? String(first.itemId) : null,
+    title: String(first.title ?? ""),
+    ...(first.titleEn ? { titleEn: String(first.titleEn) } : {}),
+  };
   const writtenId = content.leadItemId ? null : writtenLeadId(content, kind);
   // A daily's written lead is what its lead item was matched to, so it is there whenever writtenId is.
   const written = kind === "daily" ? content.lead : undefined;
-  if (writtenId && first.itemId === writtenId) return { ...lead,
-    title: String(written?.title ?? periodicHeadline(content)),
-    leadParagraph: written?.leadParagraph ?? null };
+  if (writtenId && first.itemId === writtenId) {
+    const titleEn = written?.titleEn ?? first.titleEn ?? content.headlineEn ?? null;
+    const leadParagraphEn = written?.leadParagraphEn ?? first.summaryEn ?? null;
+    return {
+      ...lead,
+      title: String(written?.title ?? periodicHeadline(content)),
+      ...(titleEn ? { titleEn: String(titleEn) } : {}),
+      leadParagraph: written?.leadParagraph ?? null,
+      ...(leadParagraphEn ? { leadParagraphEn } : {}),
+    };
+  }
   if (kind === "periodic") return { ...lead, leadParagraph: null };
   const own = first.itemId === content.leadItemId ? content.lead?.leadParagraph : undefined;
-  return { ...lead, leadParagraph: typeof own === "string" ? own : (content.leadItemId || writtenId) && typeof first.summary === "string" ? first.summary : null };
+  const ownEn = first.itemId === content.leadItemId ? content.lead?.leadParagraphEn : undefined;
+  const leadParagraphEn = typeof ownEn === "string" ? ownEn : (content.leadItemId || writtenId) && typeof first.summaryEn === "string" ? first.summaryEn : null;
+  return {
+    ...lead,
+    leadParagraph: typeof own === "string" ? own : (content.leadItemId || writtenId) && typeof first.summary === "string" ? first.summary : null,
+    ...(leadParagraphEn ? { leadParagraphEn } : {}),
+  };
 }
 
 /**
@@ -185,6 +227,15 @@ function periodOverview(content: StoredContent, kind: "weekly" | "monthly", gone
   return `${kind === "weekly" ? "本周" : "本月"} ${shown.length} ${REPORTS.entry.measure}${REPORTS.entry.noun}，最受关注的是：${shown.slice(0, 3).map((e) => e.title).join("；")}。`;
 }
 
+function periodOverviewEn(content: StoredContent, kind: "weekly" | "monthly", gone: Set<string>, avail?: Map<string, Availability>): string | null {
+  const changed = entriesOf(content, "periodic").some((e) => e.itemId && gone.has(e.itemId));
+  if (!changed && typeof content.overviewEn === "string" && content.overviewEn) return content.overviewEn;
+  const shown = leadCandidates(content, "periodic").filter((e) => !e.itemId || !gone.has(String(e.itemId)));
+  if (!shown.length) return null;
+  const titles = shown.slice(0, 3).map((e) => e.titleEn || (e.itemId ? avail?.get(e.itemId)?.titleEn : null) || e.title);
+  return `${kind === "weekly" ? "This week" : "This month"}: ${shown.length} key stories, led by ${titles.join("; ")}.`;
+}
+
 /** A weekly or monthly's own headline; the composer's "<site name> 周报 · 2026-W38" names the issue, not its news. */
 function periodicHeadline(content: StoredContent): string | null {
   const text = String(content.headline ?? content.title ?? "");
@@ -216,6 +267,7 @@ const stillPublic = (raw: StoredCitation, avail: Map<string, Availability>) => !
 function citationMetadata(raw: StoredCitation, a: Availability | undefined) {
   return {
     summary: raw.summary ?? a?.summary ?? null,
+    summaryEn: raw.summaryEn ?? a?.summaryEn ?? null,
     sourceName: String(a?.sourceName ?? raw.sourceName ?? raw.source?.name ?? ""),
     sourceUrl: String(raw.sourceUrl ?? raw.links?.original ?? ""),
     publishedAt: a?.publishedAt?.toISOString() ?? (raw.publishedAt ? new Date(raw.publishedAt).toISOString() : null),
@@ -228,26 +280,38 @@ function sectionSummary(section: NonNullable<StoredContent["themes"]>[number], a
   return typeof section.summary === "string" && section.summary ? section.summary : null;
 }
 
+function sectionSummaryEn(section: NonNullable<StoredContent["themes"]>[number], avail: Map<string, Availability>): string | null {
+  if ((section.storyRefs ?? []).some((e) => !stillPublic(e, avail))) return null;
+  return typeof section.summaryEn === "string" && section.summaryEn ? section.summaryEn : null;
+}
+
 function citationFrom(raw: StoredCitation, avail: Map<string, Availability>): ReportCitation {
   const id = raw.itemId ?? null;
   const a = id ? avail.get(id) : undefined;
   if (!stillPublic(raw, avail)) {
     // Withdrawn since: the reader sees a marked title; the summary and links are not sent at all.
     return {
-      itemId: id, title: String(raw.title ?? ""), summary: null, sourceName: "", sourceUrl: "", sourceIconUrl: null,
+      itemId: id, title: String(raw.title ?? ""), titleEn: raw.titleEn ?? null,
+      summary: null, summaryEn: null, sourceName: "", sourceUrl: "", sourceIconUrl: null,
       firstParty: false, publishedAt: null, available: false,
     };
   }
   const iconSrcSet = a?.sourceIcon ? proxiedImageSet(a.sourceIcon, "avatar") : null;
   const metadata = citationMetadata(raw, a);
+  const titleEn = raw.titleEn ?? a?.titleEn ?? (!isChineseSource({ language: a?.language, title: a?.originalTitle ?? raw.title, url: metadata.sourceUrl }) ? a?.originalTitle ?? null : null);
   return {
     itemId: id,
     title: String(raw.title ?? ""),
-    ...metadata,
+    titleEn,
+    summary: metadata.summary,
+    summaryEn: metadata.summaryEn,
+    sourceLanguage: detectSourceLanguage({ language: a?.language, title: a?.originalTitle ?? raw.title, url: metadata.sourceUrl }),
     sourceName: publicSourceName(metadata.sourceName),
+    sourceUrl: metadata.sourceUrl,
     sourceIconUrl: a?.sourceIcon ? proxiedImage(a.sourceIcon, "avatar") : null,
     ...(iconSrcSet ? { sourceIconSrcSet: iconSrcSet } : {}),
     firstParty: a?.firstParty ?? false,
+    publishedAt: metadata.publishedAt,
     available: true,
     image: a?.image ?? null,
   };
@@ -362,8 +426,8 @@ function issueAvailability(c: StoredContent): Promise<Map<string, Availability>>
 function issueAsShown(kind: ReportKind, c: StoredContent, avail: Map<string, Availability>) {
   const cite = (raw: StoredCitation) => entryCitation(raw, avail);
   const sections: ReportDetail["sections"] = kind === "daily"
-    ? (c.sections ?? []).map((s) => ({ label: String(s.label), summary: null, items: (s.items ?? []).map(cite) }))
-    : (c.themes ?? []).map((t) => ({ label: String(t.heading), summary: sectionSummary(t, avail), items: (t.storyRefs ?? []).map(cite) }));
+    ? (c.sections ?? []).map((s) => ({ label: String(s.label), labelEn: s.labelEn ?? sectionEnOf(String(s.label)), summary: null, summaryEn: null, items: (s.items ?? []).map(cite) }))
+    : (c.themes ?? []).map((t) => ({ label: String(t.heading), labelEn: t.headingEn ?? sectionEnOf(String(t.heading)), summary: sectionSummary(t, avail), summaryEn: sectionSummaryEn(t, avail), items: (t.storyRefs ?? []).map(cite) }));
   const all = sections.flatMap((s) => s.items);
   // A thin daily's highlights also name the reports it was filled with (picks), which never lead it.
   const highlightable = [...all, ...(c.picks ?? []).map(cite)];
@@ -393,25 +457,46 @@ export async function loadReport(kind: ReportKind, key: string): Promise<ReportD
   const { sections, all, highlights, flashes, gone, hasCitedLead, named, leadItem, leadItemId } = issueAsShown(kind, c, avail);
   const text = [c.lead?.leadParagraph ?? "", c.overview ?? "", ...all.flatMap((i: ReportCitation) => [`${i.title}${i.summary ?? ""}`, ...(i.related ?? []).map((r) => r.title)])].join("");
   const overview = kind === "daily" ? c.overview ?? null : periodOverview(c, kind, gone);
+  const overviewEn = kind === "daily" ? c.overviewEn ?? null : periodOverviewEn(c, kind, gone, avail);
   // An earlier weekly's or monthly's picture is captioned with the item it comes from.
   const [{ prev, next }, picture] = await Promise.all([neighbors(kind, key), leadItem?.itemId && leadItem.available ? leadCover(leadItem.itemId) : null]);
-  const cover = picture && leadItem ? { ...picture, caption: kind === "daily" || c.leadItemId ? null : leadItem.title } : null;
+  const cover = picture && leadItem ? {
+    ...picture,
+    caption: kind === "daily" || c.leadItemId ? null : leadItem.title,
+    ...(kind === "daily" || c.leadItemId ? {} : leadItem.titleEn ? { captionEn: leadItem.titleEn } : {}),
+  } : null;
   const headline = kind === "daily" ? null : periodicHeadline(c);
   const lead = hasCitedLead
     ? (named ? { title: named.title, leadParagraph: (kind === "daily" ? named.leadParagraph : overview) ?? "" } : null)
-    : kind === "daily" ? c.lead ?? null
-      : c.lead ? { ...c.lead, leadParagraph: overview ?? "" } : (headline ? { title: headline, leadParagraph: overview ?? "" } : null);
+    : kind === "daily" ? (c.lead ? { title: c.lead.title, leadParagraph: c.lead.leadParagraph } : null)
+      : c.lead ? { title: c.lead.title, leadParagraph: overview ?? "" } : (headline ? { title: headline, leadParagraph: overview ?? "" } : null);
+  const leadTitleEn = hasCitedLead
+    ? (named ? (named.titleEn ?? leadItem?.titleEn ?? null) : null)
+    : kind === "daily"
+      ? (c.lead?.titleEn ?? leadItem?.titleEn ?? null)
+      : (c.lead?.titleEn ?? c.headlineEn ?? leadItem?.titleEn ?? null);
+  const leadParagraphEn = hasCitedLead
+    ? (named ? (kind === "daily" ? (named.leadParagraphEn ?? leadItem?.summaryEn ?? null) : overviewEn) : null)
+    : kind === "daily"
+      ? (c.lead?.leadParagraphEn ?? leadItem?.summaryEn ?? null)
+      : (overviewEn ?? null);
   const title = kind === "daily" ? `${withSubject("日报")} · ${key}`
     : String((hasCitedLead && c.title === headline ? named?.title : c.title) ?? (kind === "weekly" ? `${SITE.name} 周报 · ${key}` : `${SITE.name} 月报 · ${key}`));
+  const titleEn = kind === "daily" ? `${SITE.name} Daily · ${key}`
+    : String((hasCitedLead && c.title === headline ? (named?.titleEn ?? leadItem?.titleEn) : c.titleEn) ?? (kind === "weekly" ? `${SITE.name} Weekly · ${key}` : `${SITE.name} Monthly · ${key}`));
   return {
     kind,
     key,
     issueNumber: r.issue_number,
     title,
+    titleEn,
     generatedAt: r.generated_at.toISOString(),
     lead,
+    leadTitleEn,
+    leadParagraphEn,
     leadItemId,
     overview,
+    overviewEn,
     highlights,
     sections,
     flashes,
@@ -473,12 +558,16 @@ export async function listReports(kind: ReportKind, limit = INDEX_LIMIT): Promis
   const rows = index.rows.slice(0, limit);
   const shape = kind === "daily" ? "daily" : "periodic";
   const gone = index.gone;
-  return rows.map((r) => ({
-    key: r.key,
-    issueNumber: r.issue_number,
-    title: issueLead(r.content, shape, gone)?.title ?? null,
-    count: entriesOf(r.content, shape).length,
-  }));
+  return rows.map((r) => {
+    const lead = issueLead(r.content, shape, gone);
+    return {
+      key: r.key,
+      issueNumber: r.issue_number,
+      title: lead?.title ?? null,
+      titleEn: lead?.titleEn ?? null,
+      count: entriesOf(r.content, shape).length,
+    };
+  });
 }
 
 // v1
@@ -589,9 +678,11 @@ export interface FeedIssue {
   key: string;
   generatedAt: Date;
   headline: string | null;
+  headlineEn?: string | null;
   /** A daily's lead paragraph; a weekly's or monthly's overview. */
   leadParagraph: string | null;
-  sections: Array<{ label: string; items: Array<{ title: string; link: string }> }>;
+  leadParagraphEn?: string | null;
+  sections: Array<{ label: string; labelEn?: string | null; items: Array<{ title: string; titleEn?: string | null; link: string }> }>;
 }
 
 /**
@@ -603,36 +694,53 @@ export async function feedIssues(kind: ReportKind, limit: number): Promise<FeedI
     ? await sql<{ key: string; generated_at: Date; content: StoredContent }[]>`
       SELECT key, generated_at, jsonb_build_object(
         'lead', content->'lead', 'leadItemId', content->'leadItemId', 'highlights', content->'highlights',
-        'sections', (SELECT coalesce(jsonb_agg(jsonb_build_object('label', s->'label', 'items',
-          (SELECT coalesce(jsonb_agg(jsonb_build_object('itemId', i->'itemId', 'title', i->'title') ORDER BY ord), '[]'::jsonb)
+        'sections', (SELECT coalesce(jsonb_agg(jsonb_build_object('label', s->'label', 'labelEn', s->'labelEn', 'items',
+          (SELECT coalesce(jsonb_agg(jsonb_build_object('itemId', i->'itemId', 'title', i->'title', 'titleEn', i->'titleEn', 'summaryEn', i->'summaryEn') ORDER BY ord), '[]'::jsonb)
            FROM jsonb_array_elements(coalesce(s->'items', '[]'::jsonb)) WITH ORDINALITY AS e(i, ord))) ORDER BY sord), '[]'::jsonb)
           FROM jsonb_array_elements(coalesce(content->'sections', '[]'::jsonb)) WITH ORDINALITY AS x(s, sord))) AS content
       FROM reports WHERE kind = 'daily' ORDER BY key DESC LIMIT ${limit}`
     : await sql<{ key: string; generated_at: Date; content: StoredContent }[]>`
       SELECT key, generated_at, jsonb_build_object(
-        'headline', content->'headline', 'title', content->'title', 'overview', content->'overview',
+        'headline', content->'headline', 'headlineEn', content->'headlineEn', 'title', content->'title', 'titleEn', content->'titleEn',
+        'overview', content->'overview', 'overviewEn', content->'overviewEn',
         'leadItemId', content->'leadItemId', 'highlights', content->'highlights',
-        'themes', (SELECT coalesce(jsonb_agg(jsonb_build_object('heading', t->'heading', 'storyRefs',
-          (SELECT coalesce(jsonb_agg(jsonb_build_object('itemId', i->'itemId', 'title', i->'title') ORDER BY ord), '[]'::jsonb)
+        'themes', (SELECT coalesce(jsonb_agg(jsonb_build_object('heading', t->'heading', 'headingEn', t->'headingEn', 'storyRefs',
+          (SELECT coalesce(jsonb_agg(jsonb_build_object('itemId', i->'itemId', 'title', i->'title', 'titleEn', i->'titleEn') ORDER BY ord), '[]'::jsonb)
            FROM jsonb_array_elements(coalesce(t->'storyRefs', '[]'::jsonb)) WITH ORDINALITY AS e(i, ord))) ORDER BY tord), '[]'::jsonb)
           FROM jsonb_array_elements(coalesce(content->'themes', '[]'::jsonb)) WITH ORDINALITY AS x(t, tord))) AS content
       FROM reports WHERE kind = ${kind} ORDER BY key DESC LIMIT ${limit}`;
   const shape = kind === "daily" ? "daily" : "periodic";
-  const gone = await unavailableIds(rows.flatMap((r) => entriesOf(r.content, shape).map((i) => i.itemId)));
+  const allIds = [...new Set(rows.flatMap((r) => entriesOf(r.content, shape).map((i) => i.itemId)).filter(Boolean))];
+  const gone = await unavailableIds(allIds);
+  const enRows = allIds.length
+    ? await sql<{ id: string; title_en: string | null; summary_en: string | null }[]>`
+      SELECT p.article_id AS id, p.title_en, p.summary_en FROM publications p WHERE p.article_id = ANY(${allIds}::text[])`
+    : [];
+  const enById = new Map(enRows.map((e) => [e.id, e]));
   const leads = kind === "daily" ? await dailyLeads(rows, gone) : null;
   return rows.map((r) => {
     const lead = leads ? leads.get(r.key) : issueLead(r.content, shape, gone);
-    const groups: Array<{ label: unknown; items?: StoredCitation[] }> = kind === "daily"
-      ? (r.content.sections ?? []).map((s) => ({ label: s.label, items: s.items }))
-      : (r.content.themes ?? []).map((t) => ({ label: t.heading, items: t.storyRefs }));
+    const leadEn = lead?.itemId ? enById.get(lead.itemId) : undefined;
+    const groups: Array<{ label: unknown; labelEn?: unknown; items?: StoredCitation[] }> = kind === "daily"
+      ? (r.content.sections ?? []).map((s) => ({ label: s.label, labelEn: s.labelEn, items: s.items }))
+      : (r.content.themes ?? []).map((t) => ({ label: t.heading, labelEn: t.headingEn, items: t.storyRefs }));
     return {
       key: r.key,
       generatedAt: r.generated_at,
       headline: lead?.title ?? null,
+      headlineEn: lead?.titleEn ?? leadEn?.title_en ?? null,
       leadParagraph: kind === "daily" ? lead?.leadParagraph ?? null : periodOverview(r.content, kind, gone),
+      leadParagraphEn: kind === "daily"
+        ? (lead?.leadParagraphEn ?? leadEn?.summary_en ?? null)
+        : periodOverviewEn(r.content, kind, gone),
       sections: groups.map((g) => ({
         label: String(g.label),
-        items: (g.items ?? []).filter((i) => i.itemId && !gone.has(i.itemId)).map((i) => ({ title: String(i.title), link: itemUrl(i.itemId) })),
+        labelEn: typeof g.labelEn === "string" && g.labelEn ? g.labelEn : sectionEnOf(String(g.label)),
+        items: (g.items ?? []).filter((i) => i.itemId && !gone.has(i.itemId)).map((i) => ({
+          title: String(i.title),
+          titleEn: i.titleEn ?? enById.get(i.itemId)?.title_en ?? null,
+          link: itemUrl(i.itemId),
+        })),
       })).filter((s) => s.items.length > 0),
     };
   });
@@ -718,8 +826,12 @@ export { siteUrl };
 
 export function reportNavigation(kind: ReportKind, index: ReportIndexEntry[], key: string): ReportNavigationEntry[] {
   const at = index.findIndex((e) => e.key === key);
-  return index.map((entry, n) => ({ key: entry.key, issueNumber: entry.issueNumber,
-    ...(kind !== "daily" || entry.key.slice(0, 7) === key.slice(0, 7) || n < 3 || Math.abs(n - at) <= 1 ? { title: entry.title } : {}),
+  return index.map((entry, n) => ({
+    key: entry.key,
+    issueNumber: entry.issueNumber,
+    ...(kind !== "daily" || entry.key.slice(0, 7) === key.slice(0, 7) || n < 3 || Math.abs(n - at) <= 1
+      ? { title: entry.title, ...(entry.titleEn ? { titleEn: entry.titleEn } : {}) }
+      : {}),
   }));
 }
 
@@ -728,5 +840,10 @@ export async function loadReportNavigation(kind: ReportKind, key: string) {
 }
 
 export async function loadReportMonth(kind: ReportKind, month: string) {
-  return (await listReports(kind)).filter((e) => e.key.startsWith(month)).map(({ key, issueNumber, title }) => ({ key, issueNumber, title }));
+  return (await listReports(kind)).filter((e) => e.key.startsWith(month)).map(({ key, issueNumber, title, titleEn }) => ({
+    key,
+    issueNumber,
+    title,
+    ...(titleEn ? { titleEn } : {}),
+  }));
 }
