@@ -137,8 +137,9 @@ test("Pages preserves combined filters, scope, pagination, and folded pool group
     assert.ok($all('article[data-item-id="game1"] button[data-group-toggle]').attr("data-snapshot-group"), "pool card carries data-snapshot-group");
 
     const browser = await chromium.launch({ headless: true });
+    const context = await browser.newContext({ serviceWorkers: "block" });
     try {
-      const page = await browser.newPage();
+      const page = await context.newPage();
       page.setDefaultTimeout(4000);
       await page.route("https://example.invalid/gamehot/**", async (route) => {
         const local = new URL(route.request().url()).pathname.slice("/gamehot/".length);
@@ -1541,7 +1542,7 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const pagesBase = "https://qwerwanghao.github.io/gamehot-pages/";
+  const pagesBase = "https://example.invalid/gamehot-pages/";
   try {
     const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", pagesBase, "--output", output], {
       env: { ...process.env, MEDIA_BASE_URL: "" },
@@ -1576,8 +1577,9 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
 
     // 2) Playwright verification: default EN, live toggle to ZH, reload persistence, ?lang=en override, and bilingual static search.
     const browser = await chromium.launch({ headless: true });
+    const context = await browser.newContext({ serviceWorkers: "block" });
     try {
-      const page = await browser.newPage();
+      const page = await context.newPage();
       await page.route(`${pagesBase}**`, async (route) => {
         const reqUrl = new URL(route.request().url());
         const rel = reqUrl.pathname.slice("/gamehot-pages/".length);
@@ -1592,14 +1594,14 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
       await page.locator("main h1").waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "en");
       assert.equal(await page.locator("main h1").textContent(), "Featured Gaming News");
-      assert.equal(await page.locator('aside nav a[href="https://qwerwanghao.github.io/gamehot-pages/all/"]').first().textContent(), "All News");
+      assert.equal(await page.locator(`aside nav a[href="${pagesBase}all/"]`).first().textContent(), "All News");
 
       // Switch to ZH via pill LanguageSwitch -> content & sidebar chrome update + saved to gamehot-lang.
       await page.locator('[data-lang-choice="zh"]').click();
       await page.waitForFunction(() => document.documentElement.dataset.lang === "zh");
       assert.equal(await page.locator("main h1").textContent(), "精选游戏动态");
       assert.equal(await page.evaluate(() => document.title), "GAMEHOT 中文");
-      assert.equal(await page.locator('aside nav a[href="https://qwerwanghao.github.io/gamehot-pages/all/"]').first().textContent(), "全部游戏动态");
+      assert.equal(await page.locator(`aside nav a[href="${pagesBase}all/"]`).first().textContent(), "全部游戏动态");
       assert.equal(await page.evaluate(() => localStorage.getItem("gamehot-lang")), "zh");
 
       // Reload persists ZH immediately via pre-paint boot + swap scripts.
@@ -1621,6 +1623,7 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
       await page.locator('article[data-item-id="bi-1"]').waitFor();
       assert.match(await page.locator('article[data-item-id="bi-1"]').textContent() ?? "", /艾尔登法环：黑夜君临/);
     } finally {
+      await context.close();
       await browser.close();
     }
   } finally {
