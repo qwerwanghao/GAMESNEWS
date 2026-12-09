@@ -1,8 +1,9 @@
 // First-party site API (/api/site/*). Not a public API: it may evolve with the website,
 // but it is served from the same public read layer as v1, RSS and MCP.
 import type { MentionTarget } from "./mentions.ts";
+import type { SiteLang } from "./locale.ts";
 import type { CategoryKey, ChannelKey, SectionKey } from "./taxonomy.ts";
-import { isoWeekRange, monthDay } from "./time.ts";
+import { MONTHS_EN, isoWeekRange, monthDay } from "./time.ts";
 
 export interface SourceRef {
   /** The name readers see (publication/rules.ts publicSourceName), as is every source name here. */
@@ -69,15 +70,20 @@ export interface XPostView {
 export interface StoryRef {
   publicId: string;
   title: string;
+  titleEn?: string | null;
 }
 
 /** What every site answer about an article carries; a card and a page each add the X post in their own form. */
 export interface ItemSummary {
   id: string;
   title: string;
+  titleEn?: string | null;
   originalTitle: string | null;
   summary: string | null;
+  summaryEn?: string | null;
   reason: string | null;
+  reasonEn?: string | null;
+  sourceLanguage?: "zh" | "en" | "other";
   source: SourceRef;
   links: { original: string };
   publishedAt: string | null;
@@ -93,7 +99,8 @@ export interface ItemSummary {
 }
 
 /** The fields rendered by a site feed card; full original text lives in the item detail. */
-export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel" | "image"> {
+export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "titleEn" | "summary" | "summaryEn" | "reason" | "reasonEn" | "sourceLanguage" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel" | "image"> {
+  originalTitle?: string | null;
   x: (Pick<XPostView, "authorName" | "handle" | "avatarUrl" | "avatarSrcSet" | "media" | "article"> & {
     quoted: Omit<NonNullable<XPostView["quoted"]>, "url"> | null;
   }) | null;
@@ -101,7 +108,7 @@ export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "sum
    * A selected report whose fact is represented by another report (全部动态 and search): that report,
    * so the card can say "同一件事，精选收录的是《…》" instead of claiming a seat of its own.
    */
-  sameEvent?: { id: string; title: string } | null;
+  sameEvent?: { id: string; title: string; titleEn?: string | null } | null;
   /** Other public reports folded under this fact in 全部动态 / search. */
   group?: GroupInfo | null;
 }
@@ -129,6 +136,7 @@ export interface TimelineCard {
 export interface HotStripEntry {
   rank: number;
   title: string;
+  titleEn?: string | null;
   heat: number;
   trend: "up" | "down" | "flat" | "new" | "unknown";
   storyPublicId: string | null;
@@ -178,7 +186,7 @@ export interface SiteItemDetail extends ItemSummary {
   /** The post with all its media; its text is the body, and the post it quotes is set as that body is. */
   x: (Omit<XPostView, "text" | "translation" | "quoted"> & { quoted: QuotedPostView | null }) | null;
   /** Selected, but its fact's seat is held by this report: marked 同事件, without a reason of its own. */
-  sameEvent?: { id: string; title: string } | null;
+  sameEvent?: { id: string; title: string; titleEn?: string | null } | null;
   readingMode: "full" | "summary-only";
   author: string | null;
   /** Whitelisted HTML of the language shown; the other one is null. */
@@ -206,6 +214,8 @@ export interface SiteItemDetail extends ItemSummary {
 export interface GroupReport {
   id: string;
   title: string;
+  titleEn?: string | null;
+  sourceLanguage?: "zh" | "en" | "other";
   source: SourceRef;
   timelineAt: string;
   originalUrl: string;
@@ -247,8 +257,10 @@ export interface HotEntryView {
   spark: Array<number | null>;
   /** A card excerpt of the story's AI digest, else its fact statement; full text is on the event page. */
   summary: string | null;
+  summaryEn?: string | null;
   /** The latest development, one line. */
   latest: string | null;
+  latestEn?: string | null;
   /** A picture from the story's public reports (the representative first), for the leading cards. */
   cover: { url: string; srcSet?: string; width: number | null; height: number | null } | null;
 }
@@ -268,7 +280,10 @@ export interface HeatPoint {
 export interface StoryReportView {
   id: string;
   title: string;
+  titleEn?: string | null;
   summary: string | null;
+  summaryEn?: string | null;
+  sourceLanguage?: "zh" | "en" | "other";
   source: SourceRef & { firstParty: boolean };
   publishedAt: string;
   selected: boolean;
@@ -278,6 +293,7 @@ export interface StoryReportView {
 export interface StoryFactView {
   factId: string;
   title: string;
+  titleEn?: string | null;
   firstReportAt: string;
   reportCount: number;
   representative: StoryReportView;
@@ -293,18 +309,23 @@ export const STORY_INDEX_MIN_REPORTS = 2;
 export interface StoryDetail {
   publicId: string;
   title: string;
+  titleEn?: string | null;
   status: "active" | "watching" | "settled";
   reportCount: number;
   sourceCount: number;
   firstReportAt: string | null;
   latestAt: string | null;
   digest: string | null;
+  digestEn?: string | null;
   digestUpdatedAt: string | null;
   /** The story's own factual summary, when it has one. */
   summary: string | null;
+  summaryEn?: string | null;
   /** Without a digest or summary: the summary of the report the story started from. */
   excerpt: { text: string; sourceName: string } | null;
+  excerptEn?: { text: string; sourceName: string } | null;
   latest: string | null;
+  latestEn?: string | null;
   /** The current public report supplying latest; never inferred from an independently generated digest. */
   latestReport: { id: string } | null;
   whyHot: {
@@ -331,9 +352,23 @@ export type ReportKind = "daily" | "weekly" | "monthly";
 
 /** What each kind of report is called. */
 export const REPORT_NAMES: Record<ReportKind, string> = { daily: "日报", weekly: "周报", monthly: "月报" };
+export const REPORT_NAMES_EN: Record<ReportKind, string> = { daily: "Daily", weekly: "Weekly", monthly: "Monthly" };
 
-/** An issue's date as Chinese readers write and search it: "10月17日", "10月12日—18日" (or "9月28日—10月4日"), "2026年10月". */
-export function reportDateLabel(kind: ReportKind, key: string): string {
+export function reportName(kind: ReportKind, lang: SiteLang = "zh"): string {
+  return lang === "en" ? REPORT_NAMES_EN[kind] : REPORT_NAMES[kind];
+}
+
+/** An issue's date as readers write and search it: "10月17日" / "Oct 17", "10月12日—18日" / "Oct 12 – 18", "2026年10月" / "Oct 2026". */
+export function reportDateLabel(kind: ReportKind, key: string, lang: SiteLang = "zh"): string {
+  if (lang === "en") {
+    if (kind === "daily") return monthDay(key, undefined, "en");
+    if (kind === "monthly") return `${MONTHS_EN[Number(key.slice(5, 7)) - 1] ?? key.slice(5, 7)} ${key.slice(0, 4)}`;
+    const { start, end } = isoWeekRange(key)!;
+    const sameMonth = start.slice(5, 7) === end.slice(5, 7);
+    return sameMonth
+      ? `${monthDay(start, undefined, "en")} – ${Number(end.slice(8, 10))}`
+      : `${monthDay(start, undefined, "en")} – ${monthDay(end, undefined, "en")}`;
+  }
   if (kind === "daily") return monthDay(key);
   if (kind === "monthly") return `${key.slice(0, 4)}年${Number(key.slice(5, 7))}月`;
   const { start, end } = isoWeekRange(key)!;
@@ -343,7 +378,10 @@ export function reportDateLabel(kind: ReportKind, key: string): string {
 export interface ReportCitation {
   itemId: string | null;
   title: string;
+  titleEn?: string | null;
   summary: string | null;
+  summaryEn?: string | null;
+  sourceLanguage?: "zh" | "en" | "other";
   sourceName: string;
   sourceUrl: string;
   sourceIconUrl: string | null;
@@ -370,20 +408,24 @@ export interface ReportDetail {
   /** The issue's place among the existing issues of its kind, oldest first ("第 N 期"). */
   issueNumber: number;
   title: string;
+  titleEn?: string | null;
   generatedAt: string;
-  lead: { title: string; leadParagraph: string } | null;
+  lead: { title: string; titleEn?: string | null; leadParagraph: string; leadParagraphEn?: string | null } | null;
+  leadTitleEn?: string | null;
+  leadParagraphEn?: string | null;
   /** The still-public item the front page leads with (its headline links there). */
   leadItemId: string | null;
   overview: string | null;
+  overviewEn?: string | null;
   highlights: ReportCitation[];
   /** As edited: daily categories, weekly and monthly themes. */
-  sections: Array<{ label: string; summary: string | null; items: ReportCitation[] }>;
+  sections: Array<{ label: string; labelEn?: string | null; summary: string | null; summaryEn?: string | null; items: ReportCitation[] }>;
   flashes: ReportCitation[];
   /**
    * The front page's picture: from the lead item (a daily's lead, a weekly or monthly's first highlight),
    * else from another public report of that event. Captioned with the story when it is not the lead's own.
    */
-  cover: { url: string; srcSet?: string; width: number | null; height: number | null; caption: string | null } | null;
+  cover: { url: string; srcSet?: string; width: number | null; height: number | null; caption: string | null; captionEn?: string | null } | null;
   metrics: Record<string, number>;
   readingMinutes: number;
   prev: string | null;
@@ -396,6 +438,7 @@ export interface ReportIndexEntry {
   key: string;
   issueNumber: number;
   title: string | null;
+  titleEn?: string | null;
   count: number;
 }
 
@@ -424,9 +467,11 @@ export interface SiteMeta {
 export interface ChangelogRelease {
   date: string;
   time: string;
-  kind: "更新" | "优化" | "公告" | "下线";
+  kind: "更新" | "优化" | "修复" | "公告" | "下线";
   title: string;
+  titleEn?: string;
   body: string[];
+  bodyEn?: string[];
   /** A notice readers must act on: drawn in the warning red so it cannot be skimmed past. */
   urgent?: true;
   /** A major release's long form, drawn by the site's own drawing when it ships one; its shape is the site's. */
@@ -463,12 +508,12 @@ export interface SiteStats {
   /** Enabled sources in a daily shuffle, for the about page's river: one line per source. */
   sampleSources: Array<{ name: string; kind: string; heatOnly: boolean }>;
   /** The latest 精选, newest first. */
-  latest: Array<{ id: string; title: string; source: string }>;
+  latest: Array<{ id: string; title: string; titleEn?: string | null; source: string }>;
 }
 
 export interface StoryFollowup {
   factId: string;
-  representative: { id: string; title: string; source: { name: string }; timelineAt: string };
+  representative: { id: string; title: string; titleEn?: string | null; source: { name: string }; timelineAt: string };
 }
 export interface StoryFollowupsResponse { items: StoryFollowup[]; more: boolean }
 
@@ -483,7 +528,7 @@ export interface ItemAvailability {
 }
 
 /** An issue in the archive and the calendar, numbered in its whole series; closed daily months omit their titles. */
-export interface ReportNavigationEntry { key: string; issueNumber: number; title?: string | null; count?: number }
+export interface ReportNavigationEntry { key: string; issueNumber: number; title?: string | null; titleEn?: string | null; count?: number }
 
 // Topics
 
@@ -492,12 +537,15 @@ export type TopicGroupKey = "company" | "field" | "genre";
 export interface TopicGroup {
   key: TopicGroupKey;
   name: string;
+  nameEn?: string;
   blurb: string;
+  blurbEn?: string;
 }
 
 export interface TopicLink {
   slug: string;
   name: string;
+  nameEn?: string;
 }
 
 /** A mark drawn beside a name: its logo, or a monogram when there is none. */
@@ -514,6 +562,7 @@ export interface Brand {
 export interface TopicSummary extends TopicLink {
   group: TopicGroupKey;
   definition: string;
+  definitionEn?: string;
   /** Companies: their logo mark where the site has one, else their initial. */
   brand: Brand | null;
   /** Selected reports, one per fact (as v1 and RSS count the selected set). */
@@ -523,7 +572,7 @@ export interface TopicSummary extends TopicLink {
   /** Enough content to be listed and indexed. */
   indexable: boolean;
   /** The newest selected report. */
-  latest: { title: string; at: string } | null;
+  latest: { title: string; titleEn?: string | null; at: string } | null;
 }
 
 export interface TopicsResponse {
@@ -536,11 +585,11 @@ export interface TopicsResponse {
 /** Phone search only needs links, not the topic pages or full hot ranking. */
 export interface SearchSuggestions {
   topics: Array<TopicLink & { group: TopicGroupKey }>;
-  hot: Array<{ rank: number; title: string; to: string; image?: ImageView | null }>;
+  hot: Array<{ rank: number; title: string; titleEn?: string | null; to: string; image?: ImageView | null }>;
 }
 
 export interface TopicPage {
-  topic: TopicSummary & { groupName: string; /** Every listed report, selected or not. */ poolTotal: number };
+  topic: TopicSummary & { groupName: string; groupNameEn?: string; /** Every listed report, selected or not. */ poolTotal: number };
   /** The site's modules' parts of the page, under their names; each module's web part draws its own. */
   modules: Record<string, unknown>;
   items: FeedItemSummary[];

@@ -9,11 +9,12 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { load } from "cheerio";
 import { mediaIdentity } from "./pages-media.ts";
 import { BLOCK, LIMITS, SnapshotFileReservations, allocatedFileBytes, directoriesOf, type DimensionKey } from "./pages-budget.ts";
-import { SITE } from "@aihot/site";
+import { SITE, siteCopy } from "@aihot/site";
 import { PAGES_MODULES } from "@aihot/site/modules/pages";
+import { isChineseText, type SiteLang } from "../packages/contracts/src/locale.ts";
 import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { isChannelKey } from "../packages/contracts/src/taxonomy.ts";
-import { CATEGORIES } from "../industry/taxonomy.ts";
+import { CATEGORIES, localizeTag } from "../industry/taxonomy.ts";
 import { isHardwareReport } from "../industry/discovery.ts";
 import { SECTION_KEYS, sectionOf } from "../industry/sections.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
@@ -25,7 +26,17 @@ import type { V1ItemsResult } from "../packages/backend/src/publication/v1.ts";
 
 type Item = V1ItemsResult["items"][number];
 type Timeline = TimelineResponse;
-type PoolItem = Pick<Item, "id" | "title" | "summary" | "reason" | "category" | "source" | "score" | "selected" | "publishedAt"> & { timelineAt: string; tags: string[]; channel: "news" | "x"; image?: unknown; group?: Timeline["cards"][number]["group"] };
+type PoolItem = Pick<Item, "id" | "title" | "originalTitle" | "summary" | "reason" | "category" | "source" | "score" | "selected" | "publishedAt"> & {
+  titleEn?: string | null;
+  summaryEn?: string | null;
+  reasonEn?: string | null;
+  sourceLanguage?: "zh" | "en" | "other";
+  timelineAt: string;
+  tags: string[];
+  channel: "news" | "x";
+  image?: unknown;
+  group?: Timeline["cards"][number]["group"];
+};
 type Pool = { pageCount: number; items: PoolItem[] };
 
 const { values } = parseArgs({ options: {
@@ -94,7 +105,10 @@ const sections: ReadonlySet<string> = new Set(SECTION_KEYS);
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const topicPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const backRoutes: Record<string, string> = Object.assign(
-  { "精选": "", "全部": "all/", "热点": "hot/", "日报": "daily/", "全部主题": "topics/", "我的": "more/" },
+  {
+    "精选": "", "全部": "all/", "热点": "hot/", "日报": "daily/", "全部主题": "topics/", "我的": "more/",
+    Featured: "", All: "all/", Hot: "hot/", Daily: "daily/", "All Topics": "topics/", More: "more/",
+  },
   ...PAGES_MODULES.map((module) => module.backRoutes ?? {}),
 );
 const publicUrl = (part = "") => new URL(part, site).href;
@@ -280,6 +294,11 @@ function inputFor(outputRoute: string): string {
   if (bits[0] === "all" && bits[1] === "page") return `/all?page=${bits[2]}`;
   return outputRoute ? `/${outputRoute.replace(/\/$/, "")}` : "/";
 }
+function withLangZh(inputRoute: string): string {
+  const target = routeUrl(inputRoute);
+  target.searchParams.set("lang", "zh");
+  return `${target.pathname}${target.search}`;
+}
 async function batches<T>(values: T[], task: (value: T) => Promise<void>, size = 6) {
   for (let i = 0; i < values.length; i += size) await Promise.all(values.slice(i, i + size).map(task));
 }
@@ -387,53 +406,52 @@ for (const [route, current] of timelines) {
     current.dayCounts[day] = (current.dayCounts[day] ?? 0) + 1;
   }
 }
-for (const [route, currentTimeline] of timelines) {
-  const $ = load(pageMarkup(route)!);
-  const first = $("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).first();
-  if (first.length) {
-    first.before('<span data-snapshot-timeline-anchor=""></span>');
-    $("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).remove();
-    const groups = new Map<string, Timeline["cards"]>();
-    for (const card of currentTimeline.cards) {
-      const day = beijingDate(card.anchorAt);
-      const group = groups.get(day) ?? [];
-      group.push(card);
-      groups.set(day, group);
-    }
-    let pictured = 0;
-    let groupIndex = 0;
-    for (const [day, cards] of groups) {
-      const wrapped = load(renderTimelineSection(day, beijingDate(Date.now()), currentTimeline.dayCounts[day] ?? cards.length, groupIndex === 0));
-      const section = wrapped("section").first();
-      for (const card of cards) {
-        const isPictured = !(card.item.channel === "x" && !!card.item.x) && !!card.item.image;
-        const imagePriority = isPictured ? (pictured === 0 ? "high" : pictured < 3 ? "eager" : undefined) : undefined;
-        if (isPictured) pictured++;
-        const rendered = load(renderTimelineSlot(card, currentTimeline.filters, imagePriority));
-        const slot = rendered("li[data-card-key]").first();
-        if (card.group?.memberIds?.length) slot.attr("data-snapshot-member-ids", JSON.stringify(card.group.memberIds.filter((id) => idPattern.test(id))));
-        if (card.group && idPattern.test(card.group.factId) && (card.group.additionalSourceCount > 0 || card.group.reportCount > 1)) {
-          const query = routeUrl(inputFor(route)).searchParams;
-          const target = `/api/site/groups/${encodeURIComponent(card.group.factId)}/reports${query.size ? `?${query}` : ""}`;
-          const groupKey = createHash("sha256").update(target).digest("hex").slice(0, 20);
-          groupRequests.set(groupKey, target);
-          const groupButtons = slot.find("button[data-group-toggle]");
-          (groupButtons.length ? groupButtons : slot.find("button[aria-expanded]").filter((_i, el) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test(rendered(el).text().trim())))
-            .attr("data-snapshot-group", groupKey).removeAttr("aria-haspopup");
-        }
-        if (slot.length) section.find("ol").first().append(rendered.html(slot));
-      }
-      $("[data-snapshot-timeline-anchor]").before(wrapped.html(section));
-      groupIndex++;
-    }
-    $("[data-snapshot-timeline-anchor]").remove();
-    stagePage(route, $.html());
-  }
+const GROUP_TOGGLE_TEXT = /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道|\d+\s+more\s+sources?|\d+\s+reports?)$/i;
+function findGroupToggles(root: ReturnType<typeof load>, scope?: ReturnType<ReturnType<typeof load>>) {
+  const container = scope ?? root("body");
+  const marked = container.find("button[data-group-toggle]");
+  return marked.length ? marked : container.find("button[aria-expanded]").filter((_i, el) => GROUP_TOGGLE_TEXT.test(root(el).text().trim()));
 }
-for (const route of [...pages.keys()].filter((r) => r === "all/" || r.startsWith("all/page/") || r.startsWith("filtered/all/"))) {
-  const markup = pageMarkup(route);
-  if (!markup) continue;
-  const $ = load(markup);
+function injectTimeline($: ReturnType<typeof load>, currentTimeline: Timeline, route: string, lang: SiteLang) {
+  const first = $("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).first();
+  if (!first.length) return false;
+  first.before('<span data-snapshot-timeline-anchor=""></span>');
+  $("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).remove();
+  const groups = new Map<string, Timeline["cards"]>();
+  for (const card of currentTimeline.cards) {
+    const day = beijingDate(card.anchorAt);
+    const group = groups.get(day) ?? [];
+    group.push(card);
+    groups.set(day, group);
+  }
+  let pictured = 0;
+  let groupIndex = 0;
+  for (const [day, cards] of groups) {
+    const wrapped = load(renderTimelineSection(day, beijingDate(Date.now()), currentTimeline.dayCounts[day] ?? cards.length, groupIndex === 0, lang));
+    const section = wrapped("section").first();
+    for (const card of cards) {
+      const isPictured = !(card.item.channel === "x" && !!card.item.x) && !!card.item.image;
+      const imagePriority = isPictured ? (pictured === 0 ? "high" : pictured < 3 ? "eager" : undefined) : undefined;
+      if (isPictured) pictured++;
+      const rendered = load(renderTimelineSlot(card, currentTimeline.filters, imagePriority, lang));
+      const slot = rendered("li[data-card-key]").first();
+      if (card.group?.memberIds?.length) slot.attr("data-snapshot-member-ids", JSON.stringify(card.group.memberIds.filter((id) => idPattern.test(id))));
+      if (card.group && idPattern.test(card.group.factId) && (card.group.additionalSourceCount > 0 || card.group.reportCount > 1)) {
+        const query = routeUrl(inputFor(route)).searchParams;
+        const target = `/api/site/groups/${encodeURIComponent(card.group.factId)}/reports${query.size ? `?${query}` : ""}`;
+        const groupKey = createHash("sha256").update(target).digest("hex").slice(0, 20);
+        groupRequests.set(groupKey, target);
+        findGroupToggles(rendered, slot).attr("data-snapshot-group", groupKey).removeAttr("aria-haspopup");
+      }
+      if (slot.length) section.find("ol").first().append(rendered.html(slot));
+    }
+    $("[data-snapshot-timeline-anchor]").before(wrapped.html(section));
+    groupIndex++;
+  }
+  $("[data-snapshot-timeline-anchor]").remove();
+  return true;
+}
+function injectPoolGroups($: ReturnType<typeof load>, route: string, allowNewRequests = true) {
   let changed = false;
   const query = routeUrl(inputFor(route)).searchParams;
   query.delete("page");
@@ -442,17 +460,38 @@ for (const route of [...pages.keys()].filter((r) => r === "all/" || r.startsWith
     const id = article.attr("data-item-id") ?? "";
     const group = poolItems.get(id)?.group;
     if (!group || !idPattern.test(group.factId) || (group.additionalSourceCount <= 0 && group.reportCount <= 1)) return;
-    const buttons = article.find("button[data-group-toggle]");
-    const toggle = buttons.length ? buttons : article.find("button[aria-expanded]").filter((_j, btn) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test($(btn).text().trim()));
+    const toggle = findGroupToggles($, article);
     if (!toggle.length) return;
     const target = `/api/site/groups/${encodeURIComponent(group.factId)}/reports${query.size ? `?${query}` : ""}`;
     const groupKey = createHash("sha256").update(target).digest("hex").slice(0, 20);
-    if (!groupRequests.has(groupKey) && groupRequests.size >= LIMITS.dimensions.groups.routes) return;
+    if (!groupRequests.has(groupKey) && (!allowNewRequests || groupRequests.size >= LIMITS.dimensions.groups.routes)) return;
     groupRequests.set(groupKey, target);
     toggle.attr("data-snapshot-group", groupKey).removeAttr("aria-haspopup");
     changed = true;
   });
-  if (changed) stagePage(route, $.html());
+  return changed;
+}
+function injectHotStrip($: ReturnType<typeof load>, entries: NonNullable<HotResponse>["entries"], lang: SiteLang) {
+  if (!entries.length || entries.length >= 3 || $("#hot-topics").length) return false;
+  const strip = renderHotStrip(entries.map((entry) => ({
+    rank: entry.rank, title: entry.story.title, titleEn: entry.story.titleEn ?? null, heat: entry.heat, trend: entry.trend,
+    storyPublicId: entry.story.publicId, itemId: null,
+    participants: entry.participants, participantCount: entry.participantCount,
+  })), lang);
+  const firstDay = $("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).first();
+  if (firstDay.length) firstDay.parent().before(strip);
+  else $("main .pb-6").first().append(strip);
+  return true;
+}
+for (const [route, currentTimeline] of timelines) {
+  const $ = load(pageMarkup(route)!);
+  if (injectTimeline($, currentTimeline, route, "en")) stagePage(route, $.html());
+}
+for (const route of [...pages.keys()].filter((r) => r === "all/" || r.startsWith("all/page/") || r.startsWith("filtered/all/"))) {
+  const markup = pageMarkup(route);
+  if (!markup) continue;
+  const $ = load(markup);
+  if (injectPoolGroups($, route, true)) stagePage(route, $.html());
 }
 if (groupRequests.size > LIMITS.dimensions.groups.routes) throw new Error("Pages groups route ceiling exceeded");
 await batches([...groupRequests], async ([key, target]) => {
@@ -465,23 +504,23 @@ await batches([...groupRequests], async ([key, target]) => {
 // AIHOT hides the strip until it has three stories. A new GAMEHOT can have fewer;
 // use the same component and the real public ranking instead of hiding those stories.
 if (hot?.entries.length && hot.entries.length < 3) {
-  const strip = renderHotStrip(hot.entries.map((entry) => ({
-    rank: entry.rank, title: entry.story.title, heat: entry.heat, trend: entry.trend,
-    storyPublicId: entry.story.publicId, itemId: null,
-    participants: entry.participants, participantCount: entry.participantCount,
-  })));
   for (const route of ["", ...selectedFilters]) {
     const $ = load(pageMarkup(route)!);
-    if ($("#hot-topics").length) continue;
-    const firstDay = $("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).first();
-    if (firstDay.length) firstDay.parent().before(strip);
-    else $("main .pb-6").first().append(strip);
-    stagePage(route, $.html());
+    if (injectHotStrip($, hot.entries, "en")) stagePage(route, $.html());
   }
 }
 
 const feedTitles: Record<string, string> = {
-  "feed.xml": "精选", "feed/all.xml": "全部动态", "feed/daily.xml": "日报", "feed/weekly.xml": "周报", "feed/monthly.xml": "月报",
+  "feed.xml": "Featured",
+  "feed/all.xml": "All News",
+  "feed/daily.xml": "Daily",
+  "feed/weekly.xml": "Weekly",
+  "feed/monthly.xml": "Monthly",
+  "feed/zh.xml": "精选 (中文)",
+  "feed/zh/all.xml": "全部动态 (中文)",
+  "feed/zh/daily.xml": "日报 (中文)",
+  "feed/zh/weekly.xml": "周报 (中文)",
+  "feed/zh/monthly.xml": "月报 (中文)",
 };
 const feedDocuments = new Map<string, ReturnType<typeof load>>();
 // RSS emits absolute URLs against SITE_URL, which may be a different host or path from --source.
@@ -589,9 +628,11 @@ for (const [feedPath, $] of feedDocuments) {
   $('channel > atom\\:link[rel="self"]').attr("href", publicUrl(feedPath));
   const generator = $("channel > generator");
   generator.text(generator.text().replace(/\s+\(https?:\/\/[^)]+\)$/, ""));
-  if (feedPath === "feed.xml") {
+  if (feedPath === "feed.xml" || feedPath === "feed/zh.xml") {
     const description = $("channel > description");
-    description.text(description.text().replace(/；需要阅读器内全文可改订 \/feed\/full\.xml。$/, "。"));
+    description.text(description.text()
+      .replace(/；需要阅读器内全文可改订 \/feed\/(?:zh\/)?full\.xml。$/, "。")
+      .replace(/;\s*switch to \/feed\/(?:zh\/)?full\.xml[^.]*\./i, "."));
   }
   $("item > description").each((_i, el) => {
     const description = $(el);
@@ -708,7 +749,15 @@ for (const [key, group] of groupReports) {
     if (!idPattern.test(report.id)) return [];
     const external = original(report.originalUrl);
     const available = pages.has(`items/${report.id}/`);
-    return available || external ? [{ id: report.id, title: report.title, source: report.source.name, original: external, available }] : [];
+    return available || external ? [{
+      id: report.id,
+      title: report.title,
+      ...(report.titleEn ? { titleEn: report.titleEn } : {}),
+      ...(report.sourceLanguage ? { sourceLanguage: report.sourceLanguage } : {}),
+      source: report.source.name,
+      original: external,
+      available,
+    }] : [];
   }) }));
 }
 const extraCss = await readFile(new URL("../deploy/pages/static.css", import.meta.url), "utf8");
@@ -728,6 +777,17 @@ function useIcons($: ReturnType<typeof load>) {
     svg.html(`<use href="__GAMEHOT_ICON_SPRITE__#${key}"></use>`);
   });
 }
+function replaceKnownIcons($: ReturnType<typeof load>, spriteHref: string) {
+  if (!iconShapes.size) return;
+  $("svg[viewBox='0 0 24 24']").each((_i, node) => {
+    const svg = $(node);
+    if (!svg.children().length || svg.children().toArray().some((shape) => !/^(?:circle|ellipse|line|path|polygon|polyline|rect)$/.test(shape.tagName))) return;
+    const shape = svg.html()?.trim();
+    if (!shape || shape.length < 80 || /(?:id|style|href|class|on[a-z]+)=|url\(/i.test(shape)) return;
+    const key = `icon-${createHash("sha256").update(shape).digest("hex").slice(0, 20)}`;
+    if (iconShapes.has(key)) svg.html(`<use href="${spriteHref}#${key}"></use>`);
+  });
+}
 for (const route of pages.keys()) {
   const $ = load(pageMarkup(route)!);
   useIcons($);
@@ -741,8 +801,9 @@ if (iconShapes.size) await emit(spritePath, spriteContent);
 // Required HTML and data are rendered after media remapping. Reserve their exact file slots now.
 const homeTimelineBucket = "assets/timeline/home/";
 const firstChunkSize = 15;
-function homeTimelineParts($: ReturnType<typeof load>) {
-  const sections = $("main section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? ""));
+function homeTimelineParts($: ReturnType<typeof load>, rootScope?: ReturnType<ReturnType<typeof load>>) {
+  const scope = rootScope ?? $("main");
+  const sections = scope.find("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? ""));
   let seen = 0;
   const parts = sections.toArray().map((el) => {
     const section = $(el);
@@ -987,16 +1048,26 @@ const index = [...poolItems.values()].map((item) => {
     sourceLink = $("main a[data-original-link][href]").first().attr("href")?.trim()
       || $("main a[href]").filter((_i, el) => {
         const text = $(el).text().trim();
-        return text === "打开原文" || text === "在 X 查看原推";
+        return ["打开原文", "在 X 查看原推", "Open original", "Read original", "View on X"].includes(text);
       }).first().attr("href")?.trim()
       || "";
   }
   const tags = isHardwareReport(item.title, item.tags) && !item.tags.includes("游戏硬件") ? [...item.tags, "游戏硬件"] : item.tags;
   const image = mediaImage(item.image);
   const section = sectionOf({ category: item.category });
+  const titleEn = item.titleEn ?? (!isChineseText(item.originalTitle) ? item.originalTitle : null);
   return {
-    id: item.id, title: item.title, summary: item.summary, reason: item.reason, category: item.category,
+    id: item.id,
+    title: item.title,
+    ...(titleEn ? { titleEn } : {}),
+    summary: item.summary,
+    ...(item.summaryEn ? { summaryEn: item.summaryEn } : {}),
+    reason: item.reason,
+    ...(item.reasonEn ? { reasonEn: item.reasonEn } : {}),
+    ...(item.sourceLanguage ? { sourceLanguage: item.sourceLanguage } : {}),
+    category: item.category,
     tags,
+    tagsEn: tags.map((tag) => localizeTag(tag, "en")),
     section,
     source: item.source.name, score: item.score, selected: item.selected, channel: item.channel, firstParty: firstPartyIds.has(item.id),
     time: beijingStamp(item.publishedAt ?? item.timelineAt), day: beijingDate(item.timelineAt), original: original(sourceLink),
@@ -1006,7 +1077,9 @@ const index = [...poolItems.values()].map((item) => {
 }).filter((item) => item.available || item.original);
 await emit("search-index.json", JSON.stringify(index));
 
-const themeInit = `(function(){try{var m=localStorage.getItem('gamehot-theme')||'system';var d=m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');document.documentElement.setAttribute('data-font',localStorage.getItem('gamehot-font')==='browser'?'browser':'system')}catch(e){}})();`;
+const bootInit = `(function(){try{var p=new URLSearchParams(location.search).get('lang');var l=p==='zh'||p==='en'?p:(localStorage.getItem('gamehot-lang')==='zh'?'zh':'en');if(p==='zh'||p==='en')try{localStorage.setItem('gamehot-lang',l)}catch(e){}document.documentElement.setAttribute('data-lang',l);document.documentElement.lang=l==='zh'?'zh-CN':'en';var m=localStorage.getItem('gamehot-theme')||'system';var d=m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');document.documentElement.setAttribute('data-font',localStorage.getItem('gamehot-font')==='browser'?'browser':'system')}catch(e){}})();`;
+const zhSwapInit = `(function(){try{if(document.documentElement.getAttribute('data-lang')!=='zh')return;var m=document.getElementById('main'),zh=document.getElementById('snapshot-lang-zh');if(!m||!zh)return;var en=document.createElement('template');en.id='snapshot-lang-en';en.setAttribute('data-title',document.title);en.innerHTML=m.innerHTML;m.after(en);m.innerHTML=zh.innerHTML;var t=zh.getAttribute('data-title');if(t)document.title=t;zh.remove()}catch(e){}})();`;
+const escapeAttr = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const speculationRules = JSON.stringify({
   prefetch: [{
     where: {
@@ -1026,13 +1099,10 @@ const speculationRules = JSON.stringify({
     eagerness: "moderate",
   }],
 });
-for (const route of [...pages.keys()].sort()) {
-  const $ = load(pageMarkup(route)!.replaceAll("__GAMEHOT_ICON_SPRITE__", publicUrl(spritePath)));
-  $("script, link[rel=modulepreload], link[rel=manifest], meta[name=aihot-release]").remove();
-  $("html").attr("lang", "zh-CN");
-  $("head").prepend(`<script>${themeInit}</script>`);
-  $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script><script type="speculationrules">${speculationRules}</script>`);
-  if (mediaBase.href !== site.href) $("head").append($("<meta>").attr({ name: "snapshot-media-root", content: mediaBase.href }));
+
+function transformDocument($: ReturnType<typeof load>, route: string, lang: SiteLang, injectScripts: boolean) {
+  const reportVisual = reportVisuals.get(route);
+  const itemId = route.match(/^items\/([a-zA-Z0-9_-]+)(?:\/original)?\/$/)?.[1];
   if (route === "about/") {
     const canvas = $("canvas[data-about-river]").first().length ? $("canvas[data-about-river]").first() : $('section[aria-labelledby="how"] canvas').first();
     const river = canvas.parent();
@@ -1040,18 +1110,19 @@ for (const route of [...pages.keys()].sort()) {
       canvas.next("div").remove();
       canvas.replaceWith('<div data-snapshot-river="" class="absolute inset-0"></div>');
       const latestLinks = $("a[data-about-latest]");
-      (latestLinks.length ? latestLinks : $('section[aria-labelledby="how"] a').filter((_i, el) => $(el).find("span").first().text().trim() === "最近精选")).attr("data-snapshot-latest", "");
-      $("head").append(`<script defer src="${publicUrl(riverPath)}"></script>`);
+      (latestLinks.length ? latestLinks : $('section[aria-labelledby="how"] a').filter((_i, el) => ["最近精选", "Latest featured"].includes($(el).find("span").first().text().trim()))).attr("data-snapshot-latest", "");
+      if (injectScripts) $("head").append(`<script defer src="${publicUrl(riverPath)}"></script>`);
     }
-    const subscriptions = $("[data-about-subscriptions]").length ? $("[data-about-subscriptions]") : $("p").filter((_i, el) => $(el).text().trim() === "也可以用 RSS、API、MCP 订阅");
-    if (feedDocuments.size) subscriptions.text("也可以用 RSS 订阅");
+    const subscriptions = $("[data-about-subscriptions]").length ? $("[data-about-subscriptions]") : $("p").filter((_i, el) => ["也可以用 RSS、API、MCP 订阅", "Also available via RSS, API, and MCP"].includes($(el).text().trim()));
+    if (feedDocuments.size) subscriptions.text(lang === "zh" ? "也可以用 RSS 订阅" : "Also available via RSS");
     else subscriptions.remove();
     const copyright = $("[data-about-copyright]").length
       ? $("[data-about-copyright]")
-      : $("p").filter((_i, el) => $(el).text().includes("原文版权归各来源所有") && $(el).find('a[href="/feedback"]').length > 0);
-    copyright.text(`${SITE.name} 是聚合摘要和阅读索引，原文版权归各来源所有。`);
+      : $("p").filter((_i, el) => /原文版权归各来源所有|Copyright belongs to/i.test($(el).text()) && $(el).find('a[href="/feedback"]').length > 0);
+    copyright.text(lang === "zh"
+      ? `${SITE.name} 是聚合摘要和阅读索引，原文版权归各来源所有。`
+      : `${SITE.name} is an editorial digest and reading index. Copyright in original reporting remains with each source.`);
   }
-  const reportVisual = reportVisuals.get(route);
   if (reportVisual) {
     const halftone = $("[data-report-halftone]").first().length
       ? $("[data-report-halftone]").first()
@@ -1061,7 +1132,7 @@ for (const route of [...pages.keys()].sort()) {
       : $("header canvas").filter((_i, el) => $(el).parent().is("div")).first().parent();
     if (halftone.length) halftone.attr("data-snapshot-halftone", "");
     if (dots.length) dots.attr("data-snapshot-dots", "");
-    if (halftone.length || dots.length) {
+    if (injectScripts && (halftone.length || dots.length)) {
       $("body").attr("data-snapshot-report", `report-data/${reportVisual.kind}-${reportVisual.key}.json`);
       $("head").append(`<script defer src="${publicUrl(reportPath)}"></script>`);
     }
@@ -1070,47 +1141,46 @@ for (const route of [...pages.keys()].sort()) {
       // those rows so the native details controls work without a live server.
       const months = new Map(reportVisual.index.map((entry) => [entry.key.slice(0, 7), entry.key]));
       for (const key of months.values()) {
-        const rendered = load(renderReportArchive("daily", reportVisual.index, key));
+        const rendered = load(renderReportArchive("daily", reportVisual.index, key, lang));
         const open = rendered("details[open]").first();
         const title = open.children("summary").text().trim();
-        const target = $('nav[aria-label="日报历史"] details').filter((_i, el) => $(el).children("summary").text().trim() === title).first();
+        const target = $('nav[aria-label="Daily history"] details, nav[aria-label="日报历史"] details')
+          .filter((_i, el) => $(el).children("summary").text().trim() === title).first();
         const rows = open.children("ul").first();
         if (target.length && rows.length && !target.children("ul").length) target.append(rendered.html(rows));
       }
     }
   }
-  $('link[rel="stylesheet"]').each((_i, el) => {
-    const link = $(el);
-    if (link.attr("href") === styleHref) link.attr("href", publicUrl(styleHref.slice(1)));
-  });
-  $('link[rel="canonical"]').attr("href", publicUrl(route));
-  $('meta[property="og:url"]').attr("content", publicUrl(route));
-  const ogPageName = ogPageCardName($('meta[property="og:image"]').attr("content"));
-  const pageOgImage = ogPageName && exportedOgPages.has(ogPageName) ? publicUrl(`og/pages/${ogPageName}.png`) : publicUrl("og/site.png");
-  $('meta[property="og:image"], meta[name="twitter:image"]').attr("content", pageOgImage);
-  const itemId = route.match(/^items\/([a-zA-Z0-9_-]+)(?:\/original)?\/$/)?.[1];
-  if (itemId) $("body").attr("data-snapshot-item", itemId);
   const itemSourceLink = itemId
     ? (original($("main a[data-original-link][href]").first().attr("href") ?? "")
       ?? original(items.get(itemId)?.links.original ?? ""))
     : null;
   if (itemId && route === `items/${itemId}/` && !pages.has(`items/${itemId}/original/`)) {
-    const langNav = $('nav[aria-label="正文语言"]');
+    const langNav = $('nav[aria-label="Article language"], nav[aria-label="正文语言"]');
     const originalTab = langNav.find("a[href]").filter((_i, el) => asLocal($(el).attr("href") ?? "")?.pathname === `/items/${itemId}/original`);
     if (originalTab.length) {
       const notice = $("[data-item-incomplete-translation]").length
         ? $("[data-item-incomplete-translation]")
-        : $("p").filter((_i, el) => $(el).text().trim() === "译文尚不完整，完整内容请切换到原文。");
+        : $("p").filter((_i, el) => {
+            const text = $(el).text().trim();
+            return text === "译文尚不完整，完整内容请切换到原文。" || text.startsWith("Translation is incomplete.");
+          });
       if (itemSourceLink) {
         originalTab.attr({ href: itemSourceLink, target: "_blank", rel: "noopener noreferrer" });
         if (notice.length) {
-          notice.empty().append("译文尚不完整，完整内容请前往")
-            .append($("<a></a>").attr({ href: itemSourceLink, target: "_blank", rel: "noopener noreferrer", class: "underline" }).text("原文链接"))
-            .append("查看。");
+          if (lang === "zh") {
+            notice.empty().append("译文尚不完整，完整内容请前往")
+              .append($("<a></a>").attr({ href: itemSourceLink, target: "_blank", rel: "noopener noreferrer", class: "underline" }).text("原文链接"))
+              .append("查看。");
+          } else {
+            notice.empty().append("Translation is incomplete. View the ")
+              .append($("<a></a>").attr({ href: itemSourceLink, target: "_blank", rel: "noopener noreferrer", class: "underline" }).text("original article"))
+              .append(" for the full text.");
+          }
         }
       } else {
         langNav.remove();
-        if (notice.length) notice.text("译文尚不完整。");
+        if (notice.length) notice.text(lang === "zh" ? "译文尚不完整。" : "Translation is incomplete.");
       }
     }
   }
@@ -1123,8 +1193,11 @@ for (const route of [...pages.keys()].sort()) {
   if (Object.hasOwn(backRoutes, backLabel)) phoneBack.attr("data-snapshot-back", backRoutes[backLabel]!);
   if (route.startsWith("story/")) {
     const story = stories.get(route);
-    const navTargets: Record<string, string> = { "事件概览": "event-overview", "报道时间线": "event-reports", "热度走势": "event-heat" };
-    $('[aria-label="事件内容导航"] [role="tab"]').each((_i, el) => {
+    const navTargets: Record<string, string> = {
+      "事件概览": "event-overview", "报道时间线": "event-reports", "热度走势": "event-heat",
+      Overview: "event-overview", Coverage: "event-reports", Heat: "event-heat",
+    };
+    $('[aria-label="Story navigation"] [role="tab"], [aria-label="事件内容导航"] [role="tab"]').each((_i, el) => {
       const button = $(el);
       const tabKey = button.attr("data-tab-key");
       const target = (tabKey && Object.values(navTargets).includes(tabKey) ? tabKey : null)
@@ -1146,10 +1219,13 @@ for (const route of [...pages.keys()].sort()) {
       });
       const showOfficialBtn = $("button[data-story-show-official]").length
         ? $("button[data-story-show-official]")
-        : $("button").filter((_i, el) => $(el).text().trim() === "在时间线筛选全部官方报道");
+        : $("button").filter((_i, el) => ["在时间线筛选全部官方报道", "Filter all official sources in coverage timeline"].includes($(el).text().trim()));
       if (mapped === story.timeline.length) {
-        const filters: Record<string, string> = { "全部报道": "all", "官方一手": "official", "精选报道": "selected" };
-        $('[aria-label="报道筛选"] [role="tab"]').each((_i, el) => {
+        const filters: Record<string, string> = {
+          "全部报道": "all", "官方一手": "official", "精选报道": "selected",
+          All: "all", Official: "official", Featured: "selected",
+        };
+        $('[aria-label="Filter reports"] [role="tab"], [aria-label="报道筛选"] [role="tab"]').each((_i, el) => {
           const button = $(el);
           const tabKey = button.attr("data-tab-key");
           const filter = (tabKey && Object.values(filters).includes(tabKey) ? tabKey : null)
@@ -1158,14 +1234,14 @@ for (const route of [...pages.keys()].sort()) {
         });
         showOfficialBtn.attr("data-story-show-official", "");
       } else {
-        $('[aria-label="报道筛选"], select[aria-label="报道时间线排序"]').remove();
+        $('[aria-label="Filter reports"], [aria-label="报道筛选"], select[aria-label="Sort coverage timeline"], select[aria-label="报道时间线排序"]').remove();
         showOfficialBtn.remove();
       }
       const developments = new Map(story.developments.map((entry) => [entry.representative.id, entry]));
       const developmentList = $("ol[data-story-developments]").first();
       const developmentSection = developmentList.length
         ? developmentList.closest("section")
-        : $('select[aria-label="事件进展排序"]').closest("section");
+        : $('select[aria-label="Sort developments"], select[aria-label="事件进展排序"]').closest("section");
       let mappedDevelopments = 0;
       (developmentList.length ? developmentList.children("li") : developmentSection.find("ol > li")).each((_i, el) => {
         const row = $(el);
@@ -1174,39 +1250,55 @@ for (const route of [...pages.keys()].sort()) {
         const entry = id ? developments.get(id) : undefined;
         if (entry) { row.attr("data-story-development-at", entry.firstReportAt); mappedDevelopments++; }
       });
-      if (developmentSection.length && mappedDevelopments !== story.developments.length) developmentSection.find('select[aria-label="事件进展排序"]').remove();
+      if (developmentSection.length && mappedDevelopments !== story.developments.length) {
+        developmentSection.find('select[aria-label="Sort developments"], select[aria-label="事件进展排序"]').remove();
+      }
       const heat = $("[data-story-heat-chart]").first().length ? $("[data-story-heat-chart]").first() : $("#event-heat > div").last();
       if (heat.length) {
         heat.attr("data-snapshot-story-heat", JSON.stringify(story.heat));
-        $("head").append(`<script defer src="${publicUrl(storyPath)}"></script>`);
+        if (injectScripts) $("head").append(`<script defer src="${publicUrl(storyPath)}"></script>`);
       }
     } else {
-      $('[aria-label="报道筛选"], select[aria-label="报道时间线排序"], select[aria-label="事件进展排序"]').remove();
+      $('[aria-label="Filter reports"], [aria-label="报道筛选"], select[aria-label="Sort coverage timeline"], select[aria-label="报道时间线排序"], select[aria-label="Sort developments"], select[aria-label="事件进展排序"]').remove();
       ($("button[data-story-show-official]").length
         ? $("button[data-story-show-official]")
-        : $("button").filter((_i, el) => $(el).text().trim() === "在时间线筛选全部官方报道")).remove();
+        : $("button").filter((_i, el) => ["在时间线筛选全部官方报道", "Filter all official sources in coverage timeline"].includes($(el).text().trim()))).remove();
     }
   }
-  if (route === "starred/") $("body").attr("data-snapshot-view", "starred");
   if (route === "changelog/") {
-    $("body").attr("data-snapshot-changelog", "");
     if (!$("[data-changelog-kind]").length) {
       $("main section[id^='d-'] > ol > li").each((_i, el) => {
         const row = $(el);
         const kind = row.children("div").first().children("span").eq(1).text().trim();
-        if (["更新", "优化", "公告", "下线"].includes(kind)) row.attr("data-changelog-kind", kind);
+        const kindMap: Record<string, string> = {
+          "更新": "更新", Update: "更新",
+          "优化": "优化", Improvement: "优化",
+          "修复": "修复", Fix: "修复",
+          "公告": "公告", Notice: "公告",
+          "下线": "下线", Removed: "下线",
+        };
+        if (Object.hasOwn(kindMap, kind)) row.attr("data-changelog-kind", kindMap[kind]!);
       });
     }
     if (!$("[data-changelog-filter]").length) {
-      $("main h2").filter((_i, el) => $(el).text().trim() === "按类型看").closest("section").find("button[aria-pressed]").each((_i, el) => {
+      $("main h2").filter((_i, el) => ["按类型看", "Filter by type"].includes($(el).text().trim())).closest("section").find("button[aria-pressed]").each((_i, el) => {
         const button = $(el);
-        button.attr("data-changelog-filter", button.find("span.flex-1").first().text().trim());
+        const text = button.find("span.flex-1").first().text().trim();
+        const filterMap: Record<string, string> = {
+          All: "全部", "全部": "全部",
+          Update: "更新", "更新": "更新",
+          Improvement: "优化", "优化": "优化",
+          Fix: "修复", "修复": "修复",
+          Notice: "公告", "公告": "公告",
+          Removed: "下线", "下线": "下线",
+        };
+        button.attr("data-changelog-filter", filterMap[text] ?? text);
       });
     }
     // Feedback is not offered on the static site; remove its whole card.
     const feedbackCard = $("[data-changelog-feedback]").length
       ? $("[data-changelog-feedback]")
-      : $("main h2").filter((_i, el) => $(el).text().trim() === "有想法或遇到问题").closest("section");
+      : $("main h2").filter((_i, el) => ["有想法或遇到问题", "Ideas or feedback?"].includes($(el).text().trim())).closest("section");
     feedbackCard.remove();
   }
   $("a[href]").each((_i, el) => {
@@ -1266,13 +1358,10 @@ for (const route of [...pages.keys()].sort()) {
     else link.removeAttr("href");
   });
   $("form[role=search]").attr({ action: publicUrl("search/"), method: "get" });
-  $("button[title='更多操作'], button[aria-label='更多操作'], button[aria-label='导入文件'], button[data-starred-io]").remove();
-  $("button").filter((_i, el) => ["导入文件", "导出"].includes($(el).text().trim())).remove();
+  $("button[title='More actions'], button[aria-label='More actions'], button[title='更多操作'], button[aria-label='更多操作'], button[aria-label='Import'], button[aria-label='导入文件'], button[data-starred-io]").remove();
+  $("button").filter((_i, el) => ["Import", "Export", "导入", "导入文件", "导出"].includes($(el).text().trim())).remove();
   // Keep a real expansion control only when its public group was captured successfully.
-  const groupToggles = $("button[data-group-toggle]").length
-    ? $("button[data-group-toggle]")
-    : $("button[aria-expanded]").filter((_i, el) => /^(?:另外\s*\d+\s*家也报道了|\d+\s*篇报道)/.test($(el).text().trim()));
-  groupToggles.each((_i, el) => {
+  findGroupToggles($).each((_i, el) => {
     const button = $(el);
     if (groupReports.has(button.attr("data-snapshot-group") ?? "")) return;
     const label = $("<span></span>").attr("class", button.attr("class") ?? "").html(button.html() ?? "");
@@ -1302,7 +1391,7 @@ for (const route of [...pages.keys()].sort()) {
   });
   // Without React event handlers, image lightbox buttons would be inert; replace them with
   // links to the exported image (or non-interactive thumbnails when the image was not saved).
-  $("button[data-media-zoom], button[aria-label^='查看大图'], button[aria-label^='查看图片']").each((_i, el) => {
+  $("button[data-media-zoom], button[aria-label^='Enlarge image'], button[aria-label^='View image'], button[aria-label^='查看大图'], button[aria-label^='查看图片']").each((_i, el) => {
     const button = $(el);
     const img = button.find("img").first();
     const href = img.length && img.attr("hidden") === undefined ? (img.attr("src") ?? "") : "";
@@ -1331,6 +1420,94 @@ for (const route of [...pages.keys()].sort()) {
     const avifSet = avif.attr("srcset") ?? "";
     if (!avifSet || (imgSet && avifSet === imgSet)) avif.remove();
   });
+  $("use[href]").each((_i, el) => {
+    const use = $(el);
+    if (use.attr("href")?.startsWith(publicUrl(spritePath) + "#")) return;
+    const local = asLocal(use.attr("href") ?? "");
+    if (local && vectors.has(local.pathname)) use.attr("href", publicUrl(local.pathname.slice(1)) + local.hash);
+    else if (local) use.removeAttr("href");
+  });
+  if (route === "hot/") {
+    // A small source set can yield few corroborated hot stories. Keep that
+    // ranking honest, and show fresh single-source items in a separate list.
+    const heatLabel = lang === "zh"
+      ? (hot?.windowHours ? `近 ${hot.windowHours} 小时热度` : "近期热度")
+      : (hot?.windowHours ? `PAST ${hot.windowHours}H HEAT` : "RECENT HEAT");
+    const hotStatusLabel = $("[data-hot-status-label]").length
+      ? $("[data-hot-status-label]")
+      : $("header").find("div").filter((_i, el) => $(el).children().length > 0 && ["LIVE HEAT", "实时热度"].includes($(el).text().trim()));
+    hotStatusLabel.contents().each((_i, el) => {
+      if (el.type === "text") {
+        el.data = el.data.replace(/LIVE HEAT|实时热度/, heatLabel);
+      }
+    });
+    const recent = pool.items.filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`) && Number.isFinite(Date.parse(item.publishedAt ?? item.timelineAt)))
+      .sort((a, b) => Date.parse(b.publishedAt ?? b.timelineAt) - Date.parse(a.publishedAt ?? a.timelineAt)).slice(0, 4);
+    if (recent.length) {
+      const section = lang === "zh"
+        ? $('<section class="snapshot-hot-recent" aria-label="最新游戏动态"><div class="snapshot-hot-recent-heading"><div><h2>最新游戏动态</h2><p>单条报道，按发布时间排序 · 北京时间</p></div><a>查看全部</a></div><ol></ol></section>')
+        : $('<section class="snapshot-hot-recent" aria-label="Latest Gaming Updates"><div class="snapshot-hot-recent-heading"><div><h2>Latest Gaming Updates</h2><p>Single-source reports, newest first · Beijing Time</p></div><a>View all</a></div><ol></ol></section>');
+      section.find("a").attr("href", publicUrl("all/"));
+      for (const item of recent) {
+        const row = $('<li><span class="snapshot-hot-recent-time"></span><a class="snapshot-hot-recent-title"></a><span class="snapshot-hot-recent-source"></span></li>');
+        row.find(".snapshot-hot-recent-time").text(beijingStamp(item.publishedAt ?? item.timelineAt, lang));
+        const itemTitle = lang === "en"
+          ? (item.titleEn?.trim() || (!isChineseText(item.originalTitle) ? item.originalTitle?.trim() : "") || item.title)
+          : item.title;
+        row.find(".snapshot-hot-recent-title").attr("href", publicUrl(`items/${item.id}/`)).text(itemTitle);
+        row.find(".snapshot-hot-recent-source").text(item.source.name);
+        section.find("ol").append(row);
+      }
+      const rank = $('section[aria-label="Top 3 trending"], section[aria-label="热度前三"]').first();
+      if (rank.length) rank.before(section); else $("#hot-method").before(section);
+    }
+  }
+}
+
+async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title: string } | null> {
+  try {
+    const raw = await detailHtml(withLangZh(inputFor(route)));
+    const $zh = load(raw);
+    $zh("script, link[rel=modulepreload], link[rel=manifest], meta[name=aihot-release], main meta, main link[rel=canonical]").remove();
+    const currentTimeline = timelines.get(route);
+    if (currentTimeline) injectTimeline($zh, currentTimeline, route, "zh");
+    if (route === "all/" || route.startsWith("all/page/") || route.startsWith("filtered/all/")) {
+      injectPoolGroups($zh, route, false);
+    }
+    if (hot?.entries.length && hot.entries.length < 3 && (route === "" || selectedFilters.includes(route))) {
+      injectHotStrip($zh, hot.entries, "zh");
+    }
+    transformDocument($zh, route, "zh", false);
+    replaceKnownIcons($zh, publicUrl(spritePath));
+    const mainHtml = $zh("main#main").html() ?? "";
+    const title = $zh("title").first().text().trim() || SITE.homeTitle;
+    return mainHtml ? { mainHtml, title } : null;
+  } catch {
+    return null;
+  }
+}
+
+await batches([...pages.keys()].sort(), async (route) => {
+  const $ = load(pageMarkup(route)!.replaceAll("__GAMEHOT_ICON_SPRITE__", publicUrl(spritePath)));
+  $("script, link[rel=modulepreload], link[rel=manifest], meta[name=aihot-release]").remove();
+  $("html").attr({ lang: "en", "data-lang": "en" });
+  $("head").prepend(`<script>${bootInit}</script>`);
+  $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script><script type="speculationrules">${speculationRules}</script>`);
+  if (mediaBase.href !== site.href) $("head").append($("<meta>").attr({ name: "snapshot-media-root", content: mediaBase.href }));
+  $('link[rel="stylesheet"]').each((_i, el) => {
+    const link = $(el);
+    if (link.attr("href") === styleHref) link.attr("href", publicUrl(styleHref.slice(1)));
+  });
+  $('link[rel="canonical"]').attr("href", publicUrl(route));
+  $('meta[property="og:url"]').attr("content", publicUrl(route));
+  const ogPageName = ogPageCardName($('meta[property="og:image"]').attr("content"));
+  const pageOgImage = ogPageName && exportedOgPages.has(ogPageName) ? publicUrl(`og/pages/${ogPageName}.png`) : publicUrl("og/site.png");
+  $('meta[property="og:image"], meta[name="twitter:image"]').attr("content", pageOgImage);
+  const itemId = route.match(/^items\/([a-zA-Z0-9_-]+)(?:\/original)?\/$/)?.[1];
+  if (itemId) $("body").attr("data-snapshot-item", itemId);
+  if (route === "starred/") $("body").attr("data-snapshot-view", "starred");
+  if (route === "changelog/") $("body").attr("data-snapshot-changelog", "");
+  transformDocument($, route, "en", true);
   const lcp = $('img[fetchpriority="high"]:not([hidden])').first();
   if (lcp.length) {
     const avif = lcp.closest("picture").children('source[type="image/avif"][srcset]').first();
@@ -1349,13 +1526,6 @@ for (const route of [...pages.keys()].sort()) {
       $("head").append(preload);
     }
   }
-  $("use[href]").each((_i, el) => {
-    const use = $(el);
-    if (use.attr("href")?.startsWith(publicUrl(spritePath) + "#")) return;
-    const local = asLocal(use.attr("href") ?? "");
-    if (local && vectors.has(local.pathname)) use.attr("href", publicUrl(local.pathname.slice(1)) + local.hash);
-    else if (local) use.removeAttr("href");
-  });
   $("link[href]").each((_i, el) => {
     const link = $(el);
     const raw = link.attr("href") ?? "";
@@ -1367,74 +1537,85 @@ for (const route of [...pages.keys()].sort()) {
   });
   const reportKind = route.match(/^(daily|weekly|monthly)\//)?.[1];
   const alternate = reportKind ? `feed/${reportKind}.xml` : route === "all/" ? "feed/all.xml" : "feed.xml";
-  if (feedDocuments.has(alternate) && !$(`link[type="application/rss+xml"][href="${publicUrl(alternate)}"]`).length) {
-    $("head").append($("<link>").attr({ rel: "alternate", type: "application/rss+xml", title: `${SITE.name} — ${feedTitles[alternate]}`, href: publicUrl(alternate) }));
-  }
-  if (route === "hot/") {
-    // A small source set can yield few corroborated hot stories. Keep that
-    // ranking honest, and show fresh single-source items in a separate list.
-    // The live page says the ranking is real time; the snapshot can only claim the window it was
-    // computed over, which the hot response states (or, without it, no window at all).
-    const heatLabel = hot?.windowHours ? `近 ${hot.windowHours} 小时热度` : "近期热度";
-    const hotStatusLabel = $("[data-hot-status-label]").length
-      ? $("[data-hot-status-label]")
-      : $("header").find("div").filter((_i, el) => $(el).children().length > 0 && $(el).text().trim() === "实时热度");
-    hotStatusLabel.contents().each((_i, el) => {
-      if (el.type === "text") el.data = el.data.replace("实时热度", heatLabel);
-    });
-    const recent = pool.items.filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`) && Number.isFinite(Date.parse(item.publishedAt ?? item.timelineAt)))
-      .sort((a, b) => Date.parse(b.publishedAt ?? b.timelineAt) - Date.parse(a.publishedAt ?? a.timelineAt)).slice(0, 4);
-    if (recent.length) {
-      const section = $('<section class="snapshot-hot-recent" aria-label="最新游戏动态"><div class="snapshot-hot-recent-heading"><div><h2>最新游戏动态</h2><p>单条报道，按发布时间排序 · 北京时间</p></div><a>查看全部</a></div><ol></ol></section>');
-      section.find("a").attr("href", publicUrl("all/"));
-      for (const item of recent) {
-        const row = $('<li><span class="snapshot-hot-recent-time"></span><a class="snapshot-hot-recent-title"></a><span class="snapshot-hot-recent-source"></span></li>');
-        row.find(".snapshot-hot-recent-time").text(beijingStamp(item.publishedAt ?? item.timelineAt));
-        row.find(".snapshot-hot-recent-title").attr("href", publicUrl(`items/${item.id}/`)).text(item.title);
-        row.find(".snapshot-hot-recent-source").text(item.source.name);
-        section.find("ol").append(row);
-      }
-      const rank = $('section[aria-label="热度前三"]').first();
-      if (rank.length) rank.before(section); else $("#hot-method").before(section);
+  const zhAlternate = reportKind ? `feed/zh/${reportKind}.xml` : route === "all/" ? "feed/zh/all.xml" : "feed/zh.xml";
+  for (const feedPath of [alternate, zhAlternate]) {
+    if (feedDocuments.has(feedPath) && !$(`link[type="application/rss+xml"][href="${publicUrl(feedPath)}"]`).length) {
+      $("head").append($("<link>").attr({ rel: "alternate", type: "application/rss+xml", title: `${SITE.name} — ${feedTitles[feedPath]}`, href: publicUrl(feedPath) }));
     }
   }
+  const zh = await fetchZhFragment(route);
+  if (zh && $("main#main").length) {
+    $("main#main").after(`<template id="snapshot-lang-zh" data-title="${escapeAttr(zh.title)}">${zh.mainHtml}</template><script>${zhSwapInit}</script>`);
+  }
   await emit(`${route}index.html`, $.html());
-}
+});
 // Keep the first screen small while letting the static selected feed load later cards as the
 // reader scrolls. Each day's remaining cards live in a stable per-day file, so a half-hourly
 // publish rewrites only the days that changed instead of every content-addressed chunk.
 {
   const file = "index.html";
   const $ = load(await readFile(path.join(output, file), "utf8"));
-  const { root, parts } = homeTimelineParts($);
-  const dayHtml = new Map<string, string>();
+  const { root, parts } = homeTimelineParts($, $("main"));
+  const dayHtmlEn = new Map<string, string>();
+  const dayHtmlZh = new Map<string, string>();
   for (const { section, day, removed } of parts) {
     if (removed.length) {
       const fragment = section.clone();
       fragment.find("li[data-card-key]").remove();
       const list = fragment.find("ol").first();
       for (const slot of removed) list.append($.html(slot));
-      dayHtml.set(day, $.html(fragment));
+      dayHtmlEn.set(day, $.html(fragment));
       removed.forEach((slot) => $(slot).remove());
     }
     if (!section.find("li[data-card-key]").length) section.remove();
   }
-  if (dayHtml.size) {
-    const index: Array<{ day: string; path: string }> = [];
-    for (const [day, markup] of dayHtml) {
-      const content = JSON.stringify([markup]);
-      const hash = createHash("sha256").update(content).digest("hex").slice(0, 20);
-      const path = `${homeTimelineBucket}${day}-${hash}.json`;
-      await emit(path, content, homeTimelineBucket + day);
-      index.push({ day, path });
+  const zhTpl = $("#snapshot-lang-zh");
+  const zhTitle = zhTpl.attr("data-title") ?? "";
+  let $zhRoot: ReturnType<typeof load> | null = null;
+  if (zhTpl.length) {
+    $zhRoot = load(`<div id="__zh_root">${zhTpl.html() ?? ""}</div>`, {}, false);
+    const zhTimeline = homeTimelineParts($zhRoot, $zhRoot("#__zh_root"));
+    for (const { section, day, removed } of zhTimeline.parts) {
+      if (removed.length) {
+        const fragment = section.clone();
+        fragment.find("li[data-card-key]").remove();
+        const list = fragment.find("ol").first();
+        for (const slot of removed) list.append($zhRoot.html(slot));
+        dayHtmlZh.set(day, $zhRoot.html(fragment));
+        removed.forEach((slot) => $zhRoot!(slot).remove());
+      }
+      if (!section.find("li[data-card-key]").length) section.remove();
     }
-    const indexContent = JSON.stringify(index);
+    if (dayHtmlZh.size && zhTimeline.root.length) {
+      // Filled once indexPath is known below.
+    }
+  }
+  if (dayHtmlEn.size) {
+    const chunkIndex: Array<{ day: string; path: string }> = [];
+    for (const [day, markup] of dayHtmlEn) {
+      const zhMarkup = dayHtmlZh.get(day);
+      const content = JSON.stringify({ en: [markup], ...(zhMarkup ? { zh: [zhMarkup] } : {}) });
+      const hash = createHash("sha256").update(content).digest("hex").slice(0, 20);
+      const chunkPath = `${homeTimelineBucket}${day}-${hash}.json`;
+      await emit(chunkPath, content, homeTimelineBucket + day);
+      chunkIndex.push({ day, path: chunkPath });
+    }
+    const indexContent = JSON.stringify(chunkIndex);
     const indexHash = createHash("sha256").update(indexContent).digest("hex").slice(0, 20);
     const indexPath = `${homeTimelineBucket}index-${indexHash}.json`;
     await emit(indexPath, indexContent, homeTimelineBucket + "index");
-    const loader = $("<div class=\"snapshot-feed-loader\" data-snapshot-feed=\"\"><button type=\"button\" data-snapshot-more=\"\">加载更多</button><span role=\"status\" aria-live=\"polite\"></span></div>");
+    const loader = $('<div class="snapshot-feed-loader" data-snapshot-feed=""><button type="button" data-snapshot-more="">Load more</button><span role="status" aria-live="polite"></span></div>');
     loader.attr("data-snapshot-day-index", indexPath);
     root.append(loader);
+    if ($zhRoot && zhTpl.length) {
+      const zhRoot = homeTimelineParts($zhRoot, $zhRoot("#__zh_root")).root;
+      if (zhRoot.length) {
+        const zhLoader = $('<div class="snapshot-feed-loader" data-snapshot-feed=""><button type="button" data-snapshot-more="">加载更多</button><span role="status" aria-live="polite"></span></div>');
+        zhLoader.attr("data-snapshot-day-index", indexPath);
+        zhRoot.append(zhLoader);
+      }
+      zhTpl.replaceWith(`<template id="snapshot-lang-zh" data-title="${escapeAttr(zhTitle)}">${$zhRoot("#__zh_root").html() ?? ""}</template>`);
+    }
     await emit(file, $.html());
   }
 }
@@ -1442,64 +1623,121 @@ for (const route of [...pages.keys()].sort()) {
 // selected stories today, show a clearly labelled sample of today's public
 // ordinary reports using the original all-news cards and without changing scores.
 const today = beijingDate(Date.now());
-for (const route of ["", ...selectedFilters]) {
-  const current = timelines.get(route);
-  if (!current || current.cards.some((card) => beijingDate(card.anchorAt) === today)) continue;
-  const allRoute = route ? route.replace("filtered/selected/", "filtered/all/") : "all/";
-  const sourcePage = load(await readFile(path.join(output, allRoute, "index.html"), "utf8"));
-  const day = sourcePage(`main section[aria-label="${today}"]`).first();
-  if (!day.length) continue;
+function appendTodayFallback(
+  $target: ReturnType<typeof load>,
+  targetScope: ReturnType<ReturnType<typeof load>>,
+  $source: ReturnType<typeof load>,
+  sourceScope: ReturnType<ReturnType<typeof load>>,
+  allRoute: string,
+  lang: SiteLang,
+): boolean {
+  const day = sourceScope.find(`section[aria-label="${today}"]`).first();
+  if (!day.length) return false;
   const list = day.find("ol").first();
   const candidates = list.children("li").toArray().flatMap((el) => {
-    const id = sourcePage(el).find("article[data-item-id]").first().attr("data-item-id") ?? "";
+    const id = $source(el).find("article[data-item-id]").first().attr("data-item-id") ?? "";
     const item = poolItems.get(id);
     return item && !item.selected && pages.has(`items/${id}/`) ? [{ el, item }] : [];
   }).sort((a, b) => Date.parse(b.item.publishedAt ?? b.item.timelineAt) - Date.parse(a.item.publishedAt ?? a.item.timelineAt)).slice(0, 3);
   const count = candidates.length;
   list.empty();
   for (const candidate of candidates) list.append(candidate.el);
-  if (!count) continue;
+  if (!count) return false;
   day.children("div").first().find(".num").text(String(count));
-  const $ = load(await readFile(path.join(output, route, "index.html"), "utf8"));
-  const wrapper = $('<div class="snapshot-today-fallback"><div class="snapshot-today-heading"><p>今日暂无新增精选事件，以下为今日最新动态</p><a>查看全部</a></div></div>');
+  const heading = lang === "zh"
+    ? '<div class="snapshot-today-fallback"><div class="snapshot-today-heading"><p>今日暂无新增精选事件，以下为今日最新动态</p><a>查看全部</a></div></div>'
+    : '<div class="snapshot-today-fallback"><div class="snapshot-today-heading"><p>No new featured stories today — here are today\'s latest updates</p><a>View all</a></div></div>';
+  const wrapper = $target(heading);
   wrapper.find("a").attr("href", publicUrl(allRoute));
-  wrapper.append(sourcePage.html(day));
-  const first = $("main section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($(el).attr("aria-label") ?? "")).first();
+  wrapper.append($source.html(day));
+  const first = targetScope.find("section[aria-label]").filter((_i, el) => /^\d{4}-\d{2}-\d{2}$/.test($target(el).attr("aria-label") ?? "")).first();
   if (first.length) first.before(wrapper);
   else {
-    const feedPage = $("[data-feed-page]").first();
-    (feedPage.length ? feedPage : $("main > div > div.pb-6").first()).append(wrapper);
+    const feedPage = targetScope.find("[data-feed-page]").first();
+    (feedPage.length ? feedPage : targetScope.find("div.pb-6").first()).append(wrapper);
   }
-  await emit(`${route}index.html`, $.html());
+  return true;
+}
+for (const route of ["", ...selectedFilters]) {
+  const current = timelines.get(route);
+  if (!current || current.cards.some((card) => beijingDate(card.anchorAt) === today)) continue;
+  const allRoute = route ? route.replace("filtered/selected/", "filtered/all/") : "all/";
+  const sourcePage = load(await readFile(path.join(output, allRoute, "index.html"), "utf8"));
+  const $ = load(await readFile(path.join(output, route, "index.html"), "utf8"));
+  const updatedEn = appendTodayFallback($, $("main"), sourcePage, sourcePage("main"), allRoute, "en");
+  let updatedZh = false;
+  const zhTpl = $("#snapshot-lang-zh");
+  const sourceZhTpl = sourcePage("#snapshot-lang-zh");
+  if (zhTpl.length && sourceZhTpl.length) {
+    const $zhDest = load(`<div id="__zh_root">${zhTpl.html() ?? ""}</div>`, {}, false);
+    const $zhSrc = load(`<div id="__zh_root">${sourceZhTpl.html() ?? ""}</div>`, {}, false);
+    updatedZh = appendTodayFallback($zhDest, $zhDest("#__zh_root"), $zhSrc, $zhSrc("#__zh_root"), allRoute, "zh");
+    if (updatedZh) {
+      zhTpl.replaceWith(`<template id="snapshot-lang-zh" data-title="${escapeAttr(zhTpl.attr("data-title") ?? "")}">${$zhDest("#__zh_root").html() ?? ""}</template>`);
+    }
+  }
+  if (updatedEn || updatedZh) await emit(`${route}index.html`, $.html());
 }
 // Reuse the already-sanitized, original list rows and day headers in local search.
 // This keeps search visually consistent with the site's own cards and time rail.
-const searchFeed: { cards: Record<string, { html: string }>; days: Record<string, string> } = { cards: {}, days: {} };
+const searchFeed: { cards: Record<string, { html: string; htmlZh?: string }>; days: Record<string, { en: string; zh?: string }> } = { cards: {}, days: {} };
 for (const route of ["all/", ...furtherPoolPages.map((page) => `all/page/${page}/`)]) {
   const $ = load(await readFile(path.join(output, route, "index.html"), "utf8"));
-  $("section[aria-label]").each((_i, el) => {
+  $("main section[aria-label]").each((_i, el) => {
     const section = $(el);
     const day = section.attr("aria-label") ?? "";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
     const header = section.children("div").first();
-    if (header.length && !searchFeed.days[day]) searchFeed.days[day] = $.html(header);
+    if (header.length) {
+      const entry = searchFeed.days[day] ?? { en: "" };
+      if (!entry.en) entry.en = $.html(header);
+      searchFeed.days[day] = entry;
+    }
     section.find("article[data-item-id]").each((_j, article) => {
       const item = $(article);
       const id = item.attr("data-item-id") ?? "";
       const slot = item.closest("li");
-      if (idPattern.test(id) && slot.length && !searchFeed.cards[id]) {
-        searchFeed.cards[id] = { html: $.html(slot) };
+      if (idPattern.test(id) && slot.length) {
+        const entry = searchFeed.cards[id] ?? { html: "" };
+        if (!entry.html) entry.html = $.html(slot);
+        searchFeed.cards[id] = entry;
       }
     });
   });
+  const zhTpl = $("#snapshot-lang-zh");
+  if (zhTpl.length) {
+    const $zh = load(`<div id="__zh_root">${zhTpl.html() ?? ""}</div>`, {}, false);
+    $zh("#__zh_root section[aria-label]").each((_i, el) => {
+      const section = $zh(el);
+      const day = section.attr("aria-label") ?? "";
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+      const header = section.children("div").first();
+      if (header.length) {
+        const entry = searchFeed.days[day] ?? { en: $zh.html(header) };
+        if (!entry.zh) entry.zh = $zh.html(header);
+        searchFeed.days[day] = entry;
+      }
+      section.find("article[data-item-id]").each((_j, article) => {
+        const item = $zh(article);
+        const id = item.attr("data-item-id") ?? "";
+        const slot = item.closest("li");
+        if (idPattern.test(id) && slot.length) {
+          const entry = searchFeed.cards[id] ?? { html: "" };
+          if (!entry.htmlZh) entry.htmlZh = $zh.html(slot);
+          searchFeed.cards[id] = entry;
+        }
+      });
+    });
+  }
 }
 await emit("search-feed.json", JSON.stringify(searchFeed));
 
 // The search page shares the original list shell and is populated locally from public snapshot data.
 {
   const $ = load(await readFile(path.join(output, "all/index.html"), "utf8"));
-  const searchTitle = `搜索 · ${SITE.name}`;
-  const searchDescription = `搜索 ${SITE.name} 静态快照已收录的游戏资讯、分类与标签筛选结果。`;
+  const enCopy = siteCopy("en");
+  const searchTitle = `Search · ${enCopy.name}`;
+  const searchDescription = `Search archived gaming news, categories, and tags in the ${enCopy.name} static snapshot.`;
   const searchUrl = publicUrl("search/");
   const searchImage = publicUrl("og/site.png");
   const upsertHead = (selector: string, tag: string, attrs: Record<string, string>) => {
@@ -1520,11 +1758,21 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
   upsertHead('meta[name="twitter:title"]', "meta", { name: "twitter:title", content: searchTitle });
   upsertHead('meta[name="twitter:description"]', "meta", { name: "twitter:description", content: searchDescription });
   upsertHead('meta[name="twitter:image"]', "meta", { name: "twitter:image", content: searchImage });
-  const list = $("[data-feed-list]").first().length ? $("[data-feed-list]").first() : $("main > div > div.pb-6 > div.transition-opacity").first();
+  const list = $("main [data-feed-list]").first().length ? $("main [data-feed-list]").first() : $("main > div > div.pb-6 > div.transition-opacity").first();
   list.empty().attr("data-search-results", "");
-  list.before('<p data-search-status="" role="status" class="snapshot-search-status">正在加载…</p>');
-  const feedPage = $("[data-feed-page]").first();
-  (feedPage.length ? feedPage.children("nav[aria-label='分页']") : $("main > div > div.pb-6 > nav[aria-label='分页']")).remove();
+  list.before('<p data-search-status="" role="status" class="snapshot-search-status">Loading…</p>');
+  const feedPage = $("main [data-feed-page]").first();
+  (feedPage.length ? feedPage.children("nav[data-feed-pagination], nav[aria-label='Pagination'], nav[aria-label='分页']") : $("main > div > div.pb-6 > nav[aria-label='Pagination'], main > div > div.pb-6 > nav[aria-label='分页']")).remove();
+  const zhTpl = $("#snapshot-lang-zh");
+  if (zhTpl.length) {
+    const $zh = load(`<div id="__zh_root">${zhTpl.html() ?? ""}</div>`, {}, false);
+    const zhList = $zh("[data-feed-list]").first().length ? $zh("[data-feed-list]").first() : $zh("#__zh_root > div > div.pb-6 > div.transition-opacity").first();
+    zhList.empty().attr("data-search-results", "");
+    zhList.before('<p data-search-status="" role="status" class="snapshot-search-status">正在加载…</p>');
+    const zhFeedPage = $zh("[data-feed-page]").first();
+    (zhFeedPage.length ? zhFeedPage.children("nav[data-feed-pagination], nav[aria-label='Pagination'], nav[aria-label='分页']") : $zh("#__zh_root > div > div.pb-6 > nav[aria-label='Pagination'], #__zh_root > div > div.pb-6 > nav[aria-label='分页']")).remove();
+    zhTpl.replaceWith(`<template id="snapshot-lang-zh" data-title="${escapeAttr(`搜索 · ${SITE.name}`)}">${$zh("#__zh_root").html() ?? ""}</template>`);
+  }
   await emit("search/index.html", $.html());
 }
 await emit(".nojekyll", "");

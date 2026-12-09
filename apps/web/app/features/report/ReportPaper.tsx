@@ -8,8 +8,9 @@
 import { IntentLink } from "../../components/ui/IntentLink";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { REPORT_NAMES, type ReportCitation, type ReportDetail, type ReportNavigationEntry } from "@aihot/contracts/site";
-import { REPORTS, SEO_TITLES, SITE, subjectAfter, withSubject } from "@aihot/site";
+import { DEFAULT_LANG, pickLocalized, type SiteLang } from "@aihot/contracts/locale";
+import { reportName, type ReportCitation, type ReportDetail, type ReportNavigationEntry } from "@aihot/contracts/site";
+import { reportsCopy, seoTitles, siteCopy, subjectAfter, withSubject } from "@aihot/site";
 import { linkMentions, type MentionRun } from "@aihot/contracts/mentions";
 import { MentionText } from "../../components/ui/MentionText";
 import { Badge } from "../../components/ui/Badge";
@@ -23,41 +24,40 @@ import { IssueDots } from "./IssueDots";
 import { Picture } from "../../components/ui/Picture";
 import { ContentImage } from "../../components/ui/ContentImage";
 import { monthDay } from "../../lib/format.ts";
-import { EDITION, MOTTO, dateLine, dateMark, headline, metricItems, neighbourLabel, reportPath, shortDay } from "./format";
+import { t, useLang } from "../../lib/i18n";
+import { dateLine, dateMark, editionText, headline, metricItems, mottoText, neighbourLabel, reportPath, shortDay } from "./format";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const keyOf = (c: ReportCitation) => c.itemId ?? c.title;
 const anchorOf = (c: ReportCitation) => (c.itemId ? `r-${c.itemId}` : null);
 const LINK = "inline-flex min-h-7 items-center gap-0.5 font-medium transition-colors hover:text-accent";
-/** What comes before `noun` at the end of `phrase` ("往期 AI " of "往期 AI 周报"), so the kind's name is its own text. */
 const before = (phrase: string, noun: string) => phrase.slice(0, -noun.length);
+const withdrawnNote = (lang: SiteLang) => t(lang, "Content removed or restricted at source request.", "该内容已按来源方要求下架或调整展示方式。");
 
 function Masthead({ report, index, quiet }: { report: ReportDetail; index: ReportNavigationEntry[]; quiet: boolean }) {
-  const mark = dateMark(report.kind, report.key);
+  const lang = useLang();
+  const mark = dateMark(report.kind, report.key, lang);
   return (
     <header className="pt-5 lg:pt-0">
       <div className="flex items-center justify-between gap-4 text-[12px] text-ink-4">
-        <span className="num">{dateLine(report.kind, report.key)}</span>
-        <span className="hidden tracking-[0.3em] @[640px]:inline">{MOTTO[report.kind]}</span>
-        <span>{EDITION[report.kind]}</span>
+        <span className="num">{dateLine(report.kind, report.key, lang)}</span>
+        <span className="hidden tracking-[0.3em] @[640px]:inline">{mottoText(report.kind, lang)}</span>
+        <span>{editionText(report.kind, lang)}</span>
       </div>
 
       <div className="flex items-stretch justify-between gap-5 py-6 @[880px]:gap-10 @[880px]:py-8">
         <div className="flex min-w-0 flex-col justify-center">
           <h1 id="report-start" className="scroll-mt-[calc(var(--bar-h)+1.5rem)]">
             <span className="sr-only">
-              {/* What the issue is searched by, as its title says, with its full date. */}
-              {SEO_TITLES.latestReport(report.kind, dateLine(report.kind, report.key))}
+              {seoTitles(lang).latestReport(report.kind, dateLine(report.kind, report.key, lang))}
             </span>
             <Nameplate which={report.kind} className="block h-[44px] w-auto @[520px]:h-[58px] @[880px]:h-[74px] @[1040px]:h-[84px]" />
           </h1>
-          <p className="mt-3 text-[11.5px] tracking-[0.36em] text-ink-4 @[880px]:mt-4 @[880px]:text-[12.5px]">{REPORTS.imprint}</p>
+          <p className="mt-3 text-[11.5px] tracking-[0.36em] text-ink-4 @[880px]:mt-4 @[880px]:text-[12.5px]">{reportsCopy(lang).imprint}</p>
         </div>
-        {/* 报眼: the box beside the nameplate, as a Chinese daily sets it: the issue and the date in the
-            nameplate's dots, and on wider paper the issue calendar beside them. */}
         <div className="flex shrink-0 items-stretch well rounded-panel">
           <div className="flex w-[112px] flex-col items-center justify-center px-2 py-3 text-center @[880px]:w-[150px] @[880px]:py-4">
-            <span className="text-[11px] tracking-[0.2em] text-ink-4">第 {report.issueNumber} 期</span>
+            <span className="text-[11px] tracking-[0.2em] text-ink-4">{t(lang, `Issue #${report.issueNumber}`, `第 ${report.issueNumber} 期`)}</span>
             <Halftone seed={`${report.kind}-${report.key}-date`} className="num mt-2 whitespace-nowrap text-[44px] font-black leading-[0.95] tracking-[-0.04em] text-ink @[880px]:text-[64px]">
               {mark.figure}
             </Halftone>
@@ -68,87 +68,90 @@ function Masthead({ report, index, quiet }: { report: ReportDetail; index: Repor
         </div>
       </div>
 
-      {/* A quiet day has no figures to set and nothing to read through: the masthead just closes. */}
       {quiet ? (
         <div aria-hidden="true" className="border-t border-line-strong" />
       ) : (
         <div className="flex flex-wrap items-baseline gap-x-8 gap-y-1.5 border-y border-line-strong py-3">
-          {metricItems(report.metrics).map((m) => (
+          {metricItems(report.metrics, lang).map((m) => (
             <span key={m.unit} className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
               <span className="num text-[22px] font-bold leading-none tracking-[-0.02em] text-ink @[880px]:text-[24px]">{m.value}</span>
               <span className="text-[12px] text-ink-4">{m.unit}</span>
             </span>
           ))}
-          <span className="ml-auto whitespace-nowrap text-[12px] text-ink-4">约 {report.readingMinutes} 分钟读完</span>
+          <span className="ml-auto whitespace-nowrap text-[12px] text-ink-4">{t(lang, `~${report.readingMinutes} min read`, `约 ${report.readingMinutes} 分钟读完`)}</span>
         </div>
       )}
     </header>
   );
 }
 
-/** Source face and name, and the site's 一手 mark when first-hand. */
+/** Source face and name, and the site's Official mark when first-hand. */
 function Source({ c, size = 16 }: { c: ReportCitation; size?: number }) {
+  const lang = useLang();
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <SourceAvatar name={c.sourceName} iconUrl={c.sourceIconUrl} iconSrcSet={c.sourceIconSrcSet} size={size} />
       <span className="truncate">{c.sourceName}</span>
-      {c.firstParty && <Badge tone="accent">一手</Badge>}
+      {c.firstParty && <Badge tone="accent">{t(lang, "Official", "一手")}</Badge>}
     </span>
   );
 }
 
-/**
- * The way on from a story: its original. Each story is one report (for an event, the one the edition
- * chose: first-hand first, then the best scored), so there is one place to go.
- */
 function Original({ c, className = "" }: { c: ReportCitation; className?: string }) {
+  const lang = useLang();
+  const titleText = pickLocalized(lang, c.titleEn, c.title) ?? c.title;
   return (
-    <a href={c.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={`阅读${c.sourceName}原文：${c.title}（新标签页）`} className={`${LINK} text-[12.5px] text-ink-3 ${className}`}>
-      原文 <IconArrowUpRight size={12} />
+    <a href={c.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={t(lang, `Read original at ${c.sourceName}: ${titleText} (new tab)`, `阅读${c.sourceName}原文：${titleText}（新标签页）`)} className={`${LINK} text-[12.5px] text-ink-3 ${className}`}>
+      {t(lang, "Source", "原文")} <IconArrowUpRight size={12} />
     </a>
   );
 }
 
-/**
- * Under a daily entry: the event's other developments, or other reports of the launch it stands for.
- * Titles only, each to its page; a withdrawn one stays, struck through.
- */
 function Related({ items, className = "" }: { items: ReportCitation[]; className?: string }) {
+  const lang = useLang();
   return (
     <ul className={`space-y-1.5 ${className}`}>
-      {items.map((r) => (
-        <li key={keyOf(r)} className="flex gap-2.5 text-[13.5px] leading-[1.65]">
-          <span className="mt-[9px] size-1 shrink-0 rounded-full bg-ink-4" aria-hidden="true" />
-          <span className="min-w-0">
-            {r.available && r.itemId ? (
-              <IntentLink viewTransition to={`/items/${r.itemId}`} className="text-ink-2 transition-colors hover:text-accent">
-                {r.title}
-              </IntentLink>
-            ) : (
-              <span title={WITHDRAWN_NOTE} className="text-ink-4 line-through">{r.title}</span>
-            )}
-            {r.available && <span className="ml-2 text-[12px] text-ink-4">{r.sourceName}</span>}
-          </span>
-        </li>
-      ))}
+      {items.map((r) => {
+        const titleText = pickLocalized(lang, r.titleEn, r.title) ?? r.title;
+        return (
+          <li key={keyOf(r)} className="flex gap-2.5 text-[13.5px] leading-[1.65]">
+            <span className="mt-[9px] size-1 shrink-0 rounded-full bg-ink-4" aria-hidden="true" />
+            <span className="min-w-0">
+              {r.available && r.itemId ? (
+                <IntentLink viewTransition to={`/items/${r.itemId}`} className="text-ink-2 transition-colors hover:text-accent">
+                  {titleText}
+                </IntentLink>
+              ) : (
+                <span title={withdrawnNote(lang)} className="text-ink-4 line-through">{titleText}</span>
+              )}
+              {r.available && <span className="ml-2 text-[12px] text-ink-4">{r.sourceName}</span>}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
 /** How many more sources reported the entry's event, and whether an earlier daily covered it. */
 function Coverage({ c }: { c: ReportCitation }) {
+  const lang = useLang();
+  const otherLabel = t(lang, `${c.otherSources} more ${c.otherSources === 1 ? "source" : "sources"}`, `另外 ${c.otherSources} 家也报道了`);
   return (
     <>
       {!!c.otherSources && (c.storyId
-        ? <IntentLink viewTransition to={`/story/${c.storyId}`} className="shrink-0 text-ink-4 transition-colors hover:text-accent">另外 {c.otherSources} 家也报道了</IntentLink>
-        : <span className="shrink-0 text-ink-4">另外 {c.otherSources} 家也报道了</span>)}
-      {c.followUp && <Badge title={`${monthDay(c.followUp)}的日报报道过这件事，这里是新进展`}>跟进</Badge>}
+        ? <IntentLink viewTransition to={`/story/${c.storyId}`} className="shrink-0 text-ink-4 transition-colors hover:text-accent">{otherLabel}</IntentLink>
+        : <span className="shrink-0 text-ink-4">{otherLabel}</span>)}
+      {c.followUp && <Badge title={t(lang, `First covered on ${monthDay(c.followUp, undefined, "en")}; new development`, `${monthDay(c.followUp, undefined, "zh")}的日报报道过这件事，这里是新进展`)}>{t(lang, "Update", "跟进")}</Badge>}
     </>
   );
 }
 
 /** One story: source, headline, at most four lines of summary, and the original at the foot. */
 function Story({ c, slot, dated, className = "" }: { c: ReportCitation; slot: string; dated: boolean; className?: string }) {
+  const lang = useLang();
+  const titleText = pickLocalized(lang, c.titleEn, c.title) ?? c.title;
+  const summaryText = pickLocalized(lang, c.summaryEn, c.summary);
   return (
     <article id={anchorOf(c) ?? undefined} className={`flex min-w-0 scroll-mt-[calc(var(--bar-h)+1.5rem)] flex-col py-6 ${className}`}>
       <div className="flex items-center gap-2 text-[12px] text-ink-3">
@@ -161,14 +164,14 @@ function Story({ c, slot, dated, className = "" }: { c: ReportCitation; slot: st
           <h3 className="mt-3 text-[19px] font-bold leading-[1.5] tracking-[-0.01em] text-ink [text-wrap:pretty] @[880px]:text-[20px]">
             {c.itemId ? (
               <IntentLink viewTransition to={`/items/${c.itemId}`} className="transition-colors hover:text-accent">
-                {c.title}
+                {titleText}
               </IntentLink>
             ) : (
-              c.title
+              titleText
             )}
           </h3>
-          {c.image && <ContentImage image={c.image} alt={c.title} maxWidth={480} sizes="160px" className="mt-3 w-40 max-w-full" />}
-          {c.summary && <p className="mt-2 line-clamp-4 text-[15px] leading-[1.85] text-ink-2 @[560px]:text-justify"><Prose slot={slot} text={c.summary} /></p>}
+          {c.image && <ContentImage image={c.image} alt={titleText} maxWidth={480} sizes="160px" className="mt-3 w-40 max-w-full" />}
+          {summaryText && <p className="mt-2 line-clamp-4 text-[15px] leading-[1.85] text-ink-2 @[560px]:text-justify"><Prose slot={slot} text={summaryText} /></p>}
           {!!c.related?.length && <Related items={c.related} className="mt-3" />}
           <div className="mt-auto pt-3">
             <Original c={c} />
@@ -176,7 +179,7 @@ function Story({ c, slot, dated, className = "" }: { c: ReportCitation; slot: st
         </>
       ) : (
         <p className="mt-3 text-[14px] leading-relaxed text-ink-4">
-          <span className="line-through">{c.title}</span> · {WITHDRAWN_NOTE}
+          <span className="line-through">{titleText}</span> · {withdrawnNote(lang)}
         </p>
       )}
     </article>
@@ -217,11 +220,11 @@ function leadStoryOf(report: ReportDetail): ReportCitation | null {
   return report.sections.flatMap((s) => s.items).find((c) => c.itemId === report.leadItemId && c.available) ?? null;
 }
 
-const WITHDRAWN_NOTE = "该内容已按来源方要求下架或调整展示方式。";
-
-/** The paragraph under the front page's headline: a daily's lead, a weekly or monthly's leading event or overview. */
-function dekOf(report: ReportDetail, leadStory: ReportCitation | null): string | null {
-  return report.kind === "daily" || !leadStory ? (report.lead?.leadParagraph ?? leadStory?.summary ?? report.overview) : leadStory.summary;
+function dekOf(report: ReportDetail, leadStory: ReportCitation | null, lang: SiteLang): string | null {
+  const leadParagraph = pickLocalized(lang, report.lead?.leadParagraphEn, report.lead?.leadParagraph);
+  const storySummary = leadStory ? pickLocalized(lang, leadStory.summaryEn, leadStory.summary) : null;
+  const overview = pickLocalized(lang, report.overviewEn, report.overview);
+  return report.kind === "daily" || !leadStory ? (leadParagraph ?? storySummary ?? overview) : storySummary;
 }
 
 /** The issue's own paragraphs with the names they link, by where each stands (ReportPaper). */
@@ -236,13 +239,13 @@ function Prose({ slot, text }: { slot: string; text: string }) {
  * Sections as pages. A story cited twice appears once, and
  * the story leading the front page is not repeated inside.
  */
-function pagesOf(report: ReportDetail, leadStory: ReportCitation | null): Page[] {
+function pagesOf(report: ReportDetail, leadStory: ReportCitation | null, lang: SiteLang = DEFAULT_LANG): Page[] {
   const seen = new Set<string>(leadStory ? [keyOf(leadStory)] : []);
   return report.sections
     .map((s, i) => ({
       id: `s-${i + 1}`,
-      label: s.label,
-      summary: s.summary,
+      label: pickLocalized(lang, s.labelEn, s.label) ?? s.label,
+      summary: pickLocalized(lang, s.summaryEn, s.summary),
       items: s.items
         .filter((c) => {
           const k = keyOf(c);
@@ -254,13 +257,11 @@ function pagesOf(report: ReportDetail, leadStory: ReportCitation | null): Page[]
     .filter((p) => p.items.length > 0);
 }
 
-/**
- * The lead's picture; landscape pictures are cropped to between 16:10 and 2:1. A picture that is not
- * the lead's own (a weekly or monthly's, from its first highlight) is captioned with its story.
- */
 function LeadPicture({ cover, onError, priority = false, className = "" }: { cover: NonNullable<ReportDetail["cover"]>; onError: () => void; priority?: boolean; className?: string }) {
+  const lang = useLang();
   const ratio = cover.width && cover.height ? cover.width / cover.height : 16 / 9;
   const shown = ratio >= 1.25 ? Math.min(2, Math.max(1.6, ratio)) : Math.max(0.8, ratio);
+  const caption = pickLocalized(lang, cover.captionEn, cover.caption);
   return (
     <figure className={className}>
       <div className="overflow-hidden well rounded-panel" style={{ aspectRatio: shown }}>
@@ -269,46 +270,45 @@ function LeadPicture({ cover, onError, priority = false, className = "" }: { cov
           width={cover.width ?? undefined} height={cover.height ?? undefined}
           alt="" loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : "auto"} decoding="async" onError={onError} className="size-full object-cover" />
       </div>
-      {cover.caption && <figcaption className="mt-2.5 line-clamp-2 text-[12.5px] leading-[1.6] text-ink-4">图 · {cover.caption}</figcaption>}
+      {caption && <figcaption className="mt-2.5 line-clamp-2 text-[12.5px] leading-[1.6] text-ink-4">{t(lang, `Caption · ${caption}`, `图 · ${caption}`)}</figcaption>}
     </figure>
   );
 }
 
-/**
- * A weekly's or monthly's overview. Such an issue leading with an event sets the event on its front
- * page as a daily does, so the overview opens the issue above it.
- */
 function Overview({ text }: { text: string }) {
+  const lang = useLang();
   return (
-    <section aria-label="本期导读" className="border-b border-line py-7 @[880px]:py-9">
-      <Kicker>本期导读</Kicker>
+    <section aria-label={t(lang, "Overview", "本期导读")} className="border-b border-line py-7 @[880px]:py-9">
+      <Kicker>{t(lang, "Overview", "本期导读")}</Kicker>
       <p className="mt-4 max-w-[46em] text-[16.5px] leading-[1.9] text-ink-2 @[560px]:text-justify @[880px]:text-[17.5px]"><Prose slot="overview" text={text} /></p>
     </section>
   );
 }
 
-/** The front page: the lead beside a column of today's highlights and the index of pages. */
+/** The front page: the lead beside a column of highlights and the index of pages. */
 function FrontPage({ report, pages, leadStory, count }: { report: ReportDetail; pages: Page[]; leadStory: ReportCitation | null; count: number }) {
+  const lang = useLang();
   const daily = report.kind === "daily";
-  // A weekly or monthly leading with an event: the event's own summary; its overview stands above (Overview).
   const byEvent = daily || !!leadStory;
-  // A picture that fails to load is dropped, and the lead is set as if it had none.
   const [broken, setBroken] = useState<string | null>(null);
   const cover = report.cover && report.cover.url !== broken ? report.cover : null;
-  // A landscape picture opens the lead above its headline; a squarer one sits beside the paragraph.
   const wide = !cover?.width || !cover.height || cover.width / cover.height >= 1.25;
-  const title = report.lead?.title ?? leadStory?.title ?? headline(report.kind, report.key, count);
-  const dek = dekOf(report, leadStory);
+  const title = pickLocalized(lang, report.lead?.titleEn, report.lead?.title)
+    ?? (leadStory ? pickLocalized(lang, leadStory.titleEn, leadStory.title) : null)
+    ?? headline(report.kind, report.key, count, lang);
+  const dek = dekOf(report, leadStory, lang);
   const highlights = report.highlights.filter((h) => !leadStory || keyOf(h) !== keyOf(leadStory)).slice(0, 3);
   const inPage = new Set(pages.flatMap((p) => p.items.map((c) => c.itemId)).filter(Boolean));
-  const period = daily ? "今日" : report.kind === "weekly" ? "本周" : "本月";
-  const index = [...pages.map((p) => ({ id: p.id, label: p.label, n: `${p.items.length} 件` })), ...(report.flashes.length > 0 ? [{ id: "s-flash", label: "快讯", n: `${report.flashes.length} 条` }] : [])];
+  const period = daily ? t(lang, "Today's", "今日") : report.kind === "weekly" ? t(lang, "This week's", "本周") : t(lang, "This month's", "本月");
+  const index = [
+    ...pages.map((p) => ({ id: p.id, label: p.label, n: lang === "en" ? `${p.items.length}` : `${p.items.length} 件` })),
+    ...(report.flashes.length > 0 ? [{ id: "s-flash", label: t(lang, "Briefs", "快讯"), n: lang === "en" ? `${report.flashes.length}` : `${report.flashes.length} 条` }] : []),
+  ];
 
   return (
-    <section aria-label="头版" className="grid @[880px]:grid-cols-[minmax(0,1fr)_300px] @[1040px]:grid-cols-[minmax(0,1fr)_340px]">
-      {/* On a phone the headline comes before a landscape picture, so the first screen carries the news. */}
+    <section aria-label={t(lang, "Front Page", "头版")} className="grid @[880px]:grid-cols-[minmax(0,1fr)_300px] @[1040px]:grid-cols-[minmax(0,1fr)_340px]">
       <div id={leadStory ? (anchorOf(leadStory) ?? undefined) : undefined} className="flex min-w-0 scroll-mt-[calc(var(--bar-h)+1.5rem)] flex-col py-7 @[880px]:border-r @[880px]:border-line @[880px]:py-10 @[880px]:pr-10">
-        <Kicker>{byEvent ? "头条" : "本期导读"}</Kicker>
+        <Kicker>{byEvent ? t(lang, "Lead Story", "头条") : t(lang, "Overview", "本期导读")}</Kicker>
         {cover && wide && <LeadPicture cover={cover} onError={() => setBroken(cover.url)} priority className="order-2 mt-5 @[560px]:order-1" />}
         <h2 className="order-1 mt-4 text-[32px] font-black leading-[1.28] tracking-[-0.03em] text-ink [text-wrap:balance] @[520px]:text-[40px] @[560px]:order-2 @[1040px]:text-[48px] @[1040px]:leading-[1.22]">
           {leadStory?.itemId ? (
@@ -319,7 +319,7 @@ function FrontPage({ report, pages, leadStory, count }: { report: ReportDetail; 
             title
           )}
         </h2>
-        {!cover && leadStory?.image && <ContentImage image={leadStory.image} alt={leadStory.title} priority maxWidth={480} sizes="160px" className="order-2 mt-5 w-40 max-w-full" />}
+        {!cover && leadStory?.image && <ContentImage image={leadStory.image} alt={pickLocalized(lang, leadStory.titleEn, leadStory.title) ?? leadStory.title} priority maxWidth={480} sizes="160px" className="order-2 mt-5 w-40 max-w-full" />}
         {dek && (
           <div className={cover && !wide ? "order-3 mt-6 grid gap-6 @[640px]:grid-cols-[minmax(0,1fr)_minmax(0,38%)] @[880px]:mt-7" : "order-3"}>
             <p className={`text-[16.5px] leading-[1.9] text-ink-2 @[880px]:text-[17.5px] ${cover && !wide ? "" : "mt-6 @[560px]:text-justify @[880px]:mt-7"}`}><Prose slot="dek" text={dek} /></p>
@@ -339,18 +339,19 @@ function FrontPage({ report, pages, leadStory, count }: { report: ReportDetail; 
       <aside className="min-w-0 border-t border-line py-7 @[880px]:border-t-0 @[880px]:py-10 @[880px]:pl-8">
         {highlights.length > 0 && (
           <>
-            <Kicker>{period}看点</Kicker>
+            <Kicker>{t(lang, `${period} Highlights`, `${period}看点`)}</Kicker>
             <ol className="mt-2">
               {highlights.map((h, i) => {
                 const anchor = anchorOf(h);
                 const to = anchor && inPage.has(h.itemId) ? `#${anchor}` : h.itemId ? `/items/${h.itemId}` : h.sourceUrl;
+                const hTitle = pickLocalized(lang, h.titleEn, h.title) ?? h.title;
                 if (!h.available) {
                   return (
                     <li key={keyOf(h)} className="flex gap-3.5 border-b border-line py-4">
                       <span className="num w-6 shrink-0 text-[26px] font-black leading-[0.95] tracking-[-0.03em] text-ink-4">{i + 1}</span>
                       <span className="min-w-0 text-[13.5px] leading-[1.55] text-ink-4">
-                        <span className="line-through">{h.title}</span>
-                        <span className="mt-1 block text-[12px]">{WITHDRAWN_NOTE}</span>
+                        <span className="line-through">{hTitle}</span>
+                        <span className="mt-1 block text-[12px]">{withdrawnNote(lang)}</span>
                       </span>
                     </li>
                   );
@@ -360,7 +361,7 @@ function FrontPage({ report, pages, leadStory, count }: { report: ReportDetail; 
                     <Link to={to} viewTransition={to.startsWith("/")} className="group flex gap-3.5 border-b border-line py-4">
                       <span className="num w-6 shrink-0 text-[26px] font-black leading-[0.95] tracking-[-0.03em] text-accent">{i + 1}</span>
                       <span className="min-w-0">
-                        <span className="block text-[15px] font-bold leading-[1.55] text-ink transition-colors group-hover:text-accent">{h.title}</span>
+                        <span className="block text-[15px] font-bold leading-[1.55] text-ink transition-colors group-hover:text-accent">{hTitle}</span>
                         <span className="mt-1.5 block truncate text-[12px] text-ink-4">{h.sourceName}</span>
                       </span>
                     </Link>
@@ -371,8 +372,8 @@ function FrontPage({ report, pages, leadStory, count }: { report: ReportDetail; 
           </>
         )}
         {index.length > 0 && (
-          <nav aria-label="本期版面" className={highlights.length > 0 ? "mt-8" : ""}>
-            <Kicker>本期版面</Kicker>
+          <nav aria-label={t(lang, "Sections", "本期版面")} className={highlights.length > 0 ? "mt-8" : ""}>
+            <Kicker>{t(lang, "Sections", "本期版面")}</Kicker>
             <ol className="mt-3">
               {index.map((p, i) => (
                 <li key={p.id}>
@@ -391,17 +392,16 @@ function FrontPage({ report, pages, leadStory, count }: { report: ReportDetail; 
   );
 }
 
-/**
- * The front page of a day with nothing new: the lead alone across the page, in the lead's own type,
- * saying so and naming the hours it covers. No highlights, pages or index follow.
- */
 function QuietFront({ lead }: { lead: NonNullable<ReportDetail["lead"]> }) {
+  const lang = useLang();
+  const title = pickLocalized(lang, lead.titleEn, lead.title) ?? lead.title;
+  const paragraph = pickLocalized(lang, lead.leadParagraphEn, lead.leadParagraph);
   return (
-    <section aria-label="头版" className="pt-10 @[880px]:pt-16">
+    <section aria-label={t(lang, "Front Page", "头版")} className="pt-10 @[880px]:pt-16">
       <h2 className="text-[32px] font-black leading-[1.28] tracking-[-0.03em] text-ink [text-wrap:balance] @[520px]:text-[40px] @[1040px]:text-[48px] @[1040px]:leading-[1.22]">
-        {lead.title}
+        {title}
       </h2>
-      {lead.leadParagraph && <p className="mt-6 max-w-[46em] text-[16.5px] leading-[1.9] text-ink-2 @[880px]:mt-7 @[880px]:text-[17.5px]">{lead.leadParagraph}</p>}
+      {paragraph && <p className="mt-6 max-w-[46em] text-[16.5px] leading-[1.9] text-ink-2 @[880px]:mt-7 @[880px]:text-[17.5px]">{paragraph}</p>}
     </section>
   );
 }
@@ -426,15 +426,19 @@ const COLUMNS = "@[760px]:columns-2 @[760px]:gap-x-12 @[760px]:[column-rule:1px_
 
 /** Issues change through these links, never by a sideways swipe: on iOS that would fight the edge swipe back. */
 function Neighbours({ report, index }: { report: ReportDetail; index: ReportNavigationEntry[] }) {
-  const titleOf = (key: string) => index.find((e) => e.key === key)?.title ?? `${withSubject(REPORT_NAMES[report.kind])} · ${key}`;
+  const lang = useLang();
+  const titleOf = (key: string) => {
+    const entry = index.find((e) => e.key === key);
+    return (entry ? pickLocalized(lang, entry.titleEn, entry.title) : null) ?? `${withSubject(reportName(report.kind, lang), lang)} · ${key}`;
+  };
   const cell = "group flex min-w-0 flex-col py-6";
   const title = "mt-2.5 line-clamp-2 text-[16px] font-bold leading-[1.5] text-ink transition-colors group-hover:text-accent @[880px]:text-[18px]";
   return (
-    <nav aria-label={report.kind === "daily" ? "前后日报" : "前后各期"} className="mt-16 grid grid-cols-2 border-y border-line-strong">
+    <nav aria-label={report.kind === "daily" ? t(lang, "Adjacent daily issues", "前后日报") : t(lang, "Adjacent issues", "前后各期")} className="mt-16 grid grid-cols-2 border-y border-line-strong">
       {report.prev ? (
         <Link to={reportPath(report.kind, report.prev)} className={`${cell} pr-5 @[880px]:pr-10`}>
           <span className="inline-flex items-center gap-1 text-[12px] text-ink-4">
-            <IconArrowLeft size={13} /> {neighbourLabel(report.kind, report.prev, "prev")}
+            <IconArrowLeft size={13} /> {neighbourLabel(report.kind, report.prev, "prev", undefined, lang)}
           </span>
           <span className={title}>{titleOf(report.prev)}</span>
         </Link>
@@ -444,7 +448,7 @@ function Neighbours({ report, index }: { report: ReportDetail; index: ReportNavi
       {report.next ? (
         <Link to={reportPath(report.kind, report.next)} className={`${cell} items-end border-l border-line pl-5 text-right @[880px]:pl-10`}>
           <span className="inline-flex items-center gap-1 text-[12px] text-ink-4">
-            {neighbourLabel(report.kind, report.next, "next")} <IconArrowRight size={13} />
+            {neighbourLabel(report.kind, report.next, "next", undefined, lang)} <IconArrowRight size={13} />
           </span>
           <span className={title}>{titleOf(report.next)}</span>
         </Link>
@@ -456,52 +460,62 @@ function Neighbours({ report, index }: { report: ReportDetail; index: ReportNavi
 }
 
 function History({ report, index }: { report: ReportDetail; index: ReportNavigationEntry[] }) {
+  const lang = useLang();
   const others = index.filter((e) => e.key !== report.key).slice(0, 12);
   if (others.length === 0) return null;
-  const label = REPORT_NAMES[report.kind];
+  const label = reportName(report.kind, lang);
+  const copy = siteCopy(lang);
   return (
     <section id="report-history" className="scroll-mt-[calc(var(--bar-h)+1.5rem)] pt-12">
-      <Kicker>{before(subjectAfter("往期", label), label)}{label}</Kicker>
+      <Kicker>{lang === "en" ? `Past ${label} Issues` : `${before(subjectAfter("往期", label, "zh"), label)}${label}`}</Kicker>
       <ul className="mt-3">
-        {others.map((e) => (
-          <li key={e.key}>
-            <Link to={reportPath(report.kind, e.key)} className="group flex items-baseline gap-4 border-b border-line py-3">
-              <span className="num w-[76px] shrink-0 text-[12.5px] text-ink-4">{e.key}</span>
-              <span className="min-w-0 flex-1 truncate text-[14px] text-ink-2 transition-colors group-hover:text-accent">{e.title ?? `${SITE.name} ${REPORT_NAMES[report.kind]} · ${e.key}`}</span>
-            </Link>
-          </li>
-        ))}
+        {others.map((e) => {
+          const entryTitle = pickLocalized(lang, e.titleEn, e.title);
+          return (
+            <li key={e.key}>
+              <Link to={reportPath(report.kind, e.key)} className="group flex items-baseline gap-4 border-b border-line py-3">
+                <span className="num w-[76px] shrink-0 text-[12.5px] text-ink-4">{e.key}</span>
+                <span className="min-w-0 flex-1 truncate text-[14px] text-ink-2 transition-colors group-hover:text-accent">{entryTitle ?? `${copy.name} ${label} · ${e.key}`}</span>
+              </Link>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
 }
 
-/** The issue's pages for the phone outline: the front page, each page under its number, then 快讯. */
-export function reportOutline(report: ReportDetail): OutlineEntry[] {
-  const pages = pagesOf(report, leadStoryOf(report));
+/** The issue's pages for the phone outline: the front page, each page under its number, then Briefs. */
+export function reportOutline(report: ReportDetail, lang: SiteLang = "en"): OutlineEntry[] {
+  const pages = pagesOf(report, leadStoryOf(report), lang);
   if (pages.length === 0 && report.flashes.length === 0) return [];
   return [
-    { id: "report-start", text: "头版", level: 2, mark: "" },
-    ...pages.map((p, i) => ({ id: p.id, text: p.label, level: 2, mark: pad(i + 1), note: `${p.items.length} 件` })),
-    ...(report.flashes.length > 0 ? [{ id: "s-flash", text: "快讯", level: 2, mark: pad(pages.length + 1), note: `${report.flashes.length} 条` }] : []),
+    { id: "report-start", text: t(lang, "Front Page", "头版"), level: 2, mark: "" },
+    ...pages.map((p, i) => ({ id: p.id, text: p.label, level: 2, mark: pad(i + 1), note: lang === "en" ? `${p.items.length}` : `${p.items.length} 件` })),
+    ...(report.flashes.length > 0 ? [{ id: "s-flash", text: t(lang, "Briefs", "快讯"), level: 2, mark: pad(pages.length + 1), note: lang === "en" ? `${report.flashes.length}` : `${report.flashes.length} 条` }] : []),
   ];
 }
 
 export function ReportPaper({ report, index }: { report: ReportDetail; index: ReportNavigationEntry[] }) {
+  const lang = useLang();
   const daily = report.kind === "daily";
   const leadStory = leadStoryOf(report);
-  const pages = pagesOf(report, leadStory);
+  const pages = pagesOf(report, leadStory, lang);
   const count = pages.reduce((sum, p) => sum + p.items.length, 0) + (leadStory ? 1 : 0);
-  // Only a daily comes out with nothing in it: a day the editors judged with nothing new (REPORTS.quiet).
   const quiet = count === 0 && report.flashes.length === 0;
-  // Each name links once in the issue, where a reader meets it first: the texts in the order they are drawn.
+  const overviewText = pickLocalized(lang, report.overviewEn, report.overview);
   const slots: Array<[string, string | null]> = [
-    ...(!daily && leadStory ? [["overview", report.overview] as [string, string | null]] : []),
-    ["dek", dekOf(report, leadStory)],
-    ...pages.flatMap((p) => [[`page:${p.id}`, p.summary] as [string, string | null], ...p.items.map((c) => [`story:${p.id}:${keyOf(c)}`, c.available ? c.summary : null] as [string, string | null])]),
+    ...(!daily && leadStory ? [["overview", overviewText] as [string, string | null]] : []),
+    ["dek", dekOf(report, leadStory, lang)],
+    ...pages.flatMap((p) => [
+      [`page:${p.id}`, p.summary] as [string, string | null],
+      ...p.items.map((c) => [`story:${p.id}:${keyOf(c)}`, c.available ? pickLocalized(lang, c.summaryEn, c.summary) : null] as [string, string | null]),
+    ]),
   ];
   const runs = linkMentions(slots.map(([, text]) => text), report.mentions);
   const linked = new Map(slots.map(([slot], i) => [slot, runs[i]]));
+  const kindLabel = reportName(report.kind, lang);
+  const copy = siteCopy(lang);
   return (
     <Linked.Provider value={linked}>
     <article className="@container [overflow-wrap:anywhere]">
@@ -510,7 +524,7 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
         report.lead && <QuietFront lead={report.lead} />
       ) : (
         <>
-          {!daily && leadStory && report.overview && <Overview text={report.overview} />}
+          {!daily && leadStory && overviewText && <Overview text={overviewText} />}
           <FrontPage report={report} pages={pages} leadStory={leadStory} count={count} />
         </>
       )}
@@ -519,7 +533,7 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
         <SectionPage key={p.id} id={p.id} no={i + 1} label={p.label}>
           {p.summary && (
             <p className="border-b border-line py-5 text-[15.5px] leading-[1.9] text-ink-2 @[560px]:text-justify">
-              <span className="mr-2 font-semibold text-accent">本版导读</span>
+              <span className="mr-2 font-semibold text-accent">{t(lang, "Section lead", "本版导读")}</span>
               <Prose slot={`page:${p.id}`} text={p.summary} />
             </p>
           )}
@@ -528,29 +542,32 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
       ))}
 
       {report.flashes.length > 0 && (
-        <SectionPage id="s-flash" no={pages.length + 1} label="快讯">
+        <SectionPage id="s-flash" no={pages.length + 1} label={t(lang, "Briefs", "快讯")}>
           <ul className={`${COLUMNS} @[1040px]:columns-3`}>
-            {report.flashes.map((f, i) => (
+            {report.flashes.map((f, i) => {
+              const fTitle = pickLocalized(lang, f.titleEn, f.title) ?? f.title;
+              return (
               <li key={`${keyOf(f)}-${i}`} className="flex break-inside-avoid gap-2.5 border-b border-line py-3 text-[14.5px] leading-[1.65]">
                 <span className="mt-[9px] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
                 <span className="min-w-0">
                   {!f.available ? (
                     <span className="text-ink-4">
-                      <span className="line-through">{f.title}</span>
-                      <span className="ml-2 text-[12px]">{WITHDRAWN_NOTE}</span>
+                      <span className="line-through">{fTitle}</span>
+                      <span className="ml-2 text-[12px]">{withdrawnNote(lang)}</span>
                     </span>
                   ) : f.itemId ? (
                     <Link viewTransition to={`/items/${f.itemId}`} className="text-ink transition-colors hover:text-accent">
-                      {f.title}
+                      {fTitle}
                     </Link>
                   ) : (
-                    <span className="text-ink">{f.title}</span>
+                    <span className="text-ink">{fTitle}</span>
                   )}
                   {f.available && <span className="ml-2 text-[12px] text-ink-4">{f.sourceName}</span>}
-                  {f.available && f.followUp && <Badge className="ml-2 align-[1px]" title={`${monthDay(f.followUp)}的日报报道过这件事，这里是新进展`}>跟进</Badge>}
+                  {f.available && f.followUp && <Badge className="ml-2 align-[1px]" title={t(lang, `First covered on ${monthDay(f.followUp, undefined, "en")}; new development`, `${monthDay(f.followUp, undefined, "zh")}的日报报道过这件事，这里是新进展`)}>{t(lang, "Update", "跟进")}</Badge>}
                 </span>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </SectionPage>
       )}
@@ -558,11 +575,15 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
       <Neighbours report={report} index={index} />
       {!daily && <History report={report} index={index} />}
       <footer className="py-10 text-center">
-        <div className="text-[13px] font-semibold tracking-[0.6em] text-ink-4">（本期完）</div>
+        <div className="text-[13px] font-semibold tracking-[0.6em] text-ink-4">{t(lang, "— END OF ISSUE —", "（本期完）")}</div>
         <p className="mt-3 text-[12px] text-ink-4">
-          {`${SITE.name} `}{REPORT_NAMES[report.kind]}根据公开报道自动{daily ? "整理" : "汇总"}，每条都附原文 ·{" "}
+          {t(
+            lang,
+            `${copy.name} ${kindLabel} is automatically compiled from public coverage with source links on every item · `,
+            `${copy.name} ${kindLabel}根据公开报道自动${daily ? "整理" : "汇总"}，每条都附原文 · `,
+          )}
           <Link to={daily ? "/daily/archive" : "#report-history"} viewTransition={daily} className="font-medium text-ink-3 transition-colors hover:text-accent">
-            {daily ? "日报合订本" : `往期${REPORT_NAMES[report.kind]}`}
+            {daily ? t(lang, "Daily Archive", "日报合订本") : t(lang, `Past ${kindLabel}s`, `往期${kindLabel}`)}
           </Link>
         </p>
       </footer>

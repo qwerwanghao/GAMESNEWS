@@ -3,17 +3,23 @@
     {
       "key": "company",
       "name": "平台与厂商",
-      "blurb": "按平台、发行商和工作室跟踪游戏动态"
+      "nameEn": "Platforms & Studios",
+      "blurb": "按平台、发行商和工作室跟踪游戏动态",
+      "blurbEn": "Follow news by platform, publisher, and studio"
     },
     {
       "key": "field",
       "name": "游戏领域",
-      "blurb": "PC、主机、手游、掌机、VR、独立游戏与联机玩法"
+      "nameEn": "Gaming Domains",
+      "blurb": "PC、主机、手游、掌机、VR、独立游戏与联机玩法",
+      "blurbEn": "PC, console, mobile, handheld, VR, indie, and multiplayer"
     },
     {
       "key": "genre",
       "name": "内容类型",
-      "blurb": "发售、更新、优惠、行业消息与独立评测"
+      "nameEn": "Content Types",
+      "blurb": "发售、更新、优惠、行业消息与独立评测",
+      "blurbEn": "Releases, updates, deals, industry news, and reviews"
     }
   ],
   "$comment": "GAMEHOT 主题目录。主题 slug 用于公开链接。",
@@ -21,9 +27,11 @@
     {
       "slug": "valve",
       "name": "Valve / Steam",
+      "nameEn": "Valve / Steam",
       "group": "company",
       "entityId": "valve",
       "definition": "Steam 商店、SteamOS、Steam Deck 与 Valve 的游戏公告。",
+      "definitionEn": "Steam storefront, SteamOS, Steam Deck, and official announcements from Valve.",
       "aliases": [
         "Steam Deck",
         "Steamworks"
@@ -32,9 +40,11 @@
     {
       "slug": "playstation",
       "name": "PlayStation",
+      "nameEn": "PlayStation",
       "group": "company",
       "entityId": "playstation",
       "definition": "PS5、PlayStation Plus、第一方游戏和平台变动。",
+      "definitionEn": "PS5, PlayStation Plus, first-party titles, and platform updates from Sony Interactive Entertainment.",
       "aliases": [
         "PS5",
         "索尼互娱"
@@ -43,9 +53,11 @@
     {
       "slug": "xbox",
       "name": "Xbox",
+      "nameEn": "Xbox",
       "group": "company",
       "entityId": "xbox",
       "definition": "Xbox 游戏、Game Pass 和微软游戏业务的最新动态。",
+      "definitionEn": "Xbox titles, Game Pass catalog updates, and Microsoft Gaming announcements.",
       "aliases": [
         "Microsoft Gaming",
         "Xbox Game Studios"
@@ -54,37 +66,47 @@
     {
       "slug": "nintendo",
       "name": "任天堂 / Nintendo",
+      "nameEn": "Nintendo",
       "group": "company",
       "entityId": "nintendo",
-      "definition": "Switch 系列、Nintendo Direct、新作与订阅服务。"
+      "definition": "Switch 系列、Nintendo Direct、新作与订阅服务。",
+      "definitionEn": "Nintendo Switch hardware, Nintendo Direct showcases, new releases, and Switch Online."
     },
     {
       "slug": "epic-games",
       "name": "Epic Games",
+      "nameEn": "Epic Games",
       "group": "company",
       "entityId": "epic",
-      "definition": "Epic Games Store、堡垒之夜及虚幻引擎的游戏动态。"
+      "definition": "Epic Games Store、堡垒之夜及虚幻引擎的游戏动态。",
+      "definitionEn": "Epic Games Store giveaways, Fortnite, and Unreal Engine developments."
     },
     {
       "slug": "riot-games",
       "name": "拳头游戏 / Riot Games",
+      "nameEn": "Riot Games",
       "group": "company",
       "entityId": "riot",
-      "definition": "英雄联盟、无畏契约、手游和赛事的重要进展。"
+      "definition": "英雄联盟、无畏契约、手游和赛事的重要进展。",
+      "definitionEn": "League of Legends, VALORANT, mobile titles, and Riot esports updates."
     },
     {
       "slug": "supercell",
       "name": "Supercell",
+      "nameEn": "Supercell",
       "group": "company",
       "entityId": "supercell",
-      "definition": "荒野乱斗、部落冲突、皇室战争和工作室动态。"
+      "definition": "荒野乱斗、部落冲突、皇室战争和工作室动态。",
+      "definitionEn": "Brawl Stars, Clash of Clans, Clash Royale, and Supercell studio news."
     },
     {
       "slug": "hoyoverse",
       "name": "米哈游 / HoYoverse",
+      "nameEn": "HoYoverse",
       "group": "company",
       "entityId": "hoyoverse",
       "definition": "原神、崩坏：星穹铁道、绝区零及米哈游新作。",
+      "definitionEn": "Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, and upcoming HoYoverse projects.",
       "aliases": [
         "HoYoverse / 米哈游",
         "miHoYo"
@@ -93,9 +115,11 @@
     {
       "slug": "tencent-games",
       "name": "腾讯游戏",
+      "nameEn": "Tencent Games",
       "group": "company",
       "entityId": "tencent",
       "definition": "腾讯游戏的发行、工作室、运营和大型项目。",
+      "definitionEn": "Tencent Games publishing, global studios, live operations, and flagship releases.",
       "aliases": [
         "Tencent Games",
         "腾讯"
@@ -104,9 +128,11 @@
     {
       "slug": "netease-games",
       "name": "网易游戏",
+      "nameEn": "NetEase Games",
       "group": "company",
       "entityId": "netease",
       "definition": "网易游戏的 PC、主机及手游发行和工作室动态。",
+      "definitionEn": "NetEase Games PC, console, and mobile publishing alongside studio news.",
       "aliases": [
         "NetEase Games",
         "网易"
@@ -115,37 +141,47 @@
     {
       "slug": "blizzard",
       "name": "暴雪 / Blizzard",
+      "nameEn": "Blizzard",
       "group": "company",
       "entityId": "blizzard",
-      "definition": "魔兽世界、暗黑破坏神、守望先锋的版本与发行。"
+      "definition": "魔兽世界、暗黑破坏神、守望先锋的版本与发行。",
+      "definitionEn": "World of Warcraft, Diablo, Overwatch, and Hearthstone updates and releases."
     },
     {
       "slug": "capcom",
       "name": "卡普空 / Capcom",
+      "nameEn": "Capcom",
       "group": "company",
       "entityId": "capcom",
-      "definition": "怪物猎人、生化危机及卡普空的游戏发布。"
+      "definition": "怪物猎人、生化危机及卡普空的游戏发布。",
+      "definitionEn": "Monster Hunter, Resident Evil, Street Fighter, and Capcom releases."
     },
     {
       "slug": "square-enix",
       "name": "Square Enix",
+      "nameEn": "Square Enix",
       "group": "company",
       "entityId": "square-enix",
-      "definition": "最终幻想等系列的发售、更新与工作室动态。"
+      "definition": "最终幻想等系列的发售、更新与工作室动态。",
+      "definitionEn": "Final Fantasy, Dragon Quest, and Square Enix releases and studio news."
     },
     {
       "slug": "sega",
       "name": "世嘉 / SEGA",
+      "nameEn": "SEGA",
       "group": "company",
       "entityId": "sega",
-      "definition": "世嘉及其游戏工作室的发售与运营消息。"
+      "definition": "世嘉及其游戏工作室的发售与运营消息。",
+      "definitionEn": "SEGA and Atlus game launches, updates, and publishing news."
     },
     {
       "slug": "bandai-namco",
       "name": "万代南梦宫",
+      "nameEn": "Bandai Namco",
       "group": "company",
       "entityId": "bandai-namco",
       "definition": "万代南梦宫的游戏公告、发售与更新。",
+      "definitionEn": "Bandai Namco announcements, launches, and post-launch updates.",
       "aliases": [
         "Bandai Namco"
       ]
@@ -153,30 +189,38 @@
     {
       "slug": "rockstar",
       "name": "Rockstar Games",
+      "nameEn": "Rockstar Games",
       "group": "company",
       "entityId": "rockstar",
-      "definition": "GTA、荒野大镖客和 Rockstar Games 的发布与行业动态。"
+      "definition": "GTA、荒野大镖客和 Rockstar Games 的发布与行业动态。",
+      "definitionEn": "Grand Theft Auto, Red Dead Redemption, and Rockstar Games news."
     },
     {
       "slug": "ubisoft",
       "name": "育碧 / Ubisoft",
+      "nameEn": "Ubisoft",
       "group": "company",
       "entityId": "ubisoft",
-      "definition": "育碧工作室、刺客信条等游戏及经营动向。"
+      "definition": "育碧工作室、刺客信条等游戏及经营动向。",
+      "definitionEn": "Assassin's Creed, Rainbow Six, Ubisoft studios, and corporate news."
     },
     {
       "slug": "ea",
       "name": "艺电 / EA",
+      "nameEn": "Electronic Arts",
       "group": "company",
       "entityId": "ea",
-      "definition": "Electronic Arts 的新作、体育游戏和工作室动态。"
+      "definition": "Electronic Arts 的新作、体育游戏和工作室动态。",
+      "definitionEn": "EA Sports, Battlefield, Apex Legends, and Electronic Arts studio news."
     },
     {
       "slug": "nvidia",
       "name": "NVIDIA / GeForce",
+      "nameEn": "NVIDIA / GeForce",
       "group": "company",
       "entityId": "nvidia",
       "definition": "GeForce 显卡、DLSS 图形技术、游戏驱动与 GeForce NOW 动态。",
+      "definitionEn": "GeForce GPUs, DLSS graphics tech, Game Ready drivers, and GeForce NOW.",
       "aliases": [
         "英伟达",
         "GeForce"
@@ -185,9 +229,11 @@
     {
       "slug": "amd",
       "name": "AMD / Radeon",
+      "nameEn": "AMD / Radeon",
       "group": "company",
       "entityId": "amd",
       "definition": "Radeon 显卡、FSR 图形技术、Ryzen 游戏处理器与 AMD 游戏动态。",
+      "definitionEn": "Radeon GPUs, FSR upscaling, Ryzen gaming CPUs, and AMD gaming news.",
       "aliases": [
         "Radeon",
         "锐龙"
@@ -196,16 +242,20 @@
     {
       "slug": "fromsoftware",
       "name": "FromSoftware",
+      "nameEn": "FromSoftware",
       "group": "company",
       "entityId": "fromsoftware",
-      "definition": "艾尔登法环、只狼、装甲核心及 FromSoftware 新作消息。"
+      "definition": "艾尔登法环、只狼、装甲核心及 FromSoftware 新作消息。",
+      "definitionEn": "Elden Ring, Sekiro, Armored Core, and new FromSoftware projects."
     },
     {
       "slug": "cd-projekt-red",
       "name": "CD Projekt RED",
+      "nameEn": "CD Projekt RED",
       "group": "company",
       "entityId": "cdpr",
       "definition": "赛博朋克、巫师系列及 CD Projekt RED 开发动态。",
+      "definitionEn": "Cyberpunk 2077, The Witcher series, and CD Projekt RED development news.",
       "aliases": [
         "CDPR"
       ]
@@ -213,158 +263,192 @@
     {
       "slug": "larian",
       "name": "拉瑞安 / Larian Studios",
+      "nameEn": "Larian Studios",
       "group": "company",
       "entityId": "larian",
-      "definition": "博德之门、神界系列与拉瑞安工作室项目进展。"
+      "definition": "博德之门、神界系列与拉瑞安工作室项目进展。",
+      "definitionEn": "Baldur's Gate 3, Divinity, and upcoming Larian Studios projects."
     },
     {
       "slug": "game-science",
       "name": "游戏科学 / Game Science",
+      "nameEn": "Game Science",
       "group": "company",
       "entityId": "game-science",
-      "definition": "黑神话系列及游戏科学团队的新作与技术动态。"
+      "definition": "黑神话系列及游戏科学团队的新作与技术动态。",
+      "definitionEn": "Black Myth series and upcoming releases from Game Science."
     },
     {
       "slug": "krafton",
       "name": "KRAFTON / 魁匠团",
+      "nameEn": "KRAFTON",
       "group": "company",
       "entityId": "krafton",
-      "definition": "PUBG、inZOI 及 KRAFTON 的发行与收购动态。"
+      "definition": "PUBG、inZOI 及 KRAFTON 的发行与收购动态。",
+      "definitionEn": "PUBG, inZOI, and KRAFTON publishing and studio acquisitions."
     },
     {
       "slug": "pc",
       "name": "PC 游戏",
+      "nameEn": "PC Gaming",
       "group": "field",
       "tags": [
         "PC"
       ],
-      "definition": "PC 平台的新作、重大补丁、性能变化与商店动态。"
+      "definition": "PC 平台的新作、重大补丁、性能变化与商店动态。",
+      "definitionEn": "PC game launches, major patches, performance updates, and digital storefronts."
     },
     {
       "slug": "consoles",
       "name": "主机游戏",
+      "nameEn": "Consoles",
       "group": "field",
       "tags": [
         "主机",
         "Switch"
       ],
-      "definition": "PlayStation、Xbox 和 Switch 平台的游戏与服务。"
+      "definition": "PlayStation、Xbox 和 Switch 平台的游戏与服务。",
+      "definitionEn": "Games, hardware, and services across PlayStation, Xbox, and Nintendo Switch."
     },
     {
       "slug": "mobile",
       "name": "手游",
+      "nameEn": "Mobile Gaming",
       "group": "field",
       "tags": [
         "手游"
       ],
-      "definition": "iOS 与 Android 游戏的新作、版本、发行范围与政策。"
+      "definition": "iOS 与 Android 游戏的新作、版本、发行范围与政策。",
+      "definitionEn": "iOS and Android releases, live updates, regional launches, and store policy."
     },
     {
       "slug": "handheld",
       "name": "掌机",
+      "nameEn": "Handhelds",
       "group": "field",
       "tags": [
         "掌机"
       ],
-      "definition": "Steam Deck 等掌机的系统、兼容性和设备动态。"
+      "definition": "Steam Deck 等掌机的系统、兼容性和设备动态。",
+      "definitionEn": "Steam Deck and portable gaming PCs: OS updates, compatibility, and hardware."
     },
     {
       "slug": "vr",
       "name": "VR 游戏",
+      "nameEn": "VR Gaming",
       "group": "field",
       "tags": [
         "VR"
       ],
-      "definition": "Meta Quest、PS VR2、SteamVR 与 PICO 等平台的游戏、系统与头显动态。"
+      "definition": "Meta Quest、PS VR2、SteamVR 与 PICO 等平台的游戏、系统与头显动态。",
+      "definitionEn": "Meta Quest, PS VR2, SteamVR, and PICO games, firmware, and headset news."
     },
     {
       "slug": "indie",
       "name": "独立游戏",
+      "nameEn": "Indie Games",
       "group": "field",
       "tags": [
         "独立游戏"
       ],
-      "definition": "独立作品的正式公布、试玩、发售和发行动态。"
+      "definition": "独立作品的正式公布、试玩、发售和发行动态。",
+      "definitionEn": "Indie game reveals, demos, launches, and publishing spotlights."
     },
     {
       "slug": "rpg",
       "name": "角色扮演游戏",
+      "nameEn": "RPGs",
       "group": "field",
       "tags": [
         "RPG"
       ],
-      "definition": "角色扮演游戏的新作、扩展和版本变更。"
+      "definition": "角色扮演游戏的新作、扩展和版本变更。",
+      "definitionEn": "New role-playing games, expansions, and major RPG updates."
     },
     {
       "slug": "multiplayer",
       "name": "多人联机",
+      "nameEn": "Multiplayer",
       "group": "field",
       "tags": [
         "多人联机",
         "跨平台"
       ],
-      "definition": "多人模式、跨平台联机和相关服务变更。"
+      "definition": "多人模式、跨平台联机和相关服务变更。",
+      "definitionEn": "Co-op, competitive modes, cross-play, and online service changes."
     },
     {
       "slug": "accessibility",
       "name": "无障碍",
+      "nameEn": "Accessibility",
       "group": "field",
       "tags": [
         "无障碍"
       ],
-      "definition": "语言、控制、视觉及听觉辅助功能的实质改进。"
+      "definition": "语言、控制、视觉及听觉辅助功能的实质改进。",
+      "definitionEn": "Meaningful improvements in controls, visual, audio, and language accessibility."
     },
     {
       "slug": "releases",
       "name": "新作与发售",
+      "nameEn": "Releases & Reveals",
       "group": "genre",
       "tags": [
         "新作公布",
         "游戏发售",
         "测试/试玩"
       ],
-      "definition": "正式公布、确定发售日期、上线与可参与的测试。"
+      "definition": "正式公布、确定发售日期、上线与可参与的测试。",
+      "definitionEn": "Official reveals, release dates, launches, and open playtests."
     },
     {
       "slug": "updates",
       "name": "更新与 DLC",
+      "nameEn": "Updates & DLC",
       "group": "genre",
       "tags": [
         "游戏更新",
         "DLC"
       ],
-      "definition": "赛季、重要补丁、扩展包与新模式。"
+      "definition": "赛季、重要补丁、扩展包与新模式。",
+      "definitionEn": "New seasons, major patches, expansions, and game modes."
     },
     {
       "slug": "offers",
       "name": "订阅与优惠",
+      "nameEn": "Deals & Subscriptions",
       "group": "genre",
       "tags": [
         "优惠",
         "游戏订阅",
         "限时免费"
       ],
-      "definition": "重大促销、订阅入库及可核实的限免活动。"
+      "definition": "重大促销、订阅入库及可核实的限免活动。",
+      "definitionEn": "Major store sales, subscription lineups, and verified free-to-keep giveaways."
     },
     {
       "slug": "industry",
       "name": "行业动态",
+      "nameEn": "Industry News",
       "group": "genre",
       "tags": [
         "行业动态",
         "政策/监管"
       ],
-      "definition": "影响玩家、开发者或发行商的重要行业事件。"
+      "definition": "影响玩家、开发者或发行商的重要行业事件。",
+      "definitionEn": "Industry news affecting players, studios, and publishers."
     },
     {
       "slug": "reviews",
       "name": "评测与攻略",
+      "nameEn": "Reviews & Guides",
       "group": "genre",
       "tags": [
         "评测",
         "攻略"
       ],
-      "definition": "有实测结论的评测和能解决具体问题的攻略。"
+      "definition": "有实测结论的评测和能解决具体问题的攻略。",
+      "definitionEn": "Evidence-backed reviews, benchmarks, and practical guides."
     }
   ]
 }

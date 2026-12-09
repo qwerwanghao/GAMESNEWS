@@ -12,11 +12,14 @@ const CARD_1200 = new Set(["card", "card-480", "thumb", "image-1200"]);
 export async function prepareOffersMedia(): Promise<PrepareMediaResult> {
   if (process.env.COLLECT_ENABLED !== "true") return { ...EMPTY_RESULT };
   const offers = await loadOffers();
+  const en = offers.regions?.en;
   const renditions = [
-    ...proxiedRenditions(offers.free.map((item) => item.image)).filter((r) => CARD_1200.has(r.mode)),
+    ...proxiedRenditions([...offers.free, ...(en?.free ?? [])].map((item) => item.image)).filter((r) => CARD_1200.has(r.mode)),
     ...proxiedRenditions([
       ...offers.steamLows.map((deal) => deal.image),
       ...offers.steam.map((game) => game.image),
+      ...(en?.steamLows ?? []).map((deal) => deal.image),
+      ...(en?.steam ?? []).map((game) => game.image),
     ]).filter((r) => r.mode === "card"),
   ];
   return prepareRenditions(renditions);
@@ -25,7 +28,7 @@ export async function prepareOffersMedia(): Promise<PrepareMediaResult> {
 export async function prepareRankingsMedia(): Promise<PrepareMediaResult> {
   if (process.env.COLLECT_ENABLED !== "true") return { ...EMPTY_RESULT };
   const rankings = await loadRankings();
-  const renditions = proxiedRenditions(rankings.genres.flatMap((g) => g.items.map((item) => item.image)))
+  const renditions = proxiedRenditions(rankings.genres.flatMap((g) => [...g.items, ...(g.itemsEn ?? [])].map((item) => item.image)))
     .filter((r) => CARD_480.has(r.mode));
   return prepareRenditions(renditions);
 }

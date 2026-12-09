@@ -1,11 +1,11 @@
-import { beijingDate, beijingTime, beijingWeekday, monthDay as engineMonthDay } from "@aihot/contracts/time";
+import { DEFAULT_LANG, type SiteLang } from "@aihot/contracts/locale";
+import { beijingDate, beijingTime, beijingWeekdayShort, monthDay as engineMonthDay } from "@aihot/contracts/time";
 
 /**
- * "9月28日" of a calendar date (YYYY-MM-DD). A day of another year than `now` (Beijing) carries its year, so an
- * archived item is not read as this year's: "2019年2月19日". The engine's monthDay does this only when given today.
+ * Formats a calendar date (YYYY-MM-DD) for the active language, adding the year when it differs from `now` (Beijing).
  */
-export function monthDay(date: string, now: number = Date.now()): string {
-  return engineMonthDay(date, beijingDate(now));
+export function monthDay(date: string, now: number = Date.now(), lang: SiteLang = DEFAULT_LANG): string {
+  return engineMonthDay(date, beijingDate(now), lang);
 }
 
 /** A list cut into runs of the same Beijing day, in the list's own order. */
@@ -20,19 +20,28 @@ export function byBeijingDay<T>(list: readonly T[], at: (entry: T) => string): A
   return days;
 }
 
-/** "周六" of a calendar date (YYYY-MM-DD). */
-export function weekdayShort(date: string): string {
-  return beijingWeekday(date).replace("星期", "周");
+/** Short weekday label ("Sat" or "周六") for a calendar date (YYYY-MM-DD). */
+export function weekdayShort(date: string, lang: SiteLang = DEFAULT_LANG): string {
+  return beijingWeekdayShort(date, lang);
 }
 
-export function relativeTime(iso: string, now = Date.now()): string {
-  return timeAgo(iso, now) ?? beijingDate(iso);
+export function relativeTime(iso: string, now = Date.now(), lang: SiteLang = DEFAULT_LANG): string {
+  return timeAgo(iso, now, lang) ?? (lang === "zh" ? beijingDate(iso) : monthDay(beijingDate(iso), now, lang));
 }
 
-/** "3 天前" while that is under a month, else null: beside a full time, the date it would fall back to says nothing new. */
-export function timeAgo(iso: string, now = Date.now()): string | null {
+/** Compact relative age while under a month, else null. */
+export function timeAgo(iso: string, now = Date.now(), lang: SiteLang = DEFAULT_LANG): string | null {
   const t = Date.parse(iso);
   const s = Math.max(0, Math.round((now - t) / 1000));
+  if (lang === "en") {
+    if (s < 60) return "Just now";
+    const m = Math.round(s / 60);
+    if (m < 60) return `${m}m ago`;
+    const h = Math.round(m / 60);
+    if (h < 24) return `${h}h ago`;
+    const d = Math.round(h / 24);
+    return d < 30 ? `${d}d ago` : null;
+  }
   if (s < 60) return "刚刚";
   const m = Math.round(s / 60);
   if (m < 60) return `${m} 分钟前`;
@@ -42,13 +51,22 @@ export function timeAgo(iso: string, now = Date.now()): string | null {
   return d < 30 ? `${d} 天前` : null;
 }
 
-export function fullDateTime(iso: string): string {
+export function fullDateTime(iso: string, lang: SiteLang = DEFAULT_LANG): string {
+  if (lang === "en") {
+    const day = beijingDate(iso);
+    const label = engineMonthDay(day, "0000-01-01", "en");
+    return `${label} ${beijingTime(iso)} CST`;
+  }
   return `${beijingDate(iso)} ${beijingTime(iso)}`;
 }
 
-/** "9月24日 10:51" (Beijing), for lists that span days. */
-export function monthDayTime(iso: string): string {
-  return `${monthDay(beijingDate(iso))} ${beijingTime(iso)}`;
+/** "Dec 6 10:51" / "12月6日 10:51" (Beijing), for lists that span days. */
+export function monthDayTime(iso: string, lang: SiteLang = DEFAULT_LANG): string {
+  return `${monthDay(beijingDate(iso), Date.now(), lang)} ${beijingTime(iso)}`;
+}
+
+export function formatCount(value: number, lang: SiteLang = DEFAULT_LANG): string {
+  return value.toLocaleString(lang === "zh" ? "zh-CN" : "en-US");
 }
 
 export function sourceInitial(name: string): string {

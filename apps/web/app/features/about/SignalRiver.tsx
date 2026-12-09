@@ -8,7 +8,8 @@
 // says is also written in the page.
 import { useEffect, useRef, type ReactNode } from "react";
 import { withSubject } from "@aihot/site";
-import { EDITION } from "../report/format";
+import { t, useLang } from "../../lib/i18n";
+import { editionText } from "../report/format";
 import { watchAppearance } from "../../lib/local-state";
 import { reducedMotion, seededRandom } from "../../lib/motion";
 
@@ -18,11 +19,12 @@ export interface RiverSource {
   heatOnly: boolean;
 }
 
-/** Stage boundaries as fractions of the width: 采集 | 归并 | 精选 | 成刊. */
+/** Stage boundaries as fractions of the width: Collect | Cluster | Curate | Publish. */
 export const STAGES = [0, 0.25, 0.5, 0.75, 1] as const;
 
 const STEP = 3;
-const KIND: Record<string, string> = { x_search: "X 账号", rss: "RSS", web_list: "网页", mp_account: "公众号", json_list: "接口" };
+const KIND_ZH: Record<string, string> = { x_search: "X 账号", rss: "RSS", web_list: "网页", mp_account: "公众号", json_list: "接口" };
+const KIND_EN: Record<string, string> = { x_search: "X account", rss: "RSS", web_list: "Web page", mp_account: "WeChat", json_list: "Feed API" };
 const FLASH_MS = 900;
 const INTRO_MS = 1800;
 /** Slow in, slow out: the river starts gently, crosses, and settles. */
@@ -283,12 +285,15 @@ export function SignalRiver({
   className?: string;
   children?: ReactNode;
 }) {
+  const lang = useLang();
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
   const focusRef = useRef(focus);
   const arriveRef = useRef(onArrive);
   const redrawRef = useRef<() => void>(() => {});
+  const langRef = useRef(lang);
+  langRef.current = lang;
   arriveRef.current = onArrive;
 
   useEffect(() => {
@@ -473,9 +478,10 @@ export function SignalRiver({
       const x = e.clientX - box.left;
       const y = e.clientY - box.top;
       const p = L.paper;
+      const currentLang = langRef.current;
       if (x >= p.x - 8 && x <= p.x + p.w + 8 && y >= p.y - 8 && y <= p.y + p.h + 8) {
         hover = { s: null, bundle: null, paper: true };
-        place(x, y, withSubject("日报"), EDITION.daily);
+        place(x, y, withSubject(t(currentLang, "Daily", "日报"), currentLang), editionText("daily", currentLang));
         redraw();
         return;
       }
@@ -498,13 +504,19 @@ export function SignalRiver({
       const b = L.bundles[s.bundle]!;
       if (x < L.x2) {
         hover = { s: best, bundle: null, paper: false };
-        const kind = s.source ? (KIND[s.source.kind] ?? "信源") : "信源";
-        place(x, y, s.source ? s.source.name : "一个信源", s.source?.heatOnly ? `${kind} · 只计入热度` : kind);
+        const map = currentLang === "en" ? KIND_EN : KIND_ZH;
+        const kind = s.source ? (map[s.source.kind] ?? t(currentLang, "Source", "信源")) : t(currentLang, "Source", "信源");
+        place(
+          x,
+          y,
+          s.source ? s.source.name : t(currentLang, "A source", "一个信源"),
+          s.source?.heatOnly ? t(currentLang, `${kind} · heat signal only`, `${kind} · 只计入热度`) : kind,
+        );
       } else {
         hover = { s: null, bundle: s.bundle, paper: false };
-        if (x < L.gate) place(x, y, "同一件事", `${b.n} 个来源的报道合成一条`);
-        else if (b.kept) place(x, y, "进了精选", "有信息量，分数也够");
-        else place(x, y, "没进精选", "信息不够、重复或只是营销");
+        if (x < L.gate) place(x, y, t(currentLang, "Same event", "同一件事"), t(currentLang, `${b.n} sources merged into one story`, `${b.n} 个来源的报道合成一条`));
+        else if (b.kept) place(x, y, t(currentLang, "Featured", "进了精选"), t(currentLang, "Substantive news meeting quality threshold", "有信息量，分数也够"));
+        else place(x, y, t(currentLang, "Filtered out", "没进精选"), t(currentLang, "Low signal, duplicate, or promotional", "信息不够、重复或只是营销"));
       }
       redraw();
     };

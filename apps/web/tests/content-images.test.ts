@@ -88,8 +88,8 @@ test("phone search suggestions retain the hot story picture", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await page.route("**/suggested-news.svg", route => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540"/>' }));
     await visit(page, web.origin + "/");
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
-    const picture = page.getByRole("dialog", { name: "搜索", exact: true }).locator('img[src="/suggested-news.svg"]');
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const picture = page.getByRole("dialog", { name: "Search", exact: true }).locator('img[src="/suggested-news.svg"]');
     await picture.waitFor({ state: "visible", timeout: 3000 });
     await expect.poll(() => picture.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     await expect(page.getByRole("link", { name: /热议新闻/ })).toHaveAttribute("href", "/story/suggested");
@@ -111,7 +111,7 @@ test("expanded duplicate reports show their own decoded images on desktop and ph
       const page = await browser.newPage({ viewport: { width, height: 844 } });
       await page.route("**/other-news.svg", route => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540"/>' }));
       await visit(page, web.origin + "/");
-      await page.getByRole("button", { name: "另外 1 家也报道了" }).filter({ visible: true }).click();
+      await page.getByRole("button", { name: "1 more source" }).filter({ visible: true }).click();
       const picture = page.locator('img[src="/other-news.svg"]');
       await picture.waitFor({ state: "visible", timeout: 3000 });
       await expect.poll(() => picture.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);

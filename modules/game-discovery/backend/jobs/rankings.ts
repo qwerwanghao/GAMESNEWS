@@ -1,7 +1,7 @@
-// 全类型热度榜采集：从 Steam 官方 IStoreQueryService 拉取 20 个游戏类型当前热销前 10，写入 settings 快照。
+// 全类型热度榜采集：从 Steam 官方 IStoreQueryService 双语双区（US/USD/EN + CN/CNY/ZH）拉取 20 个游戏类型当前热销前 10，写入 settings 快照。
 import { setTimeout as sleep } from "node:timers/promises";
 import { beijingDate } from "@aihot/contracts/time";
-import { GENRE_RANKINGS, RANKINGS_SOURCE, type GenreRankingConfig } from "../../rankings.ts";
+import { GENRE_RANKINGS, RANKINGS_SOURCE, translateSteamReviewLabel, type GenreRankingConfig } from "../../rankings.ts";
 import { logError } from "@aihot/backend/lib/log-error";
 import { shutdownSignal } from "@aihot/backend/lib/shutdown";
 import { isNonArticleImage } from "@aihot/backend/lib/image-url";
@@ -52,13 +52,33 @@ interface SteamQueryResponse {
   };
 }
 
+export type RankingRegion = "zh" | "en";
+
+const REGION_CONTEXT: Record<RankingRegion, { language: "schinese" | "english"; country_code: "CN" | "US"; currency: "CNY" | "USD"; symbol: "¥" | "$"; foreign: RegExp }> = {
+  zh: {
+    language: "schinese",
+    country_code: "CN",
+    currency: "CNY",
+    symbol: "¥",
+    foreign: /[$€£₽₩฿₫₴₦₱₲₵₡₸₼₾]|\b(?:USD|EUR|GBP|JPY)\b/i,
+  },
+  en: {
+    language: "english",
+    country_code: "US",
+    currency: "USD",
+    symbol: "$",
+    foreign: /[¥€£₽₩฿₫₴₦₱₲₵₡₸₼₾]|\b(?:CNY|RMB|EUR|GBP|JPY)\b/i,
+  },
+};
+
 function validHttpsUrl(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const parsed = URL.parse(value);
   return !!parsed && parsed.protocol === "https:" && !parsed.username && !parsed.password;
 }
 
-function buildQueryInput(genre: GenreRankingConfig): string {
+function buildQueryInput(genre: GenreRankingConfig, region: RankingRegion): string {
+  const ctx = REGION_CONTEXT[region];
   return JSON.stringify({
     query: {
       start: 0,
@@ -72,7 +92,7 @@ function buildQueryInput(genre: GenreRankingConfig): string {
         tagids_exclude: genre.excludeTagIds ?? [9130],
       },
     },
-    context: { language: "schinese", country_code: "CN", steam_realm: 1 },
+    context: { language: ctx.language, country_code: ctx.country_code, steam_realm: 1 },
     data_request: {
       include_assets: true,
       include_reviews: true,
@@ -83,8 +103,8 @@ function buildQueryInput(genre: GenreRankingConfig): string {
   });
 }
 
-async function fetchGenreQuery(genre: GenreRankingConfig, retryDelayMs: number, signal?: AbortSignal): Promise<SteamQueryStoreItem[]> {
-  const url = `${RANKINGS_SOURCE.queryApi}?input_json=${encodeURIComponent(buildQueryInput(genre))}`;
+async function fetchGenreQuery(genre: GenreRankingConfig, region: RankingRegion, retryDelayMs: number, signal?: AbortSignal): Promise<SteamQueryStoreItem[]> {
+  const url = `${RANKINGS_SOURCE.queryApi}?input_json=${encodeURIComponent(buildQueryInput(genre, region))}`;
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -124,7 +144,8 @@ function parseCents(raw: unknown): number | null {
   return null;
 }
 
-function parseGenreItems(genre: GenreRankingConfig, rawItems: SteamQueryStoreItem[]): StoredGenreGame[] {
+function parseGenreItems(genre: GenreRankingConfig, rawItems: SteamQueryStoreItem[], region: RankingRegion): StoredGenreGame[] {
+  const ctx = REGION_CONTEXT[region];
   const seen = new Set<number>();
   const out: StoredGenreGame[] = [];
   for (const item of rawItems) {
@@ -148,7 +169,7 @@ function parseGenreItems(genre: GenreRankingConfig, rawItems: SteamQueryStoreIte
     let discountPercent = 0;
 
     if (!isFree) {
-      if (typeof bpo?.formatted_final_price !== "string" || !bpo.formatted_final_price.includes("¥")) continue;
+      if (typeof bpo?.formatted_final_price !== "string" || !bpo.formatted_final_price.includes(ctx.symbol) || ctx.foreign.test(bpo.formatted_final_price)) continue;
       finalPrice = parseCents(bpo.final_price_in_cents);
       if (finalPrice === null) continue;
       const orig = parseCents(bpo.original_price_in_cents);
@@ -167,7 +188,7 @@ function parseGenreItems(genre: GenreRankingConfig, rawItems: SteamQueryStoreIte
       : null;
 
     const summary = item.reviews?.summary_filtered;
-    const reviewLabel = summary?.review_score_label?.trim() || null;
+    const reviewLabel = translateSteamReviewLabel(summary?.review_score_label, region);
     const percentPositive = typeof summary?.percent_positive === "number" && Number.isSafeInteger(summary.percent_positive)
       && summary.percent_positive >= 0 && summary.percent_positive <= 100
       ? summary.percent_positive
@@ -192,7 +213,7 @@ function parseGenreItems(genre: GenreRankingConfig, rawItems: SteamQueryStoreIte
       finalPrice,
       normalPrice,
       discountPercent,
-      currency: "CNY",
+      currency: ctx.currency,
       reviewLabel,
       percentPositive,
       reviewCount,
@@ -204,45 +225,113 @@ function parseGenreItems(genre: GenreRankingConfig, rawItems: SteamQueryStoreIte
   return out;
 }
 
-export async function refreshGenreRankings(options?: { pauseMs?: number; retryDelayMs?: number; signal?: AbortSignal }): Promise<RankingsSnapshot> {
-  const pauseMs = options?.pauseMs ?? RANKINGS_SOURCE.pauseMs;
-  const retryDelayMs = options?.retryDelayMs ?? 3_000;
-  const signal = options?.signal;
+interface RegionRunResult {
+  region: RankingRegion;
+  updatedGenres: Record<string, StoredGenreGame[]>;
+  failures: string[];
+  checkedAt: string;
+}
+
+async function collectRegionRankings(
+  region: RankingRegion,
+  pauseMs: number,
+  retryDelayMs: number,
+  signal?: AbortSignal,
+): Promise<RegionRunResult> {
   const checkedAt = new Date().toISOString();
-  const updatedGenres: Record<string, StoredGenreBucket> = {};
+  const updatedGenres: Record<string, StoredGenreGame[]> = {};
   const failures: string[] = [];
 
   for (let i = 0; i < GENRE_RANKINGS.length; i++) {
     signal?.throwIfAborted();
     const genre = GENRE_RANKINGS[i]!;
     try {
-      const rawItems = await fetchGenreQuery(genre, retryDelayMs, signal);
-      const items = parseGenreItems(genre, rawItems);
+      const rawItems = await fetchGenreQuery(genre, region, retryDelayMs, signal);
+      const items = parseGenreItems(genre, rawItems, region);
       if (items.length === 0) throw new Error(`Steam genre ${genre.slug}: returned no valid games`);
-      updatedGenres[genre.slug] = { fetchedAt: checkedAt, items };
+      updatedGenres[genre.slug] = items;
     } catch (error) {
       signal?.throwIfAborted();
       failures.push(error instanceof Error ? error.message : `${genre.slug}: failed`);
     }
     if (i < GENRE_RANKINGS.length - 1 && pauseMs > 0) await sleep(pauseMs, undefined, { signal });
   }
+  return { region, updatedGenres, failures, checkedAt };
+}
 
-  const succeeded = Object.keys(updatedGenres).length;
-  if (succeeded === 0) {
-    throw new Error(`All Steam genre rankings failed: ${failures.slice(0, 5).join("; ")}`);
+export async function refreshGenreRankings(options?: {
+  pauseMs?: number;
+  retryDelayMs?: number;
+  signal?: AbortSignal;
+  regions?: readonly RankingRegion[];
+}): Promise<RankingsSnapshot> {
+  const pauseMs = options?.pauseMs ?? RANKINGS_SOURCE.pauseMs;
+  const retryDelayMs = options?.retryDelayMs ?? 3_000;
+  const signal = options?.signal;
+  const regions = options?.regions ?? (["zh", "en"] as const);
+
+  const results: RegionRunResult[] = [];
+  for (const region of regions) {
+    results.push(await collectRegionRankings(region, pauseMs, retryDelayMs, signal));
+  }
+
+  const healthyRegions = results.filter((r) => Object.keys(r.updatedGenres).length > 0);
+  if (healthyRegions.length === 0) {
+    const allFailures = results.flatMap((r) => r.failures);
+    throw new Error(`All Steam genre rankings failed: ${allFailures.slice(0, 5).join("; ")}`);
   }
 
   signal?.throwIfAborted();
+  const zhRes = results.find((r) => r.region === "zh");
+  const enRes = results.find((r) => r.region === "en");
+
   const snapshot = await updateRankings((current) => {
     signal?.throwIfAborted();
+    const nextGenres: Record<string, StoredGenreBucket> = { ...current.genres };
+    for (const cfg of GENRE_RANKINGS) {
+      const prev = nextGenres[cfg.slug];
+      const zhItems = zhRes?.updatedGenres[cfg.slug];
+      const enItems = enRes?.updatedGenres[cfg.slug];
+      if (!prev && !zhItems && !enItems) continue;
+      nextGenres[cfg.slug] = {
+        fetchedAt: zhItems ? zhRes!.checkedAt : (prev?.fetchedAt ?? null),
+        items: zhItems ?? prev?.items ?? [],
+        ...(enItems || prev?.itemsEn
+          ? {
+            fetchedAtEn: enItems ? enRes!.checkedAt : (prev?.fetchedAtEn ?? null),
+            itemsEn: enItems ?? prev?.itemsEn ?? [],
+          }
+          : {}),
+      };
+    }
+    const fetchedAt = zhRes && Object.keys(zhRes.updatedGenres).length > 0 && (zhRes.failures.length === 0 || !current.fetchedAt)
+      ? zhRes.checkedAt
+      : current.fetchedAt;
+    const fetchedAtEn = enRes && Object.keys(enRes.updatedGenres).length > 0 && (enRes.failures.length === 0 || !current.fetchedAtEn)
+      ? enRes.checkedAt
+      : (current.fetchedAtEn ?? null);
     return {
-      fetchedAt: failures.length === 0 || !current.fetchedAt ? checkedAt : current.fetchedAt,
-      genres: { ...current.genres, ...updatedGenres },
+      fetchedAt,
+      ...(fetchedAtEn ? { fetchedAtEn } : {}),
+      genres: nextGenres,
     };
   });
 
-  if (failures.length > 0) {
-    throw new Error(`Steam genre rankings incomplete (${succeeded}/${GENRE_RANKINGS.length}): ${failures.join("; ")}`);
+  // Single-region full failure isolation: if one region succeeded completely and the other failed completely,
+  // log the failed region and preserve its prior snapshot instead of failing the whole job.
+  const partialFailures = healthyRegions.flatMap((r) => r.failures.map((msg) => ({ region: r.region, msg })));
+  if (partialFailures.length > 0) {
+    const first = healthyRegions.find((r) => r.failures.length > 0)!;
+    const succeeded = Object.keys(first.updatedGenres).length;
+    throw new Error(`Steam genre rankings incomplete (${succeeded}/${GENRE_RANKINGS.length}): ${first.failures.join("; ")}`);
+  }
+  for (const failedRegion of results.filter((r) => Object.keys(r.updatedGenres).length === 0)) {
+    console.error(JSON.stringify({
+      level: "warn",
+      msg: "genre rankings region failed; retained previous snapshot",
+      region: failedRegion.region,
+      err: failedRegion.failures.slice(0, 5).join("; "),
+    }));
   }
   return snapshot;
 }
@@ -251,9 +340,14 @@ export async function refreshGenreRankings(options?: { pauseMs?: number; retryDe
 export async function primeRankings(signal = shutdownSignal.signal): Promise<void> {
   signal.throwIfAborted();
   const current = await loadRankingsSnapshot();
-  const missing = !current.fetchedAt || GENRE_RANKINGS.some((g) => !(current.genres[g.slug]?.items.length));
-  if (missing) {
-    await refreshGenreRankings({ signal }).catch((error) => {
+  const missingZh = !current.fetchedAt || GENRE_RANKINGS.some((g) => !(current.genres[g.slug]?.items.length));
+  const missingEn = !current.fetchedAtEn || GENRE_RANKINGS.some((g) => !(current.genres[g.slug]?.itemsEn?.length));
+  const regions: RankingRegion[] = [
+    ...(missingZh ? (["zh"] as const) : []),
+    ...(missingEn ? (["en"] as const) : []),
+  ];
+  if (regions.length) {
+    await refreshGenreRankings({ signal, regions }).catch((error) => {
       signal.throwIfAborted();
       console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "rankings", err: logError(error) }));
     });

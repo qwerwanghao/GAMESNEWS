@@ -100,6 +100,7 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
       category: null,
       story: null,
       reason: null,
+      reasonEn: null,
       tags: [],
       x: null,
       readingMode: "summary-only",
@@ -122,7 +123,7 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
   }
 
   const related = await sql<StoryRef[]>`
-    SELECT DISTINCT st.public_id::text AS "publicId", st.title
+    SELECT DISTINCT st.public_id::text AS "publicId", st.title, st.title_en AS "titleEn"
     FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id JOIN stories st ON st.id = f.story_id
     WHERE fa.article_id = ${id} AND fa.role <> 'mention' AND st.merged_into IS NULL
     ORDER BY "publicId" LIMIT 6`;
@@ -187,7 +188,7 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
   const item: SiteItemDetail = {
     ...summary,
     x,
-    ...(sameEvent ? { reason: null, sameEvent } : {}),
+    ...(sameEvent ? { reason: null, reasonEn: null, sameEvent } : {}),
     readingMode: "full",
     author: row.author,
     body: reading.body,

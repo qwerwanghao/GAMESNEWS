@@ -40,7 +40,7 @@ test("search carries exactly the existing topic links and five visible hot links
   const fullTopics = (await app.inject({ method:'GET', url:'/api/site/topics' })).json();
   const first = await read();
   assert.equal(first.statusCode,200);
-  const expectedTopics = fullTopics.topics.map((t: {slug:string;name:string;group:string}) => ({slug:t.slug,name:t.name,group:t.group}));
+  const expectedTopics = fullTopics.topics.map((t: {slug:string;name:string;nameEn?:string;group:string}) => ({slug:t.slug,name:t.name,nameEn:t.nameEn,group:t.group}));
   const expectedHot = entries.slice(0,5).map(e => ({rank:e.rank,title:e.title,to:'/story/'+e.storyPublicId,image:null}));
   assert.deepEqual(first.json(),{topics:expectedTopics,hot:expectedHot});
   assert.equal(first.headers['cache-control'],'public, max-age=30, s-maxage=30, must-revalidate');

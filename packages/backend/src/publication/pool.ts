@@ -227,7 +227,10 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
         (acc, t) => sql`${acc} + (CASE WHEN ${like(sql`ps.direct`, t)} THEN 3 ELSE 0 END) + (CASE WHEN ${bodyLike(t)} THEN 1 ELSE 0 END)`,
         sql`0`,
       );
-      const titleScore = terms.reduce((acc, t) => sql`${acc} + (CASE WHEN ${like(sql`lower(p.title)`, t)} THEN 6 ELSE 0 END)`, sql`0`);
+      const titleScore = terms.reduce(
+        (acc, t) => sql`${acc} + (CASE WHEN ${like(sql`lower(p.title)`, t)} OR ${like(sql`lower(coalesce(p.title_en, ''))`, t)} THEN 6 ELSE 0 END)`,
+        sql`0`,
+      );
       const anyMatch = terms.reduce((acc, t) => sql`${acc} AND (${like(sql`ps.direct`, t)} OR ${bodyLike(t)})`, sql`TRUE`);
       const matches = splitFields ? sql`
         SELECT coalesce(d.article_id, b.article_id) AS article_id,
@@ -244,7 +247,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
           FROM (SELECT article_id, part FROM matches UNION ALL SELECT article_id, 0 FROM publications WHERE tags @> ${[entityTag]}::text[]) matches
           JOIN publications p ON p.article_id = matches.article_id
           WHERE ${listedCondition(now)} ${filters}
-          GROUP BY p.article_id, p.timeline_at, p.title, p.tags, p.selected, p.seat, p.score, p.fact_id, p.analysis_id, p.source_id` : sql`
+          GROUP BY p.article_id, p.timeline_at, p.title, p.title_en, p.tags, p.selected, p.seat, p.score, p.fact_id, p.analysis_id, p.source_id` : sql`
           SELECT p.article_id, p.timeline_at, ${foldKey()} AS gk, matches.part + (${titleScore}) AS rel, ${tie} AS tie
           FROM matches JOIN publications p ON p.article_id = matches.article_id JOIN sources s ON s.id = p.source_id
           WHERE ${listedCondition(now)} ${filters}`;
@@ -298,7 +301,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   return {
     filters: { channel: query.channel, category: query.category, tag: query.tag, section: query.section, q, tab },
     items: rows.map((r) => ({
-      ...(holders.has(r.id) ? { ...toFeedItemSummary(r), reason: null, sameEvent: holders.get(r.id)! } : toFeedItemSummary(r)),
+      ...(holders.has(r.id) ? { ...toFeedItemSummary(r), reason: null, reasonEn: null, sameEvent: holders.get(r.id)! } : toFeedItemSummary(r)),
       ...(groups.has(r.id) ? { group: groups.get(r.id)! } : {}),
     })),
     page,

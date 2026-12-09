@@ -15,14 +15,14 @@ export interface FreeOffer {
   image?: ImageView | null;
 }
 
-/** Steam China's historical low recorded by ITAD, separate from this site's observations. */
+/** Steam historical low recorded by ITAD, separate from this site's observations. */
 export interface SteamHistoricalLow {
   source: "itad";
-  country: "CN";
-  currency: "CNY";
+  country: "CN" | "US";
+  currency: "CNY" | "USD";
   shop: "Steam";
   itadId: string;
-  /** CNY minor units, not a converted USD price. */
+  /** Store currency minor units, not a cross-currency conversion. */
   price: number;
   at: string;
   checkedAt: string;
@@ -32,16 +32,16 @@ export interface SteamHistoricalLow {
   coverageSince: null;
 }
 
-/** A current Steam China deal at or below ITAD's Steam-store historical low. */
+/** A current Steam deal at or below ITAD's Steam-store historical low. */
 export interface SteamHistoricalLowDeal {
   appid: number;
   title: string;
   url: string;
-  currency: "CNY";
+  currency: "CNY" | "USD";
   normalPrice: number;
   finalPrice: number;
   discountPercent: number;
-  /** ITAD's Steam-store low in CNY minor units; finalPrice is at or below it. */
+  /** ITAD's Steam-store low in native minor units; finalPrice is at or below it. */
   lowPrice: number;
   lowAt: string;
   checkedAt: string;
@@ -70,9 +70,13 @@ export interface SteamPriceWatch {
 
 export interface PickReviewView {
   title: string;
+  titleEn?: string;
   source: string;
+  sourceEn?: string;
   url: string;
   summary: string;
+  summaryEn?: string;
+  zhSource?: boolean;
 }
 
 export interface PickNomineeView {
@@ -95,6 +99,7 @@ export interface PickItemView extends PickNomineeView {
   rank: number;
   platforms?: string[];
   note: string;
+  noteEn?: string;
   review: PickReviewView;
 }
 
@@ -102,8 +107,11 @@ export interface PickCollectionView {
   slug: string;
   kind: "editorial" | "tga";
   label?: string;
+  labelEn?: string;
   title: string;
+  titleEn?: string;
   description: string;
+  descriptionEn?: string;
   sourceUrl?: string;
   updatedAt: string;
   image?: ImageView | null;
@@ -117,6 +125,7 @@ export interface PickResponse { pick: PickCollectionView }
 export interface GenreRankingGroup {
   key: string;
   name: string;
+  nameEn?: string;
 }
 
 export interface GenreRankingGame {
@@ -128,7 +137,7 @@ export interface GenreRankingGame {
   finalPrice: number | null;
   normalPrice: number | null;
   discountPercent: number;
-  currency: "CNY";
+  currency: "CNY" | "USD";
   reviewLabel: string | null;
   percentPositive: number | null;
   reviewCount: number | null;
@@ -139,27 +148,35 @@ export interface GenreRankingGame {
 export interface GenreRankingView {
   slug: string;
   label: string;
+  labelEn?: string;
   title: string;
+  titleEn?: string;
   group: string;
   description: string;
+  descriptionEn?: string;
   sourceUrl: string;
+  sourceUrlEn?: string;
   fetchedAt: string | null;
+  fetchedAtEn?: string | null;
   items: GenreRankingGame[];
+  itemsEn?: GenreRankingGame[];
+  itemsByLang?: { en: GenreRankingGame[]; zh: GenreRankingGame[] };
 }
 
 export interface RankingsResponse {
   fetchedAt: string | null;
+  fetchedAtEn?: string | null;
   groups: GenreRankingGroup[];
   genres: GenreRankingView[];
 }
 
 export interface RankingResponse {
   fetchedAt: string | null;
+  fetchedAtEn?: string | null;
   genre: GenreRankingView;
 }
 
-export interface OffersResponse {
-  /** Legacy Epic-only last success; other sources have independent freshness below. */
+export interface RegionalOffersView {
   freeFetchedAt: string | null;
   freeSources?: Array<{
     id: NonNullable<FreeOffer["sourceId"]>;
@@ -176,10 +193,18 @@ export interface OffersResponse {
   priceSince: string | null;
   /** When the current Steam store-low list was last verified; null until it has succeeded. */
   lowsFetchedAt: string | null;
-  /** Verified current lows in Steam China's top-seller results, before the display cap. */
+  /** Verified current lows in Steam's top-seller results, before the display cap. */
   steamLowTotal: number;
   free: FreeOffer[];
   steam: SteamPriceWatch[];
-  /** Current Steam China deals at or below ITAD's Steam-store historical low, in Steam top-selling order. */
+  /** Current Steam deals at or below ITAD's Steam-store historical low, in Steam top-selling order. */
   steamLows: SteamHistoricalLowDeal[];
+}
+
+export interface OffersResponse extends RegionalOffersView {
+  /** Dual-region storefront views: US/USD/English (`en`) and CN/CNY/Chinese (`zh`). */
+  regions?: {
+    en: RegionalOffersView;
+    zh: RegionalOffersView;
+  };
 }

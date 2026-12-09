@@ -22,8 +22,10 @@ import { evidenceCondition, listedCondition, ownFactEvidenceCondition, seatedCon
 export interface Topic {
   slug: string;
   name: string;
+  nameEn: string;
   group: TopicGroupKey;
   definition: string;
+  definitionEn: string;
   /** Companies: the subject id (industry/taxonomy.ts ENTITIES). */
   entityId: string | null;
   /** Tags that put a report in the topic: a company's subject tag, a direction's or a form's tags. */
@@ -37,7 +39,7 @@ export interface Topic {
 interface TopicFile {
   groups: TopicGroup[];
   topics: Array<{
-    slug: string; name: string; group: TopicGroupKey; entityId?: string; aliases?: string[]; tags?: string[]; definition: string;
+    slug: string; name: string; nameEn?: string; group: TopicGroupKey; entityId?: string; aliases?: string[]; tags?: string[]; definition: string; definitionEn?: string;
   }>;
 }
 
@@ -58,12 +60,16 @@ export const TOPIC_GROUPS: TopicGroup[] = file.groups;
 export const TOPICS: Topic[] = file.topics.map((t) => ({
   slug: t.slug,
   name: t.name,
+  nameEn: t.nameEn ?? t.name,
   group: t.group,
   definition: t.definition,
+  definitionEn: t.definitionEn ?? t.definition,
   entityId: t.entityId ?? null,
   tags: t.entityId ? [`entity:${t.entityId}`] : (t.tags ?? []),
   pattern: t.entityId ? titlePattern(t.name, t.entityId) : null,
-  aliases: t.entityId ? [t.slug, t.name, ...nameParts(t.name), ...(t.aliases ?? [])] : [],
+  aliases: t.entityId
+    ? [...new Set([t.slug, t.name, ...(t.nameEn ? [t.nameEn] : []), ...nameParts(t.name), ...(t.aliases ?? []), ...(ENTITIES[t.entityId] ? entityNames(ENTITIES[t.entityId]!) : [])])]
+    : [],
 }));
 
 const BY_SLUG = new Map(TOPICS.map((t, position) => [t.slug, { topic: t, position }]));
@@ -75,7 +81,7 @@ export function findTopic(slug: string): Topic | null {
 const position = (slug: string) => BY_SLUG.get(slug)?.position ?? Number.MAX_SAFE_INTEGER;
 
 export function topicLinks(slugs: string[]): TopicLink[] {
-  return slugs.map((s) => findTopic(s)).filter((t): t is Topic => !!t).map((t) => ({ slug: t.slug, name: t.name }));
+  return slugs.map((s) => findTopic(s)).filter((t): t is Topic => !!t).map((t) => ({ slug: t.slug, name: t.name, nameEn: t.nameEn }));
 }
 
 /** The tags readers see that are a topic's own: a direction's or a form's, and the tag cards show for a company (never its subject tag). */
@@ -94,12 +100,12 @@ export function tagTopics(tags: string[]): Record<string, string> {
 
 /** Stable browse links in the same order as the topic directory, without its counts or modules. */
 export function topicBrowseLinks() {
-  return TOPICS.map(({ slug, name, group }) => ({ slug, name, group }));
+  return TOPICS.map(({ slug, name, nameEn, group }) => ({ slug, name, nameEn, group }));
 }
 
 /** One membership rule for topic discovery and a single topic's page and count. */
 function topicMatch(tags: ReturnType<typeof sql>, pattern: ReturnType<typeof sql>) {
-  return sql`p.tags && ${tags} AND (${pattern} IS NULL OR p.title ~* ${pattern} OR coalesce(p.original_title, '') ~* ${pattern}
+  return sql`p.tags && ${tags} AND (${pattern} IS NULL OR p.title ~* ${pattern} OR coalesce(p.title_en, '') ~* ${pattern} OR coalesce(p.original_title, '') ~* ${pattern}
     OR (SELECT count(*) FROM unnest(p.tags) AS e(tag) WHERE e.tag LIKE 'entity:%') = 1)`;
 }
 
@@ -134,6 +140,7 @@ export interface TopicMember {
   /** When the selected report became visible. */
   released: Date;
   title: string;
+  titleEn?: string | null;
   /** The topics it belongs to, in topic order. */
   topics: string[];
   originalTitle: string | null;
@@ -162,6 +169,7 @@ interface SeatRow {
   at: Date;
   released: Date;
   title: string;
+  title_en: string | null;
   original_title: string | null;
   published_at: Date | null;
   fact_published_at: Date | null;
@@ -190,7 +198,7 @@ interface TopicIndex {
 async function readSeats(now: Date, ids?: string[], topics: Topic[] = TOPICS): Promise<TopicMember[]> {
   const rows = await sql<SeatRow[]>`
     WITH seats AS (
-      SELECT p.article_id AS id, p.revision, p.timeline_at AS at, p.visible_after AS released, p.title, p.score, (s.tier = 'T1') AS first_party,
+      SELECT p.article_id AS id, p.revision, p.timeline_at AS at, p.visible_after AS released, p.title, p.title_en, p.score, (s.tier = 'T1') AS first_party,
         p.category, p.original_title, p.published_at, p.tags, p.fact_id,
         f.subject AS fact_subject, f.action AS fact_action, f.occurred_at AS fact_occurred_at, a.output->>'scope' AS scope,
         st.public_id::text AS story, ${topicMembership(topics)} AS topics
@@ -209,7 +217,7 @@ async function readSeats(now: Date, ids?: string[], topics: Topic[] = TOPICS): P
     SELECT seats.*, dates.fact_published_at FROM seats LEFT JOIN dates ON dates.fact_id = seats.fact_id
     ORDER BY seats.at DESC, seats.id DESC`;
   return rows.map((r) => ({
-    id: r.id, revision: r.revision, at: r.at, released: r.released, title: r.title, topics: r.topics,
+    id: r.id, revision: r.revision, at: r.at, released: r.released, title: r.title, titleEn: r.title_en, topics: r.topics,
     score: r.score, firstParty: r.first_party, category: r.category, factId: r.fact_id, story: r.story,
     originalTitle: r.original_title, publishedAt: r.published_at, factPublishedAt: r.fact_published_at, tags: r.tags,
     factSubject: r.fact_subject, factAction: r.fact_action, factOccurredAt: r.fact_occurred_at, scope: r.scope,
@@ -271,13 +279,15 @@ function summarize(t: Topic, seats: TopicMember[], now: Date, brands: Map<string
   return {
     slug: t.slug,
     name: t.name,
+    nameEn: t.nameEn,
     group: t.group,
     definition: t.definition,
+    definitionEn: t.definitionEn,
     brand: brands.get(t.slug) ?? null,
     total: seats.length,
     recent,
     indexable: isIndexable(seats.length, recent),
-    latest: latest ? { title: latest.title, at: latest.at.toISOString() } : null,
+    latest: latest ? { title: latest.title, titleEn: latest.titleEn ?? null, at: latest.at.toISOString() } : null,
   };
 }
 
@@ -366,9 +376,11 @@ export async function loadTopicPage(slug: string, page: number, now?: Date): Pro
     companyBrands(),
     currentSeats(recheck, at, [topic]),
   ]);
-  const groupName = TOPIC_GROUPS.find((g) => g.key === topic.group)?.name ?? "";
+  const group = TOPIC_GROUPS.find((g) => g.key === topic.group);
+  const groupName = group?.name ?? "";
+  const groupNameEn = group?.nameEn ?? groupName;
   return {
-    topic: { ...summarize(topic, seats, index.at, brands, live), groupName, poolTotal: pool },
+    topic: { ...summarize(topic, seats, index.at, brands, live), groupName, groupNameEn, poolTotal: pool },
     modules: Object.fromEntries(parts.map((part) => [part.name, part.part(live)])),
     items: rows.map(toFeedItemSummary),
     page,

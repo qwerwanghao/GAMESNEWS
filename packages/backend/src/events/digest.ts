@@ -16,10 +16,12 @@ export const DIGEST_SYSTEM = promptText("story-digest");
 export const DigestSchema = z.object({
   title: z.string().max(120).catch(""),
   digest: z.string().min(10).max(2000),
+  titleEn: z.string().max(180).optional().catch(""),
+  digestEn: z.string().max(3000).optional().catch(""),
 });
 
 /** Sampling of every digest request. */
-export const DIGEST_SAMPLING = { temperature: 0.3, maxTokens: 1200 };
+export const DIGEST_SAMPLING = { temperature: 0.3, maxTokens: 2400 };
 
 /** Oldest first; reports from the same moment keep the order digestReports returned them in. */
 export const byReportTime = (a: { at: Date }, b: { at: Date }) => a.at.getTime() - b.at.getTime();
@@ -47,16 +49,16 @@ export async function composeStoryDigest(storyId: number, opts: { rewrite?: bool
   if (!story) return { updated: false };
   const reports = await digestReports(sql, [storyId]);
   if (reports.length === 0) {
-    const cleared = await sql`UPDATE stories SET digest = NULL, latest = NULL, digest_updated_at = NULL, updated_at = now()
-      WHERE id = ${storyId} AND version = ${story.version} AND merged_into IS NULL AND (digest IS NOT NULL OR latest IS NOT NULL)`;
+    const cleared = await sql`UPDATE stories SET digest = NULL, digest_en = NULL, latest = NULL, latest_en = NULL, digest_updated_at = NULL, updated_at = now()
+      WHERE id = ${storyId} AND version = ${story.version} AND merged_into IS NULL AND (digest IS NOT NULL OR latest IS NOT NULL OR digest_en IS NOT NULL OR latest_en IS NOT NULL)`;
     return { updated: cleared.count > 0 };
   }
   reports.sort(byReportTime);
   const ids = reports.map((r) => r.id).sort();
   // What this version is written from: the reports and what they currently say (corrections included).
   const inputsHash = digestInputsHash(reports);
-  const [last] = await sql<{ article_ids: string[]; inputs_hash: string | null; digest: string; receipt_id: number | null }[]>`
-    SELECT article_ids, inputs_hash, digest, receipt_id FROM story_digests WHERE story_id = ${storyId} ORDER BY version DESC LIMIT 1`;
+  const [last] = await sql<{ article_ids: string[]; inputs_hash: string | null; digest: string; digest_en: string | null; receipt_id: number | null }[]>`
+    SELECT article_ids, inputs_hash, digest, digest_en, receipt_id FROM story_digests WHERE story_id = ${storyId} ORDER BY version DESC LIMIT 1`;
   const sameReports = !!last && JSON.stringify([...last.article_ids].sort()) === JSON.stringify(ids);
   if (!opts.rewrite && story.digest !== null && sameReports && last!.inputs_hash === inputsHash) return { updated: false };
   // Same reports, different content: an editor corrected one. A report gone from the story (withdrawn,
@@ -65,13 +67,19 @@ export async function composeStoryDigest(storyId: number, opts: { rewrite?: bool
   const dropped = !!last && last.article_ids.some((id) => !ids.includes(id));
   const corrected = opts.rewrite === true || sameReports || dropped;
   const user = buildStoryDigestInput(story, reports, { corrected, knownArticleIds: last?.article_ids });
-  const latest = reports[reports.length - 1]!.title;
+  const latestReport = reports[reports.length - 1]!;
+  const latest = latestReport.title;
+  const latestEn = latestReport.title_en?.trim() || latestReport.original_title?.trim() || latestReport.title;
   // A withdrawal clears the public projection but retains its history. Restoring exactly the same
   // evidence reuses that digest through the normal version/input checks, without another model call.
-  const res = !opts.rewrite && last?.inputs_hash === inputsHash ? { data: { title: "", digest: last.digest }, receiptId: last.receipt_id } : await chatJson({
-    model: await modelFor("digest"), purpose: "story_digest", subject: `story:${storyId}@${ids.length}`, promptVersion: DIGEST_PROMPT_VERSION,
-    system: DIGEST_SYSTEM, user, schema: DigestSchema, ...DIGEST_SAMPLING,
-  });
+  const res = !opts.rewrite && last?.inputs_hash === inputsHash
+    ? { data: { title: "", digest: last.digest, titleEn: "", digestEn: last.digest_en ?? "" }, receiptId: last.receipt_id }
+    : await chatJson({
+      model: await modelFor("digest"), purpose: "story_digest", subject: `story:${storyId}@${ids.length}`, promptVersion: DIGEST_PROMPT_VERSION,
+      system: DIGEST_SYSTEM, user, schema: DigestSchema, ...DIGEST_SAMPLING,
+    });
+  const titleEn = res.data.titleEn?.trim() || "";
+  const digestEn = res.data.digestEn?.trim() || null;
   const version = story.version + 1;
   const updated = await sql.begin(async (tx) => {
     const [current] = await tx<{ version: number; merged_into: number | null }[]>`
@@ -83,10 +91,11 @@ export async function composeStoryDigest(storyId: number, opts: { rewrite?: bool
       if (res.receiptId !== null) await completeReceipt(tx, res.receiptId);
       return false;
     }
-    await tx`INSERT INTO story_digests (story_id, version, digest, latest, receipt_id, article_ids, inputs_hash)
-             VALUES (${storyId}, ${version}, ${res.data.digest}, ${latest}, ${res.receiptId}, ${ids}, ${inputsHash})`;
-    await tx`UPDATE stories SET digest = ${res.data.digest}, latest = ${latest}, digest_updated_at = now(),
+    await tx`INSERT INTO story_digests (story_id, version, digest, digest_en, latest, latest_en, receipt_id, article_ids, inputs_hash)
+             VALUES (${storyId}, ${version}, ${res.data.digest}, ${digestEn}, ${latest}, ${latestEn}, ${res.receiptId}, ${ids}, ${inputsHash})`;
+    await tx`UPDATE stories SET digest = ${res.data.digest}, digest_en = ${digestEn}, latest = ${latest}, latest_en = ${latestEn}, digest_updated_at = now(),
                title = CASE WHEN origin = 'manual' OR ${res.data.title} = '' THEN title ELSE ${res.data.title} END,
+               title_en = CASE WHEN origin = 'manual' OR ${titleEn} = '' THEN title_en ELSE ${titleEn} END,
                version = ${version}, updated_at = now()
              WHERE id = ${storyId}`;
     if (res.receiptId !== null) await completeReceipt(tx, res.receiptId);

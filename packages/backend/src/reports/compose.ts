@@ -16,7 +16,7 @@ import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
 import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
 import { emit } from "../modules.ts";
-import { arrangeDaily, candidates, dailyEdition, dailyPicks, periodEntries, sectionOf, SECTION_ORDER, type Candidate, type EditionEntry } from "./edition.ts";
+import { arrangeDaily, candidates, dailyEdition, dailyPicks, periodEntries, sectionEnOf, sectionOf, SECTION_ORDER, type Candidate, type EditionEntry } from "./edition.ts";
 
 export const REPORT_VERSION = promptVersion("report-period", "report-period-sections", "report-period-no-sections");
 
@@ -83,6 +83,10 @@ function windowPoint(at: Date): string {
   return `${Number(day.slice(5, 7))} 月 ${Number(day.slice(8, 10))} 日 ${beijingTime(at)}`;
 }
 
+function windowPointEn(at: Date): string {
+  return `${beijingDate(at)} ${beijingTime(at)}`;
+}
+
 /** The highlights a daily's front page lists after its lead (今日看点). */
 const DAILY_HIGHLIGHTS = 3;
 
@@ -108,13 +112,23 @@ export async function composeDaily(date: string, reason?: string): Promise<{ key
   const content = {
     date,
     lead: lead
-      ? { title: lead.entry.title, leadParagraph: lead.entry.summary }
-      : { title: REPORTS.quiet.title, leadParagraph: REPORTS.quiet.paragraph.replace("{start}", windowPoint(start)).replace("{end}", windowPoint(end)) },
+      ? {
+        title: lead.entry.title,
+        leadParagraph: lead.entry.summary,
+        ...(lead.entry.titleEn ? { titleEn: lead.entry.titleEn } : {}),
+        ...(lead.entry.summaryEn ? { leadParagraphEn: lead.entry.summaryEn } : {}),
+      }
+      : {
+        title: REPORTS.quiet.title,
+        leadParagraph: REPORTS.quiet.paragraph.replace("{start}", windowPoint(start)).replace("{end}", windowPoint(end)),
+        titleEn: REPORTS.quiet.titleEn,
+        leadParagraphEn: REPORTS.quiet.paragraphEn.replace("{start}", windowPointEn(start)).replace("{end}", windowPointEn(end)),
+      },
     leadItemId: lead?.entry.itemId ?? null,
     highlights: [...highlights, ...picks.map((p) => p.itemId)],
     ...(picks.length ? { picks } : {}),
     sections: SECTION_ORDER
-      .map((label) => ({ label, items: issue.main.filter((e) => sectionOf(e.category) === label).map((e) => e.entry) }))
+      .map((label) => ({ label, labelEn: sectionEnOf(label), items: issue.main.filter((e) => sectionOf(e.category) === label).map((e) => e.entry) }))
       .filter((s) => s.items.length > 0),
     flashes: issue.flashes.map((e) => e.entry),
     metrics: dailyMetrics(issue.main),
@@ -132,16 +146,20 @@ const PERIOD_EVENTS = { weekly: 20, monthly: 30 } as const;
 const INTRO_EVENTS = 3;
 /** The longest overview and introduction an issue prints; the brief asks for less, writers overshoot. */
 const OVERVIEW_CHARS = { weekly: 240, monthly: 340 } as const;
+const OVERVIEW_EN_CHARS = { weekly: 800, monthly: 1100 } as const;
 const INTRO_CHARS = 90;
+const INTRO_EN_CHARS = 300;
 /** The brief's values for each kind: its name, its span and how long its overview should be. */
 const BRIEF = {
-  weekly: { kindName: "周报", span: "一周", sentences: "三句话", chars: "160" },
-  monthly: { kindName: "月报", span: "个月", sentences: "三到四句话", chars: "240" },
+  weekly: { kindName: "周报", span: "一周", sentences: "三句话", chars: "160", charsEn: "110" },
+  monthly: { kindName: "月报", span: "个月", sentences: "三到四句话", chars: "240", charsEn: "160" },
 } as const;
 
 export const PeriodSchema = z.object({
   overview: z.string().max(1500).catch(""),
   sections: z.record(z.string(), z.string().max(600)).catch({}),
+  overviewEn: z.string().max(2500).optional().catch(""),
+  sectionsEn: z.record(z.string(), z.string().max(900)).optional().catch({}),
 });
 
 /**
@@ -150,7 +168,10 @@ export const PeriodSchema = z.object({
  * what the issue carries.
  */
 export function periodPrompt(kind: "weekly" | "monthly", startDate: string, endDateInclusive: string, groups: Array<{ label: string; items: Candidate[] }>) {
-  const list = groups.map((g) => [`【${g.label}】`, ...g.items.map((e) => `- ${e.title}｜${e.summary.slice(0, 140)}`)].join("\n")).join("\n");
+  const list = groups.map((g) => [
+    `【${g.label}】`,
+    ...g.items.map((e) => `- ${e.title}${e.titleEn ? ` (${e.titleEn})` : ""}｜${e.summary.slice(0, 140)}${e.summaryEn ? ` (${e.summaryEn.slice(0, 180)})` : ""}`),
+  ].join("\n")).join("\n");
   const introduced = groups.filter((g) => g.items.length >= INTRO_EVENTS).map((g) => g.label);
   return {
     system: promptText("report-period", {
@@ -193,6 +214,26 @@ export function fitted(text: string, max: number): string | null {
   return out.trim() || null;
 }
 
+export function fittedEn(text: string, max: number): string | null {
+  let out = "";
+  for (const sentence of text.trim().match(/[^.!?]+(?:[.!?]+["'”’)]*\s*|$)/g) ?? []) {
+    if ((out + sentence).trim().length > max) break;
+    out += sentence;
+  }
+  return out.trim() || null;
+}
+
+export function groundedEn(text: string, corpus: string): boolean {
+  const known = corpus.toLowerCase();
+  const companies = COMPANY_NAMES.filter((names) => names.some((n) => known.includes(n)));
+  const figures = (text.match(/\d+(?:\.\d+)?%?/g) ?? []).filter((f) => f.length >= 3 || /[.%]/.test(f));
+  const lower = text.toLowerCase();
+  const mentioned = COMPANY_NAMES.filter((names) =>
+    names.some((n) => /^[a-z0-9.\s-]+$/i.test(n) && n.length >= 3 && new RegExp(`(?<![a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`, "i").test(lower)),
+  );
+  return figures.every((f) => known.includes(f)) && mentioned.every((names) => companies.includes(names));
+}
+
 /**
  * A weekly or monthly, compiled from the dailies dated in the period. Its events, their order and their
  * sections are decided by rule: the first event leads and the next three are the highlights. A model
@@ -224,13 +265,14 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     .map((label) => ({ label, items: top.filter((e) => sectionOf(e.category) === label) }))
     .filter((g) => g.items.length > 0);
   const corpus = [`${startDate} ${endDateInclusive}`, ...top.map((e) => `${e.title} ${e.summary}`)].join("\n");
+  const corpusEn = [`${startDate} ${endDateInclusive}`, ...top.map((e) => `${e.title} ${e.summary} ${e.titleEn ?? ""} ${e.summaryEn ?? ""}`)].join("\n");
   const model = await modelFor("report");
-  let written: z.infer<typeof PeriodSchema> = { overview: "", sections: {} };
+  let written: z.infer<typeof PeriodSchema> = { overview: "", sections: {}, overviewEn: "", sectionsEn: {} };
   let receiptId: number | null = null;
   try {
     const res = await chatJson({
       model, purpose: `report_${kind}`, subject: `report:${kind}:${key}`, promptVersion: REPORT_VERSION,
-      ...periodPrompt(kind, startDate, endDateInclusive, groups), schema: PeriodSchema, temperature: 0.3, maxTokens: 2500,
+      ...periodPrompt(kind, startDate, endDateInclusive, groups), schema: PeriodSchema, temperature: 0.3, maxTokens: 4000,
     });
     written = res.data;
     receiptId = res.receiptId;
@@ -242,21 +284,39 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     const fit = fitted(text ?? "", max);
     return fit && grounded(fit, corpus) ? fit : null;
   };
+  const usableEn = (text: string | undefined, max: number) => {
+    const fit = fittedEn(text ?? "", max);
+    return fit && groundedEn(fit, corpusEn) ? fit : null;
+  };
   // Without a usable one the read layer says what the issue carries, naming only what is still public.
   const overview = usable(written.overview, OVERVIEW_CHARS[kind]);
+  const overviewEn = usableEn(written.overviewEn, OVERVIEW_EN_CHARS[kind]);
   const intro = (g: { label: string; items: Candidate[] }) => g.items.length >= INTRO_EVENTS ? usable(written.sections[g.label], INTRO_CHARS) : null;
+  const introEn = (g: { label: string; items: Candidate[] }) => g.items.length >= INTRO_EVENTS ? usableEn(written.sectionsEn?.[g.label], INTRO_EN_CHARS) : null;
   const [lead] = top as [Candidate, ...Candidate[]];
   const content = {
     kind,
     title: kind === "weekly" ? `${SITE.name} 周报 · ${key}` : `${SITE.name} 月报 · ${key}`,
+    titleEn: kind === "weekly" ? `${SITE.name} Weekly · ${key}` : `${SITE.name} Monthly · ${key}`,
     ...(kind === "weekly" ? { isoLabel: key } : { monthLabel: key }),
     periodStart: startDate,
     periodEnd: endDateInclusive,
     headline: lead.title,
+    ...(lead.titleEn ? { headlineEn: lead.titleEn } : {}),
     leadItemId: lead.itemId,
     highlights: top.slice(1, 4).map((e) => e.itemId),
     overview,
-    themes: groups.map((g) => ({ heading: g.label, summary: intro(g), storyRefs: g.items.map(({ category: _c, factKey: _f, ...e }) => e) })),
+    ...(overviewEn ? { overviewEn } : {}),
+    themes: groups.map((g) => {
+      const summaryEn = introEn(g);
+      return {
+        heading: g.label,
+        headingEn: sectionEnOf(g.label),
+        summary: intro(g),
+        ...(summaryEn ? { summaryEn } : {}),
+        storyRefs: g.items.map(({ category: _c, factKey: _f, ...e }) => e),
+      };
+    }),
     storyOrder: top.map((e) => e.itemId),
     metrics: { totalStories: top.length, selectedCount: selected.length, reportsCovered: issues },
     generator: { version: REPORT_VERSION, model, written: overview !== null },

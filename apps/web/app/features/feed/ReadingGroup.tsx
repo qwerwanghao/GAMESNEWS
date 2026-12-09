@@ -4,9 +4,12 @@ import { Link, useLocation } from "react-router";
 import { Collapse } from "../../components/ui/Presence";
 import { Sheet } from "../../components/ui/Sheet";
 import { ContentImage } from "../../components/ui/ContentImage";
+import type { SiteLang } from "@aihot/contracts/locale";
 import type { GroupInfo, GroupReport, GroupReportsResponse, TimelineFilters } from "@aihot/contracts/site";
 import { IconArrowUpRight, IconChevronDown, IconChevronRight } from "../../components/icons";
+import { CnSourceBadge } from "../../components/ui/Badge";
 import { monthDayTime } from "../../lib/format";
+import { itemTitle, t, useLang } from "../../lib/i18n";
 import { useReadSet } from "../../lib/local-state";
 import { readTone } from "./parts";
 import { isReload } from "../../lib/restore";
@@ -16,7 +19,10 @@ import { sessionCache } from "../../lib/session-cache";
 const reportsUrl = (factId: string, filters: TimelineFilters | undefined) =>
   listPath(`/api/site/groups/${encodeURIComponent(factId)}/reports`, filters ? filterParams(filters) : {});
 
-const labelOf = (group: GroupInfo) => (group.additionalSourceCount > 0 ? `另外 ${group.additionalSourceCount} 家也报道了` : `${group.reportCount} 篇报道`);
+const labelOf = (group: GroupInfo, lang: SiteLang) =>
+  group.additionalSourceCount > 0
+    ? t(lang, `${group.additionalSourceCount} more ${group.additionalSourceCount === 1 ? "source" : "sources"}`, `另外 ${group.additionalSourceCount} 家也报道了`)
+    : t(lang, `${group.reportCount} articles`, `${group.reportCount} 篇报道`);
 
 // The groups left open in each history entry, with what they showed (null: still loading): back from an
 // item finds them open again. In memory for back within the app; in session storage for a page the
@@ -88,13 +94,15 @@ function Panel({ open, children }: { open: boolean; children: ReactNode }) {
 }
 
 function LoadState({ loading, error, onRetry, empty }: { loading: boolean; error: boolean; onRetry: () => void; empty: boolean }) {
+  const lang = useLang();
   if (loading && empty) return <div className="space-y-2 py-1">{[0, 1].map((i) => <div key={i} className="skeleton h-4" />)}</div>;
-  if (error) return <button type="button" onClick={onRetry} className="min-h-11 py-1 text-[12.5px] text-hot lg:min-h-0">暂时无法加载，点此重试</button>;
+  if (error) return <button type="button" onClick={onRetry} className="min-h-11 py-1 text-[12.5px] text-hot lg:min-h-0">{t(lang, "Failed to load. Tap to retry", "暂时无法加载，点此重试")}</button>;
   return null;
 }
 
-/** "另外 N 家也报道了": the other reports of the fact the card stands for, behind a toggle. */
+/** Related reports behind a toggle. */
 export function GroupSources({ group, filters, parentId }: { group: GroupInfo; filters?: TimelineFilters; parentId: string }) {
+  const lang = useLang();
   const entry = useLocation().key;
   const key = `${group.factId}|${parentId}`;
   const saved = openGroups.peek(entry)?.groups[key];
@@ -126,22 +134,26 @@ export function GroupSources({ group, filters, parentId }: { group: GroupInfo; f
           if (!open && !reports.reports && !reports.loading) void reports.load();
         }}
       >
-        {labelOf(group)}
+        {labelOf(group, lang)}
       </Toggle>
       <Panel open={open}>
         <ul className="divide-y divide-line-soft">
-          {others.map((r) => (
+          {others.map((r) => {
+            const titleText = itemTitle(r, lang);
+            return (
             <li key={r.id} className="flex items-center gap-2 py-1.5 text-[13px]">
-              <ContentImage image={r.image} alt={`${r.title}配图`} maxWidth={336} sizes="48px" className="w-12 max-h-12" />
+              <ContentImage image={r.image} alt={t(lang, `${titleText} illustration`, `${titleText}配图`)} maxWidth={336} sizes="48px" className="w-12 max-h-12" />
               <span className="w-[108px] shrink-0 truncate text-ink-4">{r.source.name}</span>
+              <CnSourceBadge sourceLanguage={r.sourceLanguage} />
               <Link to={`/items/${r.id}`} className={`min-w-0 flex-1 truncate hover:text-accent ${readTone(read.has(r.id), "text-ink-2")}`}>
-                {r.title}
+                {titleText}
               </Link>
-              <a href={r.originalUrl} target="_blank" rel="noopener noreferrer" aria-label="打开原文" className="shrink-0 text-ink-4 hover:text-accent">
+              <a href={r.originalUrl} target="_blank" rel="noopener noreferrer" aria-label={t(lang, "Open original article", "打开原文")} className="shrink-0 text-ink-4 hover:text-accent">
                 <IconArrowUpRight size={13} />
               </a>
             </li>
-          ))}
+            );
+          })}
         </ul>
         <LoadState loading={reports.loading} error={reports.error} empty={others.length === 0} onRetry={() => reports.load()} />
       </Panel>
@@ -151,6 +163,7 @@ export function GroupSources({ group, filters, parentId }: { group: GroupInfo; f
 
 /** Phones: the same duplicate reports as the desktop expansion. */
 export function GroupButton({ group, filters, parentId }: { group: GroupInfo; filters?: TimelineFilters; parentId: string }) {
+  const lang = useLang();
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   return (
@@ -168,7 +181,7 @@ export function GroupButton({ group, filters, parentId }: { group: GroupInfo; fi
         aria-haspopup="dialog"
         className="relative z-10 mt-2 flex min-h-11 w-full items-center justify-between rounded-tile bg-well px-3 py-2 text-left text-[12.5px] text-ink-4 transition-colors active:bg-bg-muted lg:hidden"
       >
-        {labelOf(group)}
+        {labelOf(group, lang)}
         <IconChevronRight size={14} />
       </button>
       {mounted && <GroupSheet open={open} onClose={() => setOpen(false)} group={group} filters={filters} parentId={parentId} />}
@@ -183,6 +196,7 @@ function GroupSheet({ open, onClose, group, filters, parentId }: {
   filters?: TimelineFilters;
   parentId: string;
 }) {
+  const lang = useLang();
   const reports = useReports(reportsUrl(group.factId, filters));
   useEffect(() => {
     if (open && !reports.reports && !reports.loading && !reports.error) void reports.load();
@@ -190,23 +204,29 @@ function GroupSheet({ open, onClose, group, filters, parentId }: {
   const others = (reports.reports ?? []).filter((r) => r.id !== parentId);
   const read = useReadSet();
   return (
-    <Sheet open={open} onClose={onClose} title="这件事的其他报道">
+    <Sheet open={open} onClose={onClose} title={t(lang, "Other coverage", "这件事的其他报道")}>
       <div className="px-5">
         <ul className="divide-y divide-line-soft">
-          {others.map((r) => (
+          {others.map((r) => {
+            const titleText = itemTitle(r, lang);
+            return (
             <li key={r.id} className="flex items-start gap-2 py-3">
-              <ContentImage image={r.image} alt={`${r.title}配图`} maxWidth={336} sizes="64px" className="mt-1 w-16 max-h-16" />
+              <ContentImage image={r.image} alt={t(lang, `${titleText} illustration`, `${titleText}配图`)} maxWidth={336} sizes="64px" className="mt-1 w-16 max-h-16" />
               <Link to={`/items/${r.id}`} className="min-w-0 flex-1 active:opacity-60">
-                <span className="block text-[12.5px] text-ink-4">
-                  {r.source.name} · <span className="num">{monthDayTime(r.timelineAt)}</span>
+                <span className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-4">
+                  <span>{r.source.name}</span>
+                  <CnSourceBadge sourceLanguage={r.sourceLanguage} />
+                  <span>·</span>
+                  <span className="num">{monthDayTime(r.timelineAt, lang)}</span>
                 </span>
-                <span className={`mt-0.5 line-clamp-2 text-[15px] leading-[1.5] ${readTone(read.has(r.id), "text-ink-2")}`}>{r.title}</span>
+                <span className={`mt-0.5 line-clamp-2 text-[15px] leading-[1.5] ${readTone(read.has(r.id), "text-ink-2")}`}>{titleText}</span>
               </Link>
-              <a href={r.originalUrl} target="_blank" rel="noopener noreferrer" aria-label="打开原文" className="-mr-2 grid size-11 shrink-0 place-items-center rounded-full text-ink-4 active:bg-bg-sunk">
+              <a href={r.originalUrl} target="_blank" rel="noopener noreferrer" aria-label={t(lang, "Open original article", "打开原文")} className="-mr-2 grid size-11 shrink-0 place-items-center rounded-full text-ink-4 active:bg-bg-sunk">
                 <IconArrowUpRight size={16} />
               </a>
             </li>
-          ))}
+            );
+          })}
         </ul>
         <div className="py-2">
           <LoadState loading={reports.loading} error={reports.error} empty={others.length === 0} onRetry={() => reports.load()} />

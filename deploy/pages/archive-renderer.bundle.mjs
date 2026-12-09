@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { Link, MemoryRouter, PrefetchPageLinks, UNSAFE_DataRouterContext, UNSAFE_FrameworkContext, useHref, useLocation } from "react-router";
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 //#region apps/web/app/lib/page-reuse.ts
 const pages = /* @__PURE__ */ new Map();
@@ -83,6 +83,21 @@ function IntentLink({ onPointerDown, onTouchStart, onTouchMove, onTouchEnd, onTo
 		})
 	] });
 }
+/** Normalize any query/header/stored locale value to `"en"` or `"zh"`. */
+function normalizeLang(value, fallback = "en") {
+	if (typeof value !== "string") return fallback;
+	const v = value.trim().toLowerCase().replaceAll("_", "-");
+	if (!v) return fallback;
+	if (v === "zh" || v.startsWith("zh-")) return "zh";
+	if (v === "en" || v.startsWith("en-")) return "en";
+	return fallback;
+}
+/** Pick localized copy with graceful fallback to the other language when unbackfilled. */
+function pickLocalized(lang, en, zh) {
+	const e = typeof en === "string" ? en.trim() : "";
+	const z = typeof zh === "string" ? zh.trim() : "";
+	return lang === "en" ? e || z : z || e;
+}
 //#endregion
 //#region packages/contracts/src/time.ts
 function addDays(date, days) {
@@ -98,8 +113,18 @@ const WEEKDAYS = [
 	"星期五",
 	"星期六"
 ];
-function beijingWeekday(date) {
-	return WEEKDAYS[(/* @__PURE__ */ new Date(`${date}T00:00:00Z`)).getUTCDay()];
+const WEEKDAYS_SHORT_EN = [
+	"Sun",
+	"Mon",
+	"Tue",
+	"Wed",
+	"Thu",
+	"Fri",
+	"Sat"
+];
+function beijingWeekdayShort(date, lang = "zh") {
+	const idx = (/* @__PURE__ */ new Date(`${date}T00:00:00Z`)).getUTCDay();
+	return lang === "en" ? WEEKDAYS_SHORT_EN[idx] : WEEKDAYS[idx].replace("星期", "周");
 }
 /** ISO week label (e.g. 2026-W38) of a calendar date. */
 function isoWeekLabel(date) {
@@ -140,6 +165,14 @@ const REPORT_NAMES = {
 	weekly: "周报",
 	monthly: "月报"
 };
+const REPORT_NAMES_EN = {
+	daily: "Daily",
+	weekly: "Weekly",
+	monthly: "Monthly"
+};
+function reportName(kind, lang = "zh") {
+	return lang === "en" ? REPORT_NAMES_EN[kind] : REPORT_NAMES[kind];
+}
 //#endregion
 //#region apps/web/app/lib/hydration.ts
 let hydrated = false;
@@ -296,175 +329,163 @@ const IconChevronRight = (p) => /* @__PURE__ */ jsx(Svg, {
 	children: /* @__PURE__ */ jsx("path", { d: "M9 6l6 6-6 6" })
 });
 //#endregion
-//#region site/site.ts
-/**
-* 日报、周报、月报什么时候出（北京时间，HH:mm）：日报收这个时间之前的 24 小时，周报在每个自然周之后的周一出，
-* 月报在每月 1 日出。排程、成刊时间窗口、缺期告警和所有提到时间的文案都读它（public/ 里的文件写占位
-* {{dailyTime}}、{{weeklyTime}}、{{monthlyTime}}）；排程每半小时检查一次，所以写整点或半点。
-*/
-const EDITION_TIMES = {
-	daily: "08:00",
-	weekly: "10:00",
-	monthly: "10:30"
+//#region apps/web/app/lib/local-state.ts
+const KEYS = {
+	starred: "aihot-starred-items",
+	read: "aihot-read-items",
+	unreadOnly: "aihot-unread-only",
+	theme: "aihot-theme",
+	font: "aihot-font",
+	lang: "gamehot-lang",
+	changelogSeen: "aihot-changelog-seen-version",
+	feedbackDraft: "aihot-feedback-draft-v1",
+	recentSearches: "aihot-recent-searches"
 };
-/** “每天 08:00”“每周一 10:00”“每月 1 日 10:30”：写进句子里的出刊时间。 */
-const EDITION_WHEN = {
-	daily: `每天 ${EDITION_TIMES.daily}`,
-	weekly: `每周一 ${EDITION_TIMES.weekly}`,
-	monthly: `每月 1 日 ${EDITION_TIMES.monthly}`
-};
-const SITE = {
-	/** 站名：导航、页面标题、分享图、RSS、MCP、后台都用它。 */
-	name: "GAMEHOT",
-	/**
-	* 行业词：拼进默认说法里，比如“AI 日报”“AI 动态”。
-	* 改成“法律”“HR”“黄金”之类，页面上就会变成“法律日报”“法律动态”。
-	*/
-	subject: "游戏",
-	/** 首页的完整标题（浏览器标签、搜索结果）。 */
-	homeTitle: "GAMEHOT — 游戏新闻、热点与日报",
-	/** 主题目录页（/topics）的标题。 */
-	topicsTitle: "游戏主题：平台、工作室与游戏类型的最新动态",
-	/** 反馈表单输入框里的示例。 */
-	feedbackExample: "例如：这条发售消息的地区或时间需要更正……",
-	/**
-	* 免费领取页的“更多赠品”外链（选填）：只提供入口，不采集、不显示本站收录数或核查状态。
-	* 第三方活动的资格、地区和期限以原站为准。
-	*/
-	moreFreeGames: {
-		name: "GamerPower",
-		url: "https://www.gamerpower.com/giveaways",
-		note: "第三方赠品汇总，活动条件以原站为准"
-	},
-	/** 反馈页标题下面的一句话。 */
-	feedbackLead: "发现 bug、想要的功能、看不顺眼的地方，都可以告诉我们。",
-	/** 反馈表单邮箱框里的提示。 */
-	feedbackEmailHint: "留下邮箱，我们可以回信联系你",
-	/** 一句话介绍：搜索引擎、分享卡片、RSS、llms.txt 会用。 */
-	description: `从全球 PC、主机和手游的官方公告与游戏媒体精选资讯，汇总同一事件的报道，${EDITION_WHEN.daily} 出一份日报。`,
-	/** llms.txt 里一句话介绍下面的一段详细介绍（选填）。 */
-	llmsIntro: null,
-	/** 一行小字：分享图、海报下方。 */
-	tagline: "值得关注的游戏动态",
-	/** 搜索引擎读到的关键词（首页结构化数据）。 */
-	keywords: [
-		"游戏资讯",
-		"游戏新闻",
-		"游戏日报",
-		"PC 游戏",
-		"主机游戏",
-		"手游",
-		"喜加一",
-		"Steam 史低",
-		"TGA"
-	],
-	/**
-	* 搜索引擎站长平台的网站验证（选填）：meta 名 → 平台给的验证码，放在首页的 head 里。
-	* 比如 "baidu-site-verification": "codeva-…"、"msvalidate.01": "…"。验证通过后也要留着，平台会定期复查。
-	*/
-	siteVerification: {},
-	/** 网站开始收录的年份（结构化数据的时间范围，选填）。 */
-	since: null,
-	/** 界面语言（HTML lang、og:locale）。 */
-	locale: "zh-CN",
-	/** 默认域名，只在没设置 SITE_URL 时使用。 */
-	defaultUrl: "http://localhost:3000",
-	/** 标准图标（favicon.ico、icon.png、icon-192.png、apple-icon.png、logo.svg）以外也放在网站根目录的图标，site/brand/ 里的文件名（选填）；manifest.webmanifest 或外站引用了它们时用。 */
-	rootIcons: [],
-	/**
-	* MCP 工具名的前缀（小写字母、数字、下划线），工具会叫 gamehot_get_latest、gamehot_search……
-	* 已经有人接入后就不要再改。
-	*/
-	mcpPrefix: "gamehot",
-	/**
-	* 公开接口（MCP、OpenAPI、llms.txt）的版本号，只升不降。
-	* 改了接口里已有的字段或含义时升主版本，并在部署说明里写清。
-	*/
-	interfaceVersion: "4.0.0",
-	/** 对外联系邮箱（选填）：llms.txt 和给 Agent 的使用说明里会写。 */
-	contactEmail: null,
-	/** 关于页底部的一行小字（选填）。 */
-	footerNote: "基于 AIHOT 开源框架",
-	/** 中国大陆网站的 ICP 备案号（选填），填了就显示在侧栏底部和“我的”页底部，并链接到工信部备案系统。 */
-	icp: null,
-	/** 中国大陆网站的公安备案信息（选填），填了显示在侧栏底部和“我的”页底部。 */
-	psb: null,
-	/** 源码的 GitHub 仓库地址（选填），填了就在侧栏底部和“我的”页底部显示“GitHub 开源”。 */
-	github: null,
-	/** 页脚的“由 X 驱动”（选填）：填了就在侧栏底部和“我的”页底部显示，链到它的网址。默认链回上游 AIHOT，不想要就写 null。 */
-	poweredBy: null,
-	/** 结构化数据里的网站运营者（搜索引擎用）。 */
-	organization: {
-		name: "GAMEHOT",
-		/** 创始人（选填）。 */
-		founder: null
-	},
-	/** 抓取信源时报上的名字和版本（User-Agent 里用），不要冒用别的站。 */
-	crawlerName: "GAMEHOTBot/1.0"
-};
-`${SITE.name}`, `${SITE.name}${SITE.description}`, `${SITE.name}${EDITION_WHEN.daily}`, `${{
-	/** 模型写的那句理由叫什么：卡片、详情页、Markdown 导出、给 Agent 的回答和群推送都用它。 */
-	reasonLabel: "推荐理由",
-	/** 读者在网页和分享图上看不看得到 AI 评分。只管显示：公开 API 和 MCP 的数据照样带 score，后台照常显示。 */
-	showScore: true
-}.reasonLabel}`, `${EDITION_WHEN.daily}${EDITION_WHEN.weekly}${EDITION_WHEN.monthly}`, `${SITE.name}`;
-/** 日报、周报、月报版面上的说法。 */
-const REPORTS = {
-	/** 报头下面的出版者一行。 */
-	imprint: SITE.name.toUpperCase(),
-	/** 报头旁边的一个词。 */
-	motto: SITE.subject,
-	/** 每种报告页面的描述（搜索结果、分享卡片），不带句号；llms.txt 介绍周报、月报时也用它。 */
-	descriptions: {
-		daily: `${SITE.name} ${subjectAfter(`${EDITION_WHEN.daily}（北京时间）发布的`, "资讯日报")}`,
-		weekly: subjectAfter("每周", "行业综合回顾"),
-		monthly: subjectAfter("每月", "行业盘点")
-	},
-	/**
-	* 一期里的一条怎么称呼（“4 件大事”）：没有头条时的标题（“这一天的 4 件 AI 大事”）、报头和往期目录的条数、
-	* 周报月报没有总述时的那句话，以及订阅说明里的“按栏目分好的大事”都用它。
-	*/
-	entry: {
-		measure: "件",
-		noun: "大事"
-	},
-	/** 报头上其余几个数字后面的说法；精选数和日报期数在关于页、主题页也这样写。 */
-	metricUnits: {
-		sourcesCount: "个来源",
-		firstPartyEvents: "件一手发布",
-		selectedCount: "条精选",
-		reportsCovered: "期日报"
-	},
-	/** 报告分享图上“共几条”的说法。 */
-	shareUnit: "件大事",
-	/** 日报时段内有资料经过评判、但没有新大事时的标题与导语。 */
-	quiet: {
-		title: "本期暂无重要游戏动态",
-		paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。`
+function storage(kind) {
+	try {
+		return kind === "local" ? window.localStorage : window.sessionStorage;
+	} catch {
+		return null;
 	}
+}
+/** A stored string; null when it is missing or storage is unavailable. */
+function readRaw(key, kind = "local") {
+	try {
+		return storage(kind)?.getItem(key) ?? null;
+	} catch {
+		return null;
+	}
+}
+/** Stores a string, or removes the key for null; false when nothing was saved (storage full or unavailable). */
+function writeRaw(key, value, kind = "local") {
+	try {
+		const s = storage(kind);
+		if (!s) return false;
+		if (value === null) s.removeItem(key);
+		else s.setItem(key, value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+const listeners = /* @__PURE__ */ new Map();
+let subscribers = 0;
+function emit(key) {
+	for (const [subscribedKey, callbacks] of listeners) if (key === void 0 || key === subscribedKey) for (const callback of callbacks) callback();
+}
+function onStorage(event) {
+	if (event.storageArea && event.storageArea !== storage("local")) return;
+	if (event.key === null || event.key === KEYS.font) unsavedFont = void 0;
+	if (event.key === null || event.key === KEYS.unreadOnly) unsavedUnreadOnly = void 0;
+	if (event.key === null || event.key === KEYS.lang) unsavedLang = void 0;
+	if (event.key === null) cache.clear();
+	else cache.delete(event.key);
+	emit(event.key ?? void 0);
+}
+function subscribeKey(key) {
+	return (listener) => {
+		let callbacks = listeners.get(key);
+		if (!callbacks) listeners.set(key, callbacks = /* @__PURE__ */ new Set());
+		callbacks.add(listener);
+		if (subscribers++ === 0) window.addEventListener("storage", onStorage);
+		return () => {
+			callbacks.delete(listener);
+			if (callbacks.size === 0) listeners.delete(key);
+			if (--subscribers === 0) window.removeEventListener("storage", onStorage);
+		};
+	};
+}
+KEYS.starred;
+KEYS.read;
+KEYS.unreadOnly;
+KEYS.theme;
+KEYS.font;
+const subscribeLang = subscribeKey(KEYS.lang);
+KEYS.changelogSeen;
+KEYS.recentSearches;
+const cache = /* @__PURE__ */ new Map();
+function invalidate(key) {
+	cache.delete(key);
+	emit(key);
+}
+let unsavedUnreadOnly;
+let unsavedFont;
+let unsavedLang;
+function getLangPreference() {
+	if (unsavedLang !== void 0) return unsavedLang;
+	const v = readRaw(KEYS.lang);
+	return v === "en" || v === "zh" ? v : null;
+}
+function setLangPreference(lang) {
+	const next = lang === null ? null : normalizeLang(lang);
+	unsavedLang = writeRaw(KEYS.lang, next) ? void 0 : next;
+	invalidate(KEYS.lang);
+}
+const THEME_COLOR = {
+	light: "#faf9f6",
+	dark: "#13191c"
 };
-subjectAfter("每日", "精选"), SITE.tagline, SITE.description, subjectAfter("全部", "动态"), withSubject("日报"), subjectAfter(`每天 ${spokenTime(EDITION_TIMES.daily)}，一份读得完的`, "日报"), `${subjectAfter("前一天值得关注的", "动态")}`, withSubject("周报"), `${REPORTS.entry.noun}`, withSubject("月报"), `${SITE.name}`, SITE.description, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`;
-/** “AI 日报”这类说法：行业词和名词之间，英文词加空格，中文词不加。 */
-function withSubject(noun) {
-	return /[A-Za-z0-9]$/.test(SITE.subject) ? `${SITE.subject} ${noun}` : `${SITE.subject}${noun}`;
+`${KEYS.lang}${KEYS.lang}${KEYS.font}${KEYS.theme}${THEME_COLOR.dark}${THEME_COLOR.light}`;
+function useLangPreference() {
+	return useSyncExternalStore(subscribeLang, getLangPreference, () => null);
 }
-/** “按主题看 AI”“往期 AI 日报”这类说法：行业词接在中文后面，英文词前加空格，中文词不加；noun 照 withSubject 接上。 */
-function subjectAfter(text, noun) {
-	return `${text}${/^[A-Za-z0-9]/.test(SITE.subject) ? " " : ""}${noun ? withSubject(noun) : SITE.subject}`;
-}
-/** “8 点”“10 点 30 分”：口语里的 HH:mm。 */
-function spokenTime(time) {
-	const [hour, minute] = time.split(":").map(Number);
-	return `${hour} 点${minute ? ` ${minute} 分` : ""}`;
-}
-`${withSubject("热点榜")}`, `${subjectAfter("最新", "动态")}`, `${withSubject("资讯")}`, `${SITE.name}${SITE.tagline}`;
 //#endregion
-//#region industry/taxonomy.ts
-const RELEASE = {
-	category: "game-releases",
-	tag: "游戏发售",
-	unit: "款新作"
-};
+//#region apps/web/app/lib/i18n.tsx
+const LanguageContext = createContext("en");
+const LanguageSetterContext = createContext(() => {});
+function applyDocumentLang(lang) {
+	if (typeof document === "undefined") return;
+	document.documentElement.dataset.lang = lang;
+	document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+}
+function LanguageProvider({ initialLang, children }) {
+	const [lang, setLangState] = useState(initialLang);
+	const storedLang = useLangPreference();
+	const prevStoredRef = useRef(storedLang);
+	useEffect(() => {
+		const queryParam = new URLSearchParams(window.location.search).get("lang");
+		const explicitQuery = queryParam === "en" || queryParam === "zh" ? queryParam : null;
+		const resolved = explicitQuery ?? getLangPreference() ?? initialLang;
+		if (explicitQuery && getLangPreference() !== explicitQuery) setLangPreference(explicitQuery);
+		prevStoredRef.current = getLangPreference();
+		setLangState(resolved);
+		applyDocumentLang(resolved);
+	}, [initialLang]);
+	useEffect(() => {
+		if (storedLang && storedLang !== prevStoredRef.current) {
+			prevStoredRef.current = storedLang;
+			setLangState(storedLang);
+			applyDocumentLang(storedLang);
+		} else prevStoredRef.current = storedLang;
+	}, [storedLang]);
+	const setLang = useCallback((next) => {
+		const normalized = normalizeLang(next);
+		setLangPreference(normalized);
+		setLangState(normalized);
+		applyDocumentLang(normalized);
+		if (typeof window !== "undefined") {
+			const url = new URL(window.location.href);
+			if (url.searchParams.has("lang")) {
+				url.searchParams.delete("lang");
+				const clean = url.pathname + (url.searchParams.toString() ? `?${url.searchParams.toString()}` : "") + url.hash;
+				window.history.replaceState(window.history.state, "", clean);
+			}
+		}
+	}, []);
+	return /* @__PURE__ */ jsx(LanguageContext.Provider, {
+		value: lang,
+		children: /* @__PURE__ */ jsx(LanguageSetterContext.Provider, {
+			value: setLang,
+			children
+		})
+	});
+}
+function useLang() {
+	return useContext(LanguageContext);
+}
+function t(lang, en, zh) {
+	return lang === "zh" ? zh : en;
+}
 Object.values({
 	valve: {
 		name: "Valve / Steam",
@@ -866,9 +887,9 @@ Object.values({
 }).flatMap(({ displayTag }) => displayTag ? [displayTag] : []);
 //#endregion
 //#region apps/web/app/lib/format.ts
-/** "周六" of a calendar date (YYYY-MM-DD). */
-function weekdayShort(date) {
-	return beijingWeekday(date).replace("星期", "周");
+/** Short weekday label ("Sat" or "周六") for a calendar date (YYYY-MM-DD). */
+function weekdayShort(date, lang = "en") {
+	return beijingWeekdayShort(date, lang);
 }
 //#endregion
 //#region apps/web/app/features/report/format.ts
@@ -885,13 +906,40 @@ const KIND_PATH = {
 function reportPath(kind, key) {
 	return `${KIND_PATH[kind]}/${key}`;
 }
-const { measure, noun } = REPORTS.entry;
-`${measure}${noun}`;
+const MONTHS_SHORT_EN = [
+	"",
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec"
+];
+const MONTHS_LONG_EN = [
+	"",
+	"January",
+	"February",
+	"March",
+	"April",
+	"May",
+	"June",
+	"July",
+	"August",
+	"September",
+	"October",
+	"November",
+	"December"
+];
 /**
-* The archive column: days grouped by month, weeks by the month their Monday falls in ("第2周"),
-* months by year. Newest first, as the index comes.
+* The archive column: days grouped by month, weeks by the month their Monday falls in, months by year.
 */
-function archiveGroups(kind, index) {
+function archiveGroups(kind, index, lang = "en") {
 	const groups = [];
 	const push = (id, label, e) => {
 		const g = groups[groups.length - 1];
@@ -910,72 +958,69 @@ function archiveGroups(kind, index) {
 		}
 		for (const e of index) {
 			const m = isoWeekRange(e.key).start.slice(0, 7);
-			const weeks = [...byMonth.get(m)].sort();
-			push(m, `${m.slice(0, 4)} 年 ${Number(m.slice(5))} 月`, {
+			const wk = [...byMonth.get(m)].sort().indexOf(e.key) + 1;
+			const label = lang === "en" ? `${MONTHS_LONG_EN[Number(m.slice(5))]} ${m.slice(0, 4)}` : `${m.slice(0, 4)} 年 ${Number(m.slice(5))} 月`;
+			const short = lang === "en" ? `W${wk}` : `第${wk}周`;
+			push(m, label, {
 				...e,
-				short: `第${weeks.indexOf(e.key) + 1}周`
+				short
 			});
 		}
 		return groups;
 	}
-	for (const e of index) if (kind === "daily") push(e.key.slice(0, 7), `${e.key.slice(0, 4)} 年 ${Number(e.key.slice(5, 7))} 月`, {
-		...e,
-		short: `${Number(e.key.slice(8, 10))} 日`
-	});
-	else push(e.key.slice(0, 4), `${e.key.slice(0, 4)} 年`, {
-		...e,
-		short: `${Number(e.key.slice(5, 7))} 月`
-	});
+	for (const e of index) if (kind === "daily") {
+		const mNum = Number(e.key.slice(5, 7));
+		const dNum = Number(e.key.slice(8, 10));
+		const label = lang === "en" ? `${MONTHS_LONG_EN[mNum]} ${e.key.slice(0, 4)}` : `${e.key.slice(0, 4)} 年 ${mNum} 月`;
+		const short = lang === "en" ? String(dNum) : `${dNum} 日`;
+		push(e.key.slice(0, 7), label, {
+			...e,
+			short
+		});
+	} else {
+		const mNum = Number(e.key.slice(5, 7));
+		const label = lang === "en" ? e.key.slice(0, 4) : `${e.key.slice(0, 4)} 年`;
+		const short = lang === "en" ? MONTHS_SHORT_EN[mNum] : `${mNum} 月`;
+		push(e.key.slice(0, 4), label, {
+			...e,
+			short
+		});
+	}
 	return groups;
 }
 /** An issue's mark in the archive column: a large number over a small word (a month's number stands alone). */
-function archiveMark(kind, key) {
+function archiveMark(kind, key, lang = "en") {
 	if (kind === "daily") return {
 		big: key.slice(8, 10),
-		small: weekdayShort(key)
+		small: weekdayShort(key, lang)
 	};
 	if (kind === "weekly") {
 		const { start } = isoWeekRange(key);
+		const m = Number(start.slice(5, 7));
+		const d = Number(start.slice(8, 10));
 		return {
 			big: key.slice(6),
-			small: `${Number(start.slice(5, 7))}.${Number(start.slice(8, 10))} 起`
+			small: lang === "en" ? `${MONTHS_SHORT_EN[m]} ${d}` : `${m}.${d} 起`
 		};
 	}
 	return {
-		big: key.slice(5, 7),
+		big: lang === "en" ? MONTHS_SHORT_EN[Number(key.slice(5, 7))] : key.slice(5, 7),
 		small: null
 	};
 }
-`${EDITION_WHEN.daily}`;
-/**
-* The masthead's figures, in the order a reader wants them, in the site's words (REPORTS). Releases of the
-* pack's headline launch kind (RELEASE, "个新模型" for AI) count only where the pack has one; zero is left out.
-*/
-const UNITS = REPORTS.metricUnits;
-[
-	UNITS.sourcesCount,
-	UNITS.firstPartyEvents,
-	...RELEASE ? [["modelsReleased", RELEASE.unit]] : [],
-	UNITS.selectedCount,
-	UNITS.reportsCovered
-];
-`${REPORTS.motto}`, `${REPORTS.motto}`, `${REPORTS.motto}`;
 //#endregion
 //#region apps/web/app/features/report/ReportNav.tsx
-/**
-* 日报 / 周报 / 月报 as the site's pill switch: spread across the archive column, or compact in the phone bar
-* (opening at the top). Every place keeps its own layoutId: all of them stay mounted, hidden by width.
-*/
 function KindSwitch({ kind, phone = false, layoutId = phone ? "report-kind-phone" : "report-kind" }) {
+	const lang = useLang();
 	return /* @__PURE__ */ jsx(PillTabs, {
 		fill: !phone,
 		size: phone ? "sm" : "md",
 		layoutId,
-		label: "切换日报、周报、月报",
+		label: t(lang, "Switch report frequency", "切换日报、周报、月报"),
 		active: kind,
 		items: KINDS.map((k) => ({
 			key: k,
-			label: REPORT_NAMES[k],
+			label: reportName(k, lang),
 			to: KIND_PATH[k],
 			resetScroll: phone,
 			prefetchOnPress: true
@@ -984,7 +1029,8 @@ function KindSwitch({ kind, phone = false, layoutId = phone ? "report-kind-phone
 }
 /** Wide desktop archive column: every issue of this kind, grouped, the current one highlighted. */
 function ReportArchive({ kind, index, current }) {
-	const groups = archiveGroups(kind, index);
+	const lang = useLang();
+	const groups = archiveGroups(kind, index, lang);
 	const openId = groups.find((g) => g.entries.some((e) => e.key === current))?.id ?? groups[0]?.id;
 	return /* @__PURE__ */ jsxs("aside", {
 		className: "sticky top-0 hidden h-dvh w-[280px] shrink-0 flex-col border-r border-line bg-[color-mix(in_srgb,var(--sidebar)_50%,var(--surface))] pl-5 pr-3 side:flex dark:bg-[color-mix(in_srgb,var(--sidebar)_50%,var(--bg))]",
@@ -995,10 +1041,10 @@ function ReportArchive({ kind, index, current }) {
 			}),
 			/* @__PURE__ */ jsx("div", {
 				className: "border-b border-line-strong pb-2 pl-1 text-[11.5px] font-semibold tracking-[0.3em] text-ink",
-				children: "往期"
+				children: t(lang, "ARCHIVE", "往期")
 			}),
 			/* @__PURE__ */ jsx("nav", {
-				"aria-label": `${REPORT_NAMES[kind]}历史`,
+				"aria-label": t(lang, `${reportName(kind, lang)} history`, `${reportName(kind, lang)}历史`),
 				className: "scrollbar-thin -mr-3 flex-1 overflow-y-auto pb-6 pr-3",
 				children: groups.map((g) => /* @__PURE__ */ jsx(ArchiveGroup, {
 					g,
@@ -1010,13 +1056,18 @@ function ReportArchive({ kind, index, current }) {
 			kind === "daily" && /* @__PURE__ */ jsxs(IntentLink, {
 				to: "/daily/archive",
 				className: "flex h-12 shrink-0 items-center justify-between border-t border-line pl-1 pr-1.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:text-accent",
-				children: ["日报合订本 ", /* @__PURE__ */ jsx(IconChevronRight, { size: 14 })]
+				children: [
+					t(lang, "Full Daily Archive", "日报合订本"),
+					" ",
+					/* @__PURE__ */ jsx(IconChevronRight, { size: 14 })
+				]
 			})
 		]
 	});
 }
 /** Closed daily months keep only keys; titles load when opened, and the full archive is SSR. */
 function ArchiveGroup({ g, kind, current, initiallyOpen }) {
+	const lang = useLang();
 	const [open, setOpen] = useState(initiallyOpen);
 	useEffect(() => setOpen(initiallyOpen), [initiallyOpen]);
 	const [loaded, setLoaded] = useState(null);
@@ -1034,7 +1085,7 @@ function ArchiveGroup({ g, kind, current, initiallyOpen }) {
 		loaded
 	]);
 	const entries = loaded ?? g.entries;
-	const mark = (key) => archiveMark(kind, key);
+	const mark = (key) => archiveMark(kind, key, lang);
 	return /* @__PURE__ */ jsxs("details", {
 		open,
 		onToggle: (event) => setOpen(event.currentTarget.open),
@@ -1061,10 +1112,11 @@ function ArchiveGroup({ g, kind, current, initiallyOpen }) {
 				className: "space-y-0.5 pb-3",
 				children: entries.map((e) => {
 					const on = e.key === current;
+					const entryTitle = pickLocalized(lang, e.titleEn, e.title);
 					return /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs(IntentLink, {
 						to: reportPath(kind, e.key),
 						"aria-current": on ? "page" : void 0,
-						title: e.title ?? void 0,
+						title: entryTitle ?? void 0,
 						className: `group flex gap-3 rounded-tile py-2.5 pl-2.5 pr-2 transition-colors ${on ? "bg-accent-soft" : "hover:bg-bg-sunk"}`,
 						children: [/* @__PURE__ */ jsxs("span", {
 							className: "flex w-8 shrink-0 flex-col items-center",
@@ -1077,26 +1129,29 @@ function ArchiveGroup({ g, kind, current, initiallyOpen }) {
 							})]
 						}), /* @__PURE__ */ jsx("span", {
 							className: `line-clamp-2 min-w-0 text-[12.5px] leading-[18px] transition-colors ${on ? "font-semibold text-ink" : "text-ink-2 group-hover:text-ink"}`,
-							children: e.title ?? `${REPORT_NAMES[kind]} ${e.key}`
+							children: entryTitle ?? `${reportName(kind, lang)} ${e.key}`
 						})]
 					}) }, e.key);
 				})
 			}),
 			kind === "daily" && !open && /* @__PURE__ */ jsx("noscript", { children: /* @__PURE__ */ jsx("a", {
 				href: "/daily/archive",
-				children: "查看完整日报归档"
+				children: t(lang, "View full daily archive", "查看完整日报归档")
 			}) })
 		]
 	});
 }
 //#endregion
 //#region deploy/pages/archive-renderer.tsx
-function renderReportArchive(kind, index, current) {
-	return renderToStaticMarkup(/* @__PURE__ */ jsx(MemoryRouter, { children: /* @__PURE__ */ jsx(ReportArchive, {
-		kind,
-		index,
-		current
-	}) }));
+function renderReportArchive(kind, index, current, lang = "en") {
+	return renderToStaticMarkup(/* @__PURE__ */ jsx(LanguageProvider, {
+		initialLang: lang,
+		children: /* @__PURE__ */ jsx(MemoryRouter, { children: /* @__PURE__ */ jsx(ReportArchive, {
+			kind,
+			index,
+			current
+		}) })
+	}));
 }
 //#endregion
 export { renderReportArchive };

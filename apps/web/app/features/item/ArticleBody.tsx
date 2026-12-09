@@ -2,8 +2,10 @@
 // hydration: code blocks get a head with the language and a copy button and are coloured on demand,
 // and pictures that are not links open in the viewer, stepping through the body's pictures.
 import { useEffect, useRef, useState } from "react";
+import type { SiteLang } from "@aihot/contracts/locale";
 import { Lightbox, type LightboxImage } from "../../components/ui/Lightbox";
 import { copyText } from "../../lib/clipboard";
+import { t, useLang } from "../../lib/i18n";
 
 /** Pictures worth enlarging: not inside a link, not tiny icons. */
 function canZoom(img: HTMLImageElement): boolean {
@@ -14,15 +16,17 @@ function zoomable(root: HTMLElement): HTMLImageElement[] {
   return [...root.querySelectorAll<HTMLImageElement>("img")].filter(canZoom);
 }
 
-function enhanceCode(root: HTMLElement): () => void {
+function enhanceCode(root: HTMLElement, lang: SiteLang): () => void {
   const blocks = [...root.querySelectorAll<HTMLPreElement>("pre")].filter((pre) => pre.textContent?.trim());
   if (!blocks.length) return () => {};
   let disposed = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
   let highlighter: Promise<typeof import("./highlight")> | undefined;
   const pending = new Map<Element, { code: HTMLElement; source: string; label: HTMLElement }>();
-  // Plain code and copying are available immediately. Colour only code near the reader, and
-  // download the language parser only when there is something there to colour.
+  const copyLabel = t(lang, "Copy", "复制");
+  const copiedLabel = t(lang, "Copied", "已复制");
+  const errorLabel = t(lang, "Copy manually", "请手动复制");
+  const codeTitle = t(lang, "Code", "代码");
   const observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       if (!entry.isIntersecting) continue;
@@ -42,8 +46,12 @@ function enhanceCode(root: HTMLElement): () => void {
     const source = code.textContent ?? "";
     const wrapped = pre.parentElement?.classList.contains("code-block");
     if (wrapped) {
-      // Enhanced by an earlier run of this effect: only the colours may still be missing.
       const label = pre.parentElement!.querySelector<HTMLElement>(".code-block-head span");
+      const btn = pre.parentElement!.querySelector<HTMLButtonElement>(".code-block-copy");
+      if (btn && !btn.dataset.status) {
+        btn.textContent = copyLabel;
+        btn.setAttribute("aria-label", t(lang, "Copy code", "复制代码"));
+      }
       if (!code.classList.contains("hljs") && label) observe(pre, code, source, label);
       continue;
     }
@@ -52,12 +60,12 @@ function enhanceCode(root: HTMLElement): () => void {
     const head = document.createElement("div");
     head.className = "code-block-head";
     const label = document.createElement("span");
-    label.textContent = "代码";
+    label.textContent = codeTitle;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "code-block-copy";
-    button.textContent = "复制";
-    button.setAttribute("aria-label", "复制代码");
+    button.textContent = copyLabel;
+    button.setAttribute("aria-label", t(lang, "Copy code", "复制代码"));
     button.addEventListener("click", async () => {
       let ok = true;
       try {
@@ -66,11 +74,11 @@ function enhanceCode(root: HTMLElement): () => void {
         ok = false;
       }
       button.dataset.status = ok ? "copied" : "error";
-      button.textContent = ok ? "已复制" : "请手动复制";
+      button.textContent = ok ? copiedLabel : errorLabel;
       const timer = setTimeout(() => {
         timers.delete(timer);
         button.dataset.status = "";
-        button.textContent = "复制";
+        button.textContent = t(document.documentElement.dataset.lang === "zh" ? "zh" : "en", "Copy", "复制");
       }, ok ? 1800 : 2400);
       timers.add(timer);
     });
@@ -101,19 +109,20 @@ function enhanceCode(root: HTMLElement): () => void {
 }
 
 export function ArticleBody({ html }: { html: string }) {
+  const lang = useLang();
   const ref = useRef<HTMLDivElement>(null);
   const [images, setImages] = useState<LightboxImage[]>([]);
   const [open, setOpen] = useState<number | null>(null);
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
-    const cleanCode = enhanceCode(root);
+    const cleanCode = enhanceCode(root, lang);
     const mark = (img: HTMLImageElement) => {
       if (canZoom(img)) {
         img.classList.add("zoomable");
         img.tabIndex = 0;
         img.setAttribute("role", "button");
-        img.setAttribute("aria-label", img.alt ? `查看大图：${img.alt}` : "查看大图");
+        img.setAttribute("aria-label", img.alt ? t(lang, `Enlarge image: ${img.alt}`, `查看大图：${img.alt}`) : t(lang, "Enlarge image", "查看大图"));
       } else if (img.classList.contains("zoomable")) {
         img.classList.remove("zoomable");
         img.removeAttribute("tabindex");
@@ -147,7 +156,7 @@ export function ArticleBody({ html }: { html: string }) {
       root.removeEventListener("click", showImage);
       root.removeEventListener("keydown", onKeyDown);
     };
-  }, [html]);
+  }, [html, lang]);
   return (
     <>
       <div ref={ref} className="prose" dangerouslySetInnerHTML={{ __html: html }} />

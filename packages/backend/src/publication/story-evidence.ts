@@ -7,6 +7,8 @@ export interface DigestReport {
   story_id: number;
   id: string;
   title: string;
+  title_en?: string | null;
+  original_title?: string | null;
   summary: string | null;
   source_name: string;
   first_party: boolean;
@@ -36,7 +38,7 @@ export function digestFactEvidence(report: Omit<DigestReport, "story_id">) {
 export async function digestReports(db: Db, storyIds: number[], now = new Date()): Promise<DigestReport[]> {
   if (!storyIds.length) return [];
   return db<DigestReport[]>`
-    SELECT DISTINCT ON (f.story_id, p.article_id) f.story_id, p.article_id AS id, p.title, p.summary,
+    SELECT DISTINCT ON (f.story_id, p.article_id) f.story_id, p.article_id AS id, p.title, p.title_en, p.original_title, p.summary,
       s.name AS source_name, (s.tier = 'T1') AS first_party,
       coalesce(p.published_at, p.discovered_at) AS at, f.id AS fact_id, f.subject AS fact_subject,
       f.action AS fact_action, f.object AS fact_object, f.conditions AS fact_conditions, fa.evidence,

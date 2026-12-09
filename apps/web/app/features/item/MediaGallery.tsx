@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { MediaView } from "@aihot/contracts/site";
 import { Lightbox } from "../../components/ui/Lightbox";
 import { Picture } from "../../components/ui/Picture";
+import { t, useLang } from "../../lib/i18n";
 
 /** A round play mark over a video's still. */
 function PlayMark() {
@@ -21,6 +22,7 @@ function PlayMark() {
  * a viewer that steps through them; videos are only a still in our data, so they open the original post.
  */
 export function MediaGallery({ media, postUrl }: { media: MediaView[]; postUrl: string }) {
+  const lang = useLang();
   const [open, setOpen] = useState<number | null>(null);
   const shown = media.slice(0, 9);
   const images = shown.filter((m) => m.kind !== "video");
@@ -45,12 +47,12 @@ export function MediaGallery({ media, postUrl }: { media: MediaView[]; postUrl: 
             />
           );
           return m.kind === "video" ? (
-            <a key={m.url} href={postUrl} target="_blank" rel="noopener noreferrer" aria-label="打开原推播放视频" className={tile}>
+            <a key={m.url} href={postUrl} target="_blank" rel="noopener noreferrer" aria-label={t(lang, "Play video on X", "打开原推播放视频")} className={tile}>
               {img}
               <PlayMark />
             </a>
           ) : (
-            <button key={m.url} type="button" data-media-zoom="gallery" onClick={() => setOpen(images.indexOf(m))} aria-label={m.alt ? `查看大图：${m.alt}` : "查看大图"} className={`${tile} cursor-zoom-in`}>
+            <button key={m.url} type="button" data-media-zoom="gallery" onClick={() => setOpen(images.indexOf(m))} aria-label={m.alt ? t(lang, `Enlarge image: ${m.alt}`, `查看大图：${m.alt}`) : t(lang, "Enlarge image", "查看大图")} className={`${tile} cursor-zoom-in`}>
               {img}
             </button>
           );

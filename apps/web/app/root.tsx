@@ -2,6 +2,7 @@ import {
   isRouteErrorResponse, Link, Links, Meta, Outlet, Scripts, ScrollRestoration, useLoaderData, useLocation, useNavigation, useRouteError, useRouteLoaderData,
   type ShouldRevalidateFunction,
 } from "react-router";
+import type { SiteLang } from "@aihot/contracts/locale";
 import type { SiteMeta } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
 import { RingMark } from "@aihot/site/brand/Logo.tsx";
@@ -15,6 +16,7 @@ import { usePageTransition } from "./components/shell/transitions";
 import { SearchOverlay } from "./features/search/SearchOverlay";
 import { BackToTop, NavigationProgress } from "./components/shell/Chrome";
 import { buttonClass } from "./components/ui/Controls";
+import { LanguageProvider, metaLang, t, useLang } from "./lib/i18n";
 import { rememberPage, APPEARANCE_BOOT_SCRIPT, useAppearanceSync } from "./lib/local-state";
 import { apiGet } from "./lib/api.server";
 import { useHydratedFlag } from "./lib/hydration";
@@ -26,20 +28,23 @@ export const links: Route.LinksFunction = () => [
   { rel: "icon", type: "image/png", href: "/icon.png" },
   { rel: "apple-touch-icon", href: "/apple-icon.png" },
   { rel: "manifest", href: "/manifest.webmanifest" },
-  { rel: "alternate", type: "application/rss+xml", title: `${SITE.name} — 精选`, href: "/feed.xml" },
+  { rel: "alternate", type: "application/rss+xml", title: `${SITE.name} — Featured`, href: "/feed.xml" },
+  { rel: "alternate", type: "application/rss+xml", title: `${SITE.name} — 精选 (中文)`, href: "/feed/zh.xml" },
 ];
 
 /** The release rendering this document: once a newer one is deployed, a render error reloads the page (entry.client). */
 export async function loader({ request }: Route.LoaderArgs) {
   const release = process.env.AIHOT_RELEASE ?? null;
+  const rawLang = new URL(request.url).searchParams.get("lang");
+  const initialLang: SiteLang = rawLang === "zh" ? "zh" : "en";
   try {
     const meta = await apiGet<SiteMeta>("/api/site/meta", {
       headers: Object.assign({}, ...webModules().map((m) => m.root?.documentHeaders?.(request) ?? {})),
       signal: request.signal,
     });
-    return { ...meta, release };
+    return { ...meta, release, initialLang };
   } catch {
-    return { changelogVersion: null, release };
+    return { changelogVersion: null, release, initialLang };
   }
 }
 
@@ -48,8 +53,9 @@ export const shouldRevalidate: ShouldRevalidateFunction = () => false;
 export function Layout({ children }: { children: React.ReactNode }) {
   const site = useRouteLoaderData<typeof loader>("root");
   const [documentRelease] = useState(site?.release ?? null);
+  const lang: SiteLang = site?.initialLang === "zh" ? "zh" : "en";
   return (
-    <html lang={SITE.locale} suppressHydrationWarning>
+    <html lang={lang === "zh" ? "zh-CN" : "en"} data-lang={lang} suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         {documentRelease && <meta name="aihot-release" content={documentRelease} />}
@@ -72,14 +78,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 /** Only a page nobody matched falls back to this; every page names itself. */
-export function meta({ error }: Route.MetaArgs) {
+export function meta({ error, matches, location }: Route.MetaArgs) {
   if (!error) return [];
+  const lang = metaLang(matches, location);
   const notFound = isRouteErrorResponse(error) && error.status === 404;
-  return [{ title: titled(notFound ? "页面不存在" : "暂时无法加载") }, { name: "robots", content: "noindex" }];
+  return [{ title: titled(notFound ? t(lang, "Page not found", "页面不存在") : t(lang, "Temporarily unavailable", "暂时无法加载"), lang) }, { name: "robots", content: "noindex" }];
 }
 
 /** Sidebar, main column and phone tab bar around a page (or an error). */
 function SiteShell({ changelogVersion, children }: { changelogVersion: string | null; children: ReactNode }) {
+  const lang = useLang();
   const navigation = useNavigation();
   // The phone search and pull-to-refresh are client-side, mounted once the page is interactive.
   const [interactive, setInteractive] = useState(false);
@@ -90,7 +98,7 @@ function SiteShell({ changelogVersion, children }: { changelogVersion: string | 
     <div className="flex min-h-dvh lg:pl-[env(safe-area-inset-left)] lg:pr-[env(safe-area-inset-right)]">
       <NavigationProgress active={navigation.state === "loading"} />
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-control focus:bg-surface focus:px-3 focus:py-2">
-        跳到正文
+        {t(lang, "Skip to main content", "跳到正文")}
       </a>
       <Sidebar changelogVersion={changelogVersion} />
       {/* Phone shell (≤ 699px): each page's top bar (PhoneBar), one centred column, the tab bar below.
@@ -125,12 +133,45 @@ export default function App() {
   // The admin has its own chrome.
   if (pathname === "/admin" || pathname.startsWith("/admin/")) return <Outlet />;
   return (
-    <>
+    <LanguageProvider initialLang={meta.initialLang}>
       <SiteShell changelogVersion={meta.changelogVersion}>
         <Outlet />
       </SiteShell>
       {webModules().map((m) => m.root?.Bottom && <m.root.Bottom key={m.name} />)}
-    </>
+    </LanguageProvider>
+  );
+}
+
+function PublicErrorPage({ status, notFound, pathname, search, hash }: { status: number; notFound: boolean; pathname: string; search: string; hash: string }) {
+  const lang = useLang();
+  return (
+    <div className="flex min-h-[70vh] items-center justify-center px-2 py-16">
+      <div className="max-w-sm text-center">
+        <RingMark className="mx-auto mb-5 size-10 text-accent" />
+        <div className="mono text-[12px] text-ink-4">{status}</div>
+        <h1 className="mt-1.5 text-[20px] font-bold text-ink">
+          {notFound ? t(lang, "Page not found", "找不到这个页面") : t(lang, "Temporarily unavailable", "暂时无法加载")}
+        </h1>
+        <p className="mt-2 text-[13.5px] leading-relaxed text-ink-3">
+          {notFound
+            ? t(lang, "The link may be broken, or this content is no longer available.", "链接可能有误，或者这条内容已经下架。")
+            : t(lang, "This page couldn't be loaded right now. Please try reloading.", "页面暂时无法显示，请重新加载后再试。")}
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+          {!notFound && (
+            <Link reloadDocument to={pathname + search + hash} className={buttonClass("primary")}>
+              {t(lang, "Reload", "重新加载")}
+            </Link>
+          )}
+          <Link reloadDocument to="/" className={buttonClass(notFound ? "primary" : "secondary")}>
+            {t(lang, "Back to Featured", "回到精选")}
+          </Link>
+          <Link reloadDocument to="/all" className={buttonClass("secondary")}>
+            {t(lang, "Browse All News", "浏览全部动态")}
+          </Link>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -143,29 +184,35 @@ export function ErrorBoundary() {
   const notFound = status === 404;
   // The sign-in page and unmatched admin paths fall back to the root boundary.
   const admin = pathname === "/admin" || pathname.startsWith("/admin/");
-  const body = (
-    <div className="flex min-h-[70vh] items-center justify-center px-2 py-16">
-      <div className="max-w-sm text-center">
-        <RingMark className="mx-auto mb-5 size-10 text-accent" />
-        <div className="mono text-[12px] text-ink-4">{status}</div>
-        <h1 className="mt-1.5 text-[20px] font-bold text-ink">{notFound ? "找不到这个页面" : "暂时无法加载"}</h1>
-        <p className="mt-2 text-[13.5px] leading-relaxed text-ink-3">
-          {notFound ? (admin ? "后台没有这个地址。" : "链接可能有误，或者这条内容已经下架。") : "页面暂时无法显示，请重新加载后再试。"}
-        </p>
-        <div className="mt-6 flex flex-wrap justify-center gap-2.5">
-          {!notFound && <Link reloadDocument to={pathname + search + hash} className={buttonClass("primary")}>
-            重新加载
-          </Link>}
-          <Link reloadDocument to={admin ? "/admin" : "/"} className={buttonClass(notFound ? "primary" : "secondary")}>
-            {admin ? "返回后台" : "回到精选"}
-          </Link>
-          {!admin && <Link reloadDocument to="/all" className={buttonClass("secondary")}>
-            浏览全部动态
-          </Link>}
+  if (admin) {
+    return (
+      <main className="min-h-dvh bg-bg">
+        <div className="flex min-h-[70vh] items-center justify-center px-2 py-16">
+          <div className="max-w-sm text-center">
+            <RingMark className="mx-auto mb-5 size-10 text-accent" />
+            <div className="mono text-[12px] text-ink-4">{status}</div>
+            <h1 className="mt-1.5 text-[20px] font-bold text-ink">{notFound ? "找不到这个页面" : "暂时无法加载"}</h1>
+            <p className="mt-2 text-[13.5px] leading-relaxed text-ink-3">
+              {notFound ? "后台没有这个地址。" : "页面暂时无法显示，请重新加载后再试。"}
+            </p>
+            <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+              {!notFound && <Link reloadDocument to={pathname + search + hash} className={buttonClass("primary")}>
+                重新加载
+              </Link>}
+              <Link reloadDocument to="/admin" className={buttonClass(notFound ? "primary" : "secondary")}>
+                返回后台
+              </Link>
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
+      </main>
+    );
+  }
+  return (
+    <LanguageProvider initialLang={site?.initialLang ?? "en"}>
+      <SiteShell changelogVersion={site?.changelogVersion ?? null}>
+        <PublicErrorPage status={status} notFound={notFound} pathname={pathname} search={search} hash={hash} />
+      </SiteShell>
+    </LanguageProvider>
   );
-  if (admin) return <main className="min-h-dvh bg-bg">{body}</main>;
-  return <SiteShell changelogVersion={site?.changelogVersion ?? null}>{body}</SiteShell>;
 }

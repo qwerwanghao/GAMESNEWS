@@ -1,5 +1,5 @@
 import type { PagesExportModule } from "@aihot/contracts/modules";
-import type { OffersResponse } from "./contracts.ts";
+import type { OffersResponse, RankingsResponse } from "./contracts.ts";
 import { gameDiscovery } from "./module.ts";
 import { OFFERS, steamLowPageCount } from "./offers.ts";
 import { PICKS } from "./picks.ts";
@@ -16,9 +16,12 @@ export const gameDiscoveryPages: PagesExportModule = {
     if (/^\/(?:freebies|picks|rankings)$|^\/(?:picks|rankings)\/[a-zA-Z0-9_-]{1,80}$|^\/picks\/[a-zA-Z0-9_-]{1,80}\/\d{4}$/.test(pathname)) return `${pathname.slice(1)}/`;
     return null;
   },
-  backRoutes: { "排行榜": "rankings/", "游戏推荐": "picks/" },
+  backRoutes: { "排行榜": "rankings/", "游戏推荐": "picks/", "喜加一": "freebies/", Rankings: "rankings/", "Game Picks": "picks/", Freebies: "freebies/" },
   async read(get) {
-    const offers = await get("/api/site/offers").then((r) => r.json() as Promise<OffersResponse>).catch(() => null);
+    const [offers, rankings] = await Promise.all([
+      get("/api/site/offers").then((r) => r.json() as Promise<OffersResponse>).catch(() => null),
+      get("/api/site/rankings").then((r) => r.json() as Promise<RankingsResponse>).catch(() => null),
+    ]);
     const paths = ["/freebies", "/freebies/steam", "/rankings", "/picks",
       ...GENRE_RANKINGS.map(({ slug }) => `/rankings/${slug}`),
       ...PICKS.map(({ slug }) => `/picks/${slug}`),
@@ -26,13 +29,27 @@ export const gameDiscoveryPages: PagesExportModule = {
     const routes = Object.fromEntries(paths.map((p) => [`${p.slice(1)}/`, p]));
     const pages = steamLowPageCount(offers?.steamLows?.length ?? 0);
     for (let page = 2; page <= pages; page++) routes[`freebies/steam/page/${page}/`] = `/freebies/steam?page=${page}`;
+    const regionOffers = [
+      ...(offers ? [offers] : []),
+      ...(offers?.regions?.en ? [offers.regions.en] : []),
+      ...(offers?.regions?.zh ? [offers.regions.zh] : []),
+    ];
+    const media = [
+      ...regionOffers.flatMap((view) => [
+        ...(view.free ?? []).map(({ image }) => ({ image, maxWidth: 1200 })),
+        ...(view.steam ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
+        ...(view.steamLows ?? []).slice(0, OFFERS.steamLowLimit).map(({ image }) => ({ image, maxWidth: 336 })),
+      ]),
+      ...(rankings?.genres ?? []).flatMap((genre) => [
+        ...(genre.items ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
+        ...(genre.itemsEn ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
+        ...(genre.itemsByLang?.en ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
+        ...(genre.itemsByLang?.zh ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
+      ]),
+    ];
     return {
       routes,
-      media: [
-        ...(offers?.free ?? []).map(({ image }) => ({ image, maxWidth: 1200 })),
-        ...(offers?.steam ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
-        ...(offers?.steamLows ?? []).slice(0, OFFERS.steamLowLimit).map(({ image }) => ({ image, maxWidth: 336 })),
-      ],
+      media,
     };
   },
 };

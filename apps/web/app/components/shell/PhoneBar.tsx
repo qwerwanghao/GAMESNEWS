@@ -4,6 +4,7 @@
 import { forwardRef, useEffect, useLayoutEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { IconChevronLeft } from "../icons";
+import { t, useLang } from "../../lib/i18n";
 import { historyIndex, previousScreen } from "./screens";
 import { markBack } from "./transitions";
 
@@ -70,14 +71,15 @@ export function PhoneBar({ back, title, large = false, sub, leading, center, act
 
 /** "‹ 精选": back through the reader's history, or to the page's parent when it was opened directly. */
 function BackButton({ to, label }: BackTarget) {
+  const lang = useLang();
   const navigate = useNavigate();
   const { key } = useLocation();
   const [text, setText] = useState(label);
   useIsoLayoutEffect(() => {
     if (historyIndex() === 0) return setText(label);
-    const behind = previousScreen();
-    setText(behind ? behind : "返回");
-  }, [key, label]);
+    const behind = previousScreen(lang);
+    setText(behind ? behind : t(lang, "Back", "返回"));
+  }, [key, label, lang]);
   return (
     <button
       type="button"

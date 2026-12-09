@@ -1,6 +1,8 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
+import type { SiteLang } from "@aihot/contracts/locale";
 import type { HeatPoint } from "@aihot/contracts/site";
 import { monthDayTime } from "../../lib/format";
+import { t, useLang } from "../../lib/i18n";
 import { useEntrance } from "../../lib/hydration";
 import { PillTabs } from "../../components/ui/Tabs";
 import { areaPath, curvePath, type Pt } from "../hot/curve";
@@ -14,15 +16,10 @@ function niceStep(max: number): number {
   return ([1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw) ?? raw) || 1;
 }
 
-/**
- * Hourly heat of one story over its comparable range. Hours that were not fully observed leave a gap
- * instead of being drawn as zero; with fewer than three observed hours there is no chart. The curve is
- * drawn in a stretchable SVG and every label is page text, so the axes stay legible on a phone.
- */
 const RANGES = [
-  { hours: 24, label: "24 小时" },
-  { hours: 72, label: "3 天" },
-  { hours: 168, label: "7 天" },
+  { hours: 24, label: "24 小时", labelEn: "24h" },
+  { hours: 72, label: "3 天", labelEn: "3d" },
+  { hours: 168, label: "7 天", labelEn: "7d" },
 ] as const;
 
 /** The points of the last `hours` before the latest one. */
@@ -48,13 +45,16 @@ function distinctRanges(points: HeatPoint[]) {
  * Time labels on whole Beijing hours: the finest step that leaves at most six; midnight reads as the
  * date. Beyond four, a phone shows every other one (`wide`: only from sm up).
  */
-function timeTicks(t0: number, t1: number): Array<{ t: number; label: string; wide: boolean }> {
+function timeTicks(t0: number, t1: number, lang: SiteLang): Array<{ t: number; label: string; wide: boolean }> {
   const span = (t1 - t0) / HOUR;
   const step = ([1, 2, 3, 6, 12, 24, 48].find((s) => span / s <= 6) ?? 72) * HOUR;
   const out: Array<{ t: number; label: string; wide: boolean }> = [];
-  for (let t = Math.ceil((t0 + BEIJING) / step) * step - BEIJING; t <= t1; t += step) {
-    const [day, time] = monthDayTime(new Date(t).toISOString()).split(" ");
-    out.push({ t, label: time === "00:00" ? day! : time!, wide: Math.round((t + BEIJING) / step) % 2 === 1 });
+  for (let timeMs = Math.ceil((t0 + BEIJING) / step) * step - BEIJING; timeMs <= t1; timeMs += step) {
+    const formatted = monthDayTime(new Date(timeMs).toISOString(), lang);
+    const parts = formatted.split(" ");
+    const time = parts[parts.length - 1]!;
+    const day = parts.slice(0, -1).join(" ");
+    out.push({ t: timeMs, label: time === "00:00" ? day : time, wide: Math.round((timeMs + BEIJING) / step) % 2 === 1 });
   }
   if (out.length <= 4) for (const tick of out) tick.wide = false;
   return out;
@@ -70,6 +70,7 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function HeatChart({ points: all }: { points: HeatPoint[] }) {
+  const lang = useLang();
   const wash = `heat${useId().replace(/[^\w-]/g, "")}`;
   const [active, setActive] = useState<number | null>(null);
   const ranges = useMemo(() => distinctRanges(all), [all]);
@@ -118,10 +119,10 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
     if (run.length) runs.push(run);
     const line = runs.map(curvePath).join("");
     const area = runs.map((r) => areaPath(r, 100)).join("");
-    return { seen, last, peak, change, ticks, x, y, line, area, labels: timeTicks(t0, t1) };
-  }, [series]);
+    return { seen, last, peak, change, ticks, x, y, line, area, labels: timeTicks(t0, t1, lang) };
+  }, [series, lang]);
   if (!geometry) {
-    return <p className="rounded-tile bg-bg-sunk px-4 py-8 text-center text-[13px] text-ink-4">还没有足够的连续观测数据，暂不绘制趋势。</p>;
+    return <p className="rounded-tile bg-bg-sunk px-4 py-8 text-center text-[13px] text-ink-4">{t(lang, "Not enough continuous data yet to plot heat trend.", "还没有足够的连续观测数据，暂不绘制趋势。")}</p>;
   }
   const { seen, last, peak, change, ticks, x, y, line, area, labels } = geometry;
   const cur = active !== null ? seen[active] : null;
@@ -139,14 +140,14 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
     <div>
       <div className="flex flex-col-reverse gap-4 sm:flex-row sm:items-start sm:justify-between">
         <dl className="grid grid-cols-3 gap-x-5 sm:flex sm:gap-x-10">
-          <Stat label="可比范围当前">
+          <Stat label={t(lang, "Current (window)", "可比范围当前")}>
             <span className="mono text-[22px] font-semibold leading-none tracking-[-0.02em] text-ink">{Math.round(last.p!.heat)}</span>
           </Stat>
-          <Stat label="可比范围峰值">
+          <Stat label={t(lang, "Peak (window)", "可比范围峰值")}>
             <span className="mono text-[22px] font-semibold leading-none tracking-[-0.02em] text-ink">{Math.round(peak.p!.heat)}</span>
-            <span className="num text-[12px] text-ink-4">{monthDayTime(new Date(peak.t).toISOString())}</span>
+            <span className="num text-[12px] text-ink-4">{monthDayTime(new Date(peak.t).toISOString(), lang)}</span>
           </Stat>
-          <Stat label="近 24 小时变化">
+          <Stat label={t(lang, "24h change", "近 24 小时变化")}>
             <span className={`mono text-[22px] font-semibold leading-none tracking-[-0.02em] ${change === null ? "text-ink-4" : change > 0 ? "text-hot" : "text-ink"}`}>
               {change === null ? "–" : `${change > 0 ? "+" : ""}${change}%`}
             </span>
@@ -156,13 +157,13 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
           <PillTabs
             size="xs"
             layoutId="heat-range"
-            label="时间范围"
+            label={t(lang, "Time range", "时间范围")}
             active={String(range!.hours)}
             onSelect={(key) => {
               setActive(null);
               setHours(Number(key));
             }}
-            items={ranges.map((r) => ({ key: String(r.hours), label: r.label }))}
+            items={ranges.map((r) => ({ key: String(r.hours), label: t(lang, r.labelEn, r.label) }))}
             className="self-start"
           />
         )}
@@ -177,7 +178,7 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
         <div
           className="relative size-full touch-pan-y select-none rounded-mark outline-offset-4"
           role="img"
-          aria-label={`热度走势：当前 ${Math.round(last.p!.heat)}，峰值 ${Math.round(peak.p!.heat)}`}
+          aria-label={t(lang, `Heat trend: current ${Math.round(last.p!.heat)}, peak ${Math.round(peak.p!.heat)}`, `热度走势：当前 ${Math.round(last.p!.heat)}，峰值 ${Math.round(peak.p!.heat)}`)}
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.key === "ArrowRight") setActive((a) => Math.min(seen.length - 1, a === null ? seen.length - 1 : a + 1));
@@ -221,11 +222,11 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
               className="pointer-events-none absolute top-0 z-10 whitespace-nowrap rounded-control border border-line bg-raised px-2.5 py-1.5 text-[12px] shadow-[var(--shadow-pop)]"
               style={x(cur.t) > 55 ? { right: `calc(${100 - x(cur.t)}% + 10px)` } : { left: `calc(${x(cur.t)}% + 10px)` }}
             >
-              <div className="num text-ink-4">{monthDayTime(new Date(cur.t).toISOString())}</div>
+              <div className="num text-ink-4">{monthDayTime(new Date(cur.t).toISOString(), lang)}</div>
               <div className="text-ink-2">
-                热度 <b className="num font-semibold text-ink">{cur.p!.heat.toFixed(1)}</b>
+                {t(lang, "Heat", "热度")} <b className="num font-semibold text-ink">{cur.p!.heat.toFixed(1)}</b>
                 <span className="mx-1 text-ink-4">·</span>
-                <span className="num">{cur.p!.participants}</span> 位参与者
+                <span className="num">{cur.p!.participants}</span> {t(lang, cur.p!.participants === 1 ? "source" : "sources", "位参与者")}
               </div>
             </div>
           )}
@@ -246,7 +247,11 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
         })}
       </div>
       <p className="mt-4 text-[12px] leading-relaxed text-ink-4">
-        趋势仅比较持续完整观测到的相同主体，范围可能小于当前热度统计。移动指针或点击图表查看每小时热度；键盘可用左右方向键切换。
+        {t(
+          lang,
+          "Trend compares consistently observed sources only and may cover a narrower window than current heat. Hover/tap chart or use Left/Right keys to inspect hourly points.",
+          "趋势仅比较持续完整观测到的相同主体，范围可能小于当前热度统计。移动指针或点击图表查看每小时热度；键盘可用左右方向键切换。",
+        )}
       </p>
     </div>
   );

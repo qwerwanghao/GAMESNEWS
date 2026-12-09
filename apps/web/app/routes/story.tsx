@@ -2,22 +2,24 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { IntentLink } from "../components/ui/IntentLink";
 import { Link, useLoaderData, useLocation } from "react-router";
 import type { Route } from "./+types/story";
+import { pickLocalized, type SiteLang } from "@aihot/contracts/locale";
 import { STORY_INDEX_MIN_REPORTS, type StoryDetail, type StoryReportView } from "@aihot/contracts/site";
-import { SITE } from "@aihot/site";
+import { siteCopy } from "@aihot/site";
 import { linkMentions } from "@aihot/contracts/mentions";
 import { addressRuns } from "@aihot/contracts/addresses";
 import { MentionText } from "../components/ui/MentionText";
 import { ContentImage } from "../components/ui/ContentImage";
 import { cachedPage, loadOr404 } from "../lib/api.server";
+import { itemSummary, itemTitle, metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageReuse } from "../lib/page-reuse";
 import { breadcrumbLd, pageMeta, storyLd, titled } from "../lib/seo";
 import { beijingDate, beijingTime } from "@aihot/contracts/time";
-import { byBeijingDay, monthDay, monthDayTime, relativeTime } from "../lib/format";
+import { byBeijingDay, formatCount, monthDay, monthDayTime, relativeTime } from "../lib/format";
 import { useCurrentSection } from "../lib/motion";
 import { HeatChart } from "../features/story/HeatChart";
 import { sessionCache } from "../lib/session-cache";
 import { isReload } from "../lib/restore";
-import { Badge, SelectedBadge } from "../components/ui/Badge";
+import { Badge, CnSourceBadge, SelectedBadge } from "../components/ui/Badge";
 import { PillTabs } from "../components/ui/Tabs";
 import { Select } from "../components/ui/Controls";
 import { IconArrowLeft, IconCalendar, IconChevronRight, IconClock, IconDoc, IconUsers } from "../components/icons";
@@ -26,8 +28,7 @@ import { inNav, navUp } from "../components/shell/nav";
 import type { Screen } from "../components/shell/screens";
 
 // Stories are reached from the hot board, as long as the site shows it.
-const UP = navUp("/hot");
-export const handle: Screen = { home: UP.tab };
+export const handle: Screen = { home: navUp("/hot").tab };
 export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
@@ -36,29 +37,42 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   return cachedPage(300, { story });
 }
 
-export function meta({ loaderData }: Route.MetaArgs) {
-  if (!loaderData) return [{ title: titled("事件不存在") }, { name: "robots", content: "noindex" }];
+export function meta({ loaderData, matches, location }: Route.MetaArgs) {
+  const lang = metaLang(matches, location);
+  if (!loaderData) {
+    return [{ title: titled(lang === "en" ? "Story Not Found" : "事件不存在", lang) }, { name: "robots", content: "noindex" }];
+  }
   const s = loaderData.story;
+  const site = siteCopy(lang);
+  const up = navUp("/hot", lang);
+  const title = pickLocalized(lang, s.titleEn, s.title) ?? s.title;
+  const digest = pickLocalized(lang, s.digestEn, s.digest);
+  const summary = pickLocalized(lang, s.summaryEn, s.summary);
+  const excerpt = pickLocalized(lang, s.excerptEn?.text, s.excerpt?.text);
+  const fallbackDesc = lang === "en"
+    ? `Full timeline and coverage from ${s.sourceCount} sources across ${s.reportCount} reports.`
+    : `${s.sourceCount} 个报道来源 ${s.reportCount} 篇报道，完整时间线与最新进展。`;
   return pageMeta({
-    title: s.title,
-    description: (s.digest ?? s.summary ?? s.excerpt?.text)?.slice(0, 150) ?? `${s.sourceCount} 个报道来源 ${s.reportCount} 篇报道，完整时间线与最新进展。`,
+    title,
+    description: (digest ?? summary ?? excerpt)?.slice(0, 150) ?? fallbackDesc,
     path: `/story/${s.publicId}`,
     image: `/og/stories/${s.publicId}.png`,
     type: "article",
     // With one report the page only repeats that report's own page, which stands in search instead.
     noindex: s.reportCount < STORY_INDEX_MIN_REPORTS,
+    lang,
     jsonLd: [
-      storyLd(s),
-      breadcrumbLd([{ name: SITE.name, path: "/" }, ...UP.crumbs, { name: s.title, path: `/story/${s.publicId}` }]),
+      storyLd(s, lang),
+      breadcrumbLd([{ name: site.name, path: "/" }, ...up.crumbs, { name: title, path: `/story/${s.publicId}` }]),
     ],
   });
 }
 
-const STATUS = {
-  active: { label: "持续更新", tone: "hot" },
-  watching: { label: "观察中", tone: "amber" },
-  settled: { label: "历史事件", tone: "neutral" },
-} as const;
+function storyStatus(status: StoryDetail["status"], lang: SiteLang) {
+  if (status === "active") return { label: t(lang, "Ongoing", "持续更新"), tone: "hot" as const };
+  if (status === "watching") return { label: t(lang, "Monitoring", "观察中"), tone: "amber" as const };
+  return { label: t(lang, "Settled", "历史事件"), tone: "neutral" as const };
+}
 
 // Section anchors keep the old page's ids so shared links still land in the right place.
 const SECTIONS = { overview: "event-overview", reports: "event-reports", heat: "event-heat" } as const;
@@ -96,13 +110,16 @@ function RailCard({ title, right, children, className = "" }: { title: ReactNode
 
 /** One report on the story timeline: time, source and marks, title, a summary that opens on demand. */
 function TimelineRow({ r, eager = false }: { r: StoryReportView; eager?: boolean }) {
+  const lang = useLang();
   const [open, setOpen] = useState(false);
   const [clamped, setClamped] = useState(false);
   const ref = useRef<HTMLParagraphElement>(null);
+  const title = itemTitle(r, lang);
+  const summary = itemSummary(r, lang);
   useIsoLayoutEffect(() => {
     const el = ref.current;
     if (el && !open) setClamped(el.scrollHeight > el.clientHeight + 1);
-  }, [r.summary, open]);
+  }, [summary, open]);
   return (
     <li className="grid gap-x-3 border-b border-line-soft py-4 last:border-b-0 lg:grid-cols-[48px_minmax(0,1fr)]">
       <time dateTime={r.publishedAt} className="mono text-[12px] leading-[20px] text-ink-4">
@@ -111,20 +128,21 @@ function TimelineRow({ r, eager = false }: { r: StoryReportView; eager?: boolean
       <div className="min-w-0">
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] leading-[20px] text-ink-4 lg:mt-0">
           <span className="min-w-0 truncate">{r.source.name}</span>
+          <CnSourceBadge sourceLanguage={r.sourceLanguage} />
           {r.selected && <SelectedBadge />}
         </div>
         <IntentLink viewTransition to={`/items/${r.id}`} className="mt-1 block text-[16px] font-[650] leading-[1.6] text-ink transition-colors hover:text-accent lg:text-[15.5px]">
-          {r.title}
+          {title}
         </IntentLink>
-        {r.image && <ContentImage image={r.image} alt={r.title} eager={eager} maxWidth={480} sizes="160px" className="mt-2 w-40 max-w-full" />}
-        {r.summary && (
+        {r.image && <ContentImage image={r.image} alt={title} eager={eager} maxWidth={480} sizes="160px" className="mt-2 w-40 max-w-full" />}
+        {summary && (
           <>
             <p ref={ref} className={`mt-1 text-[14px] leading-[1.75] text-ink-3 ${open ? "" : "line-clamp-2"}`}>
-              <MentionText runs={addressRuns(r.summary)} />
+              <MentionText runs={addressRuns(summary)} />
             </p>
             {(clamped || open) && (
               <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="mt-1 text-[12.5px] text-note transition-colors hover:text-accent">
-                {open ? "收起摘要" : "展开摘要"}
+                {open ? t(lang, "Hide summary", "收起摘要") : t(lang, "Show summary", "展开摘要")}
               </button>
             )}
           </>
@@ -141,7 +159,11 @@ type Order = "desc" | "asc";
 const viewCache = sessionCache<{ savedAt: number; filter: Filter; order: Order }>("aihot:story-view:", 30 * 60 * 1000);
 
 export default function StoryPage() {
+  const lang = useLang();
+  const up = navUp("/hot", lang);
   const { story } = useLoaderData<typeof loader>();
+  const storyTitle = pickLocalized(lang, story.titleEn, story.title) ?? story.title;
+  useDocumentTitle(titled(storyTitle, lang));
   const entry = useLocation().key;
   const [filter, setFilter] = useState<Filter>(() => viewCache.peek(entry)?.filter ?? "all");
   const [order, setOrder] = useState<Order>(() => viewCache.peek(entry)?.order ?? "desc");
@@ -157,7 +179,7 @@ export default function StoryPage() {
   useEffect(() => {
     if (filter !== "all" || order !== "desc" || viewCache.peek(entry)) viewCache.set(entry, { savedAt: Date.now(), filter, order });
   }, [entry, filter, order]);
-  const status = STATUS[story.status];
+  const status = storyStatus(story.status, lang);
   // A settled story nobody watched (history pages) has no heat to explain or chart.
   const observed = story.status !== "settled" || story.heat.length > 0 || story.whyHot.participants48h > 0 || story.whyHot.rank !== null;
   const sections = observed ? [SECTIONS.overview, SECTIONS.reports, SECTIONS.heat] : [SECTIONS.overview, SECTIONS.reports];
@@ -176,12 +198,30 @@ export default function StoryPage() {
     order === "desc" ? Date.parse(b.firstReportAt) - Date.parse(a.firstReportAt) : Date.parse(a.firstReportAt) - Date.parse(b.firstReportAt)
   ), [story.developments, order]);
   const newest = story.latestReport;
-  const overview = story.digest
-    ? { label: "AI 综述", text: story.digest, note: story.digestUpdatedAt ? `AI 根据报道生成 · ${relativeTime(story.digestUpdatedAt)}更新` : "AI 根据报道生成" }
-    : story.summary
-      ? { label: "事实说明", text: story.summary, note: null }
-      : story.excerpt
-        ? { label: "报道摘要", text: story.excerpt.text, note: `摘自 ${story.excerpt.sourceName}` }
+  const digest = pickLocalized(lang, story.digestEn, story.digest);
+  const summary = pickLocalized(lang, story.summaryEn, story.summary);
+  const excerptText = pickLocalized(lang, story.excerptEn?.text, story.excerpt?.text);
+  const latest = pickLocalized(lang, story.latestEn, story.latest);
+  const overview = digest
+    ? {
+        label: t(lang, "AI Synthesis", "AI 综述"),
+        text: digest,
+        note: story.digestUpdatedAt
+          ? t(
+              lang,
+              `Generated by AI from coverage · Updated ${relativeTime(story.digestUpdatedAt, Date.now(), "en")}`,
+              `AI 根据报道生成 · ${relativeTime(story.digestUpdatedAt, Date.now(), "zh")}更新`,
+            )
+          : t(lang, "Generated by AI from coverage", "AI 根据报道生成"),
+      }
+    : summary
+      ? { label: t(lang, "Fact Sheet", "事实说明"), text: summary, note: null }
+      : excerptText && story.excerpt
+        ? {
+            label: t(lang, "Report Excerpt", "报道摘要"),
+            text: excerptText,
+            note: t(lang, `Excerpt from ${story.excerpt.sourceName}`, `摘自 ${story.excerpt.sourceName}`),
+          }
         : null;
   const [overviewRuns] = useMemo(() => linkMentions([overview?.text], story.mentions), [overview?.text, story.mentions]);
   const showOfficial = () => {
@@ -191,43 +231,48 @@ export default function StoryPage() {
 
   return (
     <div className="mx-auto max-w-[var(--page-max-reading)] pb-10">
-      <PhoneBar back={{ to: UP.to, label: UP.back }} title={story.title} />
-      <nav aria-label="位置" className="hidden items-center gap-2.5 pb-5 pt-4 text-[12px] text-ink-4 lg:flex">
-        <Link to={UP.to} className="inline-flex items-center gap-1.5 transition-colors hover:text-ink">
-          <IconArrowLeft size={15} /> {UP.name}
+      <PhoneBar back={{ to: up.to, label: up.back }} title={storyTitle} />
+      <nav aria-label={t(lang, "Breadcrumb", "位置")} className="hidden items-center gap-2.5 pb-5 pt-4 text-[12px] text-ink-4 lg:flex">
+        <Link to={up.to} className="inline-flex items-center gap-1.5 transition-colors hover:text-ink">
+          <IconArrowLeft size={15} /> {up.name}
         </Link>
         <span className="h-3 w-px bg-line-strong" aria-hidden="true" />
-        <span>事件详情</span>
+        <span>{t(lang, "Story Detail", "事件详情")}</span>
       </nav>
 
       <header className="max-w-[960px] pt-3 lg:pt-0">
         <div className="flex items-center gap-2 text-[12px] text-ink-4">
-          热点事件
+          {t(lang, "Trending Story", "热点事件")}
           <Badge tone={status.tone}>{status.label}</Badge>
         </div>
-        <h1 data-page-title="" className="mt-2.5 text-[27px] font-bold leading-[1.5] tracking-[-0.01em] text-ink lg:mt-3 lg:text-[36px] lg:font-[730]">{story.title}</h1>
+        <h1 data-page-title="" className="mt-2.5 text-[27px] font-bold leading-[1.5] tracking-[-0.01em] text-ink lg:mt-3 lg:text-[36px] lg:font-[730]">{storyTitle}</h1>
         <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-[12.5px] text-ink-3">
           <span className="inline-flex items-center gap-1.5">
             <IconDoc size={15} className="text-ink-4" />
-            <b className="num font-semibold text-ink">{story.reportCount}</b> 篇报道
+            <b className="num font-semibold text-ink">{formatCount(story.reportCount, lang)}</b>{" "}
+            {t(lang, story.reportCount === 1 ? "report" : "reports", "篇报道")}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <IconUsers size={15} className="text-ink-4" />
-            <b className="num font-semibold text-ink">{story.sourceCount}</b> 个报道来源
+            <b className="num font-semibold text-ink">{formatCount(story.sourceCount, lang)}</b>{" "}
+            {t(lang, story.sourceCount === 1 ? "source" : "sources", "个报道来源")}
           </span>
           {story.firstReportAt && (
             <span className="inline-flex items-center gap-1.5">
               <IconCalendar size={15} className="text-ink-4" />
+              {lang === "en" && "First reported "}
               <b className="num font-semibold text-ink">
-                <time dateTime={story.firstReportAt}>{monthDay(beijingDate(story.firstReportAt))}</time>
+                <time dateTime={story.firstReportAt}>{monthDay(beijingDate(story.firstReportAt), undefined, lang)}</time>
               </b>
-              首报
+              {lang === "zh" && " 首报"}
             </span>
           )}
           {story.latestAt && (
             <span className="inline-flex items-center gap-1.5" suppressHydrationWarning>
               <IconClock size={15} className="text-ink-4" />
-              {relativeTime(story.latestAt)}更新
+              {lang === "en"
+                ? `Updated ${relativeTime(story.latestAt, Date.now(), "en")}`
+                : `${relativeTime(story.latestAt, Date.now(), "zh")}更新`}
             </span>
           )}
         </div>
@@ -237,13 +282,13 @@ export default function StoryPage() {
         <PillTabs
           size="sm"
           layoutId="story-sections"
-          label="事件内容导航"
+          label={t(lang, "Story navigation", "事件内容导航")}
           active={reading ?? SECTIONS.overview}
           onSelect={goSection}
           items={[
-            { key: SECTIONS.overview, label: "事件概览" },
-            { key: SECTIONS.reports, label: "报道时间线", count: story.reportCount },
-            ...(observed ? [{ key: SECTIONS.heat, label: "热度走势" }] : []),
+            { key: SECTIONS.overview, label: t(lang, "Overview", "事件概览") },
+            { key: SECTIONS.reports, label: t(lang, "Timeline", "报道时间线"), count: story.reportCount },
+            ...(observed ? [{ key: SECTIONS.heat, label: t(lang, "Heat Trend", "热度走势") }] : []),
           ]}
         />
       </div>
@@ -251,7 +296,7 @@ export default function StoryPage() {
       <div className="mt-5 grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:mt-6 lg:gap-6 side:grid-cols-[minmax(0,1fr)_300px] 2xl:grid-cols-[minmax(0,1fr)_340px]">
         {/* Below side (phones and narrow desktops) the main column dissolves so the rail's cards can sit between its sections. */}
         <div className="contents side:flex side:min-w-0 side:flex-col side:gap-6">
-          <Panel id={SECTIONS.overview} title="先了解这件事" right={overview?.label} className="order-1">
+          <Panel id={SECTIONS.overview} title={t(lang, "What happened", "先了解这件事")} right={overview?.label} className="order-1">
             {overview ? (
               <>
                 <p className="whitespace-pre-line text-[15px] leading-[1.85] text-ink-2"><MentionText runs={overviewRuns} /></p>
@@ -262,84 +307,97 @@ export default function StoryPage() {
                 )}
               </>
             ) : (
-              <p className="text-[13.5px] text-ink-4">还没有综述，先看下面的报道时间线。</p>
+              <p className="text-[13.5px] text-ink-4">
+                {t(lang, "No synthesis yet — see the coverage timeline below.", "还没有综述，先看下面的报道时间线。")}
+              </p>
             )}
-            {story.latest && (
+            {latest && (
               <div className="-mx-5 mt-5 border-t border-line-soft px-5 pt-4 lg:-mx-6 lg:px-6">
                 <div className="flex items-center gap-2.5 text-[12px]">
-                  <span className="font-semibold text-ink">最新进展</span>
-                  {story.latestAt && <span className="num text-ink-4">{monthDayTime(story.latestAt)}</span>}
+                  <span className="font-semibold text-ink">{t(lang, "Latest Update", "最新进展")}</span>
+                  {story.latestAt && <span className="num text-ink-4">{monthDayTime(story.latestAt, lang)}</span>}
                 </div>
                 {newest ? (
                   <Link viewTransition to={`/items/${newest.id}`} className="group mt-1.5 inline text-[14px] leading-[1.7] text-ink-2 transition-colors hover:text-accent">
-                    {story.latest}
+                    {latest}
                     <IconChevronRight size={14} className="ml-0.5 inline -translate-y-px text-ink-4 transition-transform group-hover:translate-x-0.5" />
                   </Link>
                 ) : (
-                  <p className="mt-1.5 text-[14px] leading-[1.7] text-ink-2">{story.latest}</p>
+                  <p className="mt-1.5 text-[14px] leading-[1.7] text-ink-2">{latest}</p>
                 )}
               </div>
             )}
           </Panel>
 
           {story.developments.length > 1 && (
-            <Panel title="事件进展" sub={`${story.developments.length} 个进展`} className="order-3" right={
-              <Select value={order} onChange={(e) => setOrder(e.target.value as "desc" | "asc")} aria-label="事件进展排序">
-                <option value="desc">最新在前</option>
-                <option value="asc">最早在前</option>
-              </Select>
-            }>
+            <Panel
+              title={t(lang, "Key Developments", "事件进展")}
+              sub={t(lang, `${story.developments.length} milestones`, `${story.developments.length} 个进展`)}
+              className="order-3"
+              right={
+                <Select value={order} onChange={(e) => setOrder(e.target.value as "desc" | "asc")} aria-label={t(lang, "Sort developments", "事件进展排序")}>
+                  <option value="desc">{t(lang, "Newest first", "最新在前")}</option>
+                  <option value="asc">{t(lang, "Oldest first", "最早在前")}</option>
+                </Select>
+              }
+            >
               <ol data-story-developments="" className="relative space-y-4 pl-5 before:absolute before:bottom-2 before:left-[3px] before:top-2 before:w-px before:bg-line">
-                {developments.map((d) => (
-                  <li key={d.factId} className="relative">
-                    <span className={`absolute -left-5 top-[7px] size-[7px] rounded-full ring-4 ring-surface ${d.factId === story.developments[0]?.factId ? "bg-accent" : "bg-line-strong"}`} aria-hidden="true" />
-                    <div className="num text-[12px] text-ink-4">
-                      {monthDayTime(d.firstReportAt)} · {d.reportCount} 篇报道
-                    </div>
-                    <Link viewTransition to={`/items/${d.representative.id}`} className="mt-0.5 block text-[15px] font-semibold leading-snug text-ink transition-colors hover:text-accent">
-                      {d.title}
-                    </Link>
-                    <div className="mt-0.5 truncate text-[12.5px] text-ink-4">
-                      {d.representative.source.name}：{d.representative.title}
-                    </div>
-                  </li>
-                ))}
+                {developments.map((d) => {
+                  const devTitle = pickLocalized(lang, d.titleEn, d.title) ?? d.title;
+                  const repTitle = itemTitle(d.representative, lang);
+                  return (
+                    <li key={d.factId} className="relative">
+                      <span className={`absolute -left-5 top-[7px] size-[7px] rounded-full ring-4 ring-surface ${d.factId === story.developments[0]?.factId ? "bg-accent" : "bg-line-strong"}`} aria-hidden="true" />
+                      <div className="num text-[12px] text-ink-4">
+                        {monthDayTime(d.firstReportAt, lang)} · {t(lang, `${d.reportCount} ${d.reportCount === 1 ? "report" : "reports"}`, `${d.reportCount} 篇报道`)}
+                      </div>
+                      <Link viewTransition to={`/items/${d.representative.id}`} className="mt-0.5 block text-[15px] font-semibold leading-snug text-ink transition-colors hover:text-accent">
+                        {devTitle}
+                      </Link>
+                      <div className="mt-0.5 truncate text-[12.5px] text-ink-4">
+                        {d.representative.source.name}{t(lang, ": ", "：")}{repTitle}
+                      </div>
+                    </li>
+                  );
+                })}
               </ol>
             </Panel>
           )}
 
           <Panel
             id={SECTIONS.reports}
-            title="报道时间线"
-            sub="沿着报道，了解事件的不同侧面。"
+            title={t(lang, "Coverage Timeline", "报道时间线")}
+            sub={t(lang, "Follow every angle as the story unfolded.", "沿着报道，了解事件的不同侧面。")}
             className="order-4"
             right={
-              <Select value={order} onChange={(e) => setOrder(e.target.value as "desc" | "asc")} aria-label="报道时间线排序">
-                <option value="desc">最新在前</option>
-                <option value="asc">最早在前</option>
+              <Select value={order} onChange={(e) => setOrder(e.target.value as "desc" | "asc")} aria-label={t(lang, "Sort coverage timeline", "报道时间线排序")}>
+                <option value="desc">{t(lang, "Newest first", "最新在前")}</option>
+                <option value="asc">{t(lang, "Oldest first", "最早在前")}</option>
               </Select>
             }
           >
             <PillTabs
               size="xs"
               layoutId="story-report-filter"
-              label="报道筛选"
+              label={t(lang, "Filter reports", "报道筛选")}
               active={filter}
               onSelect={(k) => setFilter(k as Filter)}
               items={[
-                { key: "all", label: "全部报道", count: counts.all },
-                { key: "official", label: "官方一手", count: counts.official },
-                { key: "selected", label: "精选报道", count: counts.selected },
+                { key: "all", label: t(lang, "All reports", "全部报道"), count: counts.all },
+                { key: "official", label: t(lang, "Official", "官方一手"), count: counts.official },
+                { key: "selected", label: t(lang, "Featured", "精选报道"), count: counts.selected },
               ]}
             />
             {days.length === 0 ? (
-              <p className="py-10 text-center text-[13px] text-ink-4">这个筛选下没有报道。</p>
+              <p className="py-10 text-center text-[13px] text-ink-4">
+                {t(lang, "No reports match this filter.", "这个筛选下没有报道。")}
+              </p>
             ) : (
               (() => {
                 let eagerShown = 0;
                 return days.map(({ day, entries: rows }) => (
                   <div key={day}>
-                    <div className="pb-0.5 pt-5 text-[14px] font-semibold text-ink">{monthDay(day)}</div>
+                    <div className="pb-0.5 pt-5 text-[14px] font-semibold text-ink">{monthDay(day, undefined, lang)}</div>
                     <ol>
                       {rows.map((r) => {
                         const eager = Boolean(r.image && eagerShown < 2);
@@ -353,13 +411,17 @@ export default function StoryPage() {
             )}
             {story.reportCount > story.timeline.length && (
               <p className="pt-3 text-center text-[12px] text-ink-4">
-                显示最近 {story.timeline.length} 篇，共 {story.reportCount} 篇报道。
+                {t(
+                  lang,
+                  `Showing the latest ${story.timeline.length} of ${story.reportCount} reports.`,
+                  `显示最近 ${story.timeline.length} 篇，共 ${story.reportCount} 篇报道。`,
+                )}
               </p>
             )}
           </Panel>
 
           {observed && (
-            <Panel id={SECTIONS.heat} title="本事件热度走势" className="order-5">
+            <Panel id={SECTIONS.heat} title={t(lang, "Heat Over Time", "本事件热度走势")} className="order-5">
               <div data-story-heat-chart="">
                 <HeatChart points={story.heat} />
               </div>
@@ -367,13 +429,19 @@ export default function StoryPage() {
           )}
 
           {story.related.length > 0 && (
-            <Panel title="关联事件" className="order-6">
+            <Panel title={t(lang, "Related Stories", "关联事件")} className="order-6">
               <ul className="-my-1 divide-y divide-line-soft">
                 {story.related.map((r) => (
                   <li key={r.publicId}>
                     <Link viewTransition to={`/story/${r.publicId}`} className="group flex items-baseline gap-3 py-3">
-                      <span className="shrink-0 text-[12px] text-ink-4">{r.relation === "storyline" ? "同一故事线" : "相关事件"}</span>
-                      <span className="min-w-0 flex-1 text-[14.5px] font-medium text-ink-2 transition-colors group-hover:text-accent">{r.title}</span>
+                      <span className="shrink-0 text-[12px] text-ink-4">
+                        {r.relation === "storyline"
+                          ? t(lang, "Same storyline", "同一故事线")
+                          : t(lang, "Related", "相关事件")}
+                      </span>
+                      <span className="min-w-0 flex-1 text-[14.5px] font-medium text-ink-2 transition-colors group-hover:text-accent">
+                        {pickLocalized(lang, r.titleEn, r.title) ?? r.title}
+                      </span>
                       <IconChevronRight size={14} className="shrink-0 self-center text-ink-4" />
                     </Link>
                   </li>
@@ -385,19 +453,40 @@ export default function StoryPage() {
 
         <aside className="order-2 flex min-w-0 flex-col gap-4 lg:gap-5 side:order-none">
           {observed && (
-            <RailCard title="为什么热">
+            <RailCard title={t(lang, "Why It's Trending", "为什么热")}>
               <p className="text-[12.5px] leading-[1.75] text-ink-3">
-                过去 48 小时，有 <b className="num font-semibold text-ink">{story.whyHot.participants48h}</b> 个账号或机构报道、讨论了这件事，最近 6 小时新增{" "}
-                <b className="num font-semibold text-ink">{story.whyHot.newParticipants6h}</b> 个。
+                {lang === "en" ? (
+                  <>
+                    Over the past 48 hours, <b className="num font-semibold text-ink">{story.whyHot.participants48h}</b> outlets or accounts covered or discussed this story, including{" "}
+                    <b className="num font-semibold text-ink">{story.whyHot.newParticipants6h}</b> new in the last 6 hours.
+                  </>
+                ) : (
+                  <>
+                    过去 48 小时，有 <b className="num font-semibold text-ink">{story.whyHot.participants48h}</b> 个账号或机构报道、讨论了这件事，最近 6 小时新增{" "}
+                    <b className="num font-semibold text-ink">{story.whyHot.newParticipants6h}</b> 个。
+                  </>
+                )}
               </p>
-              {!story.whyHot.observationComplete && <p className="mt-2 text-[12px] leading-relaxed text-ink-4">这段时间有些来源没能完整读到，实际参与的可能更多。</p>}
+              {!story.whyHot.observationComplete && (
+                <p className="mt-2 text-[12px] leading-relaxed text-ink-4">
+                  {t(lang, "Some sources could not be read completely in this window, so actual participation may be higher.", "这段时间有些来源没能完整读到，实际参与的可能更多。")}
+                </p>
+              )}
               <p className="mt-2 text-[12px] text-ink-4">
-                <span className="num">{story.whyHot.recentReports24h}</span> 篇近期报道
+                {lang === "en" ? (
+                  <>
+                    <span className="num">{story.whyHot.recentReports24h}</span> recent reports (24h)
+                  </>
+                ) : (
+                  <>
+                    <span className="num">{story.whyHot.recentReports24h}</span> 篇近期报道
+                  </>
+                )}
                 {story.whyHot.rank && inNav("/hot") && (
                   <>
                     <span className="mx-1">·</span>
                     <Link to="/hot" className="text-accent hover:underline">
-                      热点榜第 {story.whyHot.rank} 名
+                      {t(lang, `#${story.whyHot.rank} on Hot`, `热点榜第 ${story.whyHot.rank} 名`)}
                     </Link>
                   </>
                 )}
@@ -405,14 +494,22 @@ export default function StoryPage() {
             </RailCard>
           )}
           {story.officialReports.length > 0 && (
-            <RailCard title="官方一手" right={`${counts.official || story.officialReports.length} 篇`}>
-              <p className="text-[12px] text-ink-4">直接了解当事方的说法</p>
+            <RailCard
+              title={t(lang, "Official Sources", "官方一手")}
+              right={t(lang, `${counts.official || story.officialReports.length}`, `${counts.official || story.officialReports.length} 篇`)}
+            >
+              <p className="text-[12px] text-ink-4">
+                {t(lang, "Direct announcements from first-party sources", "直接了解当事方的说法")}
+              </p>
               <ul className="mt-1 divide-y divide-line-soft">
                 {story.officialReports.slice(0, 5).map((r) => (
                   <li key={r.id} className="py-3">
-                    <div className="truncate text-[11.5px] text-ink-4">{r.source.name}</div>
+                    <div className="flex items-center gap-1.5 text-[11.5px] text-ink-4">
+                      <span className="truncate">{r.source.name}</span>
+                      <CnSourceBadge sourceLanguage={r.sourceLanguage} />
+                    </div>
                     <Link viewTransition to={`/items/${r.id}`} className="group mt-1 block text-[13.5px] font-semibold leading-[1.6] text-ink transition-colors hover:text-accent">
-                      {r.title}
+                      {itemTitle(r, lang)}
                       <IconChevronRight size={13} className="ml-0.5 inline -translate-y-px text-ink-4 transition-transform group-hover:translate-x-0.5" />
                     </Link>
                   </li>
@@ -420,42 +517,44 @@ export default function StoryPage() {
               </ul>
               {counts.official > 0 && (
                 <button type="button" data-story-show-official="" onClick={showOfficial} className="text-[12px] text-ink-4 transition-colors hover:text-accent">
-                  在时间线筛选全部官方报道
+                  {t(lang, "Filter all official reports in timeline", "在时间线筛选全部官方报道")}
                 </button>
               )}
             </RailCard>
           )}
           {story.topics.length > 0 && (
-            <RailCard title="相关主题">
+            <RailCard title={t(lang, "Related Topics", "相关主题")}>
               <div className="flex flex-wrap gap-1.5">
-                {story.topics.map((t) => (
-                  <Link viewTransition key={t.slug} to={`/topics/${t.slug}`} className="chip">
-                    {t.name}
+                {story.topics.map((tItem) => (
+                  <Link viewTransition key={tItem.slug} to={`/topics/${tItem.slug}`} className="chip">
+                    {pickLocalized(lang, tItem.nameEn, tItem.name) ?? tItem.name}
                   </Link>
                 ))}
               </div>
             </RailCard>
           )}
-          <RailCard title="事件记录" className="hidden side:block">
+          <RailCard title={t(lang, "Story Log", "事件记录")} className="hidden side:block">
             <dl className="space-y-2 text-[12.5px]">
               {story.firstReportAt && (
                 <div className="flex justify-between gap-3">
-                  <dt className="text-ink-4">最早报道</dt>
+                  <dt className="text-ink-4">{t(lang, "First reported", "最早报道")}</dt>
                   <dd className="num text-ink-2">
-                    <time dateTime={story.firstReportAt}>{monthDayTime(story.firstReportAt)}</time>
+                    <time dateTime={story.firstReportAt}>{monthDayTime(story.firstReportAt, lang)}</time>
                   </dd>
                 </div>
               )}
               {story.latestAt && (
                 <div className="flex justify-between gap-3">
-                  <dt className="text-ink-4">最近更新</dt>
+                  <dt className="text-ink-4">{t(lang, "Last updated", "最近更新")}</dt>
                   <dd className="num text-ink-2">
-                    <time dateTime={story.latestAt}>{monthDayTime(story.latestAt)}</time>
+                    <time dateTime={story.latestAt}>{monthDayTime(story.latestAt, lang)}</time>
                   </dd>
                 </div>
               )}
             </dl>
-            <p className="mt-3 border-t border-line-soft pt-3 text-[12px] leading-relaxed text-ink-4">同一事件的报道集中在这里，新的进展会继续补充。</p>
+            <p className="mt-3 border-t border-line-soft pt-3 text-[12px] leading-relaxed text-ink-4">
+              {t(lang, "Reports on the same event are grouped here and updated as new developments arrive.", "同一事件的报道集中在这里，新的进展会继续补充。")}
+            </p>
           </RailCard>
         </aside>
       </div>

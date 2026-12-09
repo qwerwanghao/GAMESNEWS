@@ -120,7 +120,7 @@ export function missingEvidence(a: AnalyzeInputArticle): boolean {
 }
 
 export const understandUser = (a: AnalyzeInputArticle) =>
-  ["请按系统规则理解以下单篇材料，一次返回全部六个字段。", renderContext(a, { annotateQuoted: true })].join("\n\n");
+  ["请按系统规则理解以下单篇材料，一次返回全部九个字段。", renderContext(a, { annotateQuoted: true })].join("\n\n");
 
 // Identity context and guard
 
@@ -205,23 +205,39 @@ export interface IdentityGuard {
   outcome: "pass" | "fallback";
   unsupportedTitleEntityIds: string[];
   unsupportedSummaryEntityIds: string[];
+  unsupportedTitleEnEntityIds?: string[];
+  unsupportedSummaryEnEntityIds?: string[];
 }
 
 /**
  * A model only words the copy; it cannot introduce a company the input does not name. A title that
- * does falls back to the original Chinese title (or nothing), a summary that does is dropped.
+ * does falls back to the original title (or nothing), a summary that does is dropped.
  */
-export function enforceIdentity(input: TranslateInput, copy: { titleZh: string; summaryZh: string }) {
+export function enforceIdentity(
+  input: TranslateInput,
+  copy: { titleZh: string; summaryZh: string; titleEn?: string; summaryEn?: string },
+) {
   const allowed = new Set(identityContext(input).allowed);
   const unsupportedTitleEntityIds = matchEntityIds([copy.titleZh]).filter((id) => !allowed.has(id));
   const unsupportedSummaryEntityIds = matchEntityIds([copy.summaryZh]).filter((id) => !allowed.has(id));
+  const unsupportedTitleEnEntityIds = copy.titleEn ? matchEntityIds([copy.titleEn]).filter((id) => !allowed.has(id)) : [];
+  const unsupportedSummaryEnEntityIds = copy.summaryEn ? matchEntityIds([copy.summaryEn]).filter((id) => !allowed.has(id)) : [];
+  const hasEnUnsupported = unsupportedTitleEnEntityIds.length > 0 || unsupportedSummaryEnEntityIds.length > 0;
   return {
     titleZh: unsupportedTitleEntityIds.length ? (looksZh(input.title) ? input.title : "") : copy.titleZh,
     summaryZh: unsupportedSummaryEntityIds.length ? "" : copy.summaryZh,
+    ...(copy.titleEn !== undefined
+      ? { titleEn: unsupportedTitleEnEntityIds.length ? (!looksZh(input.title) ? input.title : "") : copy.titleEn }
+      : {}),
+    ...(copy.summaryEn !== undefined
+      ? { summaryEn: unsupportedSummaryEnEntityIds.length ? "" : copy.summaryEn }
+      : {}),
     identityGuard: {
-      outcome: unsupportedTitleEntityIds.length || unsupportedSummaryEntityIds.length ? "fallback" : "pass",
+      outcome: unsupportedTitleEntityIds.length || unsupportedSummaryEntityIds.length || hasEnUnsupported ? "fallback" : "pass",
       unsupportedTitleEntityIds,
       unsupportedSummaryEntityIds,
+      ...(unsupportedTitleEnEntityIds.length ? { unsupportedTitleEnEntityIds } : {}),
+      ...(unsupportedSummaryEnEntityIds.length ? { unsupportedSummaryEnEntityIds } : {}),
     } as IdentityGuard,
   };
 }
@@ -258,13 +274,36 @@ function answerFirstSummaryLengthOk(summary: string, input: TranslateInput): boo
   return trimmed.length <= 200 && trimmed.length >= (rich ? 80 : 50) && sentences <= 3 && (!rich || sentences >= 2);
 }
 
+export function compactEnglishSummary(summary: string, maxChars = 420): string {
+  const text = summary.trim().replace(/\s*\n+\s*/g, " ");
+  if (text.length <= maxChars) return text;
+  const sentences = text.match(/[^.!?]+[.!?]?/g) ?? [text];
+  let result = "";
+  for (const sentence of sentences) {
+    if ((result + sentence).length > maxChars) break;
+    result += sentence;
+    if (result.length >= 160) break;
+  }
+  return result.trim() || text.slice(0, maxChars).trim();
+}
+
 export const isShortTweetInput = (input: TranslateInput) => input.sourceKind === "x_search" && isShortTweet(input.mainText || input.title);
 
 /** The length rule (compacted without another call) and the identity guard, for any writing model. */
-export function finalizeCopy(input: TranslateInput, copy: { titleZh: string; summaryZh: string }) {
+export function finalizeCopy(
+  input: TranslateInput,
+  copy: { titleZh: string; summaryZh: string; titleEn?: string; summaryEn?: string },
+) {
   let summaryZh = copy.summaryZh;
   if (!isShortTweetInput(input) && summaryZh && !answerFirstSummaryLengthOk(summaryZh, input)) summaryZh = compactAnswerFirstSummary(summaryZh);
-  return enforceIdentity(input, { titleZh: copy.titleZh, summaryZh });
+  let summaryEn = copy.summaryEn;
+  if (!isShortTweetInput(input) && summaryEn && summaryEn.trim().length > 420) summaryEn = compactEnglishSummary(summaryEn);
+  return enforceIdentity(input, {
+    titleZh: copy.titleZh,
+    summaryZh,
+    ...(copy.titleEn !== undefined ? { titleEn: copy.titleEn } : {}),
+    ...(summaryEn !== undefined ? { summaryEn } : {}),
+  });
 }
 
 // Title/summary prompts for items the content understanding does not write
@@ -313,52 +352,69 @@ export function stripEcho(text: string): string {
   return lines.join("\n").trim();
 }
 
-/** `title_zh:` / `summary_zh:` / `body_zh:` lines, with fallbacks for answers that drop the labels. */
-export function parseTranslateOutput(text: string): { titleZh: string; summaryZh: string; bodyZh: string } {
+const TRANSLATE_LABEL = /^(title_zh|summary_zh|body_zh|title_en|summary_en|body_en)\s*[:：]\s*(.*)$/;
+
+/** `title_zh:` / `summary_zh:` / `body_zh:` (and optional `*_en:`) lines, with fallbacks for answers that drop the labels. */
+export function parseTranslateOutput(text: string): {
+  titleZh: string;
+  summaryZh: string;
+  bodyZh: string;
+  titleEn?: string;
+  summaryEn?: string;
+  bodyEn?: string;
+} {
   let titleZh = "";
   let summaryZh = "";
   let bodyZh = "";
+  let titleEn = "";
+  let summaryEn = "";
+  let bodyEn = "";
   let titleLine = -1;
   let summaryLine = -1;
   let bodyLine = -1;
+  let summaryEnLine = -1;
+  let bodyEnLine = -1;
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     const t = lines[i]!.trim();
-    const title = t.match(/^title_zh\s*[:：]\s*(.*)$/);
-    if (title) { titleZh = title[1]!.trim(); titleLine = i; continue; }
-    const summary = t.match(/^summary_zh\s*[:：]\s*(.*)$/);
-    if (summary) { summaryZh = summary[1]!.trim(); summaryLine = i; continue; }
-    const body = t.match(/^body_zh\s*[:：]\s*(.*)$/);
-    if (body) { bodyZh = body[1]!.trim(); bodyLine = i; continue; }
+    const m = t.match(TRANSLATE_LABEL);
+    if (!m) continue;
+    const key = m[1]!;
+    const val = m[2]!.trim();
+    if (key === "title_zh") { titleZh = val; titleLine = i; }
+    else if (key === "summary_zh") { summaryZh = val; summaryLine = i; }
+    else if (key === "body_zh") { bodyZh = val; bodyLine = i; }
+    else if (key === "title_en") { titleEn = val; }
+    else if (key === "summary_en") { summaryEn = val; summaryEnLine = i; }
+    else if (key === "body_en") { bodyEn = val; bodyEnLine = i; }
   }
+  const collectUntilNextLabel = (startLine: number, initial: string, keepBlanks: boolean) => {
+    const more: string[] = [];
+    for (let i = startLine + 1; i < lines.length; i += 1) {
+      const t = lines[i]!.trim();
+      if (!keepBlanks && !t) continue;
+      if (TRANSLATE_LABEL.test(t)) break;
+      more.push(keepBlanks ? lines[i]! : t);
+    }
+    if (keepBlanks) while (more.length && more[more.length - 1]!.trim() === "") more.pop();
+    const parts = initial ? [initial, ...more] : (keepBlanks ? more : more.filter(Boolean));
+    return parts.length ? parts.join("\n") : initial;
+  };
   // A title without a labelled summary or body: the lines after it are the summary.
   if (titleZh && !summaryZh && bodyLine < 0 && titleLine >= 0) {
-    const rest = lines.slice(titleLine + 1).map((l) => l.trim()).filter(Boolean);
-    if (rest.length) summaryZh = rest.join("\n");
-  }
-  // A summary split over lines: join the unlabelled lines after it.
-  if (summaryLine >= 0) {
-    const more: string[] = [];
-    for (let i = summaryLine + 1; i < lines.length; i += 1) {
+    const rest: string[] = [];
+    for (let i = titleLine + 1; i < lines.length; i += 1) {
       const t = lines[i]!.trim();
       if (!t) continue;
-      if (/^(title_zh|summary_zh|body_zh)\s*[:：]/.test(t)) break;
-      more.push(t);
+      if (TRANSLATE_LABEL.test(t)) break;
+      rest.push(t);
     }
-    const parts = [summaryZh, ...more].filter(Boolean);
-    if (parts.length) summaryZh = parts.join("\n");
+    if (rest.length) summaryZh = rest.join("\n");
   }
-  // A body over lines keeps its paragraph breaks.
-  if (bodyLine >= 0) {
-    const more: string[] = [];
-    for (let i = bodyLine + 1; i < lines.length; i += 1) {
-      if (/^(title_zh|summary_zh|body_zh)\s*[:：]/.test(lines[i]!.trim())) break;
-      more.push(lines[i]!);
-    }
-    while (more.length && more[more.length - 1]!.trim() === "") more.pop();
-    const parts = bodyZh ? [bodyZh, ...more] : more;
-    if (parts.length) bodyZh = parts.join("\n");
-  }
+  if (summaryLine >= 0) summaryZh = collectUntilNextLabel(summaryLine, summaryZh, false);
+  if (bodyLine >= 0) bodyZh = collectUntilNextLabel(bodyLine, bodyZh, true);
+  if (summaryEnLine >= 0) summaryEn = collectUntilNextLabel(summaryEnLine, summaryEn, false);
+  if (bodyEnLine >= 0) bodyEn = collectUntilNextLabel(bodyEnLine, bodyEn, true);
   if (!titleZh && !summaryZh && !bodyZh) {
     const rest = text.trim().split(/\r?\n/).filter(Boolean);
     if (rest.length >= 2) {
@@ -368,5 +424,15 @@ export function parseTranslateOutput(text: string): { titleZh: string; summaryZh
       titleZh = rest[0]!.trim();
     }
   }
-  return { titleZh, summaryZh: stripEcho(summaryZh), bodyZh: stripEcho(bodyZh) };
+  const cleanTitleEn = stripEcho(titleEn);
+  const cleanSummaryEn = stripEcho(summaryEn);
+  const cleanBodyEn = stripEcho(bodyEn);
+  return {
+    titleZh,
+    summaryZh: stripEcho(summaryZh),
+    bodyZh: stripEcho(bodyZh),
+    ...(cleanTitleEn ? { titleEn: cleanTitleEn } : {}),
+    ...(cleanSummaryEn ? { summaryEn: cleanSummaryEn } : {}),
+    ...(cleanBodyEn ? { bodyEn: cleanBodyEn } : {}),
+  };
 }

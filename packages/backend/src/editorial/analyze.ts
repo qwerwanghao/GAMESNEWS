@@ -117,6 +117,7 @@ const PrefilterSchema = z.object({
 const FactSchema = z
   .object({
     title: z.string().max(80),
+    titleEn: z.string().trim().max(140).nullable().optional().catch(null),
     subject: z.string().max(80).nullable().optional(),
     action: z.string().max(80).nullable().optional(),
     object: z.string().max(160).nullable().optional(),
@@ -148,11 +149,21 @@ const UnderstandSchema = z.object({
   // Understanding shares `rules-tags.md`, while the `structure` step owns the persisted category and tags.
   tags: z.array(z.string()).max(12).catch([]),
   editorialJudgment: z.string().max(400).catch(""),
+  editorialJudgmentEn: z.string().max(500).optional().catch(""),
   titleZh: z.string().trim().min(1).max(200),
+  titleEn: z.string().trim().max(260).optional().catch(""),
   summaryZh: z.string().trim().min(1).max(4000),
+  summaryEn: z.string().trim().max(4000).optional().catch(""),
 });
 
-const SummarizeSchema = z.object({ titleZh: z.string(), summaryZh: z.string(), bodyZh: z.string() });
+const SummarizeSchema = z.object({
+  titleZh: z.string(),
+  summaryZh: z.string(),
+  bodyZh: z.string(),
+  titleEn: z.string().optional().catch(""),
+  summaryEn: z.string().optional().catch(""),
+  bodyEn: z.string().optional().catch(""),
+});
 
 const ZH_COUNT = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"];
 
@@ -209,6 +220,9 @@ export interface AnalysisRun {
     titleZh: string;
     summaryZh: string;
     reasonZh: string | null;
+    titleEn?: string | null;
+    summaryEn?: string | null;
+    reasonEn?: string | null;
     itemType?: string;
     authorRole?: string;
     identityGuard?: IdentityGuard;
@@ -365,9 +379,19 @@ export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {})
     }
   }
   const d = res.data;
-  const copy = finalizeCopy(translateInputOf(a), { titleZh: d.titleZh, summaryZh: d.summaryZh });
+  const rawTitleEn = collapseWhitespace(d.titleEn ?? "");
+  const rawSummaryEn = (d.summaryEn ?? "").trim();
+  const copy = finalizeCopy(translateInputOf(a), {
+    titleZh: d.titleZh,
+    summaryZh: d.summaryZh,
+    ...(rawTitleEn ? { titleEn: rawTitleEn } : {}),
+    ...(rawSummaryEn ? { summaryEn: rawSummaryEn } : {}),
+  });
   return {
     kind: "understand", model: res.model, titleZh: copy.titleZh, summaryZh: copy.summaryZh, reasonZh: d.editorialJudgment.trim() || null,
+    titleEn: copy.titleEn?.trim() || null,
+    summaryEn: copy.summaryEn?.trim() || null,
+    reasonEn: d.editorialJudgmentEn?.trim() || null,
     itemType: d.itemType, authorRole: d.authorRole, identityGuard: copy.identityGuard, receiptIds: [res.receiptId], reused: res.reused,
   };
 }
@@ -450,8 +474,26 @@ async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
     : isX
       ? { titleZh: p.titleZh, summaryZh: p.summaryZh || p.bodyZh }
       : { titleZh: p.titleZh || (looksZh(t.title) ? t.title : ""), summaryZh: p.summaryZh };
-  const copy = finalizeCopy(t, draft);
-  return { kind: "summarize", model: res.model, titleZh: copy.titleZh, summaryZh: copy.summaryZh, reasonZh: null, identityGuard: copy.identityGuard, receiptIds: [res.receiptId], reused: res.reused };
+  const rawTitleEn = collapseWhitespace(p.titleEn || (!looksZh(t.title) ? t.title : ""));
+  const rawSummaryEn = (short ? (p.bodyEn || p.summaryEn) : (p.summaryEn || p.bodyEn))?.trim() ?? "";
+  const copy = finalizeCopy(t, {
+    ...draft,
+    ...(rawTitleEn ? { titleEn: rawTitleEn } : {}),
+    ...(rawSummaryEn ? { summaryEn: rawSummaryEn } : {}),
+  });
+  return {
+    kind: "summarize",
+    model: res.model,
+    titleZh: copy.titleZh,
+    summaryZh: copy.summaryZh,
+    reasonZh: null,
+    titleEn: copy.titleEn?.trim() || null,
+    summaryEn: copy.summaryEn?.trim() || null,
+    reasonEn: null,
+    identityGuard: copy.identityGuard,
+    receiptIds: [res.receiptId],
+    reused: res.reused,
+  };
 }
 
 /** Only a title, and no displayable original post: nothing to judge until a material revision arrives. */
@@ -539,6 +581,9 @@ export function normalizeAnalysis(run: AnalysisRun) {
     titleZh,
     summaryZh,
     reasonZh: run.writing?.reasonZh ?? null,
+    titleEn: collapseWhitespace(run.writing?.titleEn ?? "") || null,
+    summaryEn: (run.writing?.summaryEn ?? "").trim() || null,
+    reasonEn: run.writing?.reasonEn?.trim() || null,
     scope: run.structure?.scope ?? "unknown",
     fact: run.structure?.fact ?? null,
   };
@@ -582,10 +627,10 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
     const stale = !current || current.revision !== input.revision;
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags,
-        subjects, title_zh, summary_zh, reason_zh, score, selected, output)
+        subjects, title_zh, summary_zh, reason_zh, title_en, summary_en, reason_en, score, selected, output)
       VALUES (${articleId}, ${input.revision}, 'model', ${w?.model ?? run.prefilter?.model ?? null}, ${ANALYZE_PROMPT_VERSION}, ${receiptIds},
         ${out.relevance}, ${out.category}, ${out.tags}, ${out.subjects}, ${out.titleZh}, ${out.summaryZh}, ${out.reasonZh},
-        ${out.score}, ${out.selected}, ${tx.json(detail as never)})
+        ${out.titleEn}, ${out.summaryEn}, ${out.reasonEn}, ${out.score}, ${out.selected}, ${tx.json(detail as never)})
       RETURNING id`;
     for (const id of receiptIds) await completeReceipt(tx, id);
     if (!stale) {

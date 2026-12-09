@@ -1,4 +1,4 @@
-// 喜加一：Epic 免费活动、Steam 热门游戏价格/历史低，以及 Steam 国区当前史低列表。
+// 喜加一：Epic 免费活动、Steam 热门游戏价格/历史低，以及 Steam 美区/国区当前史低列表（双区独立容错）。
 // 商店公开接口及可选的 ITAD 正式 API，不调用模型；来源失败由 job_runs 记录。
 import { setTimeout as sleep } from "node:timers/promises";
 import * as cheerio from "cheerio";
@@ -6,15 +6,67 @@ import type {
   FreeOffer, OffersResponse, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch,
 } from "../../contracts.ts";
 import { beijingDate } from "@aihot/contracts/time";
-import { OFFERS } from "../../offers.ts";
+import { OFFERS, OFFERS_REGIONS, type OffersRegionConfig, type OffersRegionKey } from "../../offers.ts";
 import { credential } from "@aihot/backend/config";
 import { logError } from "@aihot/backend/lib/log-error";
 import { shutdownSignal } from "@aihot/backend/lib/shutdown";
 import { isNonArticleImage } from "@aihot/backend/lib/image-url";
-import { importLegacyOffers, isCurrentFreeOffer, loadOffersSnapshot, updateOffers, type OffersSnapshot, type PriceWatchStatus } from "../publication/offers.ts";
+import {
+  importLegacyOffers, isCurrentFreeOffer, loadOffersSnapshot, updateOffers,
+  type OffersSnapshot, type PriceWatchStatus, type RegionalOffersSnapshot,
+} from "../publication/offers.ts";
 
 const timeout = 20_000;
 const DAY = 86_400_000;
+const REGION_ORDER: readonly OffersRegionKey[] = ["zh", "en"];
+
+function emptyRegionalSnapshot(): RegionalOffersSnapshot {
+  return { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, lowsFetchedAt: null, steamLowTotal: 0, free: [], steam: [], steamLows: [] };
+}
+
+function readRegion(snapshot: OffersSnapshot, region: OffersRegionKey): RegionalOffersSnapshot {
+  if (region === "zh") return snapshot;
+  return snapshot.en ?? emptyRegionalSnapshot();
+}
+
+function writeRegion(
+  snapshot: OffersSnapshot,
+  region: OffersRegionKey,
+  update: (current: RegionalOffersSnapshot) => RegionalOffersSnapshot,
+): OffersSnapshot {
+  if (region === "zh") {
+    const next = update(snapshot);
+    return { ...snapshot, ...next };
+  }
+  return { ...snapshot, en: update(snapshot.en ?? emptyRegionalSnapshot()) };
+}
+
+async function runDualRegion(
+  surface: string,
+  run: (region: OffersRegionKey) => Promise<OffersSnapshot>,
+  regions: readonly OffersRegionKey[] = REGION_ORDER,
+  signal?: AbortSignal,
+): Promise<OffersSnapshot> {
+  const failures: Array<{ region: OffersRegionKey; error: unknown }> = [];
+  let latest: OffersSnapshot | null = null;
+  for (const region of regions) {
+    signal?.throwIfAborted();
+    try {
+      latest = await run(region);
+    } catch (error) {
+      signal?.throwIfAborted();
+      failures.push({ region, error });
+    }
+  }
+  if (latest !== null) {
+    for (const { region, error } of failures) {
+      console.error(JSON.stringify({ level: "warn", msg: "offers region failed; retained previous snapshot", surface, region, err: logError(error) }));
+    }
+    return latest;
+  }
+  const primary = failures[0]?.error;
+  throw primary instanceof Error ? primary : new Error(`${surface} failed`);
+}
 
 function requestSignal(signal?: AbortSignal | null, timeoutMs = timeout): AbortSignal {
   const deadline = AbortSignal.timeout(timeoutMs);
@@ -58,8 +110,8 @@ function sortFreeOffers(offers: FreeOffer[]): FreeOffer[] {
   });
 }
 
-async function collectEpicFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]> {
-  const data = await getJson<{ data?: { Catalog?: { searchStore?: { elements?: EpicElement[] } } } }>(OFFERS.epicFreeGames, { signal });
+async function collectEpicFreeOffers(cfg: OffersRegionConfig, signal?: AbortSignal): Promise<FreeOffer[]> {
+  const data = await getJson<{ data?: { Catalog?: { searchStore?: { elements?: EpicElement[] } } } }>(cfg.epicFreeGames, { signal });
   const elements = data.data?.Catalog?.searchStore?.elements;
   if (!Array.isArray(elements)) throw new Error("Epic free games response is invalid");
   const now = Date.now();
@@ -85,7 +137,7 @@ async function collectEpicFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]>
     const slug = (element.catalogNs?.mappings?.find((mapping) => mapping.pageType === "productHome")?.pageSlug
       ?? element.productSlug ?? element.urlSlug ?? "").replace(/\/home$/, "");
     if (!/^[a-zA-Z0-9_-]+$/.test(slug)) continue;
-    const url = `https://store.epicgames.com/zh-CN/p/${slug}`;
+    const url = `${cfg.epicProductBase}${slug}`;
     const cover = ["OfferImageWide", "DieselStoreFrontWide", "OfferImageTall", "DieselStoreFrontTall"]
       .flatMap((type) => (element.keyImages ?? []).filter((image) => image.type === type))
       .find((image) => validImageUrl(image.url) && !isNonArticleImage(image.url, image.width == null ? undefined : String(image.width), image.height == null ? undefined : String(image.height)));
@@ -94,7 +146,7 @@ async function collectEpicFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]>
       url,
       image: cover ? { url: cover.url!, width: cover.width ?? null, height: cover.height ?? null, alt: title, sourceUrl: url, type: "game-cover" } : null,
       originalPrice: typeof price.originalPrice === "number" ? price.originalPrice : null,
-      currency: price.currencyCode ?? "CNY",
+      currency: price.currencyCode ?? cfg.currency,
       startsAt, endsAt: window.endDate ?? null,
     });
   }
@@ -102,8 +154,21 @@ async function collectEpicFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]>
   return [...unique.values()];
 }
 
-export async function refreshFreeOffers(signal?: AbortSignal): Promise<OffersSnapshot> {
-  return refreshFreeSource({ id: "epic", name: "Epic Games Store", url: "https://store.epicgames.com/free-games" }, collectEpicFreeOffers, signal);
+export async function refreshFreeOffers(signal?: AbortSignal, regions: readonly OffersRegionKey[] = REGION_ORDER): Promise<OffersSnapshot> {
+  return runDualRegion(
+    "offers.free",
+    (region) => {
+      const cfg = OFFERS_REGIONS[region];
+      return refreshFreeSource(
+        region,
+        { id: "epic", name: "Epic Games Store", url: cfg.epicFreeGamesPage },
+        (sig) => collectEpicFreeOffers(cfg, sig),
+        signal,
+      );
+    },
+    regions,
+    signal,
+  );
 }
 
 interface SteamBrowseStoreItem {
@@ -146,7 +211,10 @@ interface SteamBrowsePurchaseOption {
   active_discounts?: Array<{ discount_end_date?: number }>;
 }
 
-const FOREIGN_PRICE = /[$€£₽₩฿₫₴₦₱₲₵₡₸₼₾]|\b(?:USD|EUR|GBP|JPY)\b/i;
+const FOREIGN_PRICE_BY_REGION: Record<OffersRegionKey, RegExp> = {
+  zh: /[$€£₽₩฿₫₴₦₱₲₵₡₸₼₾]|\b(?:USD|EUR|GBP|JPY)\b/i,
+  en: /[¥€£₽₩฿₫₴₦₱₲₵₡₸₼₾]|\b(?:CNY|RMB|EUR|GBP|JPY)\b/i,
+};
 
 function parseNonNegativeCents(raw: unknown): number | null {
   if (typeof raw === "number") return Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
@@ -162,16 +230,17 @@ function parsePositiveCents(raw: unknown): number | null {
   return value !== null && value > 0 ? value : null;
 }
 
-function parseYuanTextCents(text: string): number | null {
-  if (!text.includes("¥")) return null;
+function parsePriceTextCents(text: string, symbol: "¥" | "$"): number | null {
+  if (!text.includes(symbol)) return null;
   const cleaned = text.trim();
-  if (!/^¥\s*[\d,.]+$/.test(cleaned)) return null;
+  const pattern = symbol === "¥" ? /^¥\s*[\d,.]+$/ : /^(?:US)?\$\s*[\d,.]+$/;
+  if (!pattern.test(cleaned)) return null;
   const cents = Math.round(Number(cleaned.replace(/[^0-9.]/g, "")) * 100);
   return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
 }
 
-function hasForeignPrice(text: unknown): boolean {
-  return typeof text === "string" && FOREIGN_PRICE.test(text);
+function hasForeignPrice(text: unknown, region: OffersRegionKey): boolean {
+  return typeof text === "string" && FOREIGN_PRICE_BY_REGION[region].test(text);
 }
 
 function isActiveFreeWeekend(fw: SteamBrowseStoreItem["free_weekend"], now: number): boolean {
@@ -205,38 +274,40 @@ async function fetchSteamJsonWithRetry<T>(url: string, label: string, signal?: A
 }
 
 function resolveSteamFreeOriginalPrice(
+  cfg: OffersRegionConfig,
   opt: SteamBrowsePurchaseOption,
   allOptions: SteamBrowsePurchaseOption[],
   rowOriginalPrice: number | null,
 ): number | null {
-  if (hasForeignPrice(opt.formatted_original_price) || hasForeignPrice(opt.formatted_final_price)) return null;
+  const sym = cfg.currencySymbol;
+  if (hasForeignPrice(opt.formatted_original_price, cfg.lang) || hasForeignPrice(opt.formatted_final_price, cfg.lang)) return null;
   const directFormattedOk = typeof opt.formatted_original_price === "string"
-    ? opt.formatted_original_price.includes("¥")
-    : typeof opt.formatted_final_price === "string" && opt.formatted_final_price.includes("¥");
+    ? opt.formatted_original_price.includes(sym)
+    : typeof opt.formatted_final_price === "string" && opt.formatted_final_price.includes(sym);
   if (directFormattedOk) {
     const direct = parsePositiveCents(opt.original_price_in_cents);
     if (direct !== null) return direct;
   }
 
-  const itemHasCny = allOptions.some((entry) =>
-    (typeof entry.formatted_final_price === "string" && entry.formatted_final_price.includes("¥"))
-    || (typeof entry.formatted_original_price === "string" && entry.formatted_original_price.includes("¥")));
-  if (itemHasCny) {
+  const itemHasRegionSymbol = allOptions.some((entry) =>
+    (typeof entry.formatted_final_price === "string" && entry.formatted_final_price.includes(sym) && !hasForeignPrice(entry.formatted_final_price, cfg.lang))
+    || (typeof entry.formatted_original_price === "string" && entry.formatted_original_price.includes(sym) && !hasForeignPrice(entry.formatted_original_price, cfg.lang)));
+  if (itemHasRegionSymbol) {
     const baseDiscountOn = parsePositiveCents(opt.price_to_base_discount_on);
     if (baseDiscountOn !== null) return baseDiscountOn;
   }
 
   if (typeof opt.free_to_keep_base_package === "number" && Number.isSafeInteger(opt.free_to_keep_base_package) && opt.free_to_keep_base_package > 0) {
     const basePkg = allOptions.find((entry) => entry.packageid === opt.free_to_keep_base_package);
-    if (basePkg && !hasForeignPrice(basePkg.formatted_original_price) && !hasForeignPrice(basePkg.formatted_final_price)) {
-      const origCny = typeof basePkg.formatted_original_price === "string" && basePkg.formatted_original_price.includes("¥")
+    if (basePkg && !hasForeignPrice(basePkg.formatted_original_price, cfg.lang) && !hasForeignPrice(basePkg.formatted_final_price, cfg.lang)) {
+      const origCents = typeof basePkg.formatted_original_price === "string" && basePkg.formatted_original_price.includes(sym)
         ? parsePositiveCents(basePkg.original_price_in_cents)
         : null;
-      if (origCny !== null) return origCny;
-      const finalCny = typeof basePkg.formatted_final_price === "string" && basePkg.formatted_final_price.includes("¥")
+      if (origCents !== null) return origCents;
+      const finalCents = typeof basePkg.formatted_final_price === "string" && basePkg.formatted_final_price.includes(sym)
         ? parsePositiveCents(basePkg.final_price_in_cents)
         : null;
-      if (finalCny !== null) return finalCny;
+      if (finalCents !== null) return finalCents;
     }
   }
 
@@ -269,13 +340,13 @@ function resolveSteamFreeCover(assets: SteamBrowseStoreItem["assets"], rowImage:
 }
 
 /**
- * Steam China -100% limited-time free-to-keep promotions: discover with a single search request,
- * then verify base-game status, CNY original price, non-trial/non-F2P, and explicit deadline via IStoreBrowseService.
+ * Steam -100% limited-time free-to-keep promotions: discover with a single search request,
+ * then verify base-game status, native original price, non-trial/non-F2P, and explicit deadline via IStoreBrowseService.
  */
-async function collectSteamFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]> {
+async function collectSteamFreeOffers(cfg: OffersRegionConfig, signal?: AbortSignal): Promise<FreeOffer[]> {
   const search = await fetchSteamJsonWithRetry<{ total_count?: number; results_html?: string }>(
-    OFFERS.steamFreeSpecials,
-    "Steam free specials", signal,
+    cfg.steamFreeSpecials,
+    `Steam free specials (${cfg.country})`, signal,
   );
   if (!Number.isSafeInteger(search.total_count) || (search.total_count ?? 0) < 0) {
     throw new Error("Steam free specials response is invalid");
@@ -293,7 +364,7 @@ async function collectSteamFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]
     const finalAttr = $(element).find("[data-price-final]").first().attr("data-price-final");
     const finalPrice = finalAttr !== undefined && /^\d+$/.test(finalAttr.trim()) ? Number(finalAttr.trim()) : NaN;
     if (discount !== 100 || finalPrice !== 0) return;
-    const rowOriginalPrice = parseYuanTextCents($(element).find(".discount_original_price").text());
+    const rowOriginalPrice = parsePriceTextCents($(element).find(".discount_original_price").text(), cfg.currencySymbol);
     const rawImg = $(element).find("img").first().attr("src");
     const rowImage = validImageUrl(rawImg) && !isNonArticleImage(rawImg) ? rawImg : null;
     candidates.set(appid, { appid, rowOriginalPrice, rowImage });
@@ -302,7 +373,7 @@ async function collectSteamFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]
 
   const browseInput = JSON.stringify({
     ids: [...candidates.keys()].map((appid) => ({ appid })),
-    context: { language: "schinese", country_code: "CN", steam_realm: 1 },
+    context: { language: cfg.steamLang, country_code: cfg.country, steam_realm: 1 },
     data_request: {
       include_assets: true,
       include_release: true,
@@ -312,7 +383,7 @@ async function collectSteamFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]
   });
   const browse = await fetchSteamJsonWithRetry<{ response?: { store_items?: SteamBrowseStoreItem[] } }>(
     `${OFFERS.steamBrowseItems}?input_json=${encodeURIComponent(browseInput)}`,
-    "Steam browse items", signal,
+    `Steam browse items (${cfg.country})`, signal,
   );
   const storeItems = browse.response?.store_items;
   if (!Array.isArray(storeItems)) throw new Error("Steam browse response is invalid");
@@ -342,7 +413,7 @@ async function collectSteamFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]
       if (parseNonNegativeCents(opt.final_price_in_cents) !== 0) continue;
       const eligible = opt.is_free_to_keep === true || (opt.discount_pct === 100 && item.is_free !== true && !freeWeekend);
       if (!eligible) continue;
-      const originalPrice = resolveSteamFreeOriginalPrice(opt, allOptions, candidate.rowOriginalPrice);
+      const originalPrice = resolveSteamFreeOriginalPrice(cfg, opt, allOptions, candidate.rowOriginalPrice);
       if (originalPrice === null || originalPrice <= 0) continue;
       const endsAt = resolveSteamFreeDeadline(opt, now);
       if (!endsAt) continue;
@@ -360,7 +431,7 @@ async function collectSteamFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]
       url: storeUrl,
       image: resolveSteamFreeCover(item.assets, candidate.rowImage, title, storeUrl),
       originalPrice: verifiedOption.originalPrice,
-      currency: "CNY",
+      currency: cfg.currency,
       startsAt: null,
       endsAt: verifiedOption.endsAt,
     });
@@ -368,8 +439,21 @@ async function collectSteamFreeOffers(signal?: AbortSignal): Promise<FreeOffer[]
   return offers;
 }
 
-export async function refreshSteamFreeOffers(signal?: AbortSignal): Promise<OffersSnapshot> {
-  return refreshFreeSource({ id: "steam", name: "Steam", url: OFFERS.steamFreeGamesPage }, collectSteamFreeOffers, signal);
+export async function refreshSteamFreeOffers(signal?: AbortSignal, regions: readonly OffersRegionKey[] = REGION_ORDER): Promise<OffersSnapshot> {
+  return runDualRegion(
+    "offers.steam-free",
+    (region) => {
+      const cfg = OFFERS_REGIONS[region];
+      return refreshFreeSource(
+        region,
+        { id: "steam", name: "Steam", url: cfg.steamFreeGamesPage },
+        (sig) => collectSteamFreeOffers(cfg, sig),
+        signal,
+      );
+    },
+    regions,
+    signal,
+  );
 }
 
 function startsLater(startsAt: string | null, now: number): boolean {
@@ -403,30 +487,26 @@ interface SteamAppDetails {
   };
 }
 
-export async function refreshSteamPrices(signal?: AbortSignal): Promise<OffersSnapshot> {
-  const top = await getJson<SteamTopResponse>(OFFERS.steamTopPlayed, { signal });
-  const appids = [...new Set((top.response?.ranks ?? []).map((r) => r.appid).filter((id): id is number => typeof id === "number" && id > 0))].slice(0, OFFERS.steamTopLimit);
-  if (!appids.length) throw new Error("Steam top-played list was empty");
-  signal?.throwIfAborted();
-  const previous = await loadOffersSnapshot();
-  const before = new Map([...(previous.steamHistory ?? []), ...previous.steam].filter((game) => game.currency === "CNY").map((game) => [game.appid, game]));
+async function refreshSteamPricesForRegion(region: OffersRegionKey, appids: number[], signal?: AbortSignal): Promise<OffersSnapshot> {
+  const cfg = OFFERS_REGIONS[region];
+  const previousSnap = await loadOffersSnapshot();
+  const previous = readRegion(previousSnap, region);
+  const before = new Map([...(previous.steamHistory ?? []), ...previous.steam].filter((game) => game.currency === cfg.currency).map((game) => [game.appid, game]));
   const now = new Date();
   const since = previous.priceSince ?? beijingDate(now);
   const games: SteamPriceWatch[] = [];
   // Three different outcomes, kept apart: a game the store no longer offers is gone, a game without a
-  // China price is not a deal, and a read that failed keeps the entry it had instead of losing it.
+  // native-region price is not a deal, and a read that failed keeps the entry it had instead of losing it.
   let delisted = 0;
   const failed: Array<{ appid: number; error: string }> = [];
   for (const appid of appids) {
     try {
-      const details = await getJson<Record<string, SteamAppDetails>>(`${OFFERS.steamAppDetails}?appids=${appid}&cc=cn&l=schinese`, { signal });
+      const details = await getJson<Record<string, SteamAppDetails>>(`${OFFERS.steamAppDetails}?appids=${appid}&cc=${cfg.steamCc}&l=${cfg.steamLang}`, { signal });
       const data = details[String(appid)];
       const price = data?.data?.price_overview;
       const title = data?.data?.name?.trim();
       if (!data?.success || !title) { delisted += 1; continue; }
-      // Free-to-play games have no price overview, and a region-restricted answer has no CNY price:
-      // neither is a discount, and neither is a failure that should keep an old row alive.
-      if (!price || price.currency !== "CNY" || typeof price.final !== "number" || typeof price.initial !== "number" || price.initial <= 0) continue;
+      if (!price || price.currency !== cfg.currency || typeof price.final !== "number" || typeof price.initial !== "number" || price.initial <= 0) continue;
       const old = before.get(appid);
       const isNewLow = !!old && price.final < old.trackedLow;
       games.push({
@@ -444,17 +524,14 @@ export async function refreshSteamPrices(signal?: AbortSignal): Promise<OffersSn
     } catch (error) {
       signal?.throwIfAborted();
       const message = error instanceof Error ? error.message : String(error);
-      // The store says the app is gone: that is a definitive answer, not a transient failure.
       if (/\bHTTP 404\b/.test(message)) delisted += 1;
       else failed.push({ appid, error: message.slice(0, 200) });
     }
     await sleep(OFFERS.steamPauseMs, undefined, { signal });
   }
-  if (!games.length) throw new Error("Steam price watch read no prices");
-  // Biggest discount first; the price watch is for spotting a deal, not a ranking.
+  if (!games.length) throw new Error(`Steam price watch (${cfg.country}) read no prices`);
   games.sort((a, b) => b.discountPercent - a.discountPercent || a.finalPrice - b.finalPrice);
   signal?.throwIfAborted();
-  // Entries a transient failure could not read keep their previous snapshot row and its own timestamp.
   const kept = failed.flatMap(({ appid }) => (before.has(appid) ? [before.get(appid)!] : []));
   const status: PriceWatchStatus = {
     at: now.toISOString(),
@@ -464,25 +541,46 @@ export async function refreshSteamPrices(signal?: AbortSignal): Promise<OffersSn
     kept: kept.length,
     failed,
   };
-  const snapshot = await updateOffers((current) => {
+  const snapshot = await updateOffers((snap) => {
     signal?.throwIfAborted();
-    const history = new Map([...(current.steamHistory ?? []), ...current.steam].filter((game) => game.currency === "CNY").map((game) => [game.appid, game]));
-    const merged: SteamPriceWatch[] = games.map((game) => {
-      const old = history.get(game.appid);
-      const isNewLow = !!old && game.finalPrice < old.trackedLow;
-      const next = { ...game, historicalLow: old?.historicalLow, trackedLow: isNewLow ? game.finalPrice : old?.trackedLow ?? game.finalPrice,
-        trackedLowAt: isNewLow ? now.toISOString() : old?.trackedLowAt ?? now.toISOString(), isNewLow };
-      history.set(game.appid, next);
-      return next;
+    return writeRegion(snap, region, (current) => {
+      const history = new Map([...(current.steamHistory ?? []), ...current.steam].filter((game) => game.currency === cfg.currency).map((game) => [game.appid, game]));
+      const merged: SteamPriceWatch[] = games.map((game) => {
+        const old = history.get(game.appid);
+        const isNewLow = !!old && game.finalPrice < old.trackedLow;
+        const next = {
+          ...game,
+          historicalLow: old?.historicalLow,
+          trackedLow: isNewLow ? game.finalPrice : old?.trackedLow ?? game.finalPrice,
+          trackedLowAt: isNewLow ? now.toISOString() : old?.trackedLowAt ?? now.toISOString(),
+          isNewLow,
+        };
+        history.set(game.appid, next);
+        return next;
+      });
+      for (const game of kept) merged.push(history.get(game.appid) ?? game);
+      merged.sort((a, b) => b.discountPercent - a.discountPercent || a.finalPrice - b.finalPrice);
+      return {
+        ...current,
+        steam: merged,
+        steamHistory: [...history.values()],
+        priceSince: current.priceSince ?? since,
+        pricesFetchedAt: new Date().toISOString(),
+        pricesStatus: status,
+      };
     });
-    // A separate success must not overwrite the list with one row: entries that could not be read stay.
-    for (const game of kept) merged.push(history.get(game.appid) ?? game);
-    merged.sort((a, b) => b.discountPercent - a.discountPercent || a.finalPrice - b.finalPrice);
-    return { ...current, steam: merged, steamHistory: [...history.values()], priceSince: current.priceSince ?? since,
-      pricesFetchedAt: new Date().toISOString(), pricesStatus: status };
   });
   const key = credential("collectors", "ITAD_API_KEY");
-  return key ? refreshSteamHistoricalLows(snapshot.steam, key, signal) : snapshot;
+  const regionSteam = readRegion(snapshot, region).steam;
+  return key ? refreshSteamHistoricalLows(region, regionSteam, key, signal) : snapshot;
+}
+
+export async function refreshSteamPrices(signal?: AbortSignal, regions: readonly OffersRegionKey[] = REGION_ORDER): Promise<OffersSnapshot> {
+  const top = await getJson<SteamTopResponse>(OFFERS.steamTopPlayed, { signal });
+  const appids = [...new Set((top.response?.ranks ?? []).map((r) => r.appid).filter((id): id is number => typeof id === "number" && id > 0))].slice(0, OFFERS.steamTopLimit);
+  if (!appids.length) throw new Error("Steam top-played list was empty");
+  signal?.throwIfAborted();
+  return runDualRegion("offers.steam-prices", (region) => refreshSteamPricesForRegion(region, appids, signal), regions, signal);
 }
 
 interface ItadStoreLow {
@@ -496,7 +594,8 @@ interface ItadStoreLow {
 }
 
 /** Use the exact Steam app mapping, never a title search or another shop's Steam activation key. */
-async function refreshSteamHistoricalLows(games: SteamPriceWatch[], key: string, signal?: AbortSignal): Promise<OffersSnapshot> {
+async function refreshSteamHistoricalLows(region: OffersRegionKey, games: SteamPriceWatch[], key: string, signal?: AbortSignal): Promise<OffersSnapshot> {
+  const cfg = OFFERS_REGIONS[region];
   const request = async <T>(path: string, body?: string[]): Promise<T> => {
     try {
       return await getJson<T>(`${OFFERS.itadApi}${path}`, {
@@ -516,13 +615,13 @@ async function refreshSteamHistoricalLows(games: SteamPriceWatch[], key: string,
   const ids = [...new Set(games.map((game) => mapping[`app/${game.appid}`]).filter((id): id is string => typeof id === "string"))];
   signal?.throwIfAborted();
   if (!ids.length) return loadOffersSnapshot();
-  const records = await request<ItadStoreLow[]>("/games/storelow/v2?country=CN&shops=61", ids);
+  const records = await request<ItadStoreLow[]>(`/games/storelow/v2?country=${cfg.country}&shops=61`, ids);
   if (!Array.isArray(records)) throw new Error("ITAD: invalid historical price response");
   const lows = new Map<number, SteamHistoricalLow>();
   const checkedAt = new Date().toISOString();
   for (const record of records) {
     if (!record?.id || !ids.includes(record.id) || !Array.isArray(record.lows)) throw new Error("ITAD: invalid historical price response");
-    const low = record.lows.find((entry) => entry?.shop?.id === 61 && entry.price?.currency === "CNY");
+    const low = record.lows.find((entry) => entry?.shop?.id === 61 && entry.price?.currency === cfg.currency);
     const amount = low?.price?.amount;
     const cents = low?.price?.amountInt;
     const at = low?.timestamp;
@@ -533,18 +632,20 @@ async function refreshSteamHistoricalLows(games: SteamPriceWatch[], key: string,
     const url = typeof info?.urls?.game === "string" ? URL.parse(info.urls.game) : null;
     if (!game || info?.id !== record.id || !url || url.protocol !== "https:" || url.hostname !== "isthereanydeal.com"
       || url.username || url.password || !url.pathname.startsWith("/game/")) continue;
-    lows.set(game.appid, { source: "itad", country: "CN", currency: "CNY", shop: "Steam", itadId: record.id,
+    lows.set(game.appid, { source: "itad", country: cfg.country, currency: cfg.currency, shop: "Steam", itadId: record.id,
       price: cents, at, checkedAt, url: info.urls!.game!, coverageSince: null });
   }
   signal?.throwIfAborted();
-  return updateOffers((current) => {
+  return updateOffers((snap) => {
     signal?.throwIfAborted();
-    const enrich = (game: SteamPriceWatch): SteamPriceWatch => {
-      const low = lows.get(game.appid);
-      if (!low || (game.historicalLow && Date.parse(low.checkedAt) <= Date.parse(game.historicalLow.checkedAt))) return game;
-      return { ...game, historicalLow: low };
-    };
-    return { ...current, steam: current.steam.map(enrich), steamHistory: current.steamHistory?.map(enrich) };
+    return writeRegion(snap, region, (current) => {
+      const enrich = (game: SteamPriceWatch): SteamPriceWatch => {
+        const low = lows.get(game.appid);
+        if (!low || (game.historicalLow && Date.parse(low.checkedAt) <= Date.parse(game.historicalLow.checkedAt))) return game;
+        return { ...game, historicalLow: low };
+      };
+      return { ...current, steam: current.steam.map(enrich), steamHistory: current.steamHistory?.map(enrich) };
+    });
   });
 }
 
@@ -557,16 +658,17 @@ interface SteamSpecialRow {
   image: string;
 }
 
-/** Fetch every page of Steam's China-region game discounts. The store can throttle; retry with its Retry-After. */
-async function collectSteamSpecials(signal?: AbortSignal): Promise<SteamSpecialRow[]> {
+/** Fetch every page of Steam's regional game discounts. The store can throttle; retry with its Retry-After. */
+async function collectSteamSpecials(cfg: OffersRegionConfig, signal?: AbortSignal): Promise<SteamSpecialRow[]> {
   const rows = new Map<number, SteamSpecialRow>();
   let total: number | null = null;
+  const sym = cfg.currencySymbol;
   for (let start = 0, page = 0; total === null || start < total; start += 100, page++) {
     let data: { total_count?: number; results_html?: string } | null = null;
     let lastError: unknown;
     for (let attempt = 0; attempt < 5 && !data; attempt++) {
       try {
-        const response = await fetch(OFFERS.steamSpecials.replace("{start}", String(start)), {
+        const response = await fetch(cfg.steamSpecials.replace("{start}", String(start)), {
           headers: { "user-agent": OFFERS.userAgent, accept: "application/json" }, signal: requestSignal(signal, 30_000),
         });
         if (response.status === 429 || response.status >= 500) {
@@ -599,9 +701,9 @@ async function collectSteamSpecials(signal?: AbortSignal): Promise<SteamSpecialR
       const finalPrice = Number($(element).find("[data-price-final]").first().attr("data-price-final"));
       const finalText = $(element).find(".discount_final_price").text().trim();
       const originalText = $(element).find(".discount_original_price").text().trim();
-      // cc=cn serves the China store; require its yuan symbol so a stray USD/JPY row is not relabelled CNY.
-      if (!finalText.includes("¥") || !originalText.includes("¥")) return;
-      const normalPrice = /^[¥$]?[\d,.]+$/.test(originalText) ? Math.round(Number(originalText.replace(/[^0-9.]/g, "")) * 100) : null;
+      if (!finalText.includes(sym) || !originalText.includes(sym)) return;
+      if (hasForeignPrice(finalText, cfg.lang) || hasForeignPrice(originalText, cfg.lang)) return;
+      const normalPrice = parsePriceTextCents(originalText, sym);
       if (!Number.isSafeInteger(appid) || appid <= 0 || !title) return;
       if (!Number.isSafeInteger(finalPrice) || finalPrice <= 0) return;
       if (!Number.isSafeInteger(discount) || discount <= 0 || discount > 100) return;
@@ -634,11 +736,11 @@ async function mapSteamApps(appids: number[], key: string, signal?: AbortSignal)
   return mapping;
 }
 
-async function fetchSteamStoreLows(ids: string[], key: string, signal?: AbortSignal): Promise<Map<string, ItadStoreLow["lows"]>> {
+async function fetchSteamStoreLows(cfg: OffersRegionConfig, ids: string[], key: string, signal?: AbortSignal): Promise<Map<string, ItadStoreLow["lows"]>> {
   const lows = new Map<string, ItadStoreLow["lows"]>();
   for (let i = 0; i < ids.length; i += 200) {
     const batch = ids.slice(i, i + 200);
-    const records = await getJson<ItadStoreLow[]>(`${OFFERS.itadApi}/games/storelow/v2?country=CN&shops=61`, {
+    const records = await getJson<ItadStoreLow[]>(`${OFFERS.itadApi}/games/storelow/v2?country=${cfg.country}&shops=61`, {
       method: "POST", headers: { "content-type": "application/json", "ITAD-API-Key": key }, redirect: "error", signal,
       body: JSON.stringify(batch),
     }, 30_000);
@@ -653,27 +755,21 @@ async function fetchSteamStoreLows(ids: string[], key: string, signal?: AbortSig
   return lows;
 }
 
-/**
- * "正在史低": current Steam China game discounts at or below ITAD's Steam-store low.
- * Use the store's top-selling order, not the size of the discount.
- */
-export async function refreshSteamStoreLows(signal?: AbortSignal): Promise<OffersSnapshot> {
-  signal?.throwIfAborted();
-  const key = credential("collectors", "ITAD_API_KEY");
-  if (!key) return loadOffersSnapshot();
-  const specials = await collectSteamSpecials(signal);
-  if (!specials.length) throw new Error("Steam specials returned no games");
+async function refreshSteamStoreLowsForRegion(region: OffersRegionKey, key: string, signal?: AbortSignal): Promise<OffersSnapshot> {
+  const cfg = OFFERS_REGIONS[region];
+  const specials = await collectSteamSpecials(cfg, signal);
+  if (!specials.length) throw new Error(`Steam specials (${cfg.country}) returned no games`);
   const mapping = await mapSteamApps(specials.map((row) => row.appid), key, signal);
   const candidates = specials.flatMap((row) => {
     const id = mapping[`app/${row.appid}`];
     return typeof id === "string" ? [{ row, id }] : [];
   });
   const ids = [...new Set(candidates.map((entry) => entry.id))];
-  const lows = await fetchSteamStoreLows(ids, key, signal);
+  const lows = await fetchSteamStoreLows(cfg, ids, key, signal);
   const checkedAt = new Date().toISOString();
   const verified: SteamHistoricalLowDeal[] = [];
   for (const { row, id } of candidates) {
-    const low = lows.get(id)?.find((entry) => entry?.shop?.id === 61 && entry.price?.currency === "CNY");
+    const low = lows.get(id)?.find((entry) => entry?.shop?.id === 61 && entry.price?.currency === cfg.currency);
     const amount = low?.price?.amount;
     const cents = low?.price?.amountInt;
     const at = low?.timestamp;
@@ -683,7 +779,7 @@ export async function refreshSteamStoreLows(signal?: AbortSignal): Promise<Offer
     verified.push({
       appid: row.appid, title: row.title,
       url: `https://store.steampowered.com/app/${row.appid}/`,
-      currency: "CNY", normalPrice: row.normalPrice, finalPrice: row.finalPrice,
+      currency: cfg.currency, normalPrice: row.normalPrice, finalPrice: row.finalPrice,
       discountPercent: row.discountPercent,
       lowPrice: cents, lowAt: at, checkedAt, itadId: id,
       itadUrl: `https://isthereanydeal.com/game/${id}/`,
@@ -693,10 +789,21 @@ export async function refreshSteamStoreLows(signal?: AbortSignal): Promise<Offer
   const steamLowTotal = verified.length;
   const steamLows = verified.slice(0, OFFERS.steamLowLimit);
   signal?.throwIfAborted();
-  return updateOffers((current) => {
+  return updateOffers((snap) => {
     signal?.throwIfAborted();
-    return { ...current, steamLows, steamLowTotal, lowsFetchedAt: checkedAt, steamLowOrder: "topsellers" };
+    return writeRegion(snap, region, (current) => ({ ...current, steamLows, steamLowTotal, lowsFetchedAt: checkedAt, steamLowOrder: "topsellers" }));
   });
+}
+
+/**
+ * "正在史低": current Steam game discounts at or below ITAD's Steam-store low (US/USD and CN/CNY).
+ * Use the store's top-selling order, not the size of the discount.
+ */
+export async function refreshSteamStoreLows(signal?: AbortSignal, regions: readonly OffersRegionKey[] = REGION_ORDER): Promise<OffersSnapshot> {
+  signal?.throwIfAborted();
+  const key = credential("collectors", "ITAD_API_KEY");
+  if (!key) return loadOffersSnapshot();
+  return runDualRegion("offers.steam-lows", (region) => refreshSteamStoreLowsForRegion(region, key, signal), regions, signal);
 }
 
 /** On startup: the legacy JSON file (if any) is imported here, once, and never on a page read. */
@@ -713,31 +820,62 @@ export async function primeOffers(signal = shutdownSignal.signal): Promise<void>
     signal.throwIfAborted();
     console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "offers", step, err: logError(error) }));
   };
-  if (!current.freeFetchedAt) await refreshFreeOffers(signal).catch(primeFailure("free"));
-  if (!current.freeSources?.some((s) => s.id === "steam")) await refreshSteamFreeOffers(signal).catch(primeFailure("steam-free"));
-  if (!current.pricesFetchedAt) await refreshSteamPrices(signal).catch(primeFailure("prices"));
-  if (!current.lowsFetchedAt || current.steamLowOrder !== "topsellers") await refreshSteamStoreLows(signal).catch(primeFailure("lows"));
+  const missingFree: OffersRegionKey[] = [
+    ...(!current.freeFetchedAt ? (["zh"] as const) : []),
+    ...(!current.en?.freeFetchedAt ? (["en"] as const) : []),
+  ];
+  if (missingFree.length) await refreshFreeOffers(signal, missingFree).catch(primeFailure("free"));
+  const missingSteamFree: OffersRegionKey[] = [
+    ...(!current.freeSources?.some((s) => s.id === "steam") ? (["zh"] as const) : []),
+    ...(!current.en?.freeSources?.some((s) => s.id === "steam") ? (["en"] as const) : []),
+  ];
+  if (missingSteamFree.length) await refreshSteamFreeOffers(signal, missingSteamFree).catch(primeFailure("steam-free"));
+  const missingPrices: OffersRegionKey[] = [
+    ...(!current.pricesFetchedAt ? (["zh"] as const) : []),
+    ...(!current.en?.pricesFetchedAt ? (["en"] as const) : []),
+  ];
+  if (missingPrices.length) await refreshSteamPrices(signal, missingPrices).catch(primeFailure("prices"));
+  const missingLows: OffersRegionKey[] = [
+    ...(!current.lowsFetchedAt || current.steamLowOrder !== "topsellers" ? (["zh"] as const) : []),
+    ...(!current.en?.lowsFetchedAt || current.en?.steamLowOrder !== "topsellers" ? (["en"] as const) : []),
+  ];
+  if (missingLows.length) await refreshSteamStoreLows(signal, missingLows).catch(primeFailure("lows"));
   signal.throwIfAborted();
 }
 
 type FreeSource = NonNullable<OffersResponse["freeSources"]>[number];
 
-async function refreshFreeSource(source: Pick<FreeSource, "id" | "name" | "url">, collect: (signal?: AbortSignal) => Promise<FreeOffer[]>, signal?: AbortSignal): Promise<OffersSnapshot> {
+async function refreshFreeSource(
+  region: OffersRegionKey,
+  source: Pick<FreeSource, "id" | "name" | "url">,
+  collect: (signal?: AbortSignal) => Promise<FreeOffer[]>,
+  signal?: AbortSignal,
+): Promise<OffersSnapshot> {
   signal?.throwIfAborted();
   const checkedAt = new Date().toISOString();
   let offers: FreeOffer[] = [];
   let failure: unknown;
   try { offers = await collect(signal); } catch (error) { failure = error; }
   signal?.throwIfAborted();
-  const snapshot = await updateOffers(previous => {
+  const snapshot = await updateOffers((snap) => {
     signal?.throwIfAborted();
-    const before = previous.freeSources?.find(entry => entry.id === source.id);
-    const free = failure ? previous.free : sortFreeOffers([...previous.free.filter(offer => offer.sourceId !== source.id), ...offers]);
-    const status: FreeSource = { ...source, checkedAt, status: failure ? "error" : "ok",
-      fetchedAt: failure ? before?.fetchedAt ?? (source.id === "epic" ? previous.freeFetchedAt : null) : new Date().toISOString(),
-      count: free.filter(offer => offer.sourceId === source.id && isCurrentFreeOffer(offer)).length };
-    return { ...previous, free, ...(!failure ? { freeFetchedAt: status.fetchedAt } : {}),
-      freeSources: [...(previous.freeSources ?? []).filter(entry => entry.id !== source.id), status] };
+    return writeRegion(snap, region, (previous) => {
+      const before = previous.freeSources?.find((entry) => entry.id === source.id);
+      const free = failure ? previous.free : sortFreeOffers([...previous.free.filter((offer) => offer.sourceId !== source.id), ...offers]);
+      const status: FreeSource = {
+        ...source,
+        checkedAt,
+        status: failure ? "error" : "ok",
+        fetchedAt: failure ? before?.fetchedAt ?? (source.id === "epic" ? previous.freeFetchedAt : null) : new Date().toISOString(),
+        count: free.filter((offer) => offer.sourceId === source.id && isCurrentFreeOffer(offer)).length,
+      };
+      return {
+        ...previous,
+        free,
+        ...(!failure ? { freeFetchedAt: status.fetchedAt } : {}),
+        freeSources: [...(previous.freeSources ?? []).filter((entry) => entry.id !== source.id), status],
+      };
+    });
   });
   if (failure) throw failure;
   return snapshot;

@@ -3,6 +3,7 @@
 // 域名不在这里：部署时用环境变量 SITE_URL 设置。
 
 import type { Founder } from "@aihot/contracts/site-config";
+import type { SiteLang } from "@aihot/contracts/locale";
 
 /**
  * 日报、周报、月报什么时候出（北京时间，HH:mm）：日报收这个时间之前的 24 小时，周报在每个自然周之后的周一出，
@@ -17,6 +18,16 @@ export const EDITION_WHEN = {
   weekly: `每周一 ${EDITION_TIMES.weekly}`,
   monthly: `每月 1 日 ${EDITION_TIMES.monthly}`,
 };
+
+export const EDITION_WHEN_EN = {
+  daily: `daily at ${EDITION_TIMES.daily}`,
+  weekly: `Mondays at ${EDITION_TIMES.weekly}`,
+  monthly: `1st of each month at ${EDITION_TIMES.monthly}`,
+};
+
+export function editionWhen(lang: SiteLang = "zh") {
+  return lang === "en" ? EDITION_WHEN_EN : EDITION_WHEN;
+}
 
 export const SITE = {
   /** 站名：导航、页面标题、分享图、RSS、MCP、后台都用它。 */
@@ -95,6 +106,30 @@ export const SITE = {
   crawlerName: "GAMEHOTBot/1.0",
 } as const;
 
+export const SITE_EN = {
+  name: SITE.name,
+  subject: "Gaming",
+  homeTitle: "GAMEHOT — Gaming News, Trending Topics & Daily Briefings",
+  topicsTitle: "Gaming Topics: Platforms, Studios & Genres",
+  feedbackExample: "e.g., The release region or date on this announcement needs a correction…",
+  moreFreeGames: { name: "GamerPower", url: "https://www.gamerpower.com/giveaways", note: "Third-party giveaway directory; eligibility and region terms apply on the source site" } as
+    { name: string; url: string; note: string } | null,
+  feedbackLead: "Report a bug, suggest a feature, or let us know anything that feels off.",
+  feedbackEmailHint: "Optional email if you'd like a reply",
+  description: `Curated official announcements and media coverage across global PC, console, and mobile gaming, grouped by event and published ${EDITION_WHEN_EN.daily} (UTC+8).`,
+  llmsIntro: null as string | null,
+  tagline: "Gaming news worth your time",
+  keywords: ["gaming news", "game releases", "daily gaming briefing", "PC gaming", "console gaming", "mobile gaming", "free games", "Steam historical lows", "TGA"] as string[],
+  since: SITE.since,
+  locale: "en",
+  footerNote: "Powered by the open-source AIHOT framework",
+  organization: SITE.organization,
+} as const;
+
+export function siteCopy(lang: SiteLang = "zh") {
+  return lang === "en" ? SITE_EN : SITE;
+}
+
 /** 使用规则和隐私说明两页（正文在 pages/ 里）。 */
 export const POLICY = {
   terms: {
@@ -128,6 +163,26 @@ export const POLICY = {
   xPostIsFullText: true,
 } as const;
 
+export const POLICY_EN = {
+  terms: {
+    name: "Terms of Use",
+    description: "Terms of use for the GAMEHOT website, RSS feeds, public API, and MCP endpoint.",
+    covers: POLICY.terms.covers,
+    notes: POLICY.terms.notes,
+    license: POLICY.terms.license,
+    headers: POLICY.terms.headers,
+  },
+  privacy: {
+    description: "How GAMEHOT handles browser local storage, feedback submissions, and access logs.",
+    covers: POLICY.privacy.covers,
+  },
+  xPostIsFullText: POLICY.xPostIsFullText,
+} as const;
+
+export function policyCopy(lang: SiteLang = "zh") {
+  return lang === "en" ? POLICY_EN : POLICY;
+}
+
 /** 导航（电脑侧栏、手机底栏、“我的”页）。 */
 export const NAV = {
   /**
@@ -144,6 +199,15 @@ export const ITEM_COPY = {
   /** 读者在网页和分享图上看不看得到 AI 评分。只管显示：公开 API 和 MCP 的数据照样带 score，后台照常显示。 */
   showScore: true,
 };
+
+export const ITEM_COPY_EN = {
+  reasonLabel: "Why it matters",
+  showScore: ITEM_COPY.showScore,
+};
+
+export function itemCopy(lang: SiteLang = "zh") {
+  return lang === "en" ? ITEM_COPY_EN : ITEM_COPY;
+}
 
 /** 关于页的一张二维码卡片。 */
 interface ContactCard {
@@ -189,6 +253,27 @@ export const ABOUT = {
   termsAnchor: null as string | null,
 } as const;
 
+export const ABOUT_EN = {
+  kicker: `About ${SITE.name}`,
+  description: `About ${SITE.name}: ${SITE_EN.description}`,
+  headline: ["Global gaming news,", "distilled daily."] as [string, string],
+  lead: `${SITE.name} monitors {sources} sources for you—collecting, deduplicating, scoring, and curating a briefing ${EDITION_WHEN_EN.daily} (UTC+8). Free, no sign-up required.`,
+  sourcesFallback: "dozens of",
+  steps: {
+    collect: "Tracks official announcements and feeds from platforms, studios, and gaming media across PC, console, and mobile.",
+    store: "Stores every item, clusters reports about the same event, and measures conversation heat from the combined coverage.",
+    select: `Scores news value across releases, updates, deals, and industry impact; writes bilingual headlines, summaries, and "Why it matters" notes while filtering rumors and marketing fluff.`,
+    publish: `Daily briefings ${EDITION_WHEN_EN.daily}, weekly roundups ${EDITION_WHEN_EN.weekly}, and monthly reviews on the ${EDITION_WHEN_EN.monthly} (UTC+8).`,
+  },
+  maker: ABOUT.maker,
+  copyright: [`${SITE.name} is an editorial summary and reading index; original articles belong to their publishers. If you are a publisher requesting a correction, removal, or display change, reach us via the `, "page."] as [string, string],
+  termsAnchor: ABOUT.termsAnchor,
+} as const;
+
+export function aboutCopy(lang: SiteLang = "zh") {
+  return lang === "en" ? ABOUT_EN : ABOUT;
+}
+
 /** 后台页面上给管理员的提示（选填）。 */
 export const ADMIN = {
   /** “反馈”页标题下的一行。 */
@@ -204,6 +289,14 @@ export const AGENT = {
   /** MCP 工具表里“搜索”一行：能搜什么、可以怎么问。 */
   search: { scope: "按游戏、平台、工作室或话题搜最近 7 天", ask: "这款游戏最近有发售消息或重大更新吗？" },
 };
+
+export const AGENT_EN = {
+  search: { scope: "Search the past 7 days by game, platform, studio, or topic", ask: "Any recent release news or major updates for this game?" },
+};
+
+export function agentCopy(lang: SiteLang = "zh") {
+  return lang === "en" ? AGENT_EN : AGENT;
+}
 
 /** 日报、周报、月报版面上的说法。 */
 export const REPORTS = {
@@ -227,8 +320,31 @@ export const REPORTS = {
   /** 报告分享图上“共几条”的说法。 */
   shareUnit: "件大事",
   /** 日报时段内有资料经过评判、但没有新大事时的标题与导语。 */
-  quiet: { title: "本期暂无重要游戏动态", paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。` },
+  quiet: {
+    title: "本期暂无重要游戏动态",
+    titleEn: "No Major Gaming News Today",
+    paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。`,
+    paragraphEn: "No major gaming developments were published between {start} and {end} (UTC+8).",
+  },
 };
+
+export const REPORTS_EN = {
+  imprint: SITE.name.toUpperCase(),
+  motto: "GAMING",
+  descriptions: {
+    daily: `${SITE.name} Daily Gaming Briefing published ${EDITION_WHEN_EN.daily} (UTC+8)`,
+    weekly: "Weekly Gaming Industry Roundup",
+    monthly: "Monthly Gaming Industry Review",
+  },
+  entry: { measure: "", noun: "stories" },
+  metricUnits: { sourcesCount: "sources", firstPartyEvents: "official releases", selectedCount: "featured", reportsCovered: "daily issues" },
+  shareUnit: "stories",
+  quiet: REPORTS.quiet,
+} as const;
+
+export function reportsCopy(lang: SiteLang = "zh") {
+  return lang === "en" ? REPORTS_EN : REPORTS;
+}
 
 /** 运维告警（只发给站长）里随部署而变的几处说法。 */
 export const ALERTS = {
@@ -327,14 +443,16 @@ export const PUBLIC_CATEGORIES = {
 } as const;
 
 /** “AI 日报”这类说法：行业词和名词之间，英文词加空格，中文词不加。 */
-export function withSubject(noun: string): string {
-  return /[A-Za-z0-9]$/.test(SITE.subject) ? `${SITE.subject} ${noun}` : `${SITE.subject}${noun}`;
+export function withSubject(noun: string, lang: SiteLang = "zh"): string {
+  const subject = lang === "en" ? SITE_EN.subject : SITE.subject;
+  return /[A-Za-z0-9]$/.test(subject) || /^[A-Za-z0-9]/.test(noun) ? `${subject} ${noun}` : `${subject}${noun}`;
 }
 
 /** “按主题看 AI”“往期 AI 日报”这类说法：行业词接在中文后面，英文词前加空格，中文词不加；noun 照 withSubject 接上。 */
-export function subjectAfter(text: string, noun?: string): string {
-  const gap = /^[A-Za-z0-9]/.test(SITE.subject) ? " " : "";
-  return `${text}${gap}${noun ? withSubject(noun) : SITE.subject}`;
+export function subjectAfter(text: string, noun?: string, lang: SiteLang = "zh"): string {
+  const subject = lang === "en" ? SITE_EN.subject : SITE.subject;
+  const gap = /^[A-Za-z0-9]/.test(subject) ? " " : "";
+  return `${text}${gap}${noun ? withSubject(noun, lang) : subject}`;
 }
 
 /** “8 点”“10 点 30 分”：口语里的 HH:mm。 */
@@ -363,3 +481,22 @@ export const SEO_TITLES = {
   topic: (name: string, group: "company" | "field" | "genre", updated: string | null): string =>
     `${name} ${group === "company" ? "最新消息与动态" : "最新动态与进展"}${updated ? `（${updated}更新）` : ""}`,
 };
+
+export const SEO_TITLES_EN = {
+  hot: "Trending Gaming News: Top Stories in the Last 48 Hours",
+  all: "All Gaming News: Live Feed",
+  agent: "Gaming News API, MCP & RSS: Connect Your Agent",
+  about: `About ${SITE.name}: ${SITE_EN.tagline}`,
+  latestReport: (kind: "daily" | "weekly" | "monthly", date: string): string =>
+    ({
+      daily: `Daily Gaming Briefing: Top Stories (${date})`,
+      weekly: `Weekly Gaming Roundup: Key Events (${date})`,
+      monthly: `Monthly Gaming Review: ${date}`,
+    })[kind],
+  topic: (name: string, group: "company" | "field" | "genre", updated: string | null): string =>
+    `${name} ${group === "company" ? "Latest News & Updates" : "Latest Updates & Highlights"}${updated ? ` (Updated ${updated})` : ""}`,
+};
+
+export function seoTitles(lang: SiteLang = "zh") {
+  return lang === "en" ? SEO_TITLES_EN : SEO_TITLES;
+}

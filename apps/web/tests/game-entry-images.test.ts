@@ -59,8 +59,9 @@ test("pick TGA pages show the winner, nominee covers, and in-depth review summar
   assert.ok(html.includes("No image"));
   assert.ok(html.includes('href="https://source.example/award"'));
   assert.ok(html.includes("游民星空"));
-  assert.ok(html.includes("深度评测简述"));
-  assert.ok(html.includes('aria-label="阅读《winner深度评测》原文"'));
+  assert.ok(html.includes("(ZH)"));
+  assert.ok(html.includes("Critic review summary"));
+  assert.ok(html.includes('aria-label="Read review: winner深度评测"'));
   assert.ok(html.includes('href="https://review.example/winner"'));
   assert.equal((html.match(/<img\b/g) ?? []).length, 2);
   assert.equal((html.match(/href="\/all\?q=Winner"/g) ?? []).length, 1);
@@ -99,9 +100,9 @@ test("editorial picks show each game cover, note, and authoritative review link"
   });
   assert.ok(html.includes('src="https://cdn.example/game.jpg"'));
   assert.ok(html.includes("说明"));
-  assert.ok(html.includes("阅读原文"));
+  assert.ok(html.includes("Read review"));
   assert.ok(html.includes('title="game深度评测"'));
-  assert.ok(html.includes('aria-label="阅读《game深度评测》原文"'));
+  assert.ok(html.includes('aria-label="Read review: game深度评测"'));
   assert.ok(html.includes('href="https://review.example/game"'));
   assert.ok(html.includes('href="/all?q=Game"'));
   assert.match(html, /loading="eager"/);
@@ -124,10 +125,10 @@ test("genre rankings show Steam Top 10 covers, review stats, prices, and genre c
   assert.ok(html.includes("动作游戏热度榜"));
   assert.ok(html.includes('href="/rankings/action"'));
   assert.ok(html.includes('href="/rankings/rpg"'));
-  assert.ok(html.includes("免费开玩"));
+  assert.ok(html.includes("Free to Play"));
   assert.ok(html.includes("-67%"));
   assert.ok(html.includes("75.24"));
-  assert.ok(html.includes("特别好评 · 88%"));
+  assert.ok(html.includes("Very Positive · 88%"));
   assert.ok(html.includes('src="https://cdn.example/game.jpg"'));
   assert.ok(html.includes('href="https://store.steampowered.com/app/730/"'));
   assert.ok(html.includes('href="/all?q=Counter-Strike%202"'));
@@ -169,9 +170,9 @@ test("free page keeps the GamerPower entry separate from verified Epic offers", 
   const { default: Page } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steamLows: [], free: [], steam: [] };
   const html = await renderPage(Page, { data, steam: false });
-  assert.ok(html.includes("更多赠品"));
+  assert.ok(html.includes("More giveaways"));
   assert.ok(html.includes('href="https://www.gamerpower.com/giveaways"'));
-  assert.ok(html.includes("本站不逐项核实"));
+  assert.ok(html.includes("Not individually verified by GAMEHOT"));
   assert.ok(!html.includes("已收录 0 项"));
 });
 
@@ -185,15 +186,15 @@ test("Steam current lows split the first 100 ranked games into five pages and ke
   t.mock.method(globalThis, "fetch", async () => Response.json(data));
   const loadPage = async (query = "") => (await loader({ request: new Request(`http://localhost/freebies/steam${query}`) } as never)).data;
   const html = await renderPage(Page, await loadPage());
-  assert.ok(html.includes("正在史低"));
-  assert.match(html, /Steam 国区热销/);
+  assert.ok(html.includes("Current historical lows"));
+  assert.match(html, /Steam China/);
   assert.ok(html.includes('href="https://isthereanydeal.com/"'));
-  assert.ok(html.includes("ITAD 记录史低"));
+  assert.ok(html.includes("ITAD low"));
   assert.match(html, /9\.00/);
   assert.match(html, /2019-06-26/);
   assert.ok(html.includes(`href="${deal.itadUrl}"`));
   assert.ok(html.includes(`href="${deal.url}"`));
-  assert.equal((html.match(/ITAD 原始页面/g) ?? []).length, 20);
+  assert.equal((html.match(/ITAD page/g) ?? []).length, 20);
   assert.ok(html.includes('href="/freebies/steam?page=2"'));
   assert.ok(html.includes('href="/freebies/steam?page=5"'));
   assert.ok(!html.includes("Ranked deal 21"));
@@ -213,18 +214,21 @@ test("Steam rows attribute verified China-region CNY history to ITAD with its da
     { appid: 620, title: "Portal 2", url: "https://store.steampowered.com/app/620/", discountPercent: 80, finalPrice: 900, normalPrice: 4500, trackedLow: 900, trackedLowAt: "2026-11-01T08:00:00.000Z", currency: "CNY", image: image("portal-2"), historicalLow },
   ] };
   const html = await renderPage(Page, { data, steam: true });
-  assert.ok(html.includes("ITAD 记录史低"), "the external historical record is labelled separately from site tracking");
-  assert.ok(html.includes("Steam 国区 · CNY"), "the shop, region and native currency are explicit");
-  assert.match(html, /[¥￥]3\.00/, "CNY minor units are rendered as yuan, not converted USD");
-  assert.match(html, /低价发生[\s\S]*2019-06-26/, "the historical price date keeps its year");
+  assert.ok(html.includes("ITAD low"), "the external historical record is labelled separately from site tracking");
+  assert.ok(html.includes("Steam China · CNY"), "the shop, region and native currency are explicit");
+  assert.match(html, /CN¥3\.00|CN￥3\.00|[¥￥]3\.00/, "CNY minor units are rendered as yuan, not converted USD");
+  assert.match(html, /Low on[\s\S]*2019-06-26/, "the historical price date keeps its year");
   assert.ok(html.includes(`href="${historicalLow.url}"`), "the provider-supplied original game page is clickable");
-  assert.ok(html.includes("ITAD 记录史低"));
-  assert.ok(html.includes("历史覆盖起点未知"));
-  assert.ok(html.includes("不保证覆盖自发售以来的全部历史"));
+  assert.ok(html.includes("Coverage start dates are unknown"));
+  assert.ok(html.includes("full history back to launch is not guaranteed"));
   assert.ok(html.includes("2026-11-01"), "site tracking keeps its own start rather than the historical price date");
-  assert.ok(html.includes("不包含此前历史"));
+  assert.ok(html.includes("prior history is not included"));
   assert.ok(html.includes('src="https://cdn.example/portal-2.jpg"'));
   assert.ok(html.includes('href="https://store.steampowered.com/app/620/"'));
+
+  const zhHtml = await renderPage(Page, { data, steam: true }, "zh");
+  assert.ok(zhHtml.includes("ITAD 记录史低"));
+  assert.ok(zhHtml.includes("Steam 国区 · CNY"));
 });
 
 test("Steam rows reject mismatched or malformed historical records instead of verifying them", async () => {
@@ -243,9 +247,9 @@ test("Steam rows reject mismatched or malformed historical records instead of ve
     ] };
     const html = await renderPage(Page, { data, steam: true });
     const row = html.match(/<li\b[^>]*>[\s\S]*?<\/li>/)?.[0] ?? "";
-    assert.ok(row.includes("暂无已核实历史价"), `${name}: a bad DTO is not a verified China-region historical low`);
-    assert.ok(!row.includes("ITAD 记录史低"), `${name}: no verified-record label`);
-    assert.ok(row.includes("本站跟踪最低"), `${name}: tracking data stays available`);
+    assert.ok(row.includes("No verified ITAD history yet"), `${name}: a bad DTO is not a verified China-region historical low`);
+    assert.ok(!row.includes("ITAD low"), `${name}: no verified-record label`);
+    assert.ok(row.includes("Tracked low"), `${name}: tracking data stays available`);
     assert.ok(row.includes('src="https://cdn.example/portal-2.jpg"'), `${name}: covers stay available`);
   }
 });
@@ -262,19 +266,22 @@ test("Steam rows ignore obsolete USD records and keep unverified history separat
   const rows = html.match(/<li\b[^>]*>[\s\S]*?<\/li>/g) ?? [];
   assert.equal(rows.length, 2);
   for (const row of rows) {
-    assert.ok(row.includes("暂无已核实历史价"), "both missing and null history get an explicit per-game state");
-    assert.ok(row.includes("本站跟踪最低"), "every game keeps its own tracked CNY low");
+    assert.ok(row.includes("No verified ITAD history yet"), "both missing and null history get an explicit per-game state");
+    assert.ok(row.includes("Tracked low"), "every game keeps its own tracked CNY low");
   }
   assert.ok(html.includes("2026-11-01"), "the site's tracking start remains visible");
-  assert.ok(html.includes("不包含此前历史"), "the history limitation is explicit");
-  assert.ok(!html.includes("跟踪期新低"), "a current price equal to the tracked low is not itself a new low");
+  assert.ok(html.includes("prior history is not included"), "the history limitation is explicit");
+  assert.ok(!html.includes("New tracked low"), "a current price equal to the tracked low is not itself a new low");
   const newer = await renderPage(Page, { data: { ...data, steam: [{ ...data.steam[0], isNewLow: true }] }, steam: true });
-  assert.ok(newer.includes("跟踪期新低"), "an explicit isNewLow still means only a tracking-period new low");
+  assert.ok(newer.includes("New tracked low"), "an explicit isNewLow still means only a tracking-period new low");
 });
 
 test("Steam metadata describes conditional ITAD history without promising full historical coverage", async () => {
   const { meta } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
-  const steam = meta({ loaderData: { steam: true } } as never);
+  const enSteam = meta({ loaderData: { steam: true } } as never);
+  const enDesc = String((enSteam.find(tag => "name" in tag && tag.name === "description") as { content?: string })?.content ?? "");
+  assert.ok(enDesc.includes("ITAD recorded historical lows"));
+  const steam = meta({ loaderData: { steam: true }, location: { search: "?lang=zh" } } as never);
   const description = steam.find(tag => "name" in tag && tag.name === "description");
   assert.ok(description && "content" in description);
   const content = String(description.content);
@@ -283,7 +290,7 @@ test("Steam metadata describes conditional ITAD history without promising full h
   assert.ok(content.includes("提供方收录范围"), "provider configuration alone is not a successful historical record");
   assert.ok(content.includes("不保证覆盖自发售以来全部历史"));
   assert.ok(content.includes("不包含此前历史"), "the site's own tracking limit remains explicit");
-  const free = JSON.stringify(meta({ loaderData: { steam: false } } as never));
+  const free = JSON.stringify(meta({ loaderData: { steam: false }, location: { search: "?lang=zh" } } as never));
   assert.ok(free.includes("Epic Games Store 当前可在国区免费领取的游戏"), "free-offer metadata names the verified store");
   assert.ok(free.includes("Steam 官方限时 -100% 永久入库"));
   assert.ok(!free.includes("ITAD"));
@@ -308,8 +315,8 @@ test("freebies, rankings, and picks expose dedicated OG share cards, updated 10-
   const picksDefault = picksMeta({ loaderData: undefined } as never) as Array<Record<string, unknown>>;
   assert.match(ogImage(picksDefault), /\/og\/pages\/picks\.png$/);
   const picksDesc = String(picksDefault.find((t) => t.name === "description")?.content ?? "");
-  assert.ok(picksDesc.includes("10 套必玩清单"));
-  assert.ok(picksDesc.includes("国产精品"));
+  assert.ok(picksDesc.includes("10 curated must-play lists"));
+  assert.ok(picksDesc.includes("Chinese buy-to-play gems"));
   assert.equal((picksDefault.find((t) => "script:ld+json" in t)?.["script:ld+json"] as { numberOfItems?: number })?.numberOfItems, 10);
   const picksDetail = picksMeta({ loaderData: { pick, tabs: [pick], isDetail: true } } as never) as Array<Record<string, unknown>>;
   assert.match(ogImage(picksDetail), /\/og\/pages\/picks\.png$/);
@@ -334,7 +341,7 @@ test("an empty free-offer snapshot does not assert stores have no promotions", a
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [], steam: [] };
   const html = await renderPage(Page, { data, steam: false });
   assert.ok(!html.includes("商店暂时没有进行中的免费活动"));
-  assert.ok(html.includes("当前没有已核实的免费领取活动"));
+  assert.ok(html.includes("No verified free giveaways right now"));
 });
 
 test("an upcoming free offer shows when it starts, not its deadline as a start", async () => {
@@ -343,28 +350,28 @@ test("an upcoming free offer shows when it starts, not its deadline as a start",
   const endsAt = "2099-12-08T16:00:00.000Z";
   const data = { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, free: [{ store: "epic", storeName: "Epic", title: "Next free", url: "https://store.example/next", originalPrice: 100, currency: "CNY", startsAt, endsAt, image: null }], steam: [] };
   const html = await renderPage(Page, { data, steam: false });
-  assert.ok(html.includes("即将开始"));
-  assert.ok(html.includes("6月"), "the start month is shown");
-  assert.ok(!html.match(/开始[^<]*12月/), "the deadline month is never labelled as the start");
-  assert.ok(html.includes("截至"), "the deadline stays visible too");
+  assert.ok(html.includes("Starting soon"));
+  assert.ok(html.includes("Jun"), "the start month is shown");
+  assert.ok(!html.match(/Starts[^<]*Dec/), "the deadline month is never labelled as the start");
+  assert.ok(html.includes("Ends"), "the deadline stays visible too");
 });
 
 test("picks page renders active collection directly with short switcher pills and freebies links directly to /picks", async () => {
   const { default: PicksPage } = await import("../../../modules/game-discovery/web/routes/picks.tsx");
   const { default: FreebiesPage } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
   const html = await renderPage(PicksPage, {
-    pick: { ...pick, label: "TGA 年度" },
+    pick: { ...pick, label: "TGA 年度", labelEn: "TGA GOTY" },
     tabs: [
-      { ...pick, label: "TGA 年度" },
-      { ...pick, slug: "aaa-starters", kind: "editorial", label: "3A 入门", title: "值得一玩的 3A 入门作" },
+      { ...pick, label: "TGA 年度", labelEn: "TGA GOTY" },
+      { ...pick, slug: "aaa-starters", kind: "editorial", label: "3A 入门", labelEn: "AAA Starters", title: "值得一玩的 3A 入门作" },
     ],
   });
-  assert.ok(html.includes("TGA 年度"));
-  assert.ok(html.includes("3A 入门"));
+  assert.ok(html.includes("TGA GOTY"));
+  assert.ok(html.includes("AAA Starters"));
   assert.ok(html.includes('href="/picks/example"'));
   assert.ok(html.includes('href="/picks/aaa-starters"'));
-  assert.ok(html.includes("深度评测简述"));
-  assert.ok(!html.includes("全部游戏推荐"));
+  assert.ok(html.includes("Critic review summary"));
+  assert.ok(!html.includes("All Game Picks"));
 
   const freebiesHtml = await renderPage(FreebiesPage, {
     data: { freeFetchedAt: null, pricesFetchedAt: null, priceSince: null, steamLows: [], free: [], steam: [] },
@@ -376,16 +383,16 @@ test("picks page renders active collection directly with short switcher pills an
 
 test("topics page shows compact picks pills, folds zero-recent topics, and shows genre ranking links", async () => {
   const { default: Page } = await import("../app/routes/topics.tsx");
-  const groups = [{ key: "company" as const, name: "平台与厂商", blurb: "厂商公告" }];
+  const groups = [{ key: "company" as const, name: "平台与厂商", nameEn: "Platforms & Publishers", blurb: "厂商公告" }];
   const topics = [
     { slug: "quiet", name: "冷门工作室", group: "company" as const, definition: "无近况", brand: null, total: 0, recent: 0, indexable: false, latest: null },
     { slug: "active", name: "热门厂商", group: "company" as const, definition: "有近况", brand: null, total: 5, recent: 5, indexable: true, latest: { title: "新消息", at: "2026-11-18T00:00:00.000Z" } },
   ];
-  const html = await renderPage(Page, { groups, topics, modules: { "game-discovery": [{ ...pick, label: "TGA 年度" }] } });
+  const html = await renderPage(Page, { groups, topics, modules: { "game-discovery": [{ ...pick, label: "TGA 年度", labelEn: "TGA GOTY" }] } });
   assert.ok(html.includes('href="/picks/example"'));
-  assert.ok(html.includes("TGA 年度"));
+  assert.ok(html.includes("TGA GOTY"));
   assert.ok(html.includes('href="/rankings/action"'));
-  assert.ok(html.includes("暂无近 30 天精选的平台与厂商（1 个，点击展开）"));
+  assert.ok(html.includes("Inactive in last 30d (1 — click to expand)"));
   assert.ok(html.indexOf("热门厂商") < html.indexOf("冷门工作室"));
   assert.ok(!html.includes('src="https://cdn.example/winner.jpg"'));
 });
@@ -522,8 +529,8 @@ test("game image pages fit phones and Steam history fits desktop without losing 
       } else if (path !== "/more") {
         await expect(page.getByAltText("game画面").first()).toBeVisible();
       } else {
-        await expect(page.getByRole("link", { name: /排行榜/ })).toBeVisible();
-        await expect(page.getByRole("link", { name: /游戏推荐/ })).toBeVisible();
+        await expect(page.getByRole("link", { name: /Rankings/ })).toBeVisible();
+        await expect(page.getByRole("link", { name: /Game Picks/ })).toBeVisible();
       }
       const dimensions = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, viewport: innerWidth }));
       assert.ok(dimensions.scroll <= dimensions.viewport + 1, `${path}: ${JSON.stringify(dimensions)}`);
@@ -536,18 +543,18 @@ test("game image pages fit phones and Steam history fits desktop without losing 
         assert.ok(dimensions.scroll <= dimensions.viewport + 1, `${path} at ${width}: ${JSON.stringify(dimensions)}`);
       }
       await visit(page, web.origin + "/freebies/steam");
-      const more = page.getByRole("link", { name: "去 IsThereAnyDeal 看更多优惠" });
+      const more = page.getByRole("link", { name: "More deals on IsThereAnyDeal" });
       await expect(more).toBeVisible();
       await expect(more).toHaveAttribute("href", "https://isthereanydeal.com/");
-      const watch = page.getByText("热门游戏价格跟踪 · 2 款", { exact: true });
+      const watch = page.getByText("Top-Played Price Tracker · 2", { exact: false });
       await expect(page.getByRole("link", { name: game.title, exact: true })).toBeHidden();
       await watch.click();
       const verified = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: game.title, exact: true }) });
-      await expect(verified.getByText("ITAD 记录史低", { exact: false })).toBeVisible();
-      await expect(verified.getByText("Steam 国区 · CNY", { exact: true })).toBeVisible();
+      await expect(verified.getByText("ITAD low", { exact: false })).toBeVisible();
+      await expect(verified.getByText("Steam China · CNY", { exact: true })).toBeVisible();
       await expect(verified.getByText("2019-06-26", { exact: true })).toBeVisible();
-      await expect(verified.getByRole("link", { name: "ITAD 原始页面" })).toHaveAttribute("href", portal2HistoricalLow.url);
-      await expect(page.getByText("暂无已核实历史价", { exact: true })).toBeVisible();
+      await expect(verified.getByRole("link", { name: "ITAD page" })).toHaveAttribute("href", portal2HistoricalLow.url);
+      await expect(page.getByText("No verified ITAD history yet", { exact: true })).toBeVisible();
       for (const picture of await page.getByAltText("game画面").all()) {
         await picture.scrollIntoViewIfNeeded();
         await expect(picture).toBeVisible();
@@ -618,25 +625,25 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
   try {
     const desktop = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await visit(desktop, web.origin + "/picks");
-    const contentHrefs = await desktop.locator('aside nav[aria-label="主导航"] > div').first().locator("a").evaluateAll((els) => els.map((el) => el.getAttribute("href")));
+    const contentHrefs = await desktop.locator('aside nav[aria-label="Primary navigation"] > div').first().locator("a").evaluateAll((els) => els.map((el) => el.getAttribute("href")));
     assert.deepEqual(contentHrefs, ["/", "/all", "/hot", "/daily", "/rankings", "/picks", "/freebies", "/topics", "/starred"]);
-    await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
-    await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/rankings"]')).toBeVisible();
+    await expect(desktop.locator('aside nav[aria-label="Primary navigation"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.locator('aside nav[aria-label="Primary navigation"] a[href="/rankings"]')).toBeVisible();
     await expect(desktop.getByRole("heading", { name: tgaPick.title })).toBeVisible();
-    await expect(desktop.getByRole("heading", { name: "光与影" })).toBeVisible();
-    await expect(desktop.getByRole("heading", { name: "宇宙机器人" })).toBeHidden();
-    await expect(desktop.locator('nav[aria-label="按年份查看"] a[href="/picks/tga-game-of-the-year/2025"]')).toHaveAttribute("aria-current", "page");
-    await desktop.locator('nav[aria-label="按年份查看"] a[href="/picks/tga-game-of-the-year/2024"]').click();
+    await expect(desktop.getByRole("heading", { name: "Winner2025" })).toBeVisible();
+    await expect(desktop.getByRole("heading", { name: "Astro Bot" })).toBeHidden();
+    await expect(desktop.locator('nav[aria-label="Browse by year"] a[href="/picks/tga-game-of-the-year/2025"]')).toHaveAttribute("aria-current", "page");
+    await desktop.locator('nav[aria-label="Browse by year"] a[href="/picks/tga-game-of-the-year/2024"]').click();
     await expect(desktop).toHaveURL(/\/picks\/tga-game-of-the-year\/2024$/);
-    await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
-    await expect(desktop.locator('nav[aria-label="推荐专题切换"] a[href="/picks/tga-game-of-the-year"]')).toHaveAttribute("aria-current", "page");
-    await expect(desktop.locator('nav[aria-label="按年份查看"] a[href="/picks/tga-game-of-the-year/2024"]')).toHaveAttribute("aria-current", "page");
-    await expect(desktop.getByRole("heading", { name: "宇宙机器人" })).toBeVisible();
-    await expect(desktop.getByRole("heading", { name: "光与影" })).toBeHidden();
-    await desktop.locator('nav[aria-label="推荐专题切换"] a[href="/picks/couples"]').click();
+    await expect(desktop.locator('aside nav[aria-label="Primary navigation"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.locator('nav[aria-label="Pick collections"] a[href="/picks/tga-game-of-the-year"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.locator('nav[aria-label="Browse by year"] a[href="/picks/tga-game-of-the-year/2024"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.getByRole("heading", { name: "Astro Bot" })).toBeVisible();
+    await expect(desktop.getByRole("heading", { name: "Winner2025" })).toBeHidden();
+    await desktop.locator('nav[aria-label="Pick collections"] a[href="/picks/couples"]').click();
     await expect(desktop).toHaveURL(/\/picks\/couples$/);
-    await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
-    await expect(desktop.getByText("深度评测简述", { exact: false }).first()).toBeVisible();
+    await expect(desktop.locator('aside nav[aria-label="Primary navigation"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.getByText("Critic review summary", { exact: false }).first()).toBeVisible();
     const wideGrid = await desktop.locator("main ol > li").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
     assert.equal(wideGrid[0], wideGrid[1], "wide desktop displays editorial picks in 2 columns");
 
@@ -650,34 +657,34 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
     assert.ok(narrowLayout[0]!.textWidth >= 200, `700px editorial text column stays readable: ${JSON.stringify(narrowLayout)}`);
 
     await visit(desktop, web.origin + "/rankings");
-    await expect(desktop.locator('aside nav[aria-label="主导航"] a[href="/rankings"]')).toHaveAttribute("aria-current", "page");
+    await expect(desktop.locator('aside nav[aria-label="Primary navigation"] a[href="/rankings"]')).toHaveAttribute("aria-current", "page");
     await expect(desktop.getByRole("heading", { name: "动作游戏热度榜" })).toBeVisible();
-    await desktop.locator('nav[aria-label="游戏类型排行榜"] a[href="/rankings/rpg"]').click();
+    await desktop.locator('nav[aria-label="Genre rankings"] a[href="/rankings/rpg"]').click();
     await expect(desktop).toHaveURL(/\/rankings\/rpg$/);
     await expect(desktop.getByRole("heading", { name: "角色扮演游戏热度榜" })).toBeVisible();
 
     const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
     await visit(phone, web.origin + "/more");
-    await phone.getByRole("link", { name: /游戏推荐/ }).click();
+    await phone.getByRole("link", { name: /Game Picks/ }).click();
     await expect(phone).toHaveURL(/\/picks$/);
     await expect(phone.getByRole("heading", { name: tgaPick.title })).toBeVisible();
-    const nomineeSubtitle = phone.getByText("Death Stranding 2: On the Beach", { exact: true });
-    await expect(nomineeSubtitle).toBeVisible();
-    const subtitleFit = await nomineeSubtitle.evaluate((el) => {
+    const nomineeLabel = phone.getByText("Death Stranding 2: On the Beach", { exact: true });
+    await expect(nomineeLabel).toBeVisible();
+    const subtitleFit = await nomineeLabel.evaluate((el) => {
       const box = el.getBoundingClientRect();
       const tile = el.closest("li")!.getBoundingClientRect();
       return { height: Math.round(box.height), clipped: box.bottom > tile.bottom + 1 };
     });
-    assert.ok(subtitleFit.height > 0 && !subtitleFit.clipped, `long nominee English subtitle stays unclipped on phone: ${JSON.stringify(subtitleFit)}`);
+    assert.ok(subtitleFit.height > 0 && !subtitleFit.clipped, `long nominee title stays unclipped on phone: ${JSON.stringify(subtitleFit)}`);
 
-    await phone.locator('nav[aria-label="按年份查看"] a[href="/picks/tga-game-of-the-year/2024"]').click();
+    await phone.locator('nav[aria-label="Browse by year"] a[href="/picks/tga-game-of-the-year/2024"]').click();
     await expect(phone).toHaveURL(/\/picks\/tga-game-of-the-year\/2024$/);
-    await expect(phone.getByRole("heading", { name: "宇宙机器人" })).toBeVisible();
-    await expect(phone.getByRole("heading", { name: "光与影" })).toBeHidden();
+    await expect(phone.getByRole("heading", { name: "Astro Bot" })).toBeVisible();
+    await expect(phone.getByRole("heading", { name: "Winner2025" })).toBeHidden();
     await phone.setViewportSize({ width: 320, height: 720 });
     const phoneYearLayout = await phone.evaluate(() => ({
       scrollOverflow: document.documentElement.scrollWidth - innerWidth,
-      tabs: [...document.querySelectorAll('nav[aria-label="按年份查看"] a')].map((a) => Math.round(a.getBoundingClientRect().right)),
+      tabs: [...document.querySelectorAll('nav[aria-label="Browse by year"] a')].map((a) => Math.round(a.getBoundingClientRect().right)),
       viewport: innerWidth,
     }));
     assert.ok(phoneYearLayout.scrollOverflow <= 1, `320px picks year page has no horizontal overflow: ${JSON.stringify(phoneYearLayout)}`);
@@ -685,18 +692,18 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
     await phone.setViewportSize({ width: 390, height: 844 });
 
     await visit(phone, web.origin + "/picks/couples");
-    await expect(phone.locator("header[data-phone-bar] button", { hasText: "我的" })).toBeVisible();
+    await expect(phone.locator("header[data-phone-bar] button", { hasText: "More" })).toBeVisible();
     await phone.setViewportSize({ width: 320, height: 720 });
     const narrowSwitcher = await phone.evaluate(() => ({
       scrollOverflow: document.documentElement.scrollWidth - innerWidth,
-      tabs: [...document.querySelectorAll('nav[aria-label="推荐专题切换"] a')].map((a) => Math.round(a.getBoundingClientRect().right)),
+      tabs: [...document.querySelectorAll('nav[aria-label="Pick collections"] a')].map((a) => Math.round(a.getBoundingClientRect().right)),
       viewport: innerWidth,
     }));
     assert.ok(narrowSwitcher.scrollOverflow <= 1, `320px picks switcher has no horizontal overflow: ${JSON.stringify(narrowSwitcher)}`);
     assert.ok(narrowSwitcher.tabs.every((right) => right <= narrowSwitcher.viewport + 1), `all wrapped tabs stay visible at 320px: ${JSON.stringify(narrowSwitcher)}`);
 
     await visit(phone, web.origin + "/rankings/rpg");
-    await expect(phone.locator("header[data-phone-bar] button", { hasText: "排行榜" })).toBeVisible();
+    await expect(phone.locator("header[data-phone-bar] button", { hasText: "Rankings" })).toBeVisible();
   } finally {
     await browser.close();
     await web.stop();

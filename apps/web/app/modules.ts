@@ -111,12 +111,12 @@ export interface WebModule {
   name: string;
   /** The reader's account, from a module that offers one, drawn where the place asks (before hydration: signed out). */
   account?: ComponentType<{ place: AccountPlace }>;
-  /** Desktop sidebar: entries in a section between the engine's 内容 and 更多; modules naming the same section share it. `before` places entries ahead of that path. */
+  /** The sidebar: entries in a section between Content and More; modules naming the same section share it. `before` places entries ahead of that path. */
   sidebar?: { section: string; items: NavItem[]; before?: string };
   /** Phone tab bar: tabs before 我的. */
   tabs?: Tab[];
-  /** The 我的 page: rows ahead of the engine's tools. */
-  tools?: Array<{ to: string; label: string; icon: ReactNode; detail?: ReactNode }>;
+  /** The 我的 / More page: rows ahead of the engine's tools. */
+  tools?: Array<{ to: string; label: string; labelEn?: string; icon: ReactNode; detail?: ReactNode; detailEn?: ReactNode }>;
   /** Parts of every public page (root.tsx); the admin has its own chrome and gets none of them. */
   root?: {
     /** An inline script in <head>, after the theme's: it runs before the page paints. */

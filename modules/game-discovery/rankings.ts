@@ -5,10 +5,14 @@ import type { GenreRankingGroup } from "./contracts.ts";
 export interface GenreRankingConfig {
   slug: string;
   label: string;
+  labelEn: string;
   title: string;
+  titleEn: string;
   group: string;
   description: string;
+  descriptionEn: string;
   sourceUrl: string;
+  sourceUrlEn: string;
   /** 每个子数组表示一组 OR 标签；各组之间为 AND 关系。 */
   mustTagIds: number[][];
   excludeTagIds?: number[];
@@ -26,21 +30,50 @@ export const RANKINGS_SOURCE = {
   userAgent: "GAMEHOTBot/1.0 (+genre-rankings)",
 } as const;
 
+export const STEAM_REVIEW_LABELS_ZH_TO_EN: Readonly<Record<string, string>> = {
+  好评如潮: "Overwhelmingly Positive",
+  特别好评: "Very Positive",
+  好评: "Positive",
+  多半好评: "Mostly Positive",
+  褒贬不一: "Mixed",
+  多半差评: "Mostly Negative",
+  差评: "Negative",
+  特别差评: "Very Negative",
+  差评如潮: "Overwhelmingly Negative",
+  评测数量不足: "Insufficient Reviews",
+  无用户评测: "No User Reviews",
+};
+
+export const STEAM_REVIEW_LABELS_EN_TO_ZH: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(STEAM_REVIEW_LABELS_ZH_TO_EN).map(([zh, en]) => [en.toLowerCase(), zh]),
+);
+
+export function translateSteamReviewLabel(label: string | null | undefined, lang: "en" | "zh"): string | null {
+  const clean = label?.trim();
+  if (!clean) return null;
+  if (lang === "en") return STEAM_REVIEW_LABELS_ZH_TO_EN[clean] ?? clean;
+  return STEAM_REVIEW_LABELS_EN_TO_ZH[clean.toLowerCase()] ?? clean;
+}
+
 export const RANKING_GROUPS: readonly GenreRankingGroup[] = [
-  { key: "core", name: "核心动作与角色扮演" },
-  { key: "world", name: "策略、冒险与模拟沙盒" },
-  { key: "competitive", name: "竞技、合作与在线" },
-  { key: "specialty", name: "特色与垂直品类" },
+  { key: "core", name: "核心动作与角色扮演", nameEn: "Action & RPG" },
+  { key: "world", name: "策略、冒险与模拟沙盒", nameEn: "Strategy, Adventure & Sim" },
+  { key: "competitive", name: "竞技、合作与在线", nameEn: "Competitive, Co-op & Online" },
+  { key: "specialty", name: "特色与垂直品类", nameEn: "Specialty & Niche" },
 ];
 
 export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "action",
     label: "动作",
+    labelEn: "Action",
     title: "动作游戏热度榜",
+    titleEn: "Top Action Games",
     group: "core",
     description: "近身格斗、高速战斗与强反馈关卡为主的核心动作游戏当前 Steam 热销前十。",
+    descriptionEn: "Top 10 best-selling Steam action games focused on combat, fast-paced movement, and kinetic encounters.",
     sourceUrl: "https://store.steampowered.com/category/action/",
+    sourceUrlEn: "https://store.steampowered.com/category/action/?l=english",
     mustTagIds: [[19]],
     primaryTagIds: [19, 4106, 1646],
     primaryTopN: 7,
@@ -48,10 +81,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "rpg",
     label: "角色扮演",
+    labelEn: "RPG",
     title: "角色扮演（RPG）热度榜",
+    titleEn: "Top RPG Games",
     group: "core",
     description: "包含欧美 CRPG、日系 JRPG 与成长养成体验的 Steam 角色扮演热销前十。",
+    descriptionEn: "Top 10 best-selling Steam role-playing games spanning CRPGs, JRPGs, and character-driven progression.",
     sourceUrl: "https://store.steampowered.com/category/rpg/",
+    sourceUrlEn: "https://store.steampowered.com/category/rpg/?l=english",
     mustTagIds: [[122]],
     primaryTagIds: [122, 4231, 4434, 17305],
     primaryTopN: 7,
@@ -59,10 +96,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "shooter",
     label: "射击",
+    labelEn: "Shooter",
     title: "射击游戏（FPS / TPS）热度榜",
+    titleEn: "Top Shooter Games (FPS / TPS)",
     group: "core",
     description: "第一人称与第三人称射击、战术竞技及合作刷宝射击的当前 Steam 热销前十。",
+    descriptionEn: "Top 10 best-selling Steam first- and third-person shooters, tactical competitive titles, and co-op looter shooters.",
     sourceUrl: "https://store.steampowered.com/tags/zh-cn/%E5%B0%84%E5%87%BB/",
+    sourceUrlEn: "https://store.steampowered.com/tags/en/Shooter/",
     mustTagIds: [[1774]],
     primaryTagIds: [1774, 1663, 3814],
     primaryTopN: 7,
@@ -70,10 +111,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "arpg-souls",
     label: "ARPG与类魂",
+    labelEn: "ARPG & Soulslike",
     title: "动作角色扮演与类魂热度榜",
+    titleEn: "Top Action RPG & Soulslike Games",
     group: "core",
     description: "主打高强度动作对抗、构筑养成与 Boss 攻略的 ARPG 与类魂游戏前十。",
+    descriptionEn: "Top 10 best-selling Steam action RPGs and Soulslike titles built around demanding combat, builds, and boss fights.",
     sourceUrl: "https://store.steampowered.com/category/rpg_action/",
+    sourceUrlEn: "https://store.steampowered.com/category/rpg_action/?l=english",
     mustTagIds: [[4231, 29482]],
     primaryTagIds: [4231, 29482],
     primaryTopN: 7,
@@ -81,10 +126,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "platformer",
     label: "平台跳跃与银河城",
+    labelEn: "Platformer & Metroidvania",
     title: "平台跳跃与类银河城热度榜",
+    titleEn: "Top Platformer & Metroidvania Games",
     group: "core",
     description: "注重跑酷手感、精密跳跃与箱庭地图连通设计的横版与 3D 平台作品前十。",
+    descriptionEn: "Top 10 best-selling Steam 2D and 3D platformers and Metroidvanias emphasizing precision movement and interconnected worlds.",
     sourceUrl: "https://store.steampowered.com/category/arcade_rhythm/",
+    sourceUrlEn: "https://store.steampowered.com/category/arcade_rhythm/?l=english",
     mustTagIds: [[1625, 1628, 5379, 3877]],
     primaryTagIds: [1625, 1628, 5379, 3877],
     primaryTopN: 7,
@@ -92,10 +141,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "strategy",
     label: "策略战棋",
+    labelEn: "Strategy & Tactics",
     title: "策略与战棋游戏热度榜",
+    titleEn: "Top Strategy & Tactics Games",
     group: "world",
     description: "涵盖即时战略、大战略推演、回合战棋与塔防布局的 Steam 策略热销前十。",
+    descriptionEn: "Top 10 best-selling Steam real-time strategy, grand strategy, turn-based tactics, and tower defense games.",
     sourceUrl: "https://store.steampowered.com/category/strategy/",
+    sourceUrlEn: "https://store.steampowered.com/category/strategy/?l=english",
     mustTagIds: [[9]],
     primaryTagIds: [9, 1676, 1677, 4364, 17305],
     primaryTopN: 7,
@@ -103,10 +156,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "adventure",
     label: "冒险叙事",
+    labelEn: "Adventure & Narrative",
     title: "冒险与剧情叙事热度榜",
+    titleEn: "Top Adventure & Story-Rich Games",
     group: "world",
     description: "以世界探索、剧情演绎与角色命运抉择见长的冒险与叙事向游戏前十。",
+    descriptionEn: "Top 10 best-selling Steam narrative adventures centered on exploration, story, and player choice.",
     sourceUrl: "https://store.steampowered.com/category/adventure/",
+    sourceUrlEn: "https://store.steampowered.com/category/adventure/?l=english",
     mustTagIds: [[21], [1742]],
     primaryTagIds: [21, 1742, 4106],
     primaryTopN: 7,
@@ -114,10 +171,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "open-world",
     label: "开放世界与沙盒",
+    labelEn: "Open World & Sandbox",
     title: "开放世界与沙盒热度榜",
+    titleEn: "Top Open World & Sandbox Games",
     group: "world",
     description: "具备大型无缝地图探索、高度自由交互或沙盒创造规则的 Steam 热销前十。",
+    descriptionEn: "Top 10 best-selling Steam open-world and sandbox games offering expansive exploration and systemic freedom.",
     sourceUrl: "https://store.steampowered.com/tags/zh-cn/%E5%BC%80%E6%94%BE%E4%B8%96%E7%95%8C/",
+    sourceUrlEn: "https://store.steampowered.com/tags/en/Open%20World/",
     mustTagIds: [[1695, 3810]],
     excludeTagIds: [9130, 701],
     primaryTagIds: [1695, 3810],
@@ -126,10 +187,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "simulation",
     label: "模拟经营",
+    labelEn: "Simulation & Management",
     title: "模拟与经营管理热度榜",
+    titleEn: "Top Simulation & Management Games",
     group: "world",
     description: "城镇建设、殖民地管理、商业模拟及硬核驾驶载具模拟游戏热销前十。",
+    descriptionEn: "Top 10 best-selling Steam city builders, colony sims, tycoon management, and vehicle simulation games.",
     sourceUrl: "https://store.steampowered.com/category/simulation/",
+    sourceUrlEn: "https://store.steampowered.com/category/simulation/?l=english",
     mustTagIds: [[599], [12472]],
     primaryTagIds: [599, 12472, 8945, 10235],
     primaryTopN: 7,
@@ -137,10 +202,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "survival",
     label: "生存建造",
+    labelEn: "Survival & Crafting",
     title: "生存与建造制作热度榜",
+    titleEn: "Top Survival & Crafting Games",
     group: "world",
     description: "主打资源采集、基地搭建与环境压力对抗的生存建造类作品 Steam 前十。",
+    descriptionEn: "Top 10 best-selling Steam survival and base-building games centered on gathering, crafting, and endurance.",
     sourceUrl: "https://store.steampowered.com/category/survival/",
+    sourceUrlEn: "https://store.steampowered.com/category/survival/?l=english",
     mustTagIds: [[1100689, 1702], [1662]],
     primaryTagIds: [1100689, 1662, 1643, 1702],
     primaryTopN: 7,
@@ -148,10 +217,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "sports-racing",
     label: "体育竞速",
+    labelEn: "Sports & Racing",
     title: "体育与竞速游戏热度榜",
+    titleEn: "Top Sports & Racing Games",
     group: "competitive",
     description: "足球、篮球等主流球类运动，以及开放公路和专业赛道竞速游戏前十。",
+    descriptionEn: "Top 10 best-selling Steam team sports, motorsport, and arcade or sim racing games.",
     sourceUrl: "https://store.steampowered.com/category/sports_and_racing/",
+    sourceUrlEn: "https://store.steampowered.com/category/sports_and_racing/?l=english",
     mustTagIds: [[701, 699]],
     primaryTagIds: [701, 699],
     primaryTopN: 7,
@@ -159,10 +232,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "fighting",
     label: "格斗",
+    labelEn: "Fighting",
     title: "格斗游戏热度榜",
+    titleEn: "Top Fighting Games",
     group: "competitive",
     description: "2D 与 3D 竞技格斗、武术对决及动作对拆游戏当前 Steam 热销前十。",
+    descriptionEn: "Top 10 best-selling Steam 2D/3D competitive fighters and martial arts brawlers.",
     sourceUrl: "https://store.steampowered.com/category/fighting_martial_arts/",
+    sourceUrlEn: "https://store.steampowered.com/category/fighting_martial_arts/?l=english",
     mustTagIds: [[1743, 4736, 6506]],
     primaryTagIds: [1743, 4736, 6506],
     primaryTopN: 7,
@@ -170,10 +247,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "coop-party",
     label: "多人合作与派对",
+    labelEn: "Co-op & Party",
     title: "多人合作与派对游戏热度榜",
+    titleEn: "Top Co-op & Party Games",
     group: "competitive",
     description: "适合与好友在线联机或本地同屏协作闯关的欢乐多人派对作品前十。",
+    descriptionEn: "Top 10 best-selling Steam online co-op and couch party games built for playing with friends.",
     sourceUrl: "https://store.steampowered.com/category/multiplayer_coop/",
+    sourceUrlEn: "https://store.steampowered.com/category/multiplayer_coop/?l=english",
     mustTagIds: [[3841, 4508, 1685]],
     excludeTagIds: [9130, 701, 1663],
     primaryTagIds: [3841, 4508, 1685, 3843],
@@ -182,10 +263,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "mmo",
     label: "大型多人在线",
+    labelEn: "MMO",
     title: "大型多人在线（MMO）热度榜",
+    titleEn: "Top MMO Games",
     group: "competitive",
     description: "持续运营世界观与大型多人社交玩法的网游及大型线上共斗作品前十。",
+    descriptionEn: "Top 10 best-selling Steam massively multiplayer online games with persistent worlds and large-scale co-op.",
     sourceUrl: "https://store.steampowered.com/tags/zh-cn/%E5%A4%A7%E5%9E%8B%E5%A4%9A%E4%BA%BA%E5%9C%A8%E7%BA%BF/",
+    sourceUrlEn: "https://store.steampowered.com/tags/en/Massively%20Multiplayer/",
     mustTagIds: [[128, 1754]],
     primaryTagIds: [128, 1754],
     primaryTopN: 7,
@@ -193,10 +278,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "roguelike",
     label: "肉鸽",
+    labelEn: "Roguelike & Roguelite",
     title: "肉鸽（Roguelike / Roguelite）热度榜",
+    titleEn: "Top Roguelike & Roguelite Games",
     group: "specialty",
     description: "随机生成关卡、局内构筑组合与高重玩价值的动作和策略肉鸽前十。",
+    descriptionEn: "Top 10 best-selling Steam roguelikes and roguelites featuring procedural runs, synergies, and high replayability.",
     sourceUrl: "https://store.steampowered.com/category/rogue_like_rogue_lite/",
+    sourceUrlEn: "https://store.steampowered.com/category/rogue_like_rogue_lite/?l=english",
     mustTagIds: [[3959, 1716, 42804, 1091588]],
     primaryTagIds: [3959, 1716, 42804, 1091588],
     primaryTopN: 7,
@@ -204,10 +293,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "card-board",
     label: "卡牌桌游",
+    labelEn: "Card & Board",
     title: "卡牌构筑与桌上游戏热度榜",
+    titleEn: "Top Deckbuilder & Board Games",
     group: "specialty",
     description: "集换式对战、卡组构筑爬塔、战棋桌游及牌类竞技 Steam 热销前十。",
+    descriptionEn: "Top 10 best-selling Steam deckbuilders, trading card battlers, and digital tabletop games.",
     sourceUrl: "https://store.steampowered.com/category/strategy_card_board/",
+    sourceUrlEn: "https://store.steampowered.com/category/strategy_card_board/?l=english",
     mustTagIds: [[1666, 32322, 17389, 1091588]],
     primaryTagIds: [1666, 32322, 17389, 1091588, 33572],
     primaryTopN: 7,
@@ -215,10 +308,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "horror",
     label: "恐怖惊悚",
+    labelEn: "Horror",
     title: "恐怖与生存惊悚热度榜",
+    titleEn: "Top Horror & Survival Thriller Games",
     group: "specialty",
     description: "包含单人心理恐怖、资源管理生存恐怖及多人合作灵异探险热销前十。",
+    descriptionEn: "Top 10 best-selling Steam psychological horror, survival horror, and co-op supernatural thrillers.",
     sourceUrl: "https://store.steampowered.com/category/horror/",
+    sourceUrlEn: "https://store.steampowered.com/category/horror/?l=english",
     mustTagIds: [[1667, 1721, 3978]],
     primaryTagIds: [1667, 1721, 3978],
     primaryTopN: 7,
@@ -226,10 +323,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "puzzle",
     label: "解谜推理",
+    labelEn: "Puzzle & Detective",
     title: "解谜与推理游戏热度榜",
+    titleEn: "Top Puzzle & Mystery Games",
     group: "specialty",
     description: "围绕空间机制谜题、逻辑推演及侦探破案为核心体验的 Steam 热销前十。",
+    descriptionEn: "Top 10 best-selling Steam spatial puzzle, logic deduction, and detective mystery games.",
     sourceUrl: "https://store.steampowered.com/category/puzzle_matching/",
+    sourceUrlEn: "https://store.steampowered.com/category/puzzle_matching/?l=english",
     mustTagIds: [[1664]],
     primaryTagIds: [1664, 5537, 5716],
     primaryTopN: 7,
@@ -237,10 +338,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "music-rhythm",
     label: "音乐节奏",
+    labelEn: "Music & Rhythm",
     title: "音乐与节奏游戏热度榜",
+    titleEn: "Top Music & Rhythm Games",
     group: "specialty",
     description: "结合精准音符判定、韵律动作战斗或轻音乐陪伴的 Steam 音游前十。",
+    descriptionEn: "Top 10 best-selling Steam rhythm action, precision note-chart, and music-driven games.",
     sourceUrl: "https://store.steampowered.com/tags/zh-cn/%E8%8A%82%E5%A5%8F/",
+    sourceUrlEn: "https://store.steampowered.com/tags/en/Rhythm/",
     mustTagIds: [[1752, 1621]],
     primaryTagIds: [1752, 1621],
     primaryTopN: 7,
@@ -248,10 +353,14 @@ export const GENRE_RANKINGS: readonly GenreRankingConfig[] = [
   {
     slug: "vr",
     label: "VR 游戏",
+    labelEn: "VR",
     title: "VR 虚拟现实游戏热度榜",
+    titleEn: "Top VR Games",
     group: "specialty",
     description: "专为头显交互打造或原生支持 VR 沉浸游玩的 Steam 热门作品前十。",
+    descriptionEn: "Top 10 best-selling Steam VR-native and headset-supported immersive games.",
     sourceUrl: "https://store.steampowered.com/vr/",
+    sourceUrlEn: "https://store.steampowered.com/vr/?l=english",
     mustTagIds: [[21978]],
     primaryTagIds: [21978],
     primaryTopN: 7,

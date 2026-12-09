@@ -421,16 +421,28 @@ for (const failure of ["none", "process", "connection"] as const) test(`cross-pr
 });
 
 
-test("Steam price watch rejects a non-CNY response", async () => {
+test("Steam price watch rejects mismatched region currencies and non-CNY/USD responses", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   config.dataDir = dir;
-  globalThis.fetch = async (input) => String(input).includes("GetMostPlayedGames")
-    ? Response.json({ response: { ranks: [{ appid: 1 }] } })
-    : Response.json({ 1: { success: true, data: { name: "Game", price_overview: { currency: "USD", initial: 100, final: 50 } } } });
-  try { await assert.rejects(refreshSteamPrices(), /no prices/); }
-  finally { globalThis.fetch = originalFetch; config.dataDir = originalDir; await rm(dir, { recursive: true, force: true }); }
+  // Returns USD regardless of cc -> CN rejects it, US accepts it; then EUR for both -> both fail.
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("GetMostPlayedGames")) return Response.json({ response: { ranks: [{ appid: 1 }] } });
+    return Response.json({ 1: { success: true, data: { name: "Game", price_overview: { currency: "USD", initial: 100, final: 50, discount_percent: 50 } } } });
+  };
+  try {
+    const snap = await refreshSteamPrices();
+    assert.deepEqual(snap.steam, [], "CN rejects USD prices");
+    assert.equal(snap.en?.steam.length, 1, "US accepts USD prices");
+    assert.equal(snap.en?.steam[0]?.currency, "USD");
+
+    globalThis.fetch = async (input) => String(input).includes("GetMostPlayedGames")
+      ? Response.json({ response: { ranks: [{ appid: 1 }] } })
+      : Response.json({ 1: { success: true, data: { name: "Game", price_overview: { currency: "EUR", initial: 100, final: 50 } } } });
+    await assert.rejects(refreshSteamPrices(), /no prices/);
+  } finally { globalThis.fetch = originalFetch; config.dataDir = originalDir; await rm(dir, { recursive: true, force: true }); }
 });
 
 test("invalid Epic feed does not erase the previous snapshot or mark success", async () => {
@@ -753,6 +765,149 @@ test("Steam store lows keep top-seller order and accept only CNY games at or bel
     assert.ok(deal.image?.url.includes("/111/"));
     assert.ok(snapshot.lowsFetchedAt && Number.isFinite(Date.parse(snapshot.lowsFetchedAt)));
     assert.deepEqual((await loadOffers()).steamLows.map((entry) => entry.appid), [444, 111]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.ITAD_API_KEY;
+    else process.env.ITAD_API_KEY = originalKey;
+  }
+});
+
+test("dual-region offers fetch US/USD/EN and CN/CNY/ZH independently with single-region failure isolation", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.ITAD_API_KEY;
+  process.env.ITAD_API_KEY = "test-itad-key";
+  const id1 = "018d937f-21e1-728e-86d7-9acb3c59f2bb";
+  let failUs = false;
+  let failCn = false;
+  const future = new Date(Date.now() + 86_400_000).toISOString();
+  const futureSec = Math.floor(Date.now() / 1000) + 3 * 86400;
+  const row = (appid: number, title: string, pct: number, final: number, original: number, currency: string) =>
+    `<a class="search_result_row" data-ds-appid="${appid}"><span class="title">${title}</span>`
+    + `<span class="discount_pct">-${pct}%</span><div class="discount_original_price">${currency}${(original / 100).toFixed(2)}</div>`
+    + `<div class="discount_final_price">${currency}${(final / 100).toFixed(2)}</div>`
+    + `<div class="search_price_discount_combined" data-price-final="${final}"></div>`
+    + `<img src="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/capsule.jpg"></a>`;
+
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    const isUs = url.searchParams.get("country") === "US" || url.searchParams.get("cc") === "us"
+      || (url.searchParams.get("input_json")?.includes('"US"') ?? false);
+    const isCn = url.searchParams.get("country") === "CN" || url.searchParams.get("cc") === "cn"
+      || (url.searchParams.get("input_json")?.includes('"CN"') ?? false);
+    if ((isUs && failUs) || (isCn && failCn)) {
+      if (url.pathname.includes("search/results")) return Response.json({ total_count: 1, results_html: "" });
+      return new Response("region down", { status: 503 });
+    }
+
+    if (url.pathname.includes("freeGamesPromotions")) {
+      return Response.json({
+        data: {
+          Catalog: {
+            searchStore: {
+              elements: [{
+                title: isUs ? "Epic US Game" : "Epic 国区游戏",
+                productSlug: "epic-dual",
+                price: { totalPrice: { originalPrice: isUs ? 1999 : 6800, discountPrice: 0, currencyCode: isUs ? "USD" : "CNY" } },
+                promotions: { promotionalOffers: [{ promotionalOffers: [{ startDate: "2020-01-01T00:00:00Z", endDate: future }] }] },
+              }],
+            },
+          },
+        },
+      });
+    }
+    if (url.pathname.includes("GetMostPlayedGames")) return Response.json({ response: { ranks: [{ appid: 620 }] } });
+    if (url.pathname.includes("appdetails")) {
+      return Response.json({
+        620: {
+          success: true,
+          data: {
+            name: isUs ? "Portal 2 US" : "传送门 2",
+            price_overview: { currency: isUs ? "USD" : "CNY", initial: isUs ? 999 : 4200, final: isUs ? 199 : 840, discount_percent: 80 },
+          },
+        },
+      });
+    }
+    if (url.pathname.includes("search/results") && url.searchParams.get("maxprice") === "free") {
+      return Response.json({
+        total_count: 1,
+        results_html: row(101, isUs ? "Free US" : "限免国区", 100, 0, isUs ? 1499 : 5800, isUs ? "$" : "¥"),
+      });
+    }
+    if (url.pathname.includes("IStoreBrowseService")) {
+      return Response.json({
+        response: {
+          store_items: [{
+            appid: 101, type: 0, name: isUs ? "Free US" : "限免国区",
+            best_purchase_option: {
+              packageid: 5001, final_price_in_cents: "0", original_price_in_cents: isUs ? "1499" : "5800",
+              formatted_final_price: isUs ? "$0.00" : "¥0.00", formatted_original_price: isUs ? "$14.99" : "¥58.00",
+              is_free_to_keep: true, free_to_keep_ends: futureSec,
+            },
+          }],
+        },
+      });
+    }
+    if (url.pathname.includes("search/results")) {
+      return Response.json({
+        total_count: 1,
+        results_html: row(620, isUs ? "Portal 2 US" : "传送门 2", 80, isUs ? 199 : 840, isUs ? 999 : 4200, isUs ? "$" : "¥"),
+      });
+    }
+    if (url.pathname === "/lookup/id/shop/61/v1") return Response.json({ "app/620": id1 });
+    if (url.pathname === "/games/info/v2") return Response.json({ id: id1, appid: 620, urls: { game: "https://isthereanydeal.com/game/portal-2/" } });
+    if (url.pathname === "/games/storelow/v2") {
+      const country = url.searchParams.get("country");
+      return Response.json([{
+        id: id1,
+        lows: [{
+          shop: { id: 61 },
+          price: country === "US" ? { amount: 1.99, amountInt: 199, currency: "USD" } : { amount: 8.4, amountInt: 840, currency: "CNY" },
+          timestamp: "2026-01-01T00:00:00Z",
+        }],
+      }]);
+    }
+    throw new Error(`unexpected request ${url}`);
+  };
+  try {
+    await refreshFreeOffers();
+    await refreshSteamFreeOffers();
+    await refreshSteamPrices();
+    await refreshSteamStoreLows();
+    const both = await loadOffers();
+    assert.equal(both.regions?.zh.free[0]?.url, "https://store.epicgames.com/zh-CN/p/epic-dual");
+    assert.equal(both.regions?.en.free[0]?.url, "https://store.epicgames.com/en-US/p/epic-dual");
+    assert.equal(both.regions?.en.free.find((f) => f.sourceId === "steam")?.currency, "USD");
+    assert.equal(both.regions?.zh.free.find((f) => f.sourceId === "steam")?.currency, "CNY");
+    assert.equal(both.regions?.en.steam[0]?.currency, "USD");
+    assert.equal(both.regions?.en.steam[0]?.historicalLow?.country, "US");
+    assert.equal(both.regions?.zh.steam[0]?.currency, "CNY");
+    assert.equal(both.regions?.zh.steam[0]?.historicalLow?.country, "CN");
+    assert.equal(both.regions?.en.steamLows[0]?.currency, "USD");
+    assert.equal(both.regions?.zh.steamLows[0]?.currency, "CNY");
+
+    // US fails while CN succeeds: US retains prior snapshot & marks error, CN stays healthy.
+    failUs = true;
+    await refreshFreeOffers();
+    await refreshSteamPrices();
+    await refreshSteamStoreLows();
+    const afterUsFail = await loadOffers();
+    assert.equal(afterUsFail.regions?.en.free.length, 2, "US retains previous free offers");
+    assert.equal(afterUsFail.regions?.en.freeSources?.find((s) => s.id === "epic")?.status, "error");
+    assert.equal(afterUsFail.regions?.en.steam[0]?.currency, "USD", "US retains previous Steam prices");
+    assert.equal(afterUsFail.regions?.en.steamLows[0]?.currency, "USD", "US retains previous Steam lows");
+    assert.equal(afterUsFail.regions?.zh.freeSources?.find((s) => s.id === "epic")?.status, "ok");
+
+    // CN fails while US succeeds: CN retains prior snapshot & marks error, US updates cleanly.
+    failUs = false;
+    failCn = true;
+    await refreshFreeOffers();
+    await refreshSteamPrices();
+    await refreshSteamStoreLows();
+    const afterCnFail = await loadOffers();
+    assert.equal(afterCnFail.regions?.zh.free.length, 2, "CN retains previous free offers");
+    assert.equal(afterCnFail.regions?.zh.freeSources?.find((s) => s.id === "epic")?.status, "error");
+    assert.equal(afterCnFail.regions?.zh.steam[0]?.currency, "CNY");
+    assert.equal(afterCnFail.regions?.en.freeSources?.find((s) => s.id === "epic")?.status, "ok");
   } finally {
     globalThis.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.ITAD_API_KEY;

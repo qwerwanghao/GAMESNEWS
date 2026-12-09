@@ -1,11 +1,14 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { IntentLink } from "../components/ui/IntentLink";
+import { pickLocalized, type SiteLang } from "@aihot/contracts/locale";
 import type { ChangelogRelease, ChangelogResponse } from "@aihot/contracts/site";
-import { SITE } from "@aihot/site";
+import { siteCopy } from "@aihot/site";
 import { useLoaderData } from "react-router";
+import type { Route } from "./+types/changelog";
 import { apiGet, cachedPage } from "../lib/api.server";
+import { metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageReuse } from "../lib/page-reuse";
-import { pageMeta } from "../lib/seo";
+import { pageMeta, titled } from "../lib/seo";
 import { setChangelogSeen } from "../lib/local-state";
 import { AsideCard, ReadingLayout } from "../components/ui/Page";
 import { IconChevronRight } from "../components/icons";
@@ -13,7 +16,7 @@ import { Inline, dateHeading } from "../features/changelog/text";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";
 
-export const handle: Screen = { tab: "me", name: "更新日志" };
+export const handle: Screen = { tab: "me", name: "更新日志", nameEn: "Changelog" };
 export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
@@ -23,18 +26,42 @@ export async function loader({ request }: { request: Request }) {
   return cachedPage(300, await apiGet<ChangelogResponse>("/api/site/changelog", { signal: request.signal }));
 }
 
-export function meta() {
-  return pageMeta({ title: "更新日志", description: `${SITE.name} 的功能更新、优化、公告与下线记录。`, path: "/changelog", image: "/og/pages/changelog.png" });
+export function meta({ matches, location }: Route.MetaArgs) {
+  const lang = metaLang(matches, location);
+  const site = siteCopy(lang);
+  return pageMeta({
+    title: lang === "en" ? "Changelog" : "更新日志",
+    description: lang === "en"
+      ? `Feature releases, improvements, bug fixes, notices, and retirements on ${site.name}.`
+      : `${site.name} 的功能更新、优化、公告与下线记录。`,
+    path: "/changelog",
+    image: "/og/pages/changelog.png",
+    lang,
+  });
 }
 
 const KIND_DOT: Record<Release["kind"], string> = {
   更新: "bg-accent",
   优化: "bg-ok",
+  修复: "bg-accent",
   公告: "bg-amber",
   下线: "bg-ink-4",
 };
 
+const KIND_EN: Record<Release["kind"], string> = {
+  更新: "Update",
+  优化: "Improvement",
+  修复: "Fix",
+  公告: "Notice",
+  下线: "Removed",
+};
+
+function kindLabel(kind: Release["kind"], lang: SiteLang): string {
+  return lang === "en" ? KIND_EN[kind] : kind;
+}
+
 const KINDS = Object.keys(KIND_DOT) as Release["kind"][];
+const MONTHS_EN = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function ReleaseBody({ lines }: { lines: string[] }) {
   const blocks: Array<string | string[]> = [];
@@ -66,8 +93,8 @@ function ReleaseBody({ lines }: { lines: string[] }) {
 }
 
 /** One date's releases in a card; `id` is the jump target of the month index. */
-function Day({ date, releases, id }: { date: string; releases: Release[]; id?: string }) {
-  const h = dateHeading(date);
+function Day({ date, releases, id, lang }: { date: string; releases: Release[]; id?: string; lang: SiteLang }) {
+  const h = dateHeading(date, lang);
   return (
     <section id={id} className="card scroll-mt-[calc(var(--bar-h)+1.5rem)] px-5 lg:px-7">
       <h2 className="flex items-baseline gap-3 border-b border-line-soft py-4">
@@ -77,26 +104,34 @@ function Day({ date, releases, id }: { date: string; releases: Release[]; id?: s
         <span className="text-[12px] text-ink-4">{h.weekday}</span>
       </h2>
       <ol>
-        {releases.map((r) => (
-          <li
-            key={`${r.date}-${r.time}-${r.title}`}
-            data-changelog-kind={r.kind}
-            className={`grid gap-x-8 gap-y-2 border-b border-line-soft py-5 last:border-b-0 sm:grid-cols-[88px_minmax(0,1fr)] ${r.urgent ? "-mx-5 border-l-4 border-l-hot bg-hot-soft pl-4 pr-5 lg:-mx-7 lg:pl-6 lg:pr-7" : ""}`}
-          >
-            <div className="flex items-center gap-3 sm:block">
-              <span className="mono block text-[12.5px] text-ink-3">{r.time}</span>
-              <span className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-4 sm:mt-1.5">
-                <span className={`size-1.5 rounded-full ${r.urgent ? "bg-hot" : KIND_DOT[r.kind]}`} aria-hidden="true" />
-                {r.kind}
-              </span>
-            </div>
-            <article className={`min-w-0 sm:border-l sm:pl-8 ${r.urgent ? "sm:border-hot/40" : "sm:border-line"}`}>
-              {r.urgent && <span className="mb-2 inline-flex rounded-full bg-hot px-2.5 py-0.5 text-[12px] font-semibold text-white">重要</span>}
-              <h3 className={`text-[15px] font-bold leading-snug ${r.urgent ? "text-hot" : "text-ink"}`}>{r.title}</h3>
-              <ReleaseBody lines={r.body} />
-            </article>
-          </li>
-        ))}
+        {releases.map((r) => {
+          const title = pickLocalized(lang, r.titleEn, r.title) ?? r.title;
+          const body = lang === "en" && r.bodyEn?.length ? r.bodyEn : r.body;
+          return (
+            <li
+              key={`${r.date}-${r.time}-${r.title}`}
+              data-changelog-kind={r.kind}
+              className={`grid gap-x-8 gap-y-2 border-b border-line-soft py-5 last:border-b-0 sm:grid-cols-[88px_minmax(0,1fr)] ${r.urgent ? "-mx-5 border-l-4 border-l-hot bg-hot-soft pl-4 pr-5 lg:-mx-7 lg:pl-6 lg:pr-7" : ""}`}
+            >
+              <div className="flex items-center gap-3 sm:block">
+                <span className="mono block text-[12.5px] text-ink-3">{r.time}</span>
+                <span className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-4 sm:mt-1.5">
+                  <span className={`size-1.5 rounded-full ${r.urgent ? "bg-hot" : KIND_DOT[r.kind]}`} aria-hidden="true" />
+                  {kindLabel(r.kind, lang)}
+                </span>
+              </div>
+              <article className={`min-w-0 sm:border-l sm:pl-8 ${r.urgent ? "sm:border-hot/40" : "sm:border-line"}`}>
+                {r.urgent && (
+                  <span className="mb-2 inline-flex rounded-full bg-hot px-2.5 py-0.5 text-[12px] font-semibold text-white">
+                    {t(lang, "Important", "重要")}
+                  </span>
+                )}
+                <h3 className={`text-[15px] font-bold leading-snug ${r.urgent ? "text-hot" : "text-ink"}`}>{title}</h3>
+                <ReleaseBody lines={body} />
+              </article>
+            </li>
+          );
+        })}
       </ol>
     </section>
   );
@@ -113,7 +148,7 @@ const SITE_FEATURE = Object.values(import.meta.glob<FeatureDrawing>("../../../..
  * the first one carrying the date's anchor, above a card of the date's other releases; `body` stays the
  * short form.
  */
-function FeatureDay({ date, releases, Drawing }: { date: string; releases: Release[]; Drawing: FeatureDrawing }) {
+function FeatureDay({ date, releases, Drawing, lang }: { date: string; releases: Release[]; Drawing: FeatureDrawing; lang: SiteLang }) {
   const features = releases.filter((r) => r.feature);
   const plain = releases.filter((r) => !r.feature);
   return (
@@ -121,12 +156,14 @@ function FeatureDay({ date, releases, Drawing }: { date: string; releases: Relea
       {features.map((r, i) => (
         <Drawing key={`${r.date}-${r.time}`} release={r} id={i === 0 ? `d-${date}` : undefined} />
       ))}
-      {plain.length > 0 && <Day date={date} releases={plain} />}
+      {plain.length > 0 && <Day date={date} releases={plain} lang={lang} />}
     </>
   );
 }
 
 export default function ChangelogPage() {
+  const lang = useLang();
+  useDocumentTitle(titled(t(lang, "Changelog", "更新日志"), lang));
   const data = useLoaderData<typeof loader>();
   useEffect(() => setChangelogSeen(data.latestVersion), [data.latestVersion]);
   const [kind, setKind] = useState<Release["kind"] | null>(null);
@@ -139,12 +176,13 @@ export default function ChangelogPage() {
     month.count += releases.length;
     months.set(date.slice(0, 7), month);
   }
+  const availableKinds = KINDS.filter((k) => data.releases.some((r) => r.kind === k));
 
   const aside = (
     <>
-      <AsideCard title="按类型看" className="hidden side:block">
+      <AsideCard title={t(lang, "Filter by type", "按类型看")} className="hidden side:block">
         <div className="-mx-2 -mb-1">
-          {[null, ...KINDS].map((k) => (
+          {[null, ...availableKinds].map((k) => (
             <button
               key={k ?? "all"}
               type="button"
@@ -154,29 +192,32 @@ export default function ChangelogPage() {
               className={`flex w-full items-center gap-2.5 rounded-control px-2 py-2 text-left text-[13.5px] transition-colors ${kind === k ? "bg-well font-medium text-ink" : "text-ink-2 hover:bg-bg-sunk hover:text-ink"}`}
             >
               <span className={`size-1.5 rounded-full ${k ? KIND_DOT[k] : "bg-ink-2"}`} aria-hidden="true" />
-              <span className="flex-1">{k ?? "全部"}</span>
+              <span className="flex-1">{k ? kindLabel(k, lang) : t(lang, "All", "全部")}</span>
               <span className="num text-[12px] text-ink-4">{k ? data.releases.filter((r) => r.kind === k).length : data.releases.length}</span>
             </button>
           ))}
         </div>
       </AsideCard>
-      <AsideCard title="按月份" className="hidden side:block">
-        <nav aria-label="按月份" className="-mx-2 -mb-1">
+      <AsideCard title={t(lang, "By month", "按月份")} className="hidden side:block">
+        <nav aria-label={t(lang, "By month", "按月份")} className="-mx-2 -mb-1">
           {[...months.entries()].map(([month, m]) => {
             const [y, mo] = month.split("-").map(Number) as [number, number];
             return (
               <a key={month} href={`#d-${m.first}`} className="flex items-center justify-between rounded-control px-2 py-2 text-[13.5px] text-ink-2 transition-colors hover:bg-bg-sunk hover:text-ink">
-                {y} 年 {mo} 月<span className="num text-[12px] text-ink-4">{m.count} 条</span>
+                <span>{lang === "en" ? `${MONTHS_EN[mo]} ${y}` : `${y} 年 ${mo} 月`}</span>
+                <span className="num text-[12px] text-ink-4">{lang === "en" ? m.count : `${m.count} 条`}</span>
               </a>
             );
           })}
         </nav>
       </AsideCard>
       <div data-changelog-feedback="">
-        <AsideCard title="有想法或遇到问题">
-          <p className="text-[13px] leading-[1.75] text-ink-3">想要的功能、用着不顺的地方，都可以在反馈页告诉我们。</p>
+        <AsideCard title={t(lang, "Ideas or issues?", "有想法或遇到问题")}>
+          <p className="text-[13px] leading-[1.75] text-ink-3">
+            {t(lang, "Feature requests or rough edges? Let us know on the feedback page.", "想要的功能、用着不顺的地方，都可以在反馈页告诉我们。")}
+          </p>
           <IntentLink viewTransition to="/feedback" className="mt-3 inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline">
-            去反馈 <IconChevronRight size={14} />
+            {t(lang, "Send feedback", "去反馈")} <IconChevronRight size={14} />
           </IntentLink>
         </AsideCard>
       </div>
@@ -185,16 +226,18 @@ export default function ChangelogPage() {
 
   return (
     <>
-    <PhoneBar back={{ to: "/more", label: "我的" }} title="更新日志" />
+    <PhoneBar back={{ to: "/more", label: t(lang, "More", "我的") }} title={t(lang, "Changelog", "更新日志")} />
     <ReadingLayout aside={aside}>
       <header className="pb-6">
-        <h1 data-page-title="" className="text-[24px] font-semibold leading-[1.3] text-ink">更新日志</h1>
-        <p className="mt-1.5 text-[13px] text-ink-3">新功能、调整、下线，都写在这里。</p>
+        <h1 data-page-title="" className="text-[24px] font-semibold leading-[1.3] text-ink">{t(lang, "Changelog", "更新日志")}</h1>
+        <p className="mt-1.5 text-[13px] text-ink-3">
+          {t(lang, "New features, improvements, fixes, and retirements.", "新功能、调整、下线，都写在这里。")}
+        </p>
       </header>
       <div className="space-y-4">
         {[...groups.entries()].map(([date, releases]) => {
-          if (SITE_FEATURE && releases.some((r) => r.feature)) return <FeatureDay key={date} date={date} releases={releases} Drawing={SITE_FEATURE} />;
-          return <Day key={date} id={`d-${date}`} date={date} releases={releases} />;
+          if (SITE_FEATURE && releases.some((r) => r.feature)) return <FeatureDay key={date} date={date} releases={releases} Drawing={SITE_FEATURE} lang={lang} />;
+          return <Day key={date} id={`d-${date}`} date={date} releases={releases} lang={lang} />;
         })}
       </div>
     </ReadingLayout>

@@ -122,7 +122,7 @@ test("a presentation-only source update repairs original and translated bodies w
   const [before] = await sql`SELECT revision,content_hash,processing_state,grouping_status,timeline_at FROM articles WHERE id=${articleId}`;
   const [publication] = await sql`SELECT revision,selected,fact_id,story_id FROM publications WHERE article_id=${articleId}`;
   const calls = provider.hits();
-  const oldFeed = await app.inject({ method: "GET", url: "/feed/full.xml" });
+  const oldFeed = await app.inject({ method: "GET", url: "/feed/zh/full.xml" });
   const result = await upsertMaterial({ ...material, bodyHtml: afterHtml, media: [{ kind: "image", url: "https://example.com/chart.png" }] });
   assert.equal(result.revised, false);
   const body = (await detail(articleId)).body;
@@ -136,7 +136,7 @@ test("a presentation-only source update repairs original and translated bodies w
   assert.equal(markdown.statusCode, 200);
   assert.match(markdown.body, /chart\.png/);
   assert.match(markdown.body, /example.com\/docs/);
-  const feed = await app.inject({ method: "GET", url: "/feed/full.xml", headers: { "if-none-match": oldFeed.headers.etag! } });
+  const feed = await app.inject({ method: "GET", url: "/feed/zh/full.xml", headers: { "if-none-match": oldFeed.headers.etag! } });
   assert.equal(feed.statusCode, 200, "the unchanged semantic revision still changes the full-feed ETag");
   const feedItem = feed.body.split("<item>").find(item => item.includes(`<guid isPermaLink="false">${articleId}</guid>`));
   assert.match(feedItem ?? "", /chart\.png/);
@@ -485,7 +485,7 @@ test("a selected X long article is translated as its page shows it: the article,
   assert.ok(!original.body.original.includes('x.com/i/article'), 'the article stands for its link');
   const md = (await app.inject({method:'GET',url:`/items/${long}/markdown`})).body;
   assert.match(md, /## 正文 · 中文译文[\s\S]*价格是二十美元[\s\S]*## 正文 · 原文[\s\S]*The price is twenty dollars/);
-  assert.ok((await app.inject({method:'GET',url:'/feed/full.xml'})).body.includes('价格是二十美元'), 'the full feed carries the complete translation');
+  assert.ok((await app.inject({method:'GET',url:'/feed/zh/full.xml'})).body.includes('价格是二十美元'), 'the full feed carries the complete translation');
 });
 
 test("a post quoting a long-article post gets the quoted words translated, not the article's translation", async () => {
