@@ -44,7 +44,7 @@ after(() => web.stop());
 function masthead(html: string): string {
   const header = /<header class="pt-5 lg:pt-0">([\s\S]*?)<\/header>/.exec(html);
   assert.ok(header, "the report masthead is rendered");
-  return header[1]!.replace(/<[^>]+>/g, "");
+  return header[1]!.replace(/<[^>]+>/g, " ");
 }
 
 for (const kind of kinds) {
@@ -52,8 +52,12 @@ for (const kind of kinds) {
     const response = await fetch(`${web.origin}/${kind}`);
     assert.equal(response.status, 200, web.logs());
     const visible = masthead(await response.text());
-    assert.match(visible, /第\s*405\s*期/);
-    assert.doesNotMatch(visible, /第\s*400\s*期/);
+    assert.match(visible, /Issue\s*#405/);
+    assert.doesNotMatch(visible, /Issue\s*#400/);
+
+    const zhResponse = await fetch(`${web.origin}/${kind}?lang=zh`);
+    assert.equal(zhResponse.status, 200);
+    assert.match(masthead(await zhResponse.text()), /第\s*405\s*期/);
   });
 
   test(`the oldest ${kind} issue, outside the navigation, keeps its number`, async () => {
@@ -61,7 +65,7 @@ for (const kind of kinds) {
     assert.ok(!index(kind).some((entry) => entry.key === first));
     const response = await fetch(`${web.origin}/${kind}/${first}`);
     assert.equal(response.status, 200, web.logs());
-    assert.match(masthead(await response.text()), /第\s*1\s*期/);
+    assert.match(masthead(await response.text()), /Issue\s*#1\b/);
   });
 
   test(`the ${kind} calendar labels this issue with its own number and makes up none for others`, () => {
@@ -69,32 +73,42 @@ for (const kind of kinds) {
     const { cells } = periodGrid(kind, first, index(kind), 1);
     const current = cells.find((cell) => cell.key === first)!;
     assert.equal(current.state, "current");
-    assert.match(current.label, /第 1 期/);
+    assert.match(current.label, /Issue #1\b/);
     const unlisted = cells.find((cell) => cell.key === keys[kind][1])!;
-    assert.doesNotMatch(unlisted.label, /第 \d+ 期/, "an issue the navigation does not list gets no number");
+    assert.doesNotMatch(unlisted.label, /Issue #\d+/, "an issue the navigation does not list gets no number");
     assert.equal(issueNumber(index(kind), keys[kind].at(-1)!), 405);
     const stale = periodGrid(kind, first, [{ key: first, issueNumber: 9 }], 10);
-    assert.match(stale.cells.find((cell) => cell.key === first)!.label, /第 10 期/, "the report's own number wins over an older navigation");
+    assert.match(stale.cells.find((cell) => cell.key === first)!.label, /Issue #10\b/, "the report's own number wins over an older navigation");
   });
 }
 
 test("the daily archive counts every issue, as the masthead numbers them", async () => {
   const response = await fetch(`${web.origin}/daily/archive`);
   assert.equal(response.status, 200, web.logs());
-  assert.match(masthead(await response.text()), /共\s*405\s*期/);
+  assert.match(masthead(await response.text()), /405\s*issues/);
+
+  const zhResponse = await fetch(`${web.origin}/daily/archive?lang=zh`);
+  assert.equal(zhResponse.status, 200);
+  assert.match(masthead(await zhResponse.text()), /共\s*405\s*期/);
 });
 
 // On 2 January 2027 the chip for the 31 December issue read "12月31日" and the 1 January issue's "前一日"
 // link "前一日 · 12月31日": both read as 2027's (KKKKhazix/AIHOT#274).
 test("a day of another Beijing year carries its year in the phone chip and the prev/next links", () => {
   const days = [{ key: "2026-12-31", issueNumber: 400, title: "第400期" }, { key: "2027-01-01", issueNumber: 401, title: "第401期" }];
-  assert.equal(chipLabel("daily", "2027-01-02", days, "2027-01-02"), "今天");
-  assert.equal(chipLabel("daily", "2027-01-01", days, "2027-01-02"), "1月1日");
-  assert.equal(chipLabel("daily", "2026-12-31", days, "2027-01-02"), "2026年12月31日");
+  assert.equal(chipLabel("daily", "2027-01-02", days, "2027-01-02"), "Today");
+  assert.equal(chipLabel("daily", "2027-01-01", days, "2027-01-02"), "Jan 1");
+  assert.equal(chipLabel("daily", "2026-12-31", days, "2027-01-02"), "Dec 31, 2026");
   const endOfYear = Date.parse("2026-12-31T23:30:00+08:00");
-  assert.equal(neighbourLabel("daily", "2026-12-30", "prev", endOfYear), "前一日 · 12月30日");
-  assert.equal(neighbourLabel("daily", "2027-01-01", "prev", endOfYear), "前一日 · 2027年1月1日");
+  assert.equal(neighbourLabel("daily", "2026-12-30", "prev", endOfYear), "Previous day · Dec 30");
+  assert.equal(neighbourLabel("daily", "2027-01-01", "prev", endOfYear), "Previous day · Jan 1, 2027");
   const newYear = Date.parse("2027-01-01T08:00:00+08:00");
-  assert.equal(neighbourLabel("daily", "2026-12-31", "prev", newYear), "前一日 · 2026年12月31日");
-  assert.equal(neighbourLabel("daily", "2027-01-02", "next", newYear), "后一日 · 1月2日");
+  assert.equal(neighbourLabel("daily", "2026-12-31", "prev", newYear), "Previous day · Dec 31, 2026");
+  assert.equal(neighbourLabel("daily", "2027-01-02", "next", newYear), "Next day · Jan 2");
+
+  // Chinese locale preserves Chinese month/year formatting across year boundaries.
+  assert.equal(chipLabel("daily", "2027-01-02", days, "2027-01-02", "zh"), "今天");
+  assert.equal(chipLabel("daily", "2026-12-31", days, "2027-01-02", "zh"), "2026年12月31日");
+  assert.equal(neighbourLabel("daily", "2027-01-01", "prev", endOfYear, "zh"), "前一日 · 2027年1月1日");
+  assert.equal(neighbourLabel("daily", "2026-12-31", "prev", newYear, "zh"), "前一日 · 2026年12月31日");
 });

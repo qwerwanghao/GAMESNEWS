@@ -3,9 +3,11 @@
 // (/all?q=…). Below the field: this browser's recent searches, topics to browse and what is hot now.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Form, Link, useLocation, useNavigation } from "react-router";
+import { pickLocalized } from "@aihot/contracts/locale";
 import type { SearchSuggestions } from "@aihot/contracts/site";
 import { IconClose, IconSearch } from "../../components/icons";
 import { inNav } from "../../components/shell/nav";
+import { t, useLang } from "../../lib/i18n";
 import { addRecentSearch, clearRecentSearches, useRecentSearches } from "../../lib/local-state";
 import { useModal } from "../../components/ui/modal";
 import { ContentImage } from "../../components/ui/ContentImage";
@@ -52,6 +54,7 @@ function loadSuggestions() {
 const RANK_COLOR = ["text-rank-1", "text-rank-2", "text-rank-3"];
 
 export function SearchOverlay() {
+  const lang = useLang();
   const shown = useSyncExternalStore(subscribe, () => open, () => false);
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -117,7 +120,7 @@ export function SearchOverlay() {
       ref={panel}
       role="dialog"
       aria-modal="true"
-      aria-label="搜索"
+      aria-label={t(lang, "Search", "搜索")}
       tabIndex={-1}
       inert={!shown}
       className={`fixed inset-0 z-[75] flex flex-col bg-bg pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] transition-[opacity,transform] duration-200 ease-[var(--ease-out-quart)] lg:hidden ${shown ? "translate-y-0 opacity-100" : "pointer-events-none -translate-y-1 opacity-0"}`}
@@ -138,7 +141,7 @@ export function SearchOverlay() {
       >
         {Object.entries(keep).map(([name, value]) => value ? <input key={name} type="hidden" name={name} value={value} /> : null)}
         <label className="relative flex-1">
-          <span className="sr-only">搜索标题和摘要</span>
+          <span className="sr-only">{t(lang, "Search titles and summaries", "搜索标题和摘要")}</span>
           <IconSearch size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-4" />
           <input
             ref={input}
@@ -146,7 +149,7 @@ export function SearchOverlay() {
             type="search"
             onInput={(e) => setHasText(!!e.currentTarget.value)}
             tabIndex={shown ? 0 : -1}
-            placeholder="搜索标题、摘要…"
+            placeholder={t(lang, "Search titles, summaries…", "搜索标题、摘要…")}
             maxLength={200}
             autoComplete="off"
             enterKeyHint="search"
@@ -155,7 +158,7 @@ export function SearchOverlay() {
           {hasText && (
             <button
               type="button"
-              aria-label="清空"
+              aria-label={t(lang, "Clear", "清空")}
               tabIndex={shown ? 0 : -1}
               onClick={() => {
                 if (input.current) input.current.value = "";
@@ -169,7 +172,7 @@ export function SearchOverlay() {
           )}
         </label>
         <button type="button" tabIndex={shown ? 0 : -1} onClick={close} className="h-11 shrink-0 px-3 text-[16px] text-accent">
-          取消
+          {t(lang, "Cancel", "取消")}
         </button>
       </Form>
 
@@ -178,9 +181,9 @@ export function SearchOverlay() {
           {recent.length > 0 && (
             <section className="pt-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-[13px] font-semibold text-ink-3">最近搜索</h2>
+                <h2 className="text-[13px] font-semibold text-ink-3">{t(lang, "Recent searches", "最近搜索")}</h2>
                 <button type="button" onClick={clearRecentSearches} className="-mr-2 h-11 px-2 text-[13px] text-ink-4">
-                  清除
+                  {t(lang, "Clear", "清除")}
                 </button>
               </div>
               <div className="mt-1.5 flex flex-wrap gap-2">
@@ -195,16 +198,16 @@ export function SearchOverlay() {
 
           {companies.length > 0 && (
             <section className="pt-6">
-              <h2 className="text-[13px] font-semibold text-ink-3">按主题找</h2>
+              <h2 className="text-[13px] font-semibold text-ink-3">{t(lang, "Browse by topic", "按主题找")}</h2>
               <div className="mt-2.5 flex flex-wrap gap-2">
-                {companies.map((t) => (
-                  <Link viewTransition key={t.slug} to={`/topics/${t.slug}`} className={`${chip} bg-well text-ink-2 ring-1 ring-inset ring-line-soft active:bg-bg-muted`}>
-                    <span className="truncate">{t.name}</span>
+                {companies.map((topic) => (
+                  <Link viewTransition key={topic.slug} to={`/topics/${topic.slug}`} className={`${chip} bg-well text-ink-2 ring-1 ring-inset ring-line-soft active:bg-bg-muted`}>
+                    <span className="truncate">{pickLocalized(lang, topic.nameEn, topic.name) ?? topic.name}</span>
                   </Link>
                 ))}
                 {inNav("/topics") && (
                   <Link viewTransition to="/topics" className={`${chip} gap-0.5 font-medium text-accent`}>
-                    全部 {more!.topics.length} 个主题
+                    {t(lang, `All ${more!.topics.length} topics`, `全部 ${more!.topics.length} 个主题`)}
                   </Link>
                 )}
               </div>
@@ -213,19 +216,22 @@ export function SearchOverlay() {
 
           {(more?.hot.length ?? 0) > 0 && (
             <section className="pt-6">
-              <h2 className="text-[13px] font-semibold text-ink-3">正在热议</h2>
+              <h2 className="text-[13px] font-semibold text-ink-3">{t(lang, "Trending now", "正在热议")}</h2>
               <ol className="mt-1 divide-y divide-line-soft">
-                {more!.hot.map((h, i) => (
+                {more!.hot.map((h, i) => {
+                  const title = pickLocalized(lang, h.titleEn, h.title) ?? h.title;
+                  return (
                   <li key={h.to}>
                     <Link viewTransition to={h.to} className="grid h-12 grid-cols-[18px_minmax(0,1fr)] items-center gap-x-3 active:opacity-60">
                       <span className={`num text-center text-[15px] font-black ${RANK_COLOR[i] ?? "text-rank-rest"}`}>{h.rank}</span>
                       <span className="flex min-w-0 items-center gap-2">
-                        <ContentImage image={h.image} alt={`${h.title}配图`} linked={false} maxWidth={336} sizes="40px" className="w-10 max-h-10" />
-                        <span className="truncate text-[15px] text-ink">{h.title}</span>
+                        <ContentImage image={h.image} alt={t(lang, `${title} illustration`, `${title}配图`)} linked={false} maxWidth={336} sizes="40px" className="w-10 max-h-10" />
+                        <span className="truncate text-[15px] text-ink">{title}</span>
                       </span>
                     </Link>
                   </li>
-                ))}
+                  );
+                })}
               </ol>
             </section>
           )}

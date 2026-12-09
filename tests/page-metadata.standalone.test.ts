@@ -22,7 +22,7 @@ import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import * as cheerio from "cheerio";
 import { reportDateLabel, type FeedItemSummary, type ReportCitation, type ReportDetail, type ReportKind, type SiteItemDetail, type StoryDetail } from "@aihot/contracts/site";
-import { SEO_TITLES, SITE, withSubject } from "@aihot/site";
+import { SEO_TITLES, SEO_TITLES_EN, SITE, SITE_EN, withSubject } from "@aihot/site";
 import { articleLd, readFilters, reportLd } from "../apps/web/app/lib/seo.ts";
 import { dateLine } from "../apps/web/app/features/report/format.ts";
 import { startWebServer, type WebServer } from "../apps/web/tests/web-server.ts";
@@ -108,8 +108,12 @@ test("全部动态's later pages leave search to its first page and keep their l
   const $ = await page("/all?channel=all&tab=relevance&anchorAt=old&page=2&utm_source=fixture");
   assert.equal($("meta[name=robots]").attr("content"), "noindex, follow");
   assert.equal($("link[rel=canonical]").attr("href"), `${web.origin}/all?page=2`);
-  assert.match($("title").text(), new RegExp(`^${SEO_TITLES.all} · 第 2 页`), "the title still names what the list is");
+  assert.match($("title").text(), new RegExp(`^${SEO_TITLES_EN.all} · Page 2`), "the title still names what the list is");
   assert.ok($("main").text().includes(item.title), "the page itself is unchanged");
+
+  const $zh = await page("/all?channel=all&tab=relevance&anchorAt=old&page=2&lang=zh");
+  assert.equal($zh("link[rel=canonical]").attr("href"), `${web.origin}/all?page=2`);
+  assert.match($zh("title").text(), new RegExp(`^${SEO_TITLES.all} · 第 2 页`));
 });
 
 test("an event page stands in search once it gathers more than one report", async () => {
@@ -120,34 +124,47 @@ test("an event page stands in search once it gathers more than one report", asyn
   assert.equal(several("meta[name=googlebot]").length, 0);
 });
 
-// Chinese readers search issues by the date as they write it ("10月4日 AI 新闻"), not by the key.
-for (const [kind, label, date] of [["daily", "日报", "10月4日"], ["weekly", "周报", "9月28日—10月4日"], ["monthly", "月报", "2026年10月"]] as const) {
+for (const [kind, labelEn, labelZh, dateEn, dateZh] of [
+  ["daily", "Daily", "日报", "Oct 4", "10月4日"],
+  ["weekly", "Weekly", "周报", "Sep 28 – Oct 4", "9月28日—10月4日"],
+  ["monthly", "Monthly", "月报", "Oct 2026", "2026年10月"],
+] as const) {
   test(`${kind} issue metadata describes its visible lead and the permanent entry names the latest issue's date`, async () => {
     const r = report(kind);
     const $ = await page(`/${kind}/${r.key}`);
-    const title = `${withSubject(label)}｜${date}：${r.lead!.title}`;
-    // A daily is described by its own headlines; its lead's paragraph is that article's own description.
-    const description = kind === "daily" ? `${date} ${withSubject("新闻")}：${r.lead!.title}；${item.title}。` : `${date} ${withSubject("资讯")}：${r.lead!.leadParagraph}`;
-    assert.equal($("meta[name=description]").attr("content"), description);
-    assert.equal($("title").text(), `${title} · ${SITE.name}`);
-    assert.equal($("meta[property='og:title']").attr("content"), title);
+    const titleEn = `${SITE_EN.subject} ${labelEn} | ${dateEn}: ${r.lead!.title}`;
+    const descEn = kind === "daily"
+      ? `${dateEn} ${SITE_EN.subject} news: ${r.lead!.title}; ${item.title}.`
+      : `${dateEn} ${SITE_EN.subject} briefing: ${r.lead!.leadParagraph}`;
+    assert.equal($("meta[name=description]").attr("content"), descEn);
+    assert.equal($("title").text(), `${titleEn} · ${SITE.name}`);
+    assert.equal($("meta[property='og:title']").attr("content"), titleEn);
     assert.ok($("main").text().includes(r.lead!.title));
     const article = structured($).find((entry) => entry["@type"] === "NewsArticle")!;
-    assert.equal(article.headline, title);
+    assert.equal(article.headline, titleEn);
     assert.equal(article.image, `${web.origin}/og/reports/${kind}/${r.key}.png`);
     assert.equal("dateModified" in article, false);
     const latest = await page(`/${kind}`);
-    assert.equal(latest("title").text(), `${SEO_TITLES.latestReport(kind, date)} · ${SITE.name}`);
-    assert.ok(latest("title").text().includes(date));
-    assert.equal(latest("meta[name=description]").attr("content"), description);
-    // The heading says what the page is searched by, as its title does, with the issue's full date.
-    assert.equal(latest("h1#report-start .sr-only").text(), SEO_TITLES.latestReport(kind, dateLine(kind, r.key)));
+    assert.equal(latest("title").text(), `${SEO_TITLES_EN.latestReport(kind, dateEn)} · ${SITE.name}`);
+    assert.ok(latest("title").text().includes(dateEn));
+    assert.equal(latest("meta[name=description]").attr("content"), descEn);
+    assert.equal(latest("h1#report-start .sr-only").text(), SEO_TITLES_EN.latestReport(kind, dateLine(kind, r.key, "en")));
+
+    const $zh = await page(`/${kind}/${r.key}?lang=zh`);
+    const titleZh = `${withSubject(labelZh, "zh")}｜${dateZh}：${r.lead!.title}`;
+    const descZh = kind === "daily" ? `${dateZh} ${withSubject("新闻", "zh")}：${r.lead!.title}；${item.title}。` : `${dateZh} ${withSubject("资讯", "zh")}：${r.lead!.leadParagraph}`;
+    assert.equal($zh("link[rel=canonical]").attr("href"), `${web.origin}/${kind}/${r.key}`);
+    assert.equal($zh("meta[name=description]").attr("content"), descZh);
+    assert.equal($zh("title").text(), `${titleZh} · ${SITE.name}`);
+    const latestZh = await page(`/${kind}?lang=zh`);
+    assert.equal(latestZh("title").text(), `${SEO_TITLES.latestReport(kind, dateZh)} · ${SITE.name}`);
+    assert.equal(latestZh("h1#report-start .sr-only").text(), SEO_TITLES.latestReport(kind, dateLine(kind, r.key, "zh")));
   });
 }
 
 test("a daily without a lead is not headed by a report its highlights were only filled with", async () => {
   const $ = await page(`/daily/${leadless().key}`);
-  const title = `${withSubject("日报")}｜10月5日`;
+  const title = `${SITE_EN.subject} Daily | Oct 5`;
   assert.equal($("title").text(), `${title} · ${SITE.name}`);
   assert.equal(structured($).find((entry) => entry["@type"] === "NewsArticle")!.headline, title);
 });

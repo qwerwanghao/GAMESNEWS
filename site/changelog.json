@@ -1,14 +1,34 @@
 {
-  "latestVersion": "2026-12-05T23:24",
+  "latestVersion": "2026-12-06T09:00",
   "releases": [
+    {
+      "date": "2026-12-06",
+      "time": "09:00",
+      "kind": "更新",
+      "title": "上线全站原生中英双语界面（默认英文），支持即时切换与双区游戏榜单",
+      "titleEn": "Launched Full Native Bilingual Web UI (English Default) with Instant Switching & Dual-Region Discovery",
+      "body": [
+        "全站网页界面、导航、栏目筛选、主题目录、游戏推荐（10 套清单与 82 篇权威评测简述）、更新日志、使用规则与隐私说明现已全面支持原生中英双语，默认以英文展示并支持通过侧栏、窄屏边栏及移动端设置/顶栏一键无缝切换（EN ↔ 中文），偏好保存在浏览器本地。",
+        "「喜加一」「Steam 史低」与「全类型排行榜」同步支持美区（USD）与国区（CNY）双区数据源切换展示，英文界面下对中文一手与媒体信源明确标注 CN source / (ZH) 来源标识。"
+      ],
+      "bodyEn": [
+        "All reader-facing web pages, navigation, section filters, topic directory, curated Game Picks (all 10 collections and 82 review summaries), changelog, Terms of Use, and Privacy Notice now support full native English and Chinese, defaulting to English with instant zero-flash switching (`EN ↔ 中文`) across desktop, tablet rail, and mobile.",
+        "Freebies, Steam Historical Lows, and Genre Rankings support dual-region US (`USD`) and China (`CNY`) storefront data, and Chinese-language sources are clearly badged (`CN source` / `(ZH)`) in English mode."
+      ]
+    },
     {
       "date": "2026-12-05",
       "time": "23:24",
       "kind": "优化",
       "title": "移除平台与 PC 细分筛选，修复全部动态与事件归组重复新闻",
+      "titleEn": "Removed Platform & PC Sub-Filters; Fixed Duplicate News Folding in All News and Event Grouping",
       "body": [
         "下线全部动态、搜索与静态快照中的按平台/硬件/领域筛选及 PC 细分入口（保留「新作发售」「版本更新」「优惠与订阅」「游戏硬件」「行业与赛事」「评测与深度」等一级栏目）。",
         "全部动态（/all）与静态搜索（/search/）现已按事件事实折叠同一条新闻的多家媒体报道并保留「另外 N 家也报道了」展开入口；同时修复事件归组在无向量检索时的词法召回与重复事实自动合并，减少同事件重复卡片。"
+      ],
+      "bodyEn": [
+        "Retired platform/hardware/domain sub-filters and PC component sub-chips from All News, search, and static snapshots while keeping the primary editorial sections (Releases, Updates, Deals & Subs, Hardware, Industry, and Reviews).",
+        "All News (/all) and static search now fold multi-outlet coverage of the same fact with an expandable \"N more sources\" panel, alongside improved lexical recall and automatic duplicate-fact merging in story grouping."
       ]
     },
     {
@@ -16,8 +36,12 @@
       "time": "23:03",
       "kind": "下线",
       "title": "下线公开站过刊架",
+      "titleEn": "Retired Public Snapshot Archive Shelf",
       "body": [
         "移除公开站过刊架页面（archive/）、过刊数据接口与 404 过刊回退页，超出最近 2,000 条动态窗口的过期内容将在后续发布时直接删除。"
+      ],
+      "bodyEn": [
+        "Removed the static snapshot archive shelf (archive/), archive data endpoints, and 404 archive fallback pages; items older than the rolling 2,000-item window are pruned on subsequent builds."
       ]
     },
     {
@@ -25,9 +49,14 @@
       "time": "21:54",
       "kind": "修复",
       "title": "修复公开站快照的文件名额分配",
+      "titleEn": "Fixed File Budget Allocation for Static Snapshots",
       "body": [
         "发布时先为资讯页、搜索、过刊架和五份 RSS 预留文件名额，名额紧张时优先省略部分图片。",
         "新版快照优先保留旧页面仍需加载的脚本、样式和时间线数据。"
+      ],
+      "bodyEn": [
+        "Reserved file capacity first for article pages, search, archive pages, and all five RSS feeds during snapshot builds, trimming optional images first when approaching limits.",
+        "Preserved scripts, stylesheets, and timeline data still referenced by existing cached pages."
       ]
     },
     {
@@ -35,8 +64,12 @@
       "time": "17:24",
       "kind": "修复",
       "title": "修复公开快照的发布前容量查询",
+      "titleEn": "Fixed Pre-Publish Repository Size Query for Static Snapshots",
       "body": [
         "修正查询 GitHub 仓库容量的命令参数，使容量符合要求的快照能继续进入推送步骤。"
+      ],
+      "bodyEn": [
+        "Corrected CLI flags used to check target GitHub repository size so compliant static snapshots proceed cleanly to publishing."
       ]
     },
     {
@@ -44,9 +77,14 @@
       "time": "16:38",
       "kind": "修复",
       "title": "修复公开站更新容量限制，新增过刊架",
+      "titleEn": "Fixed Static Snapshot Size Limits and Added Archive Shelf",
       "body": [
         "公开站的全部动态保留最近 2,000 条。较早的资讯可在过刊架按月浏览或搜索，旧详情链接可回到历史摘要。",
         "公开快照为资讯页面和图片分别设定容量上限，保留上一版的关键缓存资源。五份 RSS 随公开快照更新。"
+      ],
+      "bodyEn": [
+        "Scoped static All News to the latest 2,000 entries while keeping older items browsable by month and preserving fallback summaries.",
+        "Added separate file caps for article pages and images alongside key asset retention and updated RSS feeds."
       ]
     },
     {
@@ -54,9 +92,14 @@
       "time": "12:34",
       "kind": "优化",
       "title": "新增「优惠与订阅」独立分类并收紧「游戏硬件」边界与硬件筛选对齐",
+      "titleEn": "Added Dedicated \"Deals & Subscriptions\" Category & Tightened Hardware Classification",
       "body": [
         "新增独立「优惠与订阅」主分类（game-offers）及精选/全部动态一级分栏（offers），承接数字折扣、订阅阵容、限免活动与零售商临时硬件优惠，动态站与 GitHub Pages 静态快照及现有 /topics/offers、/freebies 入口协同兼容。",
         "收紧「游戏硬件」（platform-offers）与「行业与赛事」归类边界及 TAG_SYNONYMS / 提示词规则，避免单作配置要求、Steam Deck 帧率/认证及纯促销混入硬件与推荐标签；同步收紧硬件规则的 PC 兼容正向救回与否定排除（排除 PC Gamer 等媒体名、裸 Steam/PCIe 及明确不支持 PC 等反例），并将 hw-* 硬件子筛选严格限定至「游戏硬件」栏目作用域且保持 JS、SQL 与 GitHub Pages 静态索引导出一致。"
+      ],
+      "bodyEn": [
+        "Introduced a dedicated game-offers primary category and Deals & Subs section tab covering digital discounts, subscription updates, giveaways, and seasonal retailer hardware deals.",
+        "Tightened classification boundaries for Gaming Hardware (platform-offers) and Industry & Esports so single-game PC specs, Steam Deck verification notes, and pure sales stay cleanly separated."
       ]
     },
     {
@@ -64,9 +107,14 @@
       "time": "02:30",
       "kind": "修复",
       "title": "修复显示器与显示面板新闻误入「行业与赛事 → 开发与技术」并明确硬件归类边界",
+      "titleEn": "Fixed Monitor & Display Panel News Routing into Hardware Instead of Dev & Tech",
       "body": [
         "「行业与赛事 → 开发与技术」移除对「面板」的泛化匹配并新增显示器与显示面板排他规则，防止显示器与面板供货/原型资讯误入开发与技术栏目，同时保留游戏引擎、兼容层、开源工具及底层图形技术正常归类。",
         "同步在分类指引中明确硬件、显示器/显示面板与驱动新品归入「游戏硬件」，并更新静态快照组件与动态/静态回归测试。"
+      ],
+      "bodyEn": [
+        "Removed overly broad panel matching in Industry Dev & Tech and added monitor/display exclusions so display hardware news stays under Gaming Hardware while engines, compatibility layers, and graphics tools remain in Dev & Tech.",
+        "Updated category guidelines, static snapshot components, and regression tests."
       ]
     },
     {
@@ -74,9 +122,14 @@
       "time": "23:24",
       "kind": "优化",
       "title": "行业与赛事新增六大领域细分，收紧游戏硬件主机/掌机/VR规则并清理存量非硬件条目",
+      "titleEn": "Added Six Industry Sub-Domains & Tightened Console/Handheld/VR Hardware Rules",
       "body": [
         "「行业与赛事」栏目收窄分类边界（剔除硬件驱动、具体新作设定、周边玩偶、衍生动画与主播花边，并禁止将 TGA 等奖项评选标为「电竞」），同时下方筛选栏自动切换为 6 个扁平领域入口：厂商与人事、财报与销量、政策与法务、展会与奖项、电竞赛事、开发与技术。",
         "「游戏硬件」的主机、掌机、VR 改用独立硬件识别规则并配合排他条件，排除会免入库、纯游戏促销、奖项评选、周边玩偶与影视应用，避免非硬件新闻仅因出现主机名称被误归类。"
+      ],
+      "bodyEn": [
+        "Refined Industry & Esports boundaries (excluding drivers, game lore, merch, anime tie-ins, and awards tagged as esports) and exposed six domain filters.",
+        "Switched Console, Handheld, and VR hardware classification to dedicated rules with exclusion guards against subscription lineups and game promos."
       ]
     },
     {
@@ -84,9 +137,14 @@
       "time": "22:03",
       "kind": "修复",
       "title": "游戏硬件 PC 细分新增「笔记本」「整机」并修复跨配件误命中",
+      "titleEn": "Added Laptops & Prebuilt PCs to Hardware Filters & Fixed Cross-Component Overlap",
       "body": [
         "PC 硬件细分新增「笔记本」与「整机」两项（合计 16 项），承接轻薄本、游戏本、台式机、Mini PC 及品牌整机资讯。",
         "为硬件筛选规则引入前后端一致的排他匹配（excludeTitle）：机箱不再误入显卡/散热，笔记本与整机不再误入显卡/CPU/内存/硬盘/显示器，内存自带散热不再误入散热，显卡驱动修复 SSD 写入类新闻不再误入硬盘。"
+      ],
+      "bodyEn": [
+        "Added Laptops and Prebuilt Desktops/Mini PCs to PC hardware filtering (16 categories total).",
+        "Added consistent excludeTitle rules across backend and frontend to prevent cases, laptops, RAM heatspreaders, and GPU driver SSD fixes from matching unrelated hardware components."
       ]
     },
     {
@@ -94,9 +152,14 @@
       "time": "21:27",
       "kind": "优化",
       "title": "纯化「游戏硬件」分类边界并上线硬件专属 PC 细分筛选",
+      "titleEn": "Purified Gaming Hardware Category & Launched Dedicated PC Hardware Filters",
       "body": [
         "将原「平台与硬件」纯化为「游戏硬件」（保留原有底层分类与链接兼容），仅收录主机、掌机、VR 头显、PC 硬件外设及系统/固件/驱动/图形技术更新；伴随更新的免费周末归入「版本更新」，公开试玩归入「新作发售」，数字商店与订阅平台规则/活动变动归入「行业与赛事」。",
         "动态站与 GitHub Pages 静态快照在「游戏硬件」栏目下自动切换为硬件维度筛选（PC、主机、掌机、VR，移除手游），PC 细分涵盖显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、键盘、鼠标、音响耳机与手柄等 14 类；其他栏目保持原有游戏平台筛选，跨栏目切换时自动清理不兼容筛选参数。"
+      ],
+      "bodyEn": [
+        "Focused the platform-offers category on Gaming Hardware (consoles, handhelds, VR headsets, PC hardware/peripherals, firmware, drivers, and graphics tech) while keeping legacy links working.",
+        "Added hardware-specific PC component filtering across 14 categories on both dynamic and static editions."
       ]
     },
     {
@@ -104,9 +167,14 @@
       "time": "22:04",
       "kind": "优化",
       "title": "规范备份数据库连接配置并收紧商店链接协议校验",
+      "titleEn": "Standardized Backup Database Configuration & Tightened Store Link Validation",
       "body": [
         "后端与部署：移除容器内的 /usr/local/bin/pg_dump 覆盖脚本，在后端配置与定时备份逻辑中显式支持 BACKUP_DATABASE_URL（Docker 与非 Docker 行为一致），子进程统一清除继承凭据并将认证信息仅通过 PGUSER/PGPASSWORD 传入，报错信息同步脱敏；同步在 .env.example 与 docs/deploy.md 补全运行、迁移、备份分权连接说明。",
         "游戏优惠快照：将 Steam 与 Epic 存储链接校验统一收紧为仅允许 HTTPS，并与其余公开优惠契约保持一致。"
+      ],
+      "bodyEn": [
+        "Backend & Ops: Removed the container pg_dump wrapper, added explicit BACKUP_DATABASE_URL support with clean child-process credential isolation and sanitized errors, and documented role-separated connections.",
+        "Game Deals: Enforced strict HTTPS validation on stored Steam and Epic storefront URLs."
       ]
     },
     {
@@ -114,10 +182,16 @@
       "time": "20:36",
       "kind": "优化",
       "title": "全面整改工程规范：加固后端安全边界、静态快照体验、发布锁回滚与测试隔离",
+      "titleEn": "Engineering Hardening: Backend Security Boundaries, Static Snapshot UX, Release Rollback & Test Isolation",
       "body": [
         "后端与架构解耦：模型开关关闭时分析任务改为暂停等待而不消耗重试次数；付费服务缺预算行时默认拒绝发送；匿名反馈将限额与并发控制前移至图像解码之前；站点统计与最近精选收口至统一公开读取层并实时过滤已撤回内容；游戏优惠与史低快照补齐版本化运行时校验、存量 URL 白名单及 Steam 价格部分失败保留；下沉模块共享 HTTP 助手解除包依赖环，拆分正文提取适配器。",
         "前端与静态快照（GitHub Pages）：译文详情补齐原文切换导出与已验证外链降级；详情抓取区分正常下架与上游异常以保护旧快照；静态弹窗补齐键盘焦点陷阱与选项卡方向键导航，搜索与收藏降级及失败重试可用，搜索框断点与平台配置统一并按项目 scope 隔离 Service Worker 缓存；去除页面底部无关框架署名，补充静态交互脚本类型检查与构建清理校验。",
         "发布运维、迁移门禁与工程治理：release.sh 增加实例级串行进程锁、唯一临时环境变量原子替换、归档完整性校验与模式兼容判定回滚；迁移检查封堵历史编号前缀复用与回插，并发索引校验规范化定义一致性，在线白名单阻止建表内联外键；补齐分拆凭据文件忽略规则、安全默认值与排它初始化、本站私密漏洞报告渠道、独立测试库及出网隔离。"
+      ],
+      "bodyEn": [
+        "Backend: Paused analysis jobs instead of burning retries when model calls are disabled, enforced fail-closed paid service budgets, moved feedback rate-limiting before image decoding, unified public stats reads, and hardened offers snapshot validation.",
+        "Web & Static Snapshots: Added original-language Markdown export fallback, modal focus traps, arrow-key tab navigation, scoped Service Worker caches, and strict typechecking for static scripts.",
+        "Ops & Migrations: Added per-instance release locks, archive verification, rollback guards, strict migration safety checks, and isolated test databases."
       ]
     },
     {
@@ -125,11 +199,17 @@
       "time": "15:24",
       "kind": "优化",
       "title": "全面加固安全防护、静态站体验、后台可访问性与发布可靠性",
+      "titleEn": "Security, Static Site Accessibility, Admin A11y & Release Reliability Hardening",
       "body": [
         "后端与安全：收紧会话 Cookie 属性、图片代理与外部抓取校验、信任代理 IP 处理及退出与看门狗并发控制，降低异常流量与停机时的边界风险。",
         "静态快照站（GitHub Pages）：补齐静态交互弹窗焦点与快捷键、站内原文链接与安全 URL 过滤、Service Worker 缓存裁剪并发控制、移动端深色壳体与历史资源文件容错保留。",
         "管理后台与可访问性：补全后台独立错误边界与返回入口，修正表单标签关联、确认弹窗焦点锁定与标题语义、表格行键盘访问及切换条目时的弹窗状态残留。",
         "部署与迁移：精简 Docker 镜像构建上下文，为服务编排补齐健康检查与镜像源构建参数，为 release.sh 增加失败回滚与旧镜像清理、为 Pages 发布增加互斥锁，并在数据库迁移中引入顾问锁与在线删索引安全校验。"
+      ],
+      "bodyEn": [
+        "Security: Tightened session cookie flags, image proxy and outbound fetch checks, trusted proxy IP handling, and watchdog concurrency.",
+        "Static Snapshots: Improved dialog focus/keyboard support, safe URL filtering, Service Worker cache pruning, and dark mobile shell chrome.",
+        "Admin & Deployment: Added admin error boundaries and keyboard accessibility, Docker healthchecks, release rollback/cleanup, Pages publish mutex, and migration advisory locks."
       ]
     },
     {
@@ -137,9 +217,14 @@
       "time": "00:51",
       "kind": "优化",
       "title": "游戏推荐 TGA 年度改为按年份分页面展示",
+      "titleEn": "Split TGA Game of the Year Picks into Dedicated Per-Year Pages",
       "body": [
         "游戏推荐（/picks）中的历年 TGA 年度游戏由单页纵向堆叠调整为按年份独立子页面（/picks/tga-game-of-the-year/<年份>），默认展示最新一届，点击顶部年份即可直接切换到对应年份的获奖作与其余提名，不再需要长距离向下翻页。",
         "同步在页面底部补充相邻年份快捷切换，并为各年份子页面补齐独立页面标题与描述、站点地图收录以及 GitHub Pages 静态快照导出。"
+      ],
+      "bodyEn": [
+        "Converted the TGA Game of the Year showcase (/picks) from a long vertical stack into per-year subpages (/picks/tga-game-of-the-year/<year>), defaulting to the latest ceremony with quick year chips at the top.",
+        "Added adjacent-year navigation links at the bottom along with dedicated page metadata, sitemap entries, and static snapshot exports."
       ]
     },
     {
@@ -147,10 +232,16 @@
       "time": "23:19",
       "kind": "优化",
       "title": "加固站点基础：链接安全、热度窗口与发布检查",
+      "titleEn": "Platform Foundations: Link Safety, Dynamic Heat Window & Build Checks",
       "body": [
         "动态站：热度页的「过去 N 小时」改为读取接口实际返回的热度窗口，不再写死 48 小时；Agent 与 Markdown 出口的链接只保留 http(s) 和站内地址，javascript:、data: 等伪协议链接按纯文本处理。",
         "静态站：站点根地址标记改为与站名无关的 snapshot-site-root，换站名不再影响静态搜索与导航脚本；CI 会校验 Pages 交互脚本与源码一致。",
         "部署与开发：数据库口令不再有默认值，为空时 docker compose 直接报错并提示运行 node scripts/init-env.ts；类型检查覆盖 scripts/ 和 deploy/pages/，新增 oxlint 与 .editorconfig。无需数据库迁移，没有新的必填环境变量。"
+      ],
+      "bodyEn": [
+        "Dynamic site: Hot ranking now reads the API's dynamic windowHours instead of hardcoding 48h, and Agent/Markdown exports strip non-http(s) pseudo-protocol links.",
+        "Static site: Standardized the snapshot-site-root marker and added CI checks ensuring static bundles match source.",
+        "Dev & Ops: Removed default DB passwords, expanded typecheck to scripts/ and deploy/pages/, and added oxlint and .editorconfig."
       ]
     },
     {
@@ -158,10 +249,15 @@
       "time": "20:51",
       "kind": "优化",
       "title": "修复静态站组合筛选、主题翻页与报告订阅",
+      "titleEn": "Fixed Static Combined Filters, Topic Pagination & Report RSS Feeds",
       "body": [
         "在静态站可以同时选择栏目和游戏平台，例如「新作发售 + Steam」。平台归类同时修正了普通 Steam 游戏动态误入 Steam Deck、任天堂资讯误入 Switch 2 的情况。",
         "静态站主题页支持翻到后续页面，日报、周报和月报页面也提供可用的 RSS 订阅地址。",
         "信源撤回全文授权后，动态站会立即按新授权限制正文展示和搜索。读者反馈提交后由后台处理。"
+      ],
+      "bodyEn": [
+        "Enabled combined section and platform filtering in static snapshots while tightening Steam Deck and Switch 2 classification.",
+        "Added topic pagination and working RSS feed links on Daily, Weekly, and Monthly report pages, plus immediate full-text revocation enforcement."
       ]
     },
     {
@@ -169,10 +265,15 @@
       "time": "03:20",
       "kind": "优化",
       "title": "重做游戏推荐页版式：引用式评测、历年按年跳转与统一切换控件",
+      "titleEn": "Redesigned Game Picks Layout: Editorial Pull-Quotes, Year Navigation & Unified Pill Tabs",
       "body": [
         "游戏推荐（/picks）整页重排：专题标题、款数与更新时间合并为页头，历年 TGA 与编辑部清单共用同一套卡片节奏，评测简述改为引用式通栏，按约 40 字的中文阅读行宽排版，不再塞进卡片里的第二个方框。",
         "历年 TGA 卡片采用封面与标题上方并排、评测通栏居下的布局，其余提名在桌面一行 5 部、手机一行 3 部，并在页头下方新增按年份快速跳转。",
         "专题切换改用站内统一的胶囊切换控件并自动换行展示全部专题；宽屏下编辑部清单改为双栏卡片，排名与「站内动态」「奖项来源」入口就近排布。"
+      ],
+      "bodyEn": [
+        "Redesigned /picks with a unified header, editorial pull-quote styling for review summaries, and consistent card rhythms across TGA winners and curated lists.",
+        "Updated TGA layouts with side-by-side cover/title headers, responsive 5-column/3-column nominee grids, wrapping pill switchers, and two-column desktop editorial grids."
       ]
     },
     {
@@ -180,10 +281,15 @@
       "time": "02:30",
       "kind": "优化",
       "title": "打通榜单/推荐/史低与站内动态联动、接入 Steam 官方 -100% 限免并补齐分享图字体",
+      "titleEn": "Linked Discovery Pages to Site News, Added Steam -100% Giveaways & Expanded OG Fonts",
       "body": [
         "排行榜（/rankings）、游戏推荐（/picks，含历年 TGA 年度冠军与其余提名）、喜加一（/freebies）与 Steam 史低（/freebies/steam）的游戏卡片新增「站内动态」入口，动态站与 Pages 静态快照均可一键跳转搜索站内已收录的发售、更新与评测资讯。",
         "喜加一接入 Steam 官方限时 -100% 永久入库活动核查作为第二个官方来源，经 Steam 商店详情二次确认原价 > 0、现价 = 0、国区人民币计价、非免费周末试玩与常驻 F2P 且具备明确截止时间后展示。",
         "为喜加一、排行榜与游戏推荐补齐专属社交分享图（/og/pages/freebies.png、rankings.png、picks.png）并纳入 Pages 静态快照导出，同步修正 /picks 元数据为 10 套专题，并在 OG 分享图与海报管线补齐繁日韩及拉丁变音符字体，避免缺字。"
+      ],
+      "bodyEn": [
+        "Added \"Site News\" search links across Rankings, Game Picks, Freebies, and Steam Lows cards on both dynamic and static sites.",
+        "Added verified Steam -100% keep-forever giveaways alongside Epic Games Store giveaways, plus dedicated OG share cards and CJK/diacritic font support."
       ]
     },
     {
@@ -191,11 +297,16 @@
       "time": "13:15",
       "kind": "优化",
       "title": "全站图片加载提速与本地长缓存优化",
+      "titleEn": "Site-Wide Image Loading Speedups & Long-Lived Asset Caching",
       "body": [
         "为精选、全部动态、热点榜、游戏推荐、排行榜、喜加一、Steam 史低与事件页补齐首屏高优预加载与 <link rel=\"preload\">，消除开图前等待 CSS 与布局的延迟。",
         "在 336w 与 720w 之间新增 480w 中间清晰度档位，并按各页面展示槽位裁剪 srcset 上限与修正 sizes，确保高分屏清晰度的同时避免小图与列表卡加载过大资源；优化动态站与静态快照首屏体积。",
         "静态站启用只缓存不可变哈希媒体与脚本样式的轻量 Service Worker（不缓存页面与数据），突破托管 10 分钟缓存上限实现跨页与回访秒开；同步修复《Minecraft》官方封面失效并新增全站板块图片自动预热。",
         "静态站补充 Speculation Rules 站内链接轻度预取（鼠标悬停或轻按时提前预取页面 HTML），并为热点榜、游戏推荐与 Steam 史低等长列表接入视口外原生跳过绘制（content-visibility: auto），缩短板块切换等待与滚动渲染开销。"
+      ],
+      "bodyEn": [
+        "Added high-priority above-the-fold image preloading, an intermediate 480w srcset tier, and accurate slot sizes caps across feeds and discovery pages.",
+        "Enabled a lightweight immutable-asset Service Worker, Speculation Rules prefetching, and content-visibility: auto on static snapshots."
       ]
     },
     {
@@ -203,10 +314,15 @@
       "time": "22:00",
       "kind": "优化",
       "title": "加速游戏日报与事件时间线图片加载",
+      "titleEn": "Accelerated Image Loading for Reports & Story Timelines",
       "body": [
         "精简日报、周报、月报版面配图，保留头条主图与各版面主条目配图，去掉「今日看点」「相关报道」「快讯」的重复与密集小图。",
         "修复报告页头条重复出图以及报告主条目、事件页时间线配图漏传 sizes 的问题，避免小缩略图在高分屏加载 1200w/1600w 大图。",
         "新增报告出刊自动预热媒体与并发转码提速，优化反代图片转发路径，并精简静态快照报告导航数据体积。"
+      ],
+      "bodyEn": [
+        "Streamlined report layouts to keep lead and section story images without repetitive thumbnail clutter in highlights, related links, or flashes.",
+        "Fixed duplicate lead images, missing sizes attributes, and added automatic media warming upon report publication."
       ]
     },
     {
@@ -214,10 +330,15 @@
       "time": "18:55",
       "kind": "优化",
       "title": "全站体验优化：两级平台筛选、主题去空壳补源、扩展 10 套游戏推荐与正式条款",
+      "titleEn": "Site-Wide Polish: Two-Tier Platform Filters, 17 New Sources, 10 Game Pick Collections & Formal Policies",
       "body": [
         "精选首页与全部动态的「按平台找」重构为单行五大类（PC、主机、手游、掌机、VR），点击任意大类后再展开对应子平台，大幅释放首屏阅读空间；「主题」页按近期精选数排序并折叠近期暂无更新的冷门主题，同步将底部推荐卡片改为紧凑胶囊入口。",
         "增补 IGN 中国、巴哈姆特 GNN、游研社、触乐、4Gamers、Automaton West 等 17 个中文媒体与厂商游戏公告信源；「游戏推荐」（/picks）新增单人剧情神作、国产单机精品、耐刷杀时间、掌机与 Steam Deck、低配爽玩与多人派对 6 大专题并全部配齐官方封面与深度评测简述。",
         "「排行榜」（/rankings）手机端新增单行横向滑动类型条并默认折叠 4 大分组面板；「使用规则」与「隐私说明」更新为契合本站匿名只读与 GitHub Pages 托管规范的正式版本（v1.0）。"
+      ],
+      "bodyEn": [
+        "Added 17 gaming media and publisher sources, expanded Game Picks (/picks) to 10 collections with cover art and review summaries, and compacted quiet topics.",
+        "Added horizontal mobile genre tabs on /rankings and published formal v1.0 Terms of Use and Privacy Notice."
       ]
     },
     {
@@ -225,9 +346,14 @@
       "time": "17:45",
       "kind": "优化",
       "title": "优化「游戏推荐」直达浏览体验与左侧导航顺序",
+      "titleEn": "Streamlined Direct Browsing on Game Picks & Refined Sidebar Ordering",
       "body": [
         "移除「游戏推荐」（/picks）独立的概览封面页：访问 /picks 时直接展示历年 TGA 年度游戏必玩推荐，并通过顶部短标签胶囊一键切换「TGA 年度」「3A 入门」「情侣双人」「儿童 Switch」。",
         "将电脑端左侧导航栏「内容」分组调整为：精选、全部游戏动态、热点榜、游戏日报、排行榜、游戏推荐、喜加一、主题、收藏，并修复「喜加一」空状态中指向游戏推荐的链接。"
+      ],
+      "bodyEn": [
+        "Opened /picks directly onto the featured collection with top pill tabs for instant switching.",
+        "Organized the desktop sidebar Content section and fixed the Game Picks link in the Freebies empty state."
       ]
     },
     {
@@ -235,9 +361,14 @@
       "time": "15:15",
       "kind": "更新",
       "title": "独立上线「游戏推荐」与 20 大类型热度「排行榜」",
+      "titleEn": "Launched Standalone \"Game Picks\" & 20-Genre Steam \"Rankings\"",
       "body": [
         "新建独立板块「游戏推荐」（/picks），迁入适合情侣的双人游戏、适合小朋友的 Switch 游戏、3A 入门作与历年 TGA 年度游戏（2014–2025），并为全部推荐作品补齐权威媒体深度评测简述与原文链接。",
         "重新设计「排行榜」（/rankings），覆盖动作、角色扮演、射击、ARPG 与类魂、策略战棋、模拟经营、VR 游戏等全部 20 个游戏类型，每日自动同步 Steam 平台当前热销前十与国区售价口碑，在电脑侧栏与手机「我的」页均可直接进入。"
+      ],
+      "bodyEn": [
+        "Launched Game Picks (/picks) featuring TGA Game of the Year winners (2014–2025) and curated collections backed by authoritative reviews.",
+        "Redesigned Rankings (/rankings) covering 20 Steam genres synced daily with top-selling titles, prices, and review ratings."
       ]
     },
     {
@@ -245,9 +376,14 @@
       "time": "13:50",
       "kind": "优化",
       "title": "重做顶部分类为五大事件类别，对齐卡片角标",
+      "titleEn": "Reorganized Top Section Tabs & Aligned Card Category Badges",
       "body": [
         "精选首页与全部动态的顶部分类重构为：新作发售、版本更新、平台与硬件、行业与赛事、评测与深度，并将原“一手”移至末尾更名为“官方公告”；新分类与下方平台入口正交组合、覆盖全部收录资讯，不再漏掉独立新作或平台动态。",
         "单条资讯卡片类别角标同步对齐为“平台与硬件”“评测与分析”（保留原有底层分类链接与历史报告栏目）。移除资讯流内的编辑推荐横条，保留侧栏与主题页内的排行榜入口。"
+      ],
+      "bodyEn": [
+        "Consolidated top-level feed filters into Releases, Updates, Hardware, Industry, Reviews, and Official announcements.",
+        "Aligned card category badges and kept rankings accessible from the sidebar and topic directory."
       ]
     },
     {
@@ -255,9 +391,13 @@
       "time": "12:35",
       "kind": "更新",
       "title": "手游入口更名为 Apple Store，按平台找新增 VR 分类",
+      "titleEn": "Renamed Mobile Filter to Apple Store & Added VR Platform Group",
       "body": [
         "“按平台找”中的手游子平台入口名称与链接参数由 App Store 更名为 Apple Store，仍同时归集 Apple Store、App Store、Apple Arcade 与 iOS 相关报道。",
         "“按平台找”新增第五组 VR，包含 Meta Quest、PS VR2、SteamVR 与 PICO，并同步打通 VR 标签、主题目录（/topics/vr）、头显硬件识别以及 UploadVR、Road to VR、SteamVR 官方更新信源。"
+      ],
+      "bodyEn": [
+        "Updated mobile sub-platform naming to Apple Store and added VR (Meta Quest, PS VR2, SteamVR, PICO) with UploadVR, Road to VR, and SteamVR sources."
       ]
     },
     {
@@ -265,8 +405,12 @@
       "time": "10:57",
       "kind": "更新",
       "title": "Steam 史低精简为热销前 100 款",
+      "titleEn": "Focused Steam Historical Lows on the Top 100 Best Sellers",
       "body": [
         "按 Steam 国区热销顺序展示最多 100 款已核实达到史低的游戏，每页 20 款，最多 5 页；更多优惠可通过页面顶部的 IsThereAnyDeal 入口查看。原有热门游戏价格跟踪默认折叠。"
+      ],
+      "bodyEn": [
+        "Displayed up to 100 verified Steam historical lows ordered by top sellers (20 per page) and collapsed the legacy price-watch table by default."
       ]
     },
     {
@@ -274,10 +418,15 @@
       "time": "09:00",
       "kind": "更新",
       "title": "免费领取收敛为 Epic，Steam 史低覆盖全站当前史低",
+      "titleEn": "Focused Freebies on Verified Epic Giveaways & Added ITAD Steam Historical Lows",
       "body": [
         "免费领取移除 PS Plus 会员权益与 GamerPower 自动采集及来源状态，只保留已核实的 Epic 官方限免；页面另附 GamerPower 赠品外链入口，第三方条件以原站为准，不计入本站收录数。",
         "Steam 史低新增“正在史低”：从 Steam 中国区当前折扣中筛出价格不高于 ITAD 记录 Steam 商店史低的游戏，按同一 App、CNY 和低价日期核对；全站总数实时计算，页面展示降幅最大的 1000 款并分页，另保留最热玩前 100 的本站跟踪最低。",
         "ITAD 记录不保证覆盖自发售以来全部历史，本站跟踪最低也不包含此前历史；不使用美元跨店价格或换汇结果充当 Steam 国区史低。"
+      ],
+      "bodyEn": [
+        "Scoped verified free giveaways to Epic Games Store while linking GamerPower externally.",
+        "Added \"Current Historical Lows\" cross-checked against IsThereAnyDeal native-currency Steam records without cross-region currency conversions."
       ]
     },
     {
@@ -285,10 +434,14 @@
       "time": "01:28",
       "kind": "修复",
       "title": "精简免费活动，改善图片清晰度与排版",
+      "titleEn": "Streamlined Free Offers & Improved Responsive Image Sharpness",
       "body": [
         "移除 FreeToGame 长期免费游戏目录及其采集，不再用常驻 F2P 名单充当喜加一活动；保留其他来源的活动和 Steam 价格历史。",
         "内容卡片统一横向图片比例，避免不同封面导致大小不齐；文章详情保留原图比例，不拉伸图片。",
         "图片增加 1200 和 1600 像素响应式候选，改善大图与高清屏显示；对误取的源站缩略图验证高清版本后升级，不把低清图放大冒充高清。动态站与 Pages 快照共用相同规则。"
+      ],
+      "bodyEn": [
+        "Removed evergreen FreeToGame F2P listings from giveaways, standardized 16:9 card aspect ratios, preserved native aspect ratios on article pages, and added 1200w/1600w srcset candidates."
       ]
     },
     {
@@ -296,10 +449,14 @@
       "time": "23:24",
       "kind": "更新",
       "title": "Steam 国区历史价与多来源免费游戏",
+      "titleEn": "Added Steam Historical Price Records & Multi-Source Free Game Tracking",
       "body": [
         "Steam 折扣新增 ITAD 收录的国区 CNY 历史最低记录、发生日期和原始链接，与本站跟踪最低分开展示；不保证覆盖发售以来全历史，缺失记录不以美元跨店低价或换汇结果替代。",
         "免费活动增加美服 PS Plus 月度会员权益与 FreeToGame 的 Windows 长期免费/F2P 目录，按限时领取、试玩、会员权益和 F2P 分组。每项注明来源、条件和地区；会员权益非无条件永久赠送，F2P 可能内购且不保证永久运营。",
         "每个来源独立显示核查及最后成功时间，失败保留仍有效的旧记录；修复空结果处理和未知时区截止日期，未核实的永久领取不会显示为喜加一。动态站和 Pages 快照保留相同数据、配图和来源链接。"
+      ],
+      "bodyEn": [
+        "Added ITAD historical low data, per-source verification timestamps, and resilient error retention across dynamic and static snapshots."
       ]
     },
     {
@@ -307,9 +464,13 @@
       "time": "15:40",
       "kind": "修复",
       "title": "更正 Steam 价格口径",
+      "titleEn": "Corrected Steam Regional Pricing Methodology",
       "body": [
         "移除不适用于国区的美元跨店低价及采集任务。Steam 折扣页只显示本站跟踪的中国区价格，并注明跟踪起点和此前历史未知；本站已有人民币价格记录不受影响。",
         "优惠快照改为数据库事务保存，修复并发任务相互覆盖和进程中断后无法更新的问题。来源失败不再被当作空活动清单；未经核实的旧免费许可和聚合重复项不再显示为可永久领取。"
+      ],
+      "bodyEn": [
+        "Removed cross-region USD fallback pricing from CNY tracking, moved offers snapshots into database transactions, and prevented failed fetches from wiping valid offers."
       ]
     },
     {
@@ -317,9 +478,13 @@
       "time": "14:05",
       "kind": "更新",
       "title": "多平台免费活动与价格跟踪（后续已更正）",
+      "titleEn": "Multi-Platform Free Offers & Price Watch (Later Refined)",
       "body": [
         "此前尝试过 Steam 免费活动检索和 GamerPower 社区聚合；未经核实的免费许可不再标为永久领取。活动条件、地区与期限以商店页面为准。",
         "当时新增的美元跨店低价并不等于 Steam 中国区史低，已在后续更新中移除。"
+      ],
+      "bodyEn": [
+        "Initial exploration of Steam giveaway discovery and GamerPower aggregation; unverified free licenses were excluded from keep-forever giveaways."
       ]
     },
     {
@@ -327,10 +492,14 @@
       "time": "10:11",
       "kind": "更新",
       "title": "新闻与游戏条目全面配图",
+      "titleEn": "Added Verified Artwork & Official Covers Across News and Games",
       "body": [
         "全部动态、精选、搜索、收藏、热点、事件和日报周报月报里的新闻条目展示各自的代表图；图片先经解码验证，跟踪像素、站点 Logo 和加载失败的地址不会充当配图，无图条目保持纯文字并记录原因。静态快照同样保存并展示这些图片，不再限制只保存前 40 张。",
         "喜加一的免费游戏和 Steam 折扣、排行榜的每个获奖者、提名和编辑推荐都展示该游戏自己的封面；封面来自商店或官方页面并标注来源，同一游戏跨榜单复用，不与续作、重制版混用。",
         "Epic 免费名单改用商店的官方页面映射生成链接，即将开始的免费活动在仍收费时就会列出；Steam 价格历史与恢复原价、跌出热门榜的游戏不再丢失已记录的最低价，已过期的领取活动不再显示。"
+      ],
+      "bodyEn": [
+        "Added decoded, verified representative images across feeds, stories, and reports, alongside official game covers on Freebies, Rankings, and Game Picks."
       ]
     },
     {
@@ -338,11 +507,15 @@
       "time": "00:14",
       "kind": "更新",
       "title": "按平台、内容与榜单重新整理导航",
+      "titleEn": "Reorganized Navigation by Platform, Content Type & Charts",
       "body": [
         "全部动态的一级标签改为大厂新作、重要游戏更新、行业工作室、游戏评测、游戏攻略、硬件与外设、电竞新闻和游戏推荐；硬件新闻不再因为带“电竞”标签落进赛事，推荐类盘点也不再混进评测。",
         "“按兴趣找”改为“按平台找”：PC 下分 Steam、Epic、Ubisoft、GOG、EA App、Battle.net，主机下分 PlayStation、Xbox，手游下分 Google Play、App Store，掌机下分 Switch、Steam Deck、PS Vita。入口按标签、标题和原文域名归集，可能有遗漏。",
         "新增“喜加一”：免费领取从 Epic 商店公开名单读取当前与即将开始的活动，Steam 史低跟踪热门游戏的到手价。史低是本站从 2026-11-17 起记录的最低价格，不包含此前历史；领取条件、地区和期限以商店为准。",
         "主题页下新增“排行榜”：TGA 2014–2025 年度游戏的获奖者与提名，以及情侣双人、小朋友的 Switch 游戏、3A 入门三份编辑推荐；榜单人工维护，不是销量或评分榜。"
+      ],
+      "bodyEn": [
+        "Introduced platform navigation, launched the Freebies & Steam Deals tracker, and added TGA 2014–2025 winners and curated lists under Topics."
       ]
     },
     {
@@ -350,9 +523,13 @@
       "time": "22:41",
       "kind": "优化",
       "title": "更容易按平台和兴趣查找资讯",
+      "titleEn": "Easier Filtering by Platform & Topic",
       "body": [
         "首页和全部动态新增平台与内容入口，可直接查找 PC、主机、手游、掌机、Steam、硬件、限时免费、电竞等资讯。",
         "分类中的“平台”更名为“平台与优惠”；游戏硬件入口也会按标题归集部分历史资讯。标签与标题匹配可能有遗漏，限时免费可能包含试玩，领取条件请以商店页面为准。"
+      ],
+      "bodyEn": [
+        "Added quick platform and topic shortcuts on Featured and All News for PC, console, mobile, handheld, Steam, hardware, and esports."
       ]
     },
     {
@@ -360,9 +537,13 @@
       "time": "21:04",
       "kind": "更新",
       "title": "增加游戏硬件与限免资讯",
+      "titleEn": "Added Gaming Hardware & Giveaway Sources",
       "body": [
         "新增游戏硬件和掌机资讯信源，以及 Steam、Epic、GOG 的第三方限免线索。领取条件与截止时间请以商店页面为准。",
         "优化动态站的新闻列表返回体验，修复部分 WebKit 浏览器返回长列表时可能崩溃的问题。"
+      ],
+      "bodyEn": [
+        "Added hardware, handheld, and giveaway news sources and fixed WebKit back-navigation crashes on long feeds."
       ]
     },
     {
@@ -370,9 +551,13 @@
       "time": "11:35",
       "kind": "优化",
       "title": "修复精选日期与阅读交互",
+      "titleEn": "Fixed Featured Feed Dates & Reading Interactions",
       "body": [
         "精选中合并事件的新报道按实际日期展示；当天没有新精选事件时展示最新动态。",
         "修复手机搜索、返回、收藏、分类及未读筛选，以及事件页的筛选、排序与热度图交互。"
+      ],
+      "bodyEn": [
+        "Displayed merged story reports under their actual publication date and fixed mobile search, bookmarks, filters, and story heat-chart controls."
       ]
     },
     {
@@ -380,9 +565,13 @@
       "time": "10:10",
       "kind": "更新",
       "title": "热点榜和信源更新",
+      "titleEn": "Hot Ranking & Gaming Source Expansion",
       "body": [
         "热点榜增加最近游戏动态，单条报道与多来源热点分开展示。",
         "扩充 PC、主机、手游和游戏官方信源；同一机构的多个站点在热度计算中合并。"
+      ],
+      "bodyEn": [
+        "Expanded PC, console, mobile, and first-party gaming sources and consolidated multi-site publishers in Hot heat scoring."
       ]
     },
     {
@@ -390,9 +579,13 @@
       "time": "10:00",
       "kind": "优化",
       "title": "完善资讯浏览与阅读",
+      "titleEn": "Improved Feed Browsing & Reading Experience",
       "body": [
         "精选时间线支持继续滚动加载，搜索和分类分页覆盖更多已收录内容。",
         "恢复首页热点、关于页动效与日报页面的部分原有呈现，并修复更新日志筛选。"
+      ],
+      "bodyEn": [
+        "Added infinite scrolling on Featured, expanded search pagination, and restored the home hot strip and SignalRiver animation."
       ]
     },
     {
@@ -400,8 +593,12 @@
       "time": "08:00",
       "kind": "公告",
       "title": "GAMEHOT 初始版本",
+      "titleEn": "Initial GAMEHOT Release",
       "body": [
         "汇总全球 PC、主机和手游的新作、版本更新、平台优惠与行业动态。"
+      ],
+      "bodyEn": [
+        "Launched GAMEHOT to track global PC, console, and mobile game releases, updates, platform deals, and industry news."
       ]
     }
   ]

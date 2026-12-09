@@ -1,13 +1,16 @@
 import { useEffect } from "react";
 import { Link, redirect, useLoaderData, useNavigation, useSearchParams } from "react-router";
+import type { SiteLang } from "@aihot/contracts/locale";
 import type { Route } from "./+types/all";
 import type { PoolResponse } from "@aihot/contracts/site";
-import { SEO_TITLES, SITE, subjectAfter } from "@aihot/site";
+import { seoTitles, siteCopy, subjectAfter } from "@aihot/site";
+import { localizeTag } from "@aihot/industry/taxonomy";
 import { beijingTime } from "@aihot/contracts/time";
 import { cachedPage, loadOr404 } from "../lib/api.server";
+import { itemTitle, metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageReuse } from "../lib/page-reuse";
-import { filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters } from "../lib/seo";
-import { ActiveFilters, FeedBar, FIRST_PARTY_LABEL, SearchField, SectionTabs } from "../features/feed/Filters";
+import { filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters, titled } from "../lib/seo";
+import { ActiveFilters, FeedBar, firstPartyLabel, SearchField, SectionTabs } from "../features/feed/Filters";
 import { sectionRule } from "@aihot/industry/sections";
 import { PillTabs } from "../components/ui/Tabs";
 import { DayList, Pagination } from "../features/feed/DayList";
@@ -18,11 +21,22 @@ import { isPhone, type Screen } from "../components/shell/screens";
 import { openSearch } from "../features/search/SearchOverlay";
 import { addRecentSearch } from "../lib/local-state";
 
-export const handle: Screen = { tab: "featured", name: "全部" };
+export const handle: Screen = { tab: "featured", name: "全部", nameEn: "All" };
 export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
-const ALL_TITLE = subjectAfter("全部", "动态");
+function allHeading(lang: SiteLang): string {
+  return lang === "en" ? "All Gaming News" : subjectAfter("全部", "动态", "zh");
+}
+
+function allMetaTitle(q: string | null | undefined, filtered: boolean, page: number, lang: SiteLang): string {
+  const base = q
+    ? t(lang, `Search: ${q}`, `搜索：${q}`)
+    : filtered
+      ? allHeading(lang)
+      : seoTitles(lang).all;
+  return page > 1 ? `${base} · ${t(lang, `Page ${page}`, `第 ${page} 页`)}` : base;
+}
 
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
@@ -40,22 +54,27 @@ export async function loader({ request }: Route.LoaderArgs) {
   return cachedPage(60, { data });
 }
 
-export function meta({ loaderData }: Route.MetaArgs) {
+export function meta({ loaderData, matches, location }: Route.MetaArgs) {
+  const lang = metaLang(matches, location);
   const f = loaderData?.data.filters;
   const q = f?.q;
   const page = loaderData?.data.page ?? 1;
   const path = listPath("/all", { ...(f && filterParams(f)), q, tab: q && f?.tab === "relevance" ? "relevance" : null, page: page > 1 ? page : null });
   const filtered = !!q || hasFeedFilters(f);
-  const title = `${q ? `搜索：${q}` : filtered ? ALL_TITLE : SEO_TITLES.all}${page > 1 ? ` · 第 ${page} 页` : ""}`;
-  // The first page stands in search for the whole list; later pages only shift its reports along, and
-  // their links stay followed so every report is still reached.
+  const title = allMetaTitle(q, filtered, page, lang);
   const noindex = filtered || page > 1;
+  const copy = siteCopy(lang);
   return pageMeta({
+    lang,
     title,
-    description: `${SITE.name} 收录的${subjectAfter("全部", "相关动态")}，可按频道、类别与标签筛选，支持中英文搜索。`,
+    description: t(
+      lang,
+      `All gaming news tracked by ${copy.name}, filterable by section, category, and tag with bilingual keyword search.`,
+      `${copy.name} 收录的${subjectAfter("全部", "相关动态", "zh")}，可按频道、类别与标签筛选，支持中英文搜索。`,
+    ),
     path,
     noindex,
-    jsonLd: noindex ? undefined : itemListLd(path, title, loaderData?.data.items.map((i) => i.title) ?? []),
+    jsonLd: noindex ? undefined : itemListLd(path, title, loaderData?.data.items.map((i) => itemTitle(i, lang)) ?? [], lang),
   });
 }
 
@@ -71,12 +90,15 @@ function pageHref(params: URLSearchParams, page: number) {
 }
 
 export default function AllPage() {
+  const lang = useLang();
   const { data } = useLoaderData<typeof loader>();
   const [params] = useSearchParams();
   const navigation = useNavigation();
   const f = data.filters;
   const busy = navigation.state === "loading" && navigation.location?.pathname === "/all";
   const keep = filterParams(f);
+  const filtered = !!f.q || hasFeedFilters(f);
+  useDocumentTitle(titled(allMetaTitle(f.q, filtered, data.page, lang), lang));
   const withoutTag = new URLSearchParams(params);
   withoutTag.delete("tag");
   withoutTag.delete("page");
@@ -87,7 +109,17 @@ export default function AllPage() {
     else sp.delete("tab");
     return `/all?${sp}`;
   };
-  const title = f.q ? `搜索“${f.q}”` : f.tag ? `#${f.tag}` : f.section ? sectionRule(f.section).title : f.channel === "firstParty" ? FIRST_PARTY_LABEL : null;
+  const sec = f.section ? sectionRule(f.section) : null;
+  const tagLabel = f.tag ? localizeTag(f.tag, lang) : null;
+  const title = f.q
+    ? t(lang, `Search “${f.q}”`, `搜索“${f.q}”`)
+    : f.tag
+      ? `#${tagLabel}`
+      : sec
+        ? t(lang, sec.titleEn, sec.title)
+        : f.channel === "firstParty"
+          ? firstPartyLabel(lang)
+          : null;
   const updated = beijingTime(data.freshness);
   // Searches are remembered in this browser for the phone search (listed in the privacy notice).
   useEffect(() => {
@@ -100,10 +132,9 @@ export default function AllPage() {
 
   return (
     <div data-feed-page="" className="pb-6">
-      {/* Phones: the feed bar, or for a search the query (tap to change it) and back to 全部. */}
       {f.q ? (
         <PhoneBar
-          back={{ to: "/all", label: "全部" }}
+          back={{ to: "/all", label: t(lang, "All", "全部") }}
           center={
             <button type="button" onClick={(event) => openSearch(f.q ?? "", event.currentTarget)} className="flex h-11 min-w-0 max-w-full items-center gap-2 rounded-full bg-well px-3.5 text-[15px] text-ink ring-1 ring-inset ring-line-soft">
               <IconSearch size={16} className="shrink-0 text-ink-4" />
@@ -116,14 +147,20 @@ export default function AllPage() {
       )}
       <ActiveFilters base="/all" category={f.category} channel={f.channel} section={f.section ?? null} tag={f.tag} />
 
-      {/* Desktop, as on 精选: the title, then one filter row with the search field aligned on the right. */}
       <div className="hidden lg:block">
-        <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">{title ?? ALL_TITLE}</h1>
+        <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">{title ?? allHeading(lang)}</h1>
         <div className="mb-5 mt-4 flex items-center justify-between gap-4">
           <SectionTabs base="/all" section={f.section ?? null} channel={f.channel} layoutId="all-cat-desk" className="min-w-0" />
           <SearchField defaultValue={f.q ?? ""} keep={keep} />
         </div>
-        {f.tag && <p className="-mt-3 mb-4 text-[13px] text-ink-3">当前标签：#{f.tag} · <Link to={`/all?${withoutTag}`} className="text-accent hover:underline">取消标签</Link></p>}
+        {f.tag && (
+          <p className="-mt-3 mb-4 text-[13px] text-ink-3">
+            {t(lang, `Tag: #${tagLabel} · `, `当前标签：#${f.tag} · `)}
+            <Link to={`/all?${withoutTag}`} className="text-accent hover:underline">
+              {t(lang, "Clear tag", "取消标签")}
+            </Link>
+          </p>
+        )}
       </div>
 
       {f.q && (
@@ -131,12 +168,16 @@ export default function AllPage() {
           <PillTabs
             size="xs"
             layoutId="all-search-sort"
-            label="搜索排序"
+            label={t(lang, "Search sort", "搜索排序")}
             active={f.tab}
-            items={(["time", "relevance"] as const).map((t) => ({ key: t, label: t === "time" ? "按时间（搜标题和摘要）" : "按相关度（含正文）", to: searchTabHref(t) }))}
+            items={(["time", "relevance"] as const).map((tabKey) => ({
+              key: tabKey,
+              label: tabKey === "time" ? t(lang, "Newest (title & summary)", "按时间（搜标题和摘要）") : t(lang, "Relevance (incl. full text)", "按相关度（含正文）"),
+              to: searchTabHref(tabKey),
+            }))}
           />
           <span className="text-[12px] text-ink-4">
-            找到 <span className="num">{data.total >= 2000 ? "2000+" : data.total}</span> 条 · 更新于 <span className="num">{updated}</span>
+            {t(lang, <><span className="num">{data.total >= 2000 ? "2000+" : data.total}</span> results · updated <span className="num">{updated}</span></>, <>找到 <span className="num">{data.total >= 2000 ? "2000+" : data.total}</span> 条 · 更新于 <span className="num">{updated}</span></>)}
           </span>
         </div>
       )}
@@ -145,16 +186,16 @@ export default function AllPage() {
         {data.items.length === 0 ? (
           <div className="mt-2 lg:card">
             <EmptyState
-              title="没有找到相关内容"
+              title={t(lang, "No matching news found", "没有找到相关内容")}
               action={
                 f.q && f.tab === "time" ? (
                   <Link to={searchTabHref("relevance")} className="text-[13px] font-medium text-accent hover:underline">
-                    试试“按相关度”，连正文一起搜
+                    {t(lang, 'Try "Relevance" to search full text too', "试试“按相关度”，连正文一起搜")}
                   </Link>
                 ) : undefined
               }
             >
-              {f.q ? "换个说法，或者去掉筛选再试。" : "这个筛选下暂时没有内容。"}
+              {f.q ? t(lang, "Try another keyword or clear active filters.", "换个说法，或者去掉筛选再试。") : t(lang, "No items match this filter right now.", "这个筛选下暂时没有内容。")}
             </EmptyState>
           </div>
         ) : (
@@ -162,7 +203,7 @@ export default function AllPage() {
         )}
       </div>
       <Pagination page={data.page} pageCount={data.pageCount} href={(p) => pageHref(params, p)} />
-      {data.page >= 50 && <p className="mt-4 text-center text-[12px] text-ink-4">最多提供 50 页，更早的内容请使用搜索或主题页。</p>}
+      {data.page >= 50 && <p className="mt-4 text-center text-[12px] text-ink-4">{t(lang, "Up to 50 pages shown. Use search or Topics for older items.", "最多提供 50 页，更早的内容请使用搜索或主题页。")}</p>}
     </div>
   );
 }

@@ -3,6 +3,7 @@
 // The `aihot-` prefix is part of those keys and stays for that reason; it is not the site's name here.
 // Storage failures degrade silently.
 import { useEffect, useSyncExternalStore } from "react";
+import { DEFAULT_LANG, normalizeLang, type SiteLang } from "@aihot/contracts/locale";
 import { beijingDate } from "@aihot/contracts/time";
 
 export const KEYS = {
@@ -11,6 +12,7 @@ export const KEYS = {
   unreadOnly: "aihot-unread-only",
   theme: "aihot-theme",
   font: "aihot-font",
+  lang: "gamehot-lang",
   changelogSeen: "aihot-changelog-seen-version",
   feedbackDraft: "aihot-feedback-draft-v1",
   recentSearches: "aihot-recent-searches",
@@ -96,6 +98,7 @@ function onStorage(event: StorageEvent) {
   if (event.storageArea && event.storageArea !== storage("local")) return;
   if (event.key === null || event.key === KEYS.font) unsavedFont = undefined;
   if (event.key === null || event.key === KEYS.unreadOnly) unsavedUnreadOnly = undefined;
+  if (event.key === null || event.key === KEYS.lang) unsavedLang = undefined;
   if (event.key === null) cache.clear();
   else cache.delete(event.key);
   // Clear the snapshot once, before notifying all cards. Each key is parsed at most once.
@@ -119,6 +122,7 @@ const subscribeRead = subscribeKey(KEYS.read);
 const subscribeUnreadOnly = subscribeKey(KEYS.unreadOnly);
 const subscribeTheme = subscribeKey(KEYS.theme);
 const subscribeFont = subscribeKey(KEYS.font);
+const subscribeLang = subscribeKey(KEYS.lang);
 const subscribeChangelog = subscribeKey(KEYS.changelogSeen);
 const subscribeRecentSearches = subscribeKey(KEYS.recentSearches);
 
@@ -284,6 +288,20 @@ export function getThemePreference(): ThemePreference {
   return v === "light" || v === "dark" ? v : null;
 }
 
+let unsavedLang: SiteLang | null | undefined;
+
+export function getLangPreference(): SiteLang | null {
+  if (unsavedLang !== undefined) return unsavedLang;
+  const v = readRaw(KEYS.lang);
+  return v === "en" || v === "zh" ? v : null;
+}
+
+export function setLangPreference(lang: SiteLang | null) {
+  const next = lang === null ? null : normalizeLang(lang);
+  unsavedLang = writeRaw(KEYS.lang, next) ? undefined : next;
+  invalidate(KEYS.lang);
+}
+
 export function setThemePreference(pref: ThemePreference) {
   writeRaw(KEYS.theme, pref);
   invalidate(KEYS.theme);
@@ -350,8 +368,8 @@ export function watchAppearance(onChange: (change: "theme" | "font") => void): (
   return () => observer.disconnect();
 }
 
-/** Inline script run before paint so the first frame already has the reader's appearance. */
-export const APPEARANCE_BOOT_SCRIPT = `(function(){var f='system';try{f=localStorage.getItem('${KEYS.font}')==='browser'?'browser':'system'}catch(e){}document.documentElement.setAttribute('data-font',f);try{var t=localStorage.getItem('${KEYS.theme}');if(t==='light'||t==='dark'){var c=t==='dark'?'${THEME_COLOR.dark}':'${THEME_COLOR.light}';document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.content=c})}else{t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t)}catch(e){document.documentElement.setAttribute('data-theme','light')}})();`;
+/** Inline script run before paint so the first frame already has the reader's appearance and language. */
+export const APPEARANCE_BOOT_SCRIPT = `(function(){var l='';try{var p=new URLSearchParams(location.search).get('lang');if(p==='en'||p==='zh'){l=p;try{localStorage.setItem('${KEYS.lang}',l)}catch(e){}}else{var s=localStorage.getItem('${KEYS.lang}');if(s==='en'||s==='zh')l=s}}catch(e){}if(l!=='en'&&l!=='zh')l='${DEFAULT_LANG}';document.documentElement.setAttribute('data-lang',l);document.documentElement.lang=l==='zh'?'zh-CN':'en';var f='system';try{f=localStorage.getItem('${KEYS.font}')==='browser'?'browser':'system'}catch(e){}document.documentElement.setAttribute('data-font',f);try{var t=localStorage.getItem('${KEYS.theme}');if(t==='light'||t==='dark'){var c=t==='dark'?'${THEME_COLOR.dark}':'${THEME_COLOR.light}';document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.content=c})}else{t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t)}catch(e){document.documentElement.setAttribute('data-theme','light')}})();`;
 
 // changelog red dot
 function getChangelogSeen(): string | null {
@@ -407,11 +425,19 @@ export interface ExportBundle {
   read: string[];
   theme: "light" | "dark" | "auto" | null;
   font?: "system" | "browser";
+  lang?: SiteLang;
 }
 
 export function exportBundle(): ExportBundle {
   const pref = getThemePreference();
-  return { version: 1, starred: getStarred(), read: getReadIds(), theme: pref ?? "auto", font: getFontPreference() ?? "system" };
+  return {
+    version: 1,
+    starred: getStarred(),
+    read: getReadIds(),
+    theme: pref ?? "auto",
+    font: getFontPreference() ?? "system",
+    lang: getLangPreference() ?? DEFAULT_LANG,
+  };
 }
 
 export interface ImportReport {
@@ -421,6 +447,7 @@ export interface ImportReport {
   readSkipped: number;
   themeApplied: boolean;
   fontApplied: boolean;
+  langApplied?: boolean;
   /** The stars were saved but the read marks could not be (storage full or unavailable). */
   readFailed: boolean;
 }
@@ -441,6 +468,7 @@ export function importBundle(text: string): ImportReport {
     read: Array.isArray(d.read) ? d.read : [],
     theme: d.theme ?? null,
     font: d.font ?? null,
+    lang: d.lang ?? null,
   });
 }
 
@@ -455,7 +483,7 @@ function starredUnreadable(): boolean {
   }
 }
 
-function mergeLocalData(incoming: { starred: unknown[]; read: unknown[]; theme: unknown; font?: unknown }): ImportReport {
+function mergeLocalData(incoming: { starred: unknown[]; read: unknown[]; theme: unknown; font?: unknown; lang?: unknown }): ImportReport {
   return editLocalData(() => {
     // The reader's own data stays recoverable (export it, or fix it) rather than replaced by the import.
     if (starredUnreadable()) throw new Error("这台设备上已有的收藏数据无法读取，为避免覆盖，这次没有导入。");
@@ -495,9 +523,10 @@ function mergeLocalData(incoming: { starred: unknown[]; read: unknown[]; theme: 
       themeApplied = writeRaw(KEYS.theme, incoming.theme);
     }
     const fontApplied = !getFontPreference() && incoming.font === "browser" && writeRaw(KEYS.font, "browser");
+    const langApplied = !getLangPreference() && (incoming.lang === "en" || incoming.lang === "zh") && writeRaw(KEYS.lang, incoming.lang);
     cache.clear();
     emit();
-    return { starredAdded: accepted.length, starredSkipped, readAdded: readFailed ? 0 : Math.min(readAdditions.length, readRoom), readSkipped, themeApplied, fontApplied, readFailed };
+    return { starredAdded: accepted.length, starredSkipped, readAdded: readFailed ? 0 : Math.min(readAdditions.length, readRoom), readSkipped, themeApplied, fontApplied, langApplied, readFailed };
   });
 }
 
@@ -526,6 +555,10 @@ export function useThemePreference(): ThemePreference {
 
 export function useFontPreference(): FontPreference {
   return useSyncExternalStore(subscribeFont, getFontPreference, () => null);
+}
+
+export function useLangPreference(): SiteLang | null {
+  return useSyncExternalStore(subscribeLang, getLangPreference, () => null);
 }
 
 export function useChangelogSeen(): string | null {

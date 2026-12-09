@@ -4,14 +4,16 @@
 // addresses in its text read short as plain words.
 import { memo } from "react";
 import { shortAddresses } from "@aihot/contracts/addresses";
+import { pickLocalized } from "@aihot/contracts/locale";
 import { Link } from "react-router";
 import { IntentLink } from "../../components/ui/IntentLink";
 import type { GroupInfo, FeedItemSummary, TimelineFilters } from "@aihot/contracts/site";
-import { CATEGORY_LABELS } from "@aihot/contracts/taxonomy";
-import { ITEM_COPY } from "@aihot/site";
-import { SameEventBadge, SelectedBadge } from "../../components/ui/Badge";
+import { categoryLabel, localizeTag } from "@aihot/contracts/taxonomy";
+import { itemCopy } from "@aihot/site";
+import { CnSourceBadge, SameEventBadge, SelectedBadge } from "../../components/ui/Badge";
 import { ScoreLabel } from "../../components/ui/Score";
 import { beijingTime } from "@aihot/contracts/time";
+import { itemReason, itemSummary, itemTitle, t, useLang } from "../../lib/i18n";
 import { MediaThumbs, SourceLine, StarButton, readTone } from "./parts";
 import { GroupButton, GroupSources } from "./ReadingGroup";
 import { QuotedLine } from "../item/QuotedPost";
@@ -33,6 +35,7 @@ export interface FeedItemProps {
 }
 
 export const FeedItem = memo(function FeedItem({ item, group, filters, read = false, onOpen, showTags = false, at, imagePriority }: FeedItemProps) {
+  const lang = useLang();
   const isX = item.channel === "x" && !!item.x;
   const open = () => {
     rememberPreview(item);
@@ -40,11 +43,16 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
   };
   const showSources = !!group && (group.additionalSourceCount > 0 || group.reportCount > 1);
   const tags = showTags ? item.tags.slice(0, 3) : [];
+  const titleText = itemTitle(item, lang);
+  const summaryText = itemSummary(item, lang);
+  const reasonText = itemReason(item, lang);
+  const sameTitle = item.sameEvent ? pickLocalized(lang, item.sameEvent.titleEn, item.sameEvent.title) ?? item.sameEvent.title : null;
 
   return (
     <article className="relative min-w-0 lg:card lg:card-hover lg:px-[18px] lg:pb-[14px] lg:pt-[15px]" data-item-id={item.id}>
       <header className="flex min-h-[22px] items-center gap-1.5 text-[12.5px] leading-[18px] text-ink-4 lg:min-h-[18px] lg:gap-2">
         <SourceLine item={item} className="text-ink-4" />
+        <CnSourceBadge sourceLanguage={item.sourceLanguage} />
         {at && (
           <time dateTime={at} className="mono shrink-0 text-[12px] lg:hidden">
             · {beijingTime(at)}
@@ -70,23 +78,23 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
 
       {/* Returning to a long feed through a view transition crashes Windows WebKit. */}
       {isX ? (
-        item.summary ? <p className={`mt-1.5 whitespace-pre-line text-[15px] leading-[1.75] line-clamp-5 lg:mt-2 lg:line-clamp-4 ${readTone(read, "text-ink")}`}>
+        summaryText ? <p className={`mt-1.5 whitespace-pre-line text-[15px] leading-[1.75] line-clamp-5 lg:mt-2 lg:line-clamp-4 ${readTone(read, "text-ink")}`}>
           <IntentLink to={`/items/${item.id}`} onClick={open} className="after:absolute after:inset-0 after:content-['']">
-            {shortAddresses(item.summary)}
+            {shortAddresses(summaryText)}
           </IntentLink>
-        </p> : <IntentLink to={`/items/${item.id}`} onClick={open} aria-label={`查看 ${item.x!.authorName} 的帖子`} className="absolute inset-0" />
+        </p> : <IntentLink to={`/items/${item.id}`} onClick={open} aria-label={t(lang, `View post by ${item.x!.authorName}`, `查看 ${item.x!.authorName} 的帖子`)} className="absolute inset-0" />
       ) : (
         <>
           <h3 className={`mt-1.5 line-clamp-2 text-[17px] font-[650] leading-[1.5] lg:mt-2 lg:line-clamp-none lg:leading-[1.55] ${readTone(read, "text-ink")}`}>
             <IntentLink to={`/items/${item.id}`} onClick={open} className="after:absolute after:inset-0 after:content-['']">
-              {item.title}
+              {titleText}
             </IntentLink>
           </h3>
-          {item.summary && <p className="mt-1 line-clamp-2 text-[14.5px] leading-[1.7] text-ink-3 lg:mt-2 lg:line-clamp-3 lg:text-[15px] lg:leading-[1.75]">{shortAddresses(item.summary)}</p>}
+          {summaryText && <p className="mt-1 line-clamp-2 text-[14.5px] leading-[1.7] text-ink-3 lg:mt-2 lg:line-clamp-3 lg:text-[15px] lg:leading-[1.75]">{shortAddresses(summaryText)}</p>}
         </>
       )}
 
-      {!isX && <ContentImage image={item.image} alt={`${item.title}配图`} priority={imagePriority === "high"} eager={imagePriority === "eager"} maxWidth={720} sizes="(min-width: 700px) 240px, 160px" className="mt-2.5 w-40 lg:w-60" />}
+      {!isX && <ContentImage image={item.image} alt={t(lang, `${titleText} illustration`, `${titleText}配图`)} priority={imagePriority === "high"} eager={imagePriority === "eager"} maxWidth={720} sizes="(min-width: 700px) 240px, 160px" className="mt-2.5 w-40 lg:w-60" />}
       {isX && item.x!.media.length > 0 && <MediaThumbs media={item.x!.media} className="mt-2.5" />}
       {isX && item.x!.quoted?.text && <QuotedLine quoted={item.x!.quoted} />}
 
@@ -94,12 +102,12 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
         <div className="relative z-10 mt-2 hidden flex-wrap gap-x-2.5 gap-y-1 text-[12px] text-ink-4 lg:flex">
           {showTags && item.category && (
             <Link to={`/all?category=${item.category}`} className="hover:text-accent">
-              {CATEGORY_LABELS[item.category]}
+              {categoryLabel(item.category, lang)}
             </Link>
           )}
-          {tags.map((t) => (
-            <Link key={t} to={`/all?tag=${encodeURIComponent(t)}`} className="hover:text-accent">
-              #{t}
+          {tags.map((tag) => (
+            <Link key={tag} to={`/all?tag=${encodeURIComponent(tag)}`} className="hover:text-accent">
+              #{localizeTag(tag, lang)}
             </Link>
           ))}
         </div>
@@ -107,9 +115,9 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
 
       {item.sameEvent && (
         <p className="relative z-10 mt-2 line-clamp-1 text-[12.5px] text-ink-4">
-          同一件事，精选收录的是
+          {t(lang, "Same event featured in ", "同一件事，精选收录的是")}
           <Link to={`/items/${item.sameEvent.id}`} className="text-ink-3 transition-colors hover:text-accent">
-            《{item.sameEvent.title}》
+            {lang === "zh" ? `《${sameTitle}》` : sameTitle}
           </Link>
         </p>
       )}
@@ -119,9 +127,11 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
         </div>
       )}
 
-      {item.reason && (
+      {reasonText && (
         <div className="mt-1 lg:mt-3 lg:border-t lg:border-line-soft lg:pt-3">
-          <p className="line-clamp-1 text-[13px] leading-[1.65] text-note lg:line-clamp-none lg:leading-[1.75]">{`${ITEM_COPY.reasonLabel}：`}{item.reason}</p>
+          <p className="line-clamp-1 text-[13px] leading-[1.65] text-note lg:line-clamp-none lg:leading-[1.75]">
+            {`${itemCopy(lang).reasonLabel}${t(lang, ": ", "：")}`}{reasonText}
+          </p>
         </div>
       )}
 

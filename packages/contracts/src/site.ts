@@ -1,8 +1,9 @@
 // First-party site API (/api/site/*). Not a public API: it may evolve with the website,
 // but it is served from the same public read layer as v1, RSS and MCP.
 import type { MentionTarget } from "./mentions.ts";
+import type { SiteLang } from "./locale.ts";
 import type { CategoryKey, ChannelKey, SectionKey } from "./taxonomy.ts";
-import { isoWeekRange, monthDay } from "./time.ts";
+import { MONTHS_EN, isoWeekRange, monthDay } from "./time.ts";
 
 export interface SourceRef {
   /** The name readers see (publication/rules.ts publicSourceName), as is every source name here. */
@@ -351,9 +352,23 @@ export type ReportKind = "daily" | "weekly" | "monthly";
 
 /** What each kind of report is called. */
 export const REPORT_NAMES: Record<ReportKind, string> = { daily: "日报", weekly: "周报", monthly: "月报" };
+export const REPORT_NAMES_EN: Record<ReportKind, string> = { daily: "Daily", weekly: "Weekly", monthly: "Monthly" };
 
-/** An issue's date as Chinese readers write and search it: "10月17日", "10月12日—18日" (or "9月28日—10月4日"), "2026年10月". */
-export function reportDateLabel(kind: ReportKind, key: string): string {
+export function reportName(kind: ReportKind, lang: SiteLang = "zh"): string {
+  return lang === "en" ? REPORT_NAMES_EN[kind] : REPORT_NAMES[kind];
+}
+
+/** An issue's date as readers write and search it: "10月17日" / "Oct 17", "10月12日—18日" / "Oct 12 – 18", "2026年10月" / "Oct 2026". */
+export function reportDateLabel(kind: ReportKind, key: string, lang: SiteLang = "zh"): string {
+  if (lang === "en") {
+    if (kind === "daily") return monthDay(key, undefined, "en");
+    if (kind === "monthly") return `${MONTHS_EN[Number(key.slice(5, 7)) - 1] ?? key.slice(5, 7)} ${key.slice(0, 4)}`;
+    const { start, end } = isoWeekRange(key)!;
+    const sameMonth = start.slice(5, 7) === end.slice(5, 7);
+    return sameMonth
+      ? `${monthDay(start, undefined, "en")} – ${Number(end.slice(8, 10))}`
+      : `${monthDay(start, undefined, "en")} – ${monthDay(end, undefined, "en")}`;
+  }
   if (kind === "daily") return monthDay(key);
   if (kind === "monthly") return `${key.slice(0, 4)}年${Number(key.slice(5, 7))}月`;
   const { start, end } = isoWeekRange(key)!;
@@ -452,9 +467,11 @@ export interface SiteMeta {
 export interface ChangelogRelease {
   date: string;
   time: string;
-  kind: "更新" | "优化" | "公告" | "下线";
+  kind: "更新" | "优化" | "修复" | "公告" | "下线";
   title: string;
+  titleEn?: string;
   body: string[];
+  bodyEn?: string[];
   /** A notice readers must act on: drawn in the warning red so it cannot be skimmed past. */
   urgent?: true;
   /** A major release's long form, drawn by the site's own drawing when it ships one; its shape is the site's. */
@@ -520,12 +537,15 @@ export type TopicGroupKey = "company" | "field" | "genre";
 export interface TopicGroup {
   key: TopicGroupKey;
   name: string;
+  nameEn?: string;
   blurb: string;
+  blurbEn?: string;
 }
 
 export interface TopicLink {
   slug: string;
   name: string;
+  nameEn?: string;
 }
 
 /** A mark drawn beside a name: its logo, or a monogram when there is none. */
@@ -542,6 +562,7 @@ export interface Brand {
 export interface TopicSummary extends TopicLink {
   group: TopicGroupKey;
   definition: string;
+  definitionEn?: string;
   /** Companies: their logo mark where the site has one, else their initial. */
   brand: Brand | null;
   /** Selected reports, one per fact (as v1 and RSS count the selected set). */
@@ -568,7 +589,7 @@ export interface SearchSuggestions {
 }
 
 export interface TopicPage {
-  topic: TopicSummary & { groupName: string; /** Every listed report, selected or not. */ poolTotal: number };
+  topic: TopicSummary & { groupName: string; groupNameEn?: string; /** Every listed report, selected or not. */ poolTotal: number };
   /** The site's modules' parts of the page, under their names; each module's web part draws its own. */
   modules: Record<string, unknown>;
   items: FeedItemSummary[];

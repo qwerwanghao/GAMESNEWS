@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { Link, MemoryRouter, PrefetchPageLinks, UNSAFE_DataRouterContext, UNSAFE_FrameworkContext, useHref, useLocation } from "react-router";
-import { cloneElement, memo, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { cloneElement, createContext, memo, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { createPortal } from "react-dom";
 //#region apps/web/app/components/ui/Presence.tsx
@@ -169,6 +169,18 @@ function shortAddresses(text) {
 	return addressRuns(text).map((run) => typeof run === "string" ? run : run.text).join("");
 }
 //#endregion
+//#region packages/contracts/src/locale.ts
+/** Pick localized copy with graceful fallback to the other language when unbackfilled. */
+function pickLocalized(lang, en, zh) {
+	const e = typeof en === "string" ? en.trim() : "";
+	const z = typeof zh === "string" ? zh.trim() : "";
+	return lang === "en" ? e || z : z || e;
+}
+/** Whether arbitrary text is predominantly Chinese (Han script, not Japanese/Korean). */
+function isChineseText(text) {
+	return !!text && /\p{Script=Han}/u.test(text) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text);
+}
+//#endregion
 //#region apps/web/app/lib/page-reuse.ts
 const pages = /* @__PURE__ */ new Map();
 const addressOf = (url) => url.pathname + url.search;
@@ -257,47 +269,64 @@ const CATEGORIES = [
 		key: "game-releases",
 		tagColor: "indigo",
 		label: "新作",
+		labelEn: "Releases",
 		feedLabel: "新作与发售",
+		feedLabelEn: "New Releases",
 		section: "新作与发售",
+		sectionEn: "New Releases",
 		guide: "新游戏的正式公布、发售日期、公开试玩、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段；游戏官方公布的最低/推荐 PC 配置要求或掌机兼容认证也按正文所处阶段归入新作或更新，不归游戏硬件；新作发售附带首发折扣时保留新作分类并加“优惠”标签。旧作新增内容归更新。"
 	},
 	{
 		key: "game-updates",
 		tagColor: "turquoise",
 		label: "更新",
+		labelEn: "Updates",
 		feedLabel: "更新与 DLC",
+		feedLabelEn: "Updates & DLC",
 		section: "更新与 DLC",
+		sectionEn: "Updates & DLC",
 		guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进、配合更新开启的免费周末/试玩或附带折扣、已有游戏新增掌机兼容认证与画质档位，以及游戏服务的重大变更。"
 	},
 	{
 		key: "game-offers",
 		tagColor: "blue",
 		label: "优惠与订阅",
+		labelEn: "Deals & Subs",
 		feedLabel: "优惠与订阅",
+		feedLabelEn: "Deals & Subscriptions",
 		section: "优惠与订阅",
+		sectionEn: "Deals & Subscriptions",
 		guide: "专门报道游戏折扣促销、条件优惠（买二送一、满减、游戏捆绑包）、数字商店大促、限时免费领取/免费游戏、Game Pass/PS Plus/Switch Online 等游戏订阅阵容增减，以及黑五/网一等零售商临时硬件优惠。附带于新作发售或版本更新的折扣/免费周末保留新作或更新分类并加“优惠”标签；非优惠类的设备新品、硬件实测、官方定价调价、系统固件与驱动归游戏硬件；订阅涨价或商店规则变更归行业。"
 	},
 	{
 		key: "platform-offers",
 		tagColor: "violet",
 		label: "游戏硬件",
+		labelEn: "Hardware",
 		feedLabel: "游戏硬件",
+		feedLabelEn: "Gaming Hardware",
 		section: "游戏硬件",
+		sectionEn: "Gaming Hardware",
 		guide: "仅限游戏主机、掌机、VR 头显及 PC 游戏硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键盘、鼠标、音响耳机、手柄等）的设备新品发布、硬件评测/实测、官方定价/官方调价、系统固件、驱动与游戏图形技术更新。单作 PC 配置要求、Steam Deck Verified 等兼容认证、单款游戏免费周末/试玩/打折促销、条件优惠、订阅阵容及零售商临时硬件优惠不归此类。"
 	},
 	{
 		key: "industry",
 		tagColor: "orange",
 		label: "行业",
+		labelEn: "Industry",
 		feedLabel: "行业动态",
+		feedLabelEn: "Industry",
 		section: "行业动态",
+		sectionEn: "Industry",
 		guide: "已发生的工作室裁员/重组/并购/破产与高管人事变动、公司财报与销量/在线数据、诉讼/监管与商店/订阅平台规则变更、行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与底层技术动态。设备新品、硬件实测、官方定价与驱动固件归游戏硬件，具体新作公布与设定情报归新作，周边玩偶、模型、衍生动画与主播花边不收。"
 	},
 	{
 		key: "tip",
 		tagColor: "green",
 		label: "攻略",
+		labelEn: "Guides",
 		section: "攻略与评测",
+		sectionEn: "Guides & Reviews",
 		guide: "有清楚前提和可复现方法的玩法、性能或无障碍指南，重点是解决具体问题。例行攻略、兑换码和刷榜合集不收。",
 		commentary: true
 	},
@@ -305,11 +334,76 @@ const CATEGORIES = [
 		key: "opinion",
 		tagColor: "purple",
 		label: "评测与分析",
+		labelEn: "Reviews & Analysis",
 		section: "攻略与评测",
+		sectionEn: "Guides & Reviews",
 		guide: "提供实测信息的独立评测、有事实支持的行业分析和访谈。只写个人反应、预测或复述公告的文章不收。",
 		commentary: true
 	}
 ];
+const TAG_LABELS_EN = {
+	新作公布: "Announcement",
+	游戏发售: "Release",
+	游戏更新: "Update",
+	DLC: "DLC",
+	平台动态: "Platform",
+	优惠: "Deals",
+	行业动态: "Industry",
+	"政策/监管": "Policy",
+	"测试/试玩": "Playtest",
+	评测: "Review",
+	攻略: "Guide",
+	其他: "Other",
+	PC: "PC",
+	主机: "Console",
+	手游: "Mobile",
+	掌机: "Handheld",
+	VR: "VR",
+	Switch: "Switch",
+	游戏硬件: "Hardware",
+	独立游戏: "Indie",
+	RPG: "RPG",
+	动作游戏: "Action",
+	策略游戏: "Strategy",
+	多人联机: "Multiplayer",
+	跨平台: "Cross-Platform",
+	抢先体验: "Early Access",
+	游戏订阅: "Subscription",
+	限时免费: "Free to Keep",
+	游戏推荐: "Game Picks",
+	电竞: "Esports",
+	无障碍: "Accessibility",
+	开发工具: "Dev Tools",
+	Steam: "Steam",
+	PlayStation: "PlayStation",
+	Xbox: "Xbox",
+	任天堂: "Nintendo",
+	"Epic Games": "Epic Games",
+	拳头游戏: "Riot Games",
+	Supercell: "Supercell",
+	米哈游: "HoYoverse",
+	腾讯游戏: "Tencent Games",
+	网易游戏: "NetEase Games",
+	暴雪: "Blizzard",
+	卡普空: "Capcom",
+	"Square Enix": "Square Enix",
+	世嘉: "SEGA",
+	万代南梦宫: "Bandai Namco",
+	"Rockstar Games": "Rockstar Games",
+	育碧: "Ubisoft",
+	EA: "EA",
+	Bungie: "Bungie",
+	NVIDIA: "NVIDIA",
+	AMD: "AMD",
+	FromSoftware: "FromSoftware",
+	"CD Projekt RED": "CD Projekt RED",
+	拉瑞安: "Larian Studios",
+	游戏科学: "Game Science",
+	KRAFTON: "KRAFTON"
+};
+function localizeTag(tag, lang) {
+	return lang === "en" ? TAG_LABELS_EN[tag] ?? tag : tag;
+}
 Object.values({
 	valve: {
 		name: "Valve / Steam",
@@ -713,43 +807,61 @@ Object.values({
 	{
 		key: "releases",
 		label: "新作发售",
+		labelEn: "Releases",
 		title: "新作与发售",
+		titleEn: "New Releases",
 		blurb: "新作公布、定档、开启试玩、抢先体验与正式发售。",
+		blurbEn: "Game announcements, release dates, demos, Early Access, and launches.",
 		categories: ["game-releases"]
 	},
 	{
 		key: "updates",
 		label: "版本更新",
+		labelEn: "Updates",
 		title: "版本更新与 DLC",
+		titleEn: "Updates & DLC",
 		blurb: "已有游戏的新赛季、资料片、大型补丁与服务重大变更。",
+		blurbEn: "New seasons, expansions, major patches, and live-service changes.",
 		categories: ["game-updates"]
 	},
 	{
 		key: "offers",
 		label: "优惠与订阅",
+		labelEn: "Deals & Subs",
 		title: "优惠与订阅",
+		titleEn: "Deals & Subscriptions",
 		blurb: "游戏折扣促销、买二送一与捆绑包条件优惠、数字商店大促、限时免费领取及 Game Pass / PS Plus 等订阅阵容动态。",
+		blurbEn: "Discounts, bundles, store sales, free-to-keep giveaways, and Game Pass / PS Plus updates.",
 		categories: ["game-offers"]
 	},
 	{
 		key: "platform",
 		label: "游戏硬件",
+		labelEn: "Hardware",
 		title: "游戏硬件",
+		titleEn: "Gaming Hardware",
 		blurb: "PC 硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键鼠、音响耳机、手柄等）、主机、掌机、VR 头显及系统驱动更新。",
+		blurbEn: "PC hardware and peripherals, consoles, handhelds, VR headsets, firmware, and driver updates.",
 		categories: ["platform-offers"]
 	},
 	{
 		key: "industry",
 		label: "行业与赛事",
+		labelEn: "Industry",
 		title: "行业动态与赛事",
+		titleEn: "Industry & Esports",
 		blurb: "厂商与人事、财报销量、政策法务与商店规则、展会奖项、电竞赛事及游戏开发技术。",
+		blurbEn: "Studio news, leadership changes, earnings, store policies, showcases, awards, esports, and game tech.",
 		categories: ["industry"]
 	},
 	{
 		key: "reviews",
 		label: "评测与深度",
+		labelEn: "Reviews",
 		title: "评测、分析与指南",
+		titleEn: "Reviews & Analysis",
 		blurb: "独立评测、技术性能实测、深度分析、行业访谈与实用攻略。",
+		blurbEn: "Independent reviews, technical benchmarks, deep-dive analysis, interviews, and practical guides.",
 		categories: ["opinion", "tip"]
 	}
 ].map((s) => s.key);
@@ -770,6 +882,11 @@ const EDITION_WHEN = {
 	daily: `每天 ${EDITION_TIMES.daily}`,
 	weekly: `每周一 ${EDITION_TIMES.weekly}`,
 	monthly: `每月 1 日 ${EDITION_TIMES.monthly}`
+};
+const EDITION_WHEN_EN = {
+	daily: `daily at ${EDITION_TIMES.daily}`,
+	weekly: `Mondays at ${EDITION_TIMES.weekly}`,
+	monthly: `1st of each month at ${EDITION_TIMES.monthly}`
 };
 const SITE = {
 	/** 站名：导航、页面标题、分享图、RSS、MCP、后台都用它。 */
@@ -860,6 +977,71 @@ const SITE = {
 	/** 抓取信源时报上的名字和版本（User-Agent 里用），不要冒用别的站。 */
 	crawlerName: "GAMEHOTBot/1.0"
 };
+const SITE_EN = {
+	name: SITE.name,
+	subject: "Gaming",
+	homeTitle: "GAMEHOT — Gaming News, Trending Topics & Daily Briefings",
+	topicsTitle: "Gaming Topics: Platforms, Studios & Genres",
+	feedbackExample: "e.g., The release region or date on this announcement needs a correction…",
+	moreFreeGames: {
+		name: "GamerPower",
+		url: "https://www.gamerpower.com/giveaways",
+		note: "Third-party giveaway directory; eligibility and region terms apply on the source site"
+	},
+	feedbackLead: "Report a bug, suggest a feature, or let us know anything that feels off.",
+	feedbackEmailHint: "Optional email if you'd like a reply",
+	description: `Curated official announcements and media coverage across global PC, console, and mobile gaming, grouped by event and published ${EDITION_WHEN_EN.daily} (UTC+8).`,
+	llmsIntro: null,
+	tagline: "Gaming news worth your time",
+	keywords: [
+		"gaming news",
+		"game releases",
+		"daily gaming briefing",
+		"PC gaming",
+		"console gaming",
+		"mobile gaming",
+		"free games",
+		"Steam historical lows",
+		"TGA"
+	],
+	since: SITE.since,
+	locale: "en",
+	footerNote: "Powered by the open-source AIHOT framework",
+	organization: SITE.organization
+};
+/** 使用规则和隐私说明两页（正文在 pages/ 里）。 */
+const POLICY = {
+	terms: {
+		/** 页面名：导航、页脚、页面标题都用它。 */
+		name: "使用规则",
+		description: "本站网页、RSS、公开 API 与 MCP 的使用规则。",
+		/** llms.txt 里对这一页的一句说明（选填）。 */
+		covers: null,
+		/** Agent 接入页的 RSS、API 两栏各自提醒的使用规则（选填）。 */
+		notes: null,
+		/**
+		* 讲清哪些用途要先取得授权的话（选填）：llms 接在 llms.txt“使用说明”的版权说明后面，
+		* agent 写在给 Agent 的使用说明“使用规则”一节的开头。
+		*/
+		license: null,
+		/**
+		* 公开 API、RSS 和 OpenAPI 文件声明使用规则的响应头（选填）：原样附上，再加一个指向这一页的
+		* Link 头（rel="terms-of-service"）；浏览器里的调用方也读得到它们。
+		*/
+		headers: null
+	},
+	privacy: {
+		description: "本站如何处理浏览器本地数据、反馈资料与访问日志。",
+		/** llms.txt 里对这一页的一句说明（选填）。 */
+		covers: null
+	},
+	/**
+	* X 帖子本身的文字和图片算不算全文：算的话，只在这篇允许站内全文时显示（信源允许全文、正文也取到了）；
+	* 不算的话总是显示，和标题、摘要一样。
+	*/
+	xPostIsFullText: true
+};
+POLICY.terms.covers, POLICY.terms.notes, POLICY.terms.license, POLICY.terms.headers, POLICY.privacy.covers, POLICY.xPostIsFullText;
 /** 条目卡片和详情页上的几处说法和显示。 */
 const ITEM_COPY = {
 	/** 模型写的那句理由叫什么：卡片、详情页、Markdown 导出、给 Agent 的回答和群推送都用它。 */
@@ -867,7 +1049,42 @@ const ITEM_COPY = {
 	/** 读者在网页和分享图上看不看得到 AI 评分。只管显示：公开 API 和 MCP 的数据照样带 score，后台照常显示。 */
 	showScore: true
 };
-`${SITE.name}`, `${SITE.name}${SITE.description}`, `${SITE.name}${EDITION_WHEN.daily}`, `${ITEM_COPY.reasonLabel}`, `${EDITION_WHEN.daily}${EDITION_WHEN.weekly}${EDITION_WHEN.monthly}`, `${SITE.name}`;
+const ITEM_COPY_EN = {
+	reasonLabel: "Why it matters",
+	showScore: ITEM_COPY.showScore
+};
+function itemCopy(lang = "zh") {
+	return lang === "en" ? ITEM_COPY_EN : ITEM_COPY;
+}
+/** 关于页的文案。数字（信源数、收录数、精选数、日报期数）来自站内实时统计，不用写在这里。 */
+const ABOUT = {
+	kicker: `关于 ${SITE.name}`,
+	/** 页面描述（搜索结果、分享卡片）。 */
+	description: `关于 ${SITE.name}：${SITE.description}`,
+	/** 大标题：第一行正常颜色，第二行强调色。 */
+	headline: ["全球游戏动态，", "每天看重点。"],
+	/** 标题下面的一段话。{sources} 会换成实时的信源数（两边自动加空格，所以 {sources} 两边不写空格）；统计没取到时换成 sourcesFallback。 */
+	lead: `${SITE.name} 替你盯着{sources}个信源：抓取、归并、打分、精选，${EDITION_WHEN.daily} 出一份日报。免费，不用注册。`,
+	sourcesFallback: "十几",
+	/** 信源河动画下面的四个环节。 */
+	steps: {
+		collect: "跟踪平台、厂商与游戏媒体的公开公告和订阅，覆盖 PC、主机和手游。",
+		store: "抓到的都存下来，同一件事的报道归到一起，热点榜就是从这里算出来的。",
+		select: `按发售、更新、优惠与行业影响评估新闻价值，再写中文标题、摘要和${ITEM_COPY.reasonLabel}；合并重复报道，过滤无可靠来源的传闻和营销稿。`,
+		publish: `${EDITION_WHEN.daily} 出日报，${EDITION_WHEN.weekly} 出周报，${EDITION_WHEN.monthly} 出月报。`
+	},
+	/**
+	* 作者块（选填），null 就不显示。
+	* avatarSourceId：一个 X 账号信源的 id，头像取它的（选填）。
+	* 二维码在后台“设置”里上传，或者放进 site/brand/contact/；没有二维码就不显示那张卡片。
+	*/
+	maker: null,
+	/** 页面底部的版权与下架说明，中间接“反馈页”的链接。 */
+	copyright: [`${SITE.name} 是聚合摘要和阅读索引，原文版权归各来源所有。如果你是来源方，希望更正、下架或调整展示方式，可以通过`, "联系我们。"],
+	/** 页面底部“使用规则”链接的锚点 id（选填）：外部文档写死过这个锚点就填上，以后不要改。 */
+	termsAnchor: null
+};
+`${SITE.name}`, `${SITE.name}${SITE_EN.description}`, `${SITE.name}${EDITION_WHEN_EN.daily}`, `${EDITION_WHEN_EN.daily}${EDITION_WHEN_EN.weekly}${EDITION_WHEN_EN.monthly}`, ABOUT.maker, `${SITE.name}`, ABOUT.termsAnchor;
 /** 日报、周报、月报版面上的说法。 */
 const REPORTS = {
 	/** 报头下面的出版者一行。 */
@@ -900,9 +1117,12 @@ const REPORTS = {
 	/** 日报时段内有资料经过评判、但没有新大事时的标题与导语。 */
 	quiet: {
 		title: "本期暂无重要游戏动态",
-		paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。`
+		titleEn: "No Major Gaming News Today",
+		paragraph: `${subjectAfter("北京时间 {start} 至 {end}，没有新的", "大事")}。`,
+		paragraphEn: "No major gaming developments were published between {start} and {end} (UTC+8)."
 	}
 };
+SITE.name.toUpperCase(), `${SITE.name}${EDITION_WHEN_EN.daily}`, REPORTS.quiet;
 subjectAfter("每日", "精选"), SITE.tagline, SITE.description, subjectAfter("全部", "动态"), withSubject("日报"), subjectAfter(`每天 ${spokenTime(EDITION_TIMES.daily)}，一份读得完的`, "日报"), `${subjectAfter("前一天值得关注的", "动态")}`, withSubject("周报"), `${REPORTS.entry.noun}`, withSubject("月报"), `${SITE.name}`, SITE.description, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`, `${SITE.name}`;
 /**
 * 公开接口（API、RSS、MCP）里和网页不同的类别（选填）。上线后不要改：接口参数和订阅地址里有类别的 key。
@@ -914,12 +1134,14 @@ const PUBLIC_CATEGORIES = {
 	feedLabels: {}
 };
 /** “AI 日报”这类说法：行业词和名词之间，英文词加空格，中文词不加。 */
-function withSubject(noun) {
-	return /[A-Za-z0-9]$/.test(SITE.subject) ? `${SITE.subject} ${noun}` : `${SITE.subject}${noun}`;
+function withSubject(noun, lang = "zh") {
+	const subject = lang === "en" ? SITE_EN.subject : SITE.subject;
+	return /[A-Za-z0-9]$/.test(subject) || /^[A-Za-z0-9]/.test(noun) ? `${subject} ${noun}` : `${subject}${noun}`;
 }
 /** “按主题看 AI”“往期 AI 日报”这类说法：行业词接在中文后面，英文词前加空格，中文词不加；noun 照 withSubject 接上。 */
-function subjectAfter(text, noun) {
-	return `${text}${/^[A-Za-z0-9]/.test(SITE.subject) ? " " : ""}${noun ? withSubject(noun) : SITE.subject}`;
+function subjectAfter(text, noun, lang = "zh") {
+	const subject = lang === "en" ? SITE_EN.subject : SITE.subject;
+	return `${text}${/^[A-Za-z0-9]/.test(subject) ? " " : ""}${noun ? withSubject(noun, lang) : subject}`;
 }
 /** “8 点”“10 点 30 分”：口语里的 HH:mm。 */
 function spokenTime(time) {
@@ -927,12 +1149,320 @@ function spokenTime(time) {
 	return `${hour} 点${minute ? ` ${minute} 分` : ""}`;
 }
 `${withSubject("热点榜")}`, `${subjectAfter("最新", "动态")}`, `${withSubject("资讯")}`, `${SITE.name}${SITE.tagline}`;
+`${SITE.name}${SITE_EN.tagline}`;
 CATEGORIES.map((c) => c.key);
 /** Website tab labels. */
 const CATEGORY_LABELS = Object.fromEntries(CATEGORIES.map((c) => [c.key, c.label]));
+const CATEGORY_LABELS_EN = Object.fromEntries(CATEGORIES.map((c) => [c.key, c.labelEn || c.label]));
+Object.fromEntries(CATEGORIES.map((c) => [c.section, c.sectionEn || c.section]));
 const MERGE = PUBLIC_CATEGORIES.merge;
 PUBLIC_CATEGORIES.feedLabels;
 CATEGORIES.filter((c) => !Object.hasOwn(MERGE, c.key)).map((c) => c.key);
+function categoryLabel(key, lang = "zh") {
+	return lang === "en" ? CATEGORY_LABELS_EN[key] : CATEGORY_LABELS[key];
+}
+//#endregion
+//#region packages/contracts/src/time.ts
+const OFFSET_MS = 288e5;
+const MONTHS_EN = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec"
+];
+/** YYYY-MM-DD of the instant in Beijing time. */
+function beijingDate(instant) {
+	return new Date(new Date(instant).getTime() + OFFSET_MS).toISOString().slice(0, 10);
+}
+/** HH:mm of the instant in Beijing time. */
+function beijingTime(instant) {
+	return new Date(new Date(instant).getTime() + OFFSET_MS).toISOString().slice(11, 16);
+}
+/**
+* "9月28日" / "Sep 28" of a calendar date (YYYY-MM-DD). Given `today` (YYYY-MM-DD, Beijing), a day of another year
+* carries its year, so an archived item is not read as this year's: "2019年2月19日" / "Feb 19, 2019".
+*/
+function monthDay$1(date, today, lang = "zh") {
+	const year = date.slice(0, 4);
+	const m = Number(date.slice(5, 7));
+	const d = Number(date.slice(8, 10));
+	const diffYear = Boolean(today && year !== today.slice(0, 4));
+	if (lang === "en") {
+		const base = `${MONTHS_EN[m - 1] ?? date.slice(5, 7)} ${d}`;
+		return diffYear ? `${base}, ${year}` : base;
+	}
+	return `${diffYear ? `${year}年` : ""}${m}月${d}日`;
+}
+const WEEKDAYS = [
+	"星期日",
+	"星期一",
+	"星期二",
+	"星期三",
+	"星期四",
+	"星期五",
+	"星期六"
+];
+const WEEKDAYS_EN = [
+	"Sunday",
+	"Monday",
+	"Tuesday",
+	"Wednesday",
+	"Thursday",
+	"Friday",
+	"Saturday"
+];
+const WEEKDAYS_SHORT_EN = [
+	"Sun",
+	"Mon",
+	"Tue",
+	"Wed",
+	"Thu",
+	"Fri",
+	"Sat"
+];
+function beijingWeekday(date, lang = "zh") {
+	const idx = (/* @__PURE__ */ new Date(`${date}T00:00:00Z`)).getUTCDay();
+	return lang === "en" ? WEEKDAYS_EN[idx] : WEEKDAYS[idx];
+}
+function beijingWeekdayShort(date, lang = "zh") {
+	const idx = (/* @__PURE__ */ new Date(`${date}T00:00:00Z`)).getUTCDay();
+	return lang === "en" ? WEEKDAYS_SHORT_EN[idx] : WEEKDAYS[idx].replace("星期", "周");
+}
+//#endregion
+//#region apps/web/app/lib/local-state.ts
+const KEYS = {
+	starred: "aihot-starred-items",
+	read: "aihot-read-items",
+	unreadOnly: "aihot-unread-only",
+	theme: "aihot-theme",
+	font: "aihot-font",
+	lang: "gamehot-lang",
+	changelogSeen: "aihot-changelog-seen-version",
+	feedbackDraft: "aihot-feedback-draft-v1",
+	recentSearches: "aihot-recent-searches"
+};
+const STARRED_LIMIT = 500;
+const READ_LIMIT = 5e3;
+const ID_PATTERN = /^[a-zA-Z0-9_-]{1,80}$/;
+function storage(kind) {
+	try {
+		return kind === "local" ? window.localStorage : window.sessionStorage;
+	} catch {
+		return null;
+	}
+}
+/** A stored string; null when it is missing or storage is unavailable. */
+function readRaw(key, kind = "local") {
+	try {
+		return storage(kind)?.getItem(key) ?? null;
+	} catch {
+		return null;
+	}
+}
+/** A stored JSON value; null when it is missing, unreadable or not JSON. */
+function readJson(key, kind = "local") {
+	const raw = readRaw(key, kind);
+	if (!raw) return null;
+	try {
+		return JSON.parse(raw);
+	} catch {
+		return null;
+	}
+}
+/** Stores a string, or removes the key for null; false when nothing was saved (storage full or unavailable). */
+function writeRaw(key, value, kind = "local") {
+	try {
+		const s = storage(kind);
+		if (!s) return false;
+		if (value === null) s.removeItem(key);
+		else s.setItem(key, value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+/** The keys in this browser's storage; none when it is unavailable. */
+function storedKeys(kind) {
+	const s = storage(kind);
+	return s ? Array.from({ length: s.length }, (_, i) => s.key(i)) : [];
+}
+const listeners = /* @__PURE__ */ new Map();
+let subscribers = 0;
+function emit(key) {
+	for (const [subscribedKey, callbacks] of listeners) if (key === void 0 || key === subscribedKey) for (const callback of callbacks) callback();
+}
+function onStorage(event) {
+	if (event.storageArea && event.storageArea !== storage("local")) return;
+	if (event.key === null || event.key === KEYS.font) unsavedFont = void 0;
+	if (event.key === null || event.key === KEYS.unreadOnly) unsavedUnreadOnly = void 0;
+	if (event.key === null || event.key === KEYS.lang) unsavedLang = void 0;
+	if (event.key === null) cache.clear();
+	else cache.delete(event.key);
+	emit(event.key ?? void 0);
+}
+function subscribeKey(key) {
+	return (listener) => {
+		let callbacks = listeners.get(key);
+		if (!callbacks) listeners.set(key, callbacks = /* @__PURE__ */ new Set());
+		callbacks.add(listener);
+		if (subscribers++ === 0) window.addEventListener("storage", onStorage);
+		return () => {
+			callbacks.delete(listener);
+			if (callbacks.size === 0) listeners.delete(key);
+			if (--subscribers === 0) window.removeEventListener("storage", onStorage);
+		};
+	};
+}
+const subscribeStarred = subscribeKey(KEYS.starred);
+const subscribeRead = subscribeKey(KEYS.read);
+KEYS.unreadOnly;
+KEYS.theme;
+KEYS.font;
+KEYS.lang;
+KEYS.changelogSeen;
+KEYS.recentSearches;
+const cache = /* @__PURE__ */ new Map();
+function cached(key, compute) {
+	if (!cache.has(key)) cache.set(key, compute());
+	return cache.get(key);
+}
+function invalidate(key) {
+	cache.delete(key);
+	emit(key);
+}
+function editLocalData(change) {
+	cache.clear();
+	return change();
+}
+function isStarredItem(v) {
+	if (!v || typeof v !== "object") return false;
+	const o = v;
+	return typeof o.id === "string" && ID_PATTERN.test(o.id) && typeof o.title === "string";
+}
+function isDisplayableDate(value) {
+	if (typeof value !== "string") return false;
+	try {
+		beijingDate(value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+function normalizeStarred(v) {
+	return {
+		id: String(v.id),
+		title: String(v.title),
+		summary: typeof v.summary === "string" ? v.summary : null,
+		sourceName: typeof v.sourceName === "string" ? v.sourceName : "",
+		savedAt: isDisplayableDate(v.savedAt) ? v.savedAt : (/* @__PURE__ */ new Date()).toISOString(),
+		publishedAt: isDisplayableDate(v.publishedAt) ? v.publishedAt : null,
+		score: typeof v.score === "number" ? v.score : null,
+		aiSelected: v.aiSelected === true
+	};
+}
+function getStarred() {
+	return cached(KEYS.starred, () => {
+		const parsed = readJson(KEYS.starred);
+		return Array.isArray(parsed) ? parsed.filter(isStarredItem).map((v) => normalizeStarred(v)) : [];
+	});
+}
+const starredSetCache = {
+	items: null,
+	ids: /* @__PURE__ */ new Set()
+};
+function isStarred(id) {
+	const items = getStarred();
+	if (starredSetCache.items !== items) {
+		starredSetCache.items = items;
+		starredSetCache.ids = new Set(items.map((item) => item.id));
+	}
+	return starredSetCache.ids.has(id);
+}
+function toggleStar(item) {
+	return editLocalData(() => {
+		if (starredUnreadable()) return false;
+		const list = getStarred();
+		const exists = list.some((s) => s.id === item.id);
+		const next = exists ? list.filter((s) => s.id !== item.id) : [{
+			...item,
+			savedAt: (/* @__PURE__ */ new Date()).toISOString()
+		}, ...list].slice(0, list.length > STARRED_LIMIT ? list.length + 1 : STARRED_LIMIT);
+		const saved = writeRaw(KEYS.starred, JSON.stringify(next));
+		invalidate(KEYS.starred);
+		return saved && !exists;
+	});
+}
+function getReadIds() {
+	return cached(KEYS.read, () => {
+		const parsed = readJson(KEYS.read);
+		return Array.isArray(parsed) ? parsed.filter((v) => typeof v === "string" && ID_PATTERN.test(v)).slice(0, READ_LIMIT) : [];
+	});
+}
+const readSetCache = {
+	ids: null,
+	set: /* @__PURE__ */ new Set()
+};
+function getReadSet() {
+	const ids = getReadIds();
+	if (readSetCache.ids !== ids) {
+		readSetCache.ids = ids;
+		readSetCache.set = new Set(ids);
+	}
+	return readSetCache.set;
+}
+let unsavedUnreadOnly;
+let unsavedFont;
+let unsavedLang;
+const THEME_COLOR = {
+	light: "#faf9f6",
+	dark: "#13191c"
+};
+`${KEYS.lang}${KEYS.lang}${KEYS.font}${KEYS.theme}${THEME_COLOR.dark}${THEME_COLOR.light}`;
+/** Stored stars that cannot be read (not JSON, not a list): an import must not write over them. */
+function starredUnreadable() {
+	const raw = readRaw(KEYS.starred);
+	if (!raw) return false;
+	try {
+		return !Array.isArray(JSON.parse(raw));
+	} catch {
+		return true;
+	}
+}
+const EMPTY_SET = /* @__PURE__ */ new Set();
+function useIsStarred(id) {
+	return useSyncExternalStore(subscribeStarred, () => isStarred(id), () => false);
+}
+function useReadSet() {
+	return useSyncExternalStore(subscribeRead, getReadSet, () => EMPTY_SET);
+}
+//#endregion
+//#region apps/web/app/lib/i18n.tsx
+const LanguageContext = createContext("en");
+createContext(() => {});
+function useLang() {
+	return useContext(LanguageContext);
+}
+function t(lang, en, zh) {
+	return lang === "zh" ? zh : en;
+}
+function itemTitle(item, lang) {
+	const originalEn = item.originalTitle && !isChineseText(item.originalTitle) ? item.originalTitle : null;
+	return pickLocalized(lang, item.titleEn ?? originalEn, item.title) ?? item.title;
+}
+function itemSummary(item, lang) {
+	return pickLocalized(lang, item.summaryEn, item.summary);
+}
+function itemReason(item, lang) {
+	return pickLocalized(lang, item.reasonEn, item.reason);
+}
 //#endregion
 //#region apps/web/app/components/ui/Badge.tsx
 const TONES = {
@@ -943,7 +1473,7 @@ const TONES = {
 	ok: "bg-ok-soft text-ok",
 	neutral: "bg-bg-sunk text-ink-3 border border-line-soft"
 };
-/** Small label next to a source or title: 精选, statuses and counts. */
+/** Small label next to a source or title: Featured, statuses, CN source, and counts. */
 function Badge({ tone = "neutral", dot = false, children, className = "", title }) {
 	return /* @__PURE__ */ jsxs("span", {
 		title,
@@ -954,19 +1484,30 @@ function Badge({ tone = "neutral", dot = false, children, className = "", title 
 		}), children]
 	});
 }
-/** The "精选" mark on a report. */
+/** The Featured mark on a report. */
 function SelectedBadge() {
+	const lang = useLang();
 	return /* @__PURE__ */ jsx(Badge, {
 		tone: "selected",
 		dot: true,
-		children: "精选"
+		children: t(lang, "Featured", "精选")
 	});
 }
 /** A selected report whose fact is shown by another report (the one holding its selected seat). */
 function SameEventBadge() {
+	const lang = useLang();
 	return /* @__PURE__ */ jsx(Badge, {
-		title: "这件事已有另一篇入选精选",
-		children: "同事件"
+		title: t(lang, "Another article already holds the featured slot for this event", "这件事已有另一篇入选精选"),
+		children: t(lang, "Same event", "同事件")
+	});
+}
+/** Editorial indicator in English mode when the underlying source article was originally published in Chinese. */
+function CnSourceBadge({ sourceLanguage }) {
+	if (useLang() !== "en" || sourceLanguage !== "zh") return null;
+	return /* @__PURE__ */ jsx(Badge, {
+		title: "Original source published in Chinese",
+		className: "font-mono text-[10px] tracking-[0.02em]",
+		children: "CN source"
 	});
 }
 //#endregion
@@ -993,19 +1534,20 @@ const TIERS = [
 function shownScore(score) {
 	return ITEM_COPY.showScore ? score : null;
 }
-/** "AI 评分 · 88" on desktop cards; `compact` keeps only the number (phones). */
+/** "AI Score · 88" / "AI 评分 · 88" on desktop cards; `compact` keeps only the number (phones). */
 function ScoreLabel({ score, compact = false }) {
+	const lang = useLang();
 	const shown = shownScore(score);
 	if (shown === null) return null;
 	const value = Math.round(shown);
-	const tier = TIERS.find((t) => value >= t.min);
+	const tier = TIERS.find((entry) => value >= entry.min);
 	return /* @__PURE__ */ jsxs("span", {
-		title: `AI 评分 ${value}/100`,
-		"aria-label": `AI 评分 ${value} 分`,
+		title: t(lang, `AI Score ${value}/100`, `AI 评分 ${value}/100`),
+		"aria-label": t(lang, `AI Score ${value}`, `AI 评分 ${value} 分`),
 		className: `inline-flex h-[20px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 ring-1 ring-inset ${tier.className}`,
 		children: [!compact && /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("span", {
 			className: "-translate-y-px text-[11px] font-medium leading-none opacity-80",
-			children: "AI 评分"
+			children: t(lang, "AI Score", "AI 评分")
 		}), /* @__PURE__ */ jsx("span", {
 			className: "h-2.5 w-px bg-current opacity-25",
 			"aria-hidden": "true"
@@ -1016,51 +1558,20 @@ function ScoreLabel({ score, compact = false }) {
 	});
 }
 //#endregion
-//#region packages/contracts/src/time.ts
-const OFFSET_MS = 288e5;
-/** YYYY-MM-DD of the instant in Beijing time. */
-function beijingDate(instant) {
-	return new Date(new Date(instant).getTime() + OFFSET_MS).toISOString().slice(0, 10);
-}
-/** HH:mm of the instant in Beijing time. */
-function beijingTime(instant) {
-	return new Date(new Date(instant).getTime() + OFFSET_MS).toISOString().slice(11, 16);
-}
-/**
-* "9月28日" of a calendar date (YYYY-MM-DD). Given `today` (YYYY-MM-DD, Beijing), a day of another year carries its
-* year, so an archived item is not read as this year's: "2019年2月19日".
-*/
-function monthDay$1(date, today) {
-	return `${today && date.slice(0, 4) !== today.slice(0, 4) ? `${date.slice(0, 4)}年` : ""}${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`;
-}
-const WEEKDAYS = [
-	"星期日",
-	"星期一",
-	"星期二",
-	"星期三",
-	"星期四",
-	"星期五",
-	"星期六"
-];
-function beijingWeekday(date) {
-	return WEEKDAYS[(/* @__PURE__ */ new Date(`${date}T00:00:00Z`)).getUTCDay()];
-}
-//#endregion
 //#region apps/web/app/lib/format.ts
 /**
-* "9月28日" of a calendar date (YYYY-MM-DD). A day of another year than `now` (Beijing) carries its year, so an
-* archived item is not read as this year's: "2019年2月19日". The engine's monthDay does this only when given today.
+* Formats a calendar date (YYYY-MM-DD) for the active language, adding the year when it differs from `now` (Beijing).
 */
-function monthDay(date, now = Date.now()) {
-	return monthDay$1(date, beijingDate(now));
+function monthDay(date, now = Date.now(), lang = "en") {
+	return monthDay$1(date, beijingDate(now), lang);
 }
-/** "周六" of a calendar date (YYYY-MM-DD). */
-function weekdayShort(date) {
-	return beijingWeekday(date).replace("星期", "周");
+/** Short weekday label ("Sat" or "周六") for a calendar date (YYYY-MM-DD). */
+function weekdayShort(date, lang = "en") {
+	return beijingWeekdayShort(date, lang);
 }
-/** "9月24日 10:51" (Beijing), for lists that span days. */
-function monthDayTime(iso) {
-	return `${monthDay(beijingDate(iso))} ${beijingTime(iso)}`;
+/** "Dec 6 10:51" / "12月6日 10:51" (Beijing), for lists that span days. */
+function monthDayTime(iso, lang = "en") {
+	return `${monthDay(beijingDate(iso), Date.now(), lang)} ${beijingTime(iso)}`;
 }
 function sourceInitial(name) {
 	return (name.replace(/^[^\p{L}\p{N}]+/u, "")[0] ?? "A").toUpperCase();
@@ -1164,6 +1675,7 @@ function useModal({ open, panel, onClose, initialFocus, returnFocus, onKeyDown }
 * sideways to the next or previous one, down to close; two fingers zoom as the browser does.
 */
 function Lightbox({ images, index, onIndex, onClose }) {
+	const lang = useLang();
 	const open = index !== null && !!images[index];
 	const dialog = useRef(null);
 	const closeButton = useRef(null);
@@ -1265,7 +1777,7 @@ function Lightbox({ images, index, onIndex, onClose }) {
 			role: "dialog",
 			"aria-modal": "true",
 			tabIndex: -1,
-			"aria-label": many && index !== null ? `图片 ${index + 1} / ${images.length}` : "图片",
+			"aria-label": many && index !== null ? t(lang, `Image ${index + 1} of ${images.length}`, `图片 ${index + 1} / ${images.length}`) : t(lang, "Image", "图片"),
 			onClick: () => {
 				if (!tappedAfterDrag()) onClose();
 			},
@@ -1285,7 +1797,7 @@ function Lightbox({ images, index, onIndex, onClose }) {
 				/* @__PURE__ */ jsx("button", {
 					ref: closeButton,
 					type: "button",
-					"aria-label": "关闭",
+					"aria-label": t(lang, "Close", "关闭"),
 					onClick: (e) => {
 						e.stopPropagation();
 						onClose();
@@ -1296,7 +1808,7 @@ function Lightbox({ images, index, onIndex, onClose }) {
 				many && index !== null && /* @__PURE__ */ jsxs(Fragment, { children: [
 					/* @__PURE__ */ jsx("button", {
 						type: "button",
-						"aria-label": "上一张",
+						"aria-label": t(lang, "Previous image", "上一张"),
 						onClick: (e) => {
 							e.stopPropagation();
 							onIndex((index - 1 + images.length) % images.length);
@@ -1306,7 +1818,7 @@ function Lightbox({ images, index, onIndex, onClose }) {
 					}),
 					/* @__PURE__ */ jsx("button", {
 						type: "button",
-						"aria-label": "下一张",
+						"aria-label": t(lang, "Next image", "下一张"),
 						onClick: (e) => {
 							e.stopPropagation();
 							onIndex((index + 1) % images.length);
@@ -1360,209 +1872,6 @@ function Picture({ srcSet, sizes, ...img }) {
 	});
 }
 //#endregion
-//#region apps/web/app/lib/local-state.ts
-const KEYS = {
-	starred: "aihot-starred-items",
-	read: "aihot-read-items",
-	unreadOnly: "aihot-unread-only",
-	theme: "aihot-theme",
-	font: "aihot-font",
-	changelogSeen: "aihot-changelog-seen-version",
-	feedbackDraft: "aihot-feedback-draft-v1",
-	recentSearches: "aihot-recent-searches"
-};
-const STARRED_LIMIT = 500;
-const READ_LIMIT = 5e3;
-const ID_PATTERN = /^[a-zA-Z0-9_-]{1,80}$/;
-function storage(kind) {
-	try {
-		return kind === "local" ? window.localStorage : window.sessionStorage;
-	} catch {
-		return null;
-	}
-}
-/** A stored string; null when it is missing or storage is unavailable. */
-function readRaw(key, kind = "local") {
-	try {
-		return storage(kind)?.getItem(key) ?? null;
-	} catch {
-		return null;
-	}
-}
-/** A stored JSON value; null when it is missing, unreadable or not JSON. */
-function readJson(key, kind = "local") {
-	const raw = readRaw(key, kind);
-	if (!raw) return null;
-	try {
-		return JSON.parse(raw);
-	} catch {
-		return null;
-	}
-}
-/** Stores a string, or removes the key for null; false when nothing was saved (storage full or unavailable). */
-function writeRaw(key, value, kind = "local") {
-	try {
-		const s = storage(kind);
-		if (!s) return false;
-		if (value === null) s.removeItem(key);
-		else s.setItem(key, value);
-		return true;
-	} catch {
-		return false;
-	}
-}
-/** The keys in this browser's storage; none when it is unavailable. */
-function storedKeys(kind) {
-	const s = storage(kind);
-	return s ? Array.from({ length: s.length }, (_, i) => s.key(i)) : [];
-}
-const listeners = /* @__PURE__ */ new Map();
-let subscribers = 0;
-function emit(key) {
-	for (const [subscribedKey, callbacks] of listeners) if (key === void 0 || key === subscribedKey) for (const callback of callbacks) callback();
-}
-function onStorage(event) {
-	if (event.storageArea && event.storageArea !== storage("local")) return;
-	if (event.key === null || event.key === KEYS.font) unsavedFont = void 0;
-	if (event.key === null || event.key === KEYS.unreadOnly) unsavedUnreadOnly = void 0;
-	if (event.key === null) cache.clear();
-	else cache.delete(event.key);
-	emit(event.key ?? void 0);
-}
-function subscribeKey(key) {
-	return (listener) => {
-		let callbacks = listeners.get(key);
-		if (!callbacks) listeners.set(key, callbacks = /* @__PURE__ */ new Set());
-		callbacks.add(listener);
-		if (subscribers++ === 0) window.addEventListener("storage", onStorage);
-		return () => {
-			callbacks.delete(listener);
-			if (callbacks.size === 0) listeners.delete(key);
-			if (--subscribers === 0) window.removeEventListener("storage", onStorage);
-		};
-	};
-}
-const subscribeStarred = subscribeKey(KEYS.starred);
-const subscribeRead = subscribeKey(KEYS.read);
-KEYS.unreadOnly;
-KEYS.theme;
-KEYS.font;
-KEYS.changelogSeen;
-KEYS.recentSearches;
-const cache = /* @__PURE__ */ new Map();
-function cached(key, compute) {
-	if (!cache.has(key)) cache.set(key, compute());
-	return cache.get(key);
-}
-function invalidate(key) {
-	cache.delete(key);
-	emit(key);
-}
-function editLocalData(change) {
-	cache.clear();
-	return change();
-}
-function isStarredItem(v) {
-	if (!v || typeof v !== "object") return false;
-	const o = v;
-	return typeof o.id === "string" && ID_PATTERN.test(o.id) && typeof o.title === "string";
-}
-function isDisplayableDate(value) {
-	if (typeof value !== "string") return false;
-	try {
-		beijingDate(value);
-		return true;
-	} catch {
-		return false;
-	}
-}
-function normalizeStarred(v) {
-	return {
-		id: String(v.id),
-		title: String(v.title),
-		summary: typeof v.summary === "string" ? v.summary : null,
-		sourceName: typeof v.sourceName === "string" ? v.sourceName : "",
-		savedAt: isDisplayableDate(v.savedAt) ? v.savedAt : (/* @__PURE__ */ new Date()).toISOString(),
-		publishedAt: isDisplayableDate(v.publishedAt) ? v.publishedAt : null,
-		score: typeof v.score === "number" ? v.score : null,
-		aiSelected: v.aiSelected === true
-	};
-}
-function getStarred() {
-	return cached(KEYS.starred, () => {
-		const parsed = readJson(KEYS.starred);
-		return Array.isArray(parsed) ? parsed.filter(isStarredItem).map((v) => normalizeStarred(v)) : [];
-	});
-}
-const starredSetCache = {
-	items: null,
-	ids: /* @__PURE__ */ new Set()
-};
-function isStarred(id) {
-	const items = getStarred();
-	if (starredSetCache.items !== items) {
-		starredSetCache.items = items;
-		starredSetCache.ids = new Set(items.map((item) => item.id));
-	}
-	return starredSetCache.ids.has(id);
-}
-function toggleStar(item) {
-	return editLocalData(() => {
-		if (starredUnreadable()) return false;
-		const list = getStarred();
-		const exists = list.some((s) => s.id === item.id);
-		const next = exists ? list.filter((s) => s.id !== item.id) : [{
-			...item,
-			savedAt: (/* @__PURE__ */ new Date()).toISOString()
-		}, ...list].slice(0, list.length > STARRED_LIMIT ? list.length + 1 : STARRED_LIMIT);
-		const saved = writeRaw(KEYS.starred, JSON.stringify(next));
-		invalidate(KEYS.starred);
-		return saved && !exists;
-	});
-}
-function getReadIds() {
-	return cached(KEYS.read, () => {
-		const parsed = readJson(KEYS.read);
-		return Array.isArray(parsed) ? parsed.filter((v) => typeof v === "string" && ID_PATTERN.test(v)).slice(0, READ_LIMIT) : [];
-	});
-}
-const readSetCache = {
-	ids: null,
-	set: /* @__PURE__ */ new Set()
-};
-function getReadSet() {
-	const ids = getReadIds();
-	if (readSetCache.ids !== ids) {
-		readSetCache.ids = ids;
-		readSetCache.set = new Set(ids);
-	}
-	return readSetCache.set;
-}
-let unsavedUnreadOnly;
-let unsavedFont;
-const THEME_COLOR = {
-	light: "#faf9f6",
-	dark: "#13191c"
-};
-`${KEYS.font}${KEYS.theme}${THEME_COLOR.dark}${THEME_COLOR.light}`;
-/** Stored stars that cannot be read (not JSON, not a list): an import must not write over them. */
-function starredUnreadable() {
-	const raw = readRaw(KEYS.starred);
-	if (!raw) return false;
-	try {
-		return !Array.isArray(JSON.parse(raw));
-	} catch {
-		return true;
-	}
-}
-const EMPTY_SET = /* @__PURE__ */ new Set();
-function useIsStarred(id) {
-	return useSyncExternalStore(subscribeStarred, () => isStarred(id), () => false);
-}
-function useReadSet() {
-	return useSyncExternalStore(subscribeRead, getReadSet, () => EMPTY_SET);
-}
-//#endregion
 //#region apps/web/app/features/feed/parts.tsx
 /** The source's name, or, for X, avatar + display name + @handle. */
 /** The text colour of a report: grey once this browser has opened it, so the unread ones stand out. */
@@ -1594,6 +1903,7 @@ function SourceLine({ item, className = "" }) {
 }
 /** Up to four media thumbnails, kept small in lists (the detail page shows them larger). Videos are stills. */
 function MediaThumbs({ media, className = "" }) {
+	const lang = useLang();
 	const [index, setIndex] = useState(null);
 	const images = media.filter((m) => m.kind === "image").map((m) => ({
 		src: m.fullUrl ?? m.url,
@@ -1609,7 +1919,7 @@ function MediaThumbs({ media, className = "" }) {
 				...m.kind === "image" ? {
 					type: "button",
 					"data-media-zoom": "thumb",
-					"aria-label": `查看图片${m.alt ? `：${m.alt}` : ""}`,
+					"aria-label": t(lang, `View image${m.alt ? `: ${m.alt}` : ""}`, `查看图片${m.alt ? `：${m.alt}` : ""}`),
 					onClick: (e) => {
 						e.preventDefault();
 						e.stopPropagation();
@@ -1651,15 +1961,16 @@ function MediaThumbs({ media, className = "" }) {
 		onClose: () => setIndex(null)
 	})] });
 }
-/** Whether an item is in this browser's 收藏, a toggle, and a counter that bumps when it is added. */
+/** Whether an item is in this browser's Saved list, a toggle, and a counter that bumps when added. */
 function useStar(item) {
+	const lang = useLang();
 	const on = useIsStarred(item.id);
 	const [pulse, setPulse] = useState(0);
 	const toggle = () => {
 		if (toggleStar({
 			id: item.id,
-			title: item.title,
-			summary: item.summary,
+			title: itemTitle(item, lang),
+			summary: itemSummary(item, lang),
 			sourceName: item.source.name,
 			publishedAt: item.publishedAt,
 			score: item.score,
@@ -1672,14 +1983,16 @@ function useStar(item) {
 		pulse
 	};
 }
-/** Bookmark toggle kept in this browser (收藏): 26px, or sized by `className`. */
+/** Bookmark toggle kept in this browser (Saved): 26px, or sized by `className`. */
 function StarButton({ item, className = "size-[26px]" }) {
+	const lang = useLang();
 	const { on, toggle, pulse } = useStar(item);
+	const label = on ? t(lang, "Remove bookmark", "取消收藏") : t(lang, "Save", "收藏");
 	return /* @__PURE__ */ jsx("button", {
 		type: "button",
 		"aria-pressed": on,
-		"aria-label": on ? "取消收藏" : "收藏",
-		title: on ? "取消收藏" : "收藏",
+		"aria-label": label,
+		title: label,
 		onClick: (e) => {
 			e.preventDefault();
 			e.stopPropagation();
@@ -1700,6 +2013,7 @@ function StarButton({ item, className = "size-[26px]" }) {
 const CLOSE_DISTANCE = 110;
 const CLOSE_VELOCITY = .6;
 function Sheet({ open, onClose, title, children, label, centered = false }) {
+	const lang = useLang();
 	const titleId = useId();
 	const panel = useRef(null);
 	const body = useRef(null);
@@ -1815,7 +2129,7 @@ function Sheet({ open, onClose, title, children, label, centered = false }) {
 			className: `fixed inset-0 z-[70] flex flex-col justify-end ${centered ? "sm:items-center sm:justify-center sm:p-6" : ""}`,
 			children: [/* @__PURE__ */ jsx("button", {
 				type: "button",
-				"aria-label": "关闭",
+				"aria-label": t(lang, "Close", "关闭"),
 				tabIndex: -1,
 				onClick: onClose,
 				className: "absolute inset-0 cursor-default bg-[rgba(8,14,15,0.42)]"
@@ -1841,7 +2155,7 @@ function Sheet({ open, onClose, title, children, label, centered = false }) {
 							children: title
 						}), /* @__PURE__ */ jsx("button", {
 							type: "button",
-							"aria-label": "关闭",
+							"aria-label": t(lang, "Close", "关闭"),
 							onClick: onClose,
 							className: "grid size-11 shrink-0 place-items-center rounded-full text-ink-3",
 							children: /* @__PURE__ */ jsx("span", {
@@ -1885,6 +2199,7 @@ function capSrcSet(srcSet, maxWidth) {
 }
 /** Content artwork, never an avatar or a decorative substitute for a missing picture. */
 function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100vw - 32px)", priority = false, eager = false, maxWidth, linked = true, nativeRatio = false, className = "" }) {
+	const lang = useLang();
 	const [failed, setFailed] = useState(null);
 	const [loaded, setLoaded] = useState(null);
 	if (!image) return null;
@@ -1896,7 +2211,7 @@ function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100v
 	const picture = broken ? /* @__PURE__ */ jsx("span", {
 		role: "status",
 		className: "flex size-full items-center justify-center px-2 text-center text-[12px] text-ink-4",
-		children: "图片暂不可用"
+		children: t(lang, "Image unavailable", "图片暂不可用")
 	}) : /* @__PURE__ */ jsx(Picture, {
 		src: image.url,
 		srcSet,
@@ -1920,7 +2235,7 @@ function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100v
 			href: image.sourceUrl,
 			target: "_blank",
 			rel: "noopener noreferrer",
-			"aria-label": `图片来源：${description}`,
+			"aria-label": t(lang, `Image source: ${description}`, `图片来源：${description}`),
 			className: "relative z-10 block size-full",
 			children: picture
 		}) : picture
@@ -1995,8 +2310,8 @@ function sessionCache(prefix, maxAge) {
 function isReload() {
 	return performance.getEntriesByType("navigation")[0]?.type === "reload";
 }
-SITE.homeTitle;
-SITE.description;
+//#endregion
+//#region apps/web/app/lib/seo.ts
 /**
 * A list's address from the parameters it applied (unset ones left out): a page's own address (canonical,
 * og:url), and the api list it reads. Tracking and unknown parameters (`?from=timeline`, `utm_*`) never
@@ -2021,7 +2336,7 @@ function filterParams(f) {
 //#endregion
 //#region apps/web/app/features/feed/ReadingGroup.tsx
 const reportsUrl = (factId, filters) => listPath(`/api/site/groups/${encodeURIComponent(factId)}/reports`, filters ? filterParams(filters) : {});
-const labelOf = (group) => group.additionalSourceCount > 0 ? `另外 ${group.additionalSourceCount} 家也报道了` : `${group.reportCount} 篇报道`;
+const labelOf = (group, lang) => group.additionalSourceCount > 0 ? t(lang, `${group.additionalSourceCount} more ${group.additionalSourceCount === 1 ? "source" : "sources"}`, `另外 ${group.additionalSourceCount} 家也报道了`) : t(lang, `${group.reportCount} articles`, `${group.reportCount} 篇报道`);
 const openGroups = sessionCache("aihot:open-groups:", 18e5);
 /** Keeps what an open group shows for its history entry; `undefined` forgets a closed one. */
 function remember(entry, key, reports) {
@@ -2121,6 +2436,7 @@ function Panel({ open, children }) {
 	});
 }
 function LoadState({ loading, error, onRetry, empty }) {
+	const lang = useLang();
 	if (loading && empty) return /* @__PURE__ */ jsx("div", {
 		className: "space-y-2 py-1",
 		children: [0, 1].map((i) => /* @__PURE__ */ jsx("div", { className: "skeleton h-4" }, i))
@@ -2129,12 +2445,13 @@ function LoadState({ loading, error, onRetry, empty }) {
 		type: "button",
 		onClick: onRetry,
 		className: "min-h-11 py-1 text-[12.5px] text-hot lg:min-h-0",
-		children: "暂时无法加载，点此重试"
+		children: t(lang, "Failed to load. Tap to retry", "暂时无法加载，点此重试")
 	});
 	return null;
 }
-/** "另外 N 家也报道了": the other reports of the fact the card stands for, behind a toggle. */
+/** Related reports behind a toggle. */
 function GroupSources({ group, filters, parentId }) {
+	const lang = useLang();
 	const entry = useLocation().key;
 	const key = `${group.factId}|${parentId}`;
 	const saved = openGroups.peek(entry)?.groups[key];
@@ -2166,40 +2483,44 @@ function GroupSources({ group, filters, parentId }) {
 			setOpen(!open);
 			if (!open && !reports.reports && !reports.loading) reports.load();
 		},
-		children: labelOf(group)
+		children: labelOf(group, lang)
 	}), /* @__PURE__ */ jsxs(Panel, {
 		open,
 		children: [/* @__PURE__ */ jsx("ul", {
 			className: "divide-y divide-line-soft",
-			children: others.map((r) => /* @__PURE__ */ jsxs("li", {
-				className: "flex items-center gap-2 py-1.5 text-[13px]",
-				children: [
-					/* @__PURE__ */ jsx(ContentImage, {
-						image: r.image,
-						alt: `${r.title}配图`,
-						maxWidth: 336,
-						sizes: "48px",
-						className: "w-12 max-h-12"
-					}),
-					/* @__PURE__ */ jsx("span", {
-						className: "w-[108px] shrink-0 truncate text-ink-4",
-						children: r.source.name
-					}),
-					/* @__PURE__ */ jsx(Link, {
-						to: `/items/${r.id}`,
-						className: `min-w-0 flex-1 truncate hover:text-accent ${readTone(read.has(r.id), "text-ink-2")}`,
-						children: r.title
-					}),
-					/* @__PURE__ */ jsx("a", {
-						href: r.originalUrl,
-						target: "_blank",
-						rel: "noopener noreferrer",
-						"aria-label": "打开原文",
-						className: "shrink-0 text-ink-4 hover:text-accent",
-						children: /* @__PURE__ */ jsx(IconArrowUpRight, { size: 13 })
-					})
-				]
-			}, r.id))
+			children: others.map((r) => {
+				const titleText = itemTitle(r, lang);
+				return /* @__PURE__ */ jsxs("li", {
+					className: "flex items-center gap-2 py-1.5 text-[13px]",
+					children: [
+						/* @__PURE__ */ jsx(ContentImage, {
+							image: r.image,
+							alt: t(lang, `${titleText} illustration`, `${titleText}配图`),
+							maxWidth: 336,
+							sizes: "48px",
+							className: "w-12 max-h-12"
+						}),
+						/* @__PURE__ */ jsx("span", {
+							className: "w-[108px] shrink-0 truncate text-ink-4",
+							children: r.source.name
+						}),
+						/* @__PURE__ */ jsx(CnSourceBadge, { sourceLanguage: r.sourceLanguage }),
+						/* @__PURE__ */ jsx(Link, {
+							to: `/items/${r.id}`,
+							className: `min-w-0 flex-1 truncate hover:text-accent ${readTone(read.has(r.id), "text-ink-2")}`,
+							children: titleText
+						}),
+						/* @__PURE__ */ jsx("a", {
+							href: r.originalUrl,
+							target: "_blank",
+							rel: "noopener noreferrer",
+							"aria-label": t(lang, "Open original article", "打开原文"),
+							className: "shrink-0 text-ink-4 hover:text-accent",
+							children: /* @__PURE__ */ jsx(IconArrowUpRight, { size: 13 })
+						})
+					]
+				}, r.id);
+			})
 		}), /* @__PURE__ */ jsx(LoadState, {
 			loading: reports.loading,
 			error: reports.error,
@@ -2210,6 +2531,7 @@ function GroupSources({ group, filters, parentId }) {
 }
 /** Phones: the same duplicate reports as the desktop expansion. */
 function GroupButton({ group, filters, parentId }) {
+	const lang = useLang();
 	const [open, setOpen] = useState(false);
 	const [mounted, setMounted] = useState(false);
 	return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsxs("button", {
@@ -2224,7 +2546,7 @@ function GroupButton({ group, filters, parentId }) {
 		"aria-expanded": open,
 		"aria-haspopup": "dialog",
 		className: "relative z-10 mt-2 flex min-h-11 w-full items-center justify-between rounded-tile bg-well px-3 py-2 text-left text-[12.5px] text-ink-4 transition-colors active:bg-bg-muted lg:hidden",
-		children: [labelOf(group), /* @__PURE__ */ jsx(IconChevronRight, { size: 14 })]
+		children: [labelOf(group, lang), /* @__PURE__ */ jsx(IconChevronRight, { size: 14 })]
 	}), mounted && /* @__PURE__ */ jsx(GroupSheet, {
 		open,
 		onClose: () => setOpen(false),
@@ -2234,6 +2556,7 @@ function GroupButton({ group, filters, parentId }) {
 	})] });
 }
 function GroupSheet({ open, onClose, group, filters, parentId }) {
+	const lang = useLang();
 	const reports = useReports(reportsUrl(group.factId, filters));
 	useEffect(() => {
 		if (open && !reports.reports && !reports.loading && !reports.error) reports.load();
@@ -2243,49 +2566,53 @@ function GroupSheet({ open, onClose, group, filters, parentId }) {
 	return /* @__PURE__ */ jsx(Sheet, {
 		open,
 		onClose,
-		title: "这件事的其他报道",
+		title: t(lang, "Other coverage", "这件事的其他报道"),
 		children: /* @__PURE__ */ jsxs("div", {
 			className: "px-5",
 			children: [/* @__PURE__ */ jsx("ul", {
 				className: "divide-y divide-line-soft",
-				children: others.map((r) => /* @__PURE__ */ jsxs("li", {
-					className: "flex items-start gap-2 py-3",
-					children: [
-						/* @__PURE__ */ jsx(ContentImage, {
-							image: r.image,
-							alt: `${r.title}配图`,
-							maxWidth: 336,
-							sizes: "64px",
-							className: "mt-1 w-16 max-h-16"
-						}),
-						/* @__PURE__ */ jsxs(Link, {
-							to: `/items/${r.id}`,
-							className: "min-w-0 flex-1 active:opacity-60",
-							children: [/* @__PURE__ */ jsxs("span", {
-								className: "block text-[12.5px] text-ink-4",
-								children: [
-									r.source.name,
-									" · ",
-									/* @__PURE__ */ jsx("span", {
-										className: "num",
-										children: monthDayTime(r.timelineAt)
-									})
-								]
-							}), /* @__PURE__ */ jsx("span", {
-								className: `mt-0.5 line-clamp-2 text-[15px] leading-[1.5] ${readTone(read.has(r.id), "text-ink-2")}`,
-								children: r.title
-							})]
-						}),
-						/* @__PURE__ */ jsx("a", {
-							href: r.originalUrl,
-							target: "_blank",
-							rel: "noopener noreferrer",
-							"aria-label": "打开原文",
-							className: "-mr-2 grid size-11 shrink-0 place-items-center rounded-full text-ink-4 active:bg-bg-sunk",
-							children: /* @__PURE__ */ jsx(IconArrowUpRight, { size: 16 })
-						})
-					]
-				}, r.id))
+				children: others.map((r) => {
+					const titleText = itemTitle(r, lang);
+					return /* @__PURE__ */ jsxs("li", {
+						className: "flex items-start gap-2 py-3",
+						children: [
+							/* @__PURE__ */ jsx(ContentImage, {
+								image: r.image,
+								alt: t(lang, `${titleText} illustration`, `${titleText}配图`),
+								maxWidth: 336,
+								sizes: "64px",
+								className: "mt-1 w-16 max-h-16"
+							}),
+							/* @__PURE__ */ jsxs(Link, {
+								to: `/items/${r.id}`,
+								className: "min-w-0 flex-1 active:opacity-60",
+								children: [/* @__PURE__ */ jsxs("span", {
+									className: "flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-4",
+									children: [
+										/* @__PURE__ */ jsx("span", { children: r.source.name }),
+										/* @__PURE__ */ jsx(CnSourceBadge, { sourceLanguage: r.sourceLanguage }),
+										/* @__PURE__ */ jsx("span", { children: "·" }),
+										/* @__PURE__ */ jsx("span", {
+											className: "num",
+											children: monthDayTime(r.timelineAt, lang)
+										})
+									]
+								}), /* @__PURE__ */ jsx("span", {
+									className: `mt-0.5 line-clamp-2 text-[15px] leading-[1.5] ${readTone(read.has(r.id), "text-ink-2")}`,
+									children: titleText
+								})]
+							}),
+							/* @__PURE__ */ jsx("a", {
+								href: r.originalUrl,
+								target: "_blank",
+								rel: "noopener noreferrer",
+								"aria-label": t(lang, "Open original article", "打开原文"),
+								className: "-mr-2 grid size-11 shrink-0 place-items-center rounded-full text-ink-4 active:bg-bg-sunk",
+								children: /* @__PURE__ */ jsx(IconArrowUpRight, { size: 16 })
+							})
+						]
+					}, r.id);
+				})
 			}), /* @__PURE__ */ jsx("div", {
 				className: "py-2",
 				children: /* @__PURE__ */ jsx(LoadState, {
@@ -2301,10 +2628,11 @@ function GroupSheet({ open, onClose, group, filters, parentId }) {
 //#endregion
 //#region apps/web/app/features/item/QuotedPost.tsx
 function Author({ quoted }) {
+	const lang = useLang();
 	return /* @__PURE__ */ jsxs(Fragment, { children: [
 		/* @__PURE__ */ jsx("span", {
 			className: "text-ink-4",
-			children: "引用"
+			children: t(lang, "Quoted", "引用")
 		}),
 		/* @__PURE__ */ jsx("span", {
 			className: "font-semibold text-ink-2",
@@ -2316,8 +2644,9 @@ function Author({ quoted }) {
 		})
 	] });
 }
-/** Feed card: who is quoted and the start of what they said, addresses short (the card itself opens the item). */
+/** Feed card: who is quoted and the start of what they said. */
 function QuotedLine({ quoted }) {
+	const text = useLang() === "zh" ? quoted.translation ?? quoted.text : quoted.text;
 	return /* @__PURE__ */ jsxs("div", {
 		className: "mt-2.5 rounded-tile border border-line-soft px-3 py-2 text-[13px] leading-[1.6]",
 		children: [/* @__PURE__ */ jsx("div", {
@@ -2325,7 +2654,7 @@ function QuotedLine({ quoted }) {
 			children: /* @__PURE__ */ jsx(Author, { quoted })
 		}), /* @__PURE__ */ jsx("p", {
 			className: "mt-0.5 line-clamp-2 text-ink-3",
-			children: shortAddresses(quoted.translation ?? quoted.text)
+			children: shortAddresses(text)
 		})]
 	});
 }
@@ -2341,6 +2670,7 @@ function rememberPreview(item) {
 //#endregion
 //#region apps/web/app/features/feed/FeedItem.tsx
 const FeedItem = memo(function FeedItem({ item, group, filters, read = false, onOpen, showTags = false, at, imagePriority }) {
+	const lang = useLang();
 	const isX = item.channel === "x" && !!item.x;
 	const open = () => {
 		rememberPreview(item);
@@ -2348,6 +2678,10 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 	};
 	const showSources = !!group && (group.additionalSourceCount > 0 || group.reportCount > 1);
 	const tags = showTags ? item.tags.slice(0, 3) : [];
+	const titleText = itemTitle(item, lang);
+	const summaryText = itemSummary(item, lang);
+	const reasonText = itemReason(item, lang);
+	const sameTitle = item.sameEvent ? pickLocalized(lang, item.sameEvent.titleEn, item.sameEvent.title) ?? item.sameEvent.title : null;
 	return /* @__PURE__ */ jsxs("article", {
 		className: "relative min-w-0 lg:card lg:card-hover lg:px-[18px] lg:pb-[14px] lg:pt-[15px]",
 		"data-item-id": item.id,
@@ -2359,6 +2693,7 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 						item,
 						className: "text-ink-4"
 					}),
+					/* @__PURE__ */ jsx(CnSourceBadge, { sourceLanguage: item.sourceLanguage }),
 					at && /* @__PURE__ */ jsxs("time", {
 						dateTime: at,
 						className: "mono shrink-0 text-[12px] lg:hidden",
@@ -2393,18 +2728,18 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 					})
 				]
 			}),
-			isX ? item.summary ? /* @__PURE__ */ jsx("p", {
+			isX ? summaryText ? /* @__PURE__ */ jsx("p", {
 				className: `mt-1.5 whitespace-pre-line text-[15px] leading-[1.75] line-clamp-5 lg:mt-2 lg:line-clamp-4 ${readTone(read, "text-ink")}`,
 				children: /* @__PURE__ */ jsx(IntentLink, {
 					to: `/items/${item.id}`,
 					onClick: open,
 					className: "after:absolute after:inset-0 after:content-['']",
-					children: shortAddresses(item.summary)
+					children: shortAddresses(summaryText)
 				})
 			}) : /* @__PURE__ */ jsx(IntentLink, {
 				to: `/items/${item.id}`,
 				onClick: open,
-				"aria-label": `查看 ${item.x.authorName} 的帖子`,
+				"aria-label": t(lang, `View post by ${item.x.authorName}`, `查看 ${item.x.authorName} 的帖子`),
 				className: "absolute inset-0"
 			}) : /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("h3", {
 				className: `mt-1.5 line-clamp-2 text-[17px] font-[650] leading-[1.5] lg:mt-2 lg:line-clamp-none lg:leading-[1.55] ${readTone(read, "text-ink")}`,
@@ -2412,15 +2747,15 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 					to: `/items/${item.id}`,
 					onClick: open,
 					className: "after:absolute after:inset-0 after:content-['']",
-					children: item.title
+					children: titleText
 				})
-			}), item.summary && /* @__PURE__ */ jsx("p", {
+			}), summaryText && /* @__PURE__ */ jsx("p", {
 				className: "mt-1 line-clamp-2 text-[14.5px] leading-[1.7] text-ink-3 lg:mt-2 lg:line-clamp-3 lg:text-[15px] lg:leading-[1.75]",
-				children: shortAddresses(item.summary)
+				children: shortAddresses(summaryText)
 			})] }),
 			!isX && /* @__PURE__ */ jsx(ContentImage, {
 				image: item.image,
-				alt: `${item.title}配图`,
+				alt: t(lang, `${titleText} illustration`, `${titleText}配图`),
 				priority: imagePriority === "high",
 				eager: imagePriority === "eager",
 				maxWidth: 720,
@@ -2437,23 +2772,19 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 				children: [showTags && item.category && /* @__PURE__ */ jsx(Link, {
 					to: `/all?category=${item.category}`,
 					className: "hover:text-accent",
-					children: CATEGORY_LABELS[item.category]
-				}), tags.map((t) => /* @__PURE__ */ jsxs(Link, {
-					to: `/all?tag=${encodeURIComponent(t)}`,
+					children: categoryLabel(item.category, lang)
+				}), tags.map((tag) => /* @__PURE__ */ jsxs(Link, {
+					to: `/all?tag=${encodeURIComponent(tag)}`,
 					className: "hover:text-accent",
-					children: ["#", t]
-				}, t))]
+					children: ["#", localizeTag(tag, lang)]
+				}, tag))]
 			}),
 			item.sameEvent && /* @__PURE__ */ jsxs("p", {
 				className: "relative z-10 mt-2 line-clamp-1 text-[12.5px] text-ink-4",
-				children: ["同一件事，精选收录的是", /* @__PURE__ */ jsxs(Link, {
+				children: [t(lang, "Same event featured in ", "同一件事，精选收录的是"), /* @__PURE__ */ jsx(Link, {
 					to: `/items/${item.sameEvent.id}`,
 					className: "text-ink-3 transition-colors hover:text-accent",
-					children: [
-						"《",
-						item.sameEvent.title,
-						"》"
-					]
+					children: lang === "zh" ? `《${sameTitle}》` : sameTitle
 				})]
 			}),
 			group && showSources && /* @__PURE__ */ jsx("div", {
@@ -2464,11 +2795,11 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 					parentId: item.id
 				})
 			}),
-			item.reason && /* @__PURE__ */ jsx("div", {
+			reasonText && /* @__PURE__ */ jsx("div", {
 				className: "mt-1 lg:mt-3 lg:border-t lg:border-line-soft lg:pt-3",
 				children: /* @__PURE__ */ jsxs("p", {
 					className: "line-clamp-1 text-[13px] leading-[1.65] text-note lg:line-clamp-none lg:leading-[1.75]",
-					children: [`${ITEM_COPY.reasonLabel}：`, item.reason]
+					children: [`${itemCopy(lang).reasonLabel}${t(lang, ": ", "：")}`, reasonText]
 				})
 			}),
 			group && showSources && /* @__PURE__ */ jsx(GroupButton, {
@@ -2487,13 +2818,25 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 * whole bar is the fold button).
 */
 function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone = true }) {
-	const date = monthDay$1(day, today);
-	const weekday = beijingWeekday(day);
-	const short = weekdayShort(day);
+	const lang = useLang();
+	const date = monthDay$1(day, today, lang);
+	const weekday = beijingWeekday(day, lang);
+	const short = weekdayShort(day, lang);
+	const countNode = count !== null && (lang === "en" ? /* @__PURE__ */ jsxs("span", { children: [
+		/* @__PURE__ */ jsx("span", {
+			className: "num",
+			children: count
+		}),
+		" ",
+		count === 1 ? "item" : "items"
+	] }) : /* @__PURE__ */ jsxs("span", { children: [/* @__PURE__ */ jsx("span", {
+		className: "num",
+		children: count
+	}), " 条"] }));
 	const phoneRow = /* @__PURE__ */ jsxs(Fragment, { children: [
 		/* @__PURE__ */ jsx("span", {
 			className: "text-[14px] font-bold text-ink",
-			children: day === today ? "今天" : date
+			children: day === today ? t(lang, "Today", "今天") : date
 		}),
 		day === today && /* @__PURE__ */ jsx("span", {
 			className: "text-[12.5px] text-ink-4",
@@ -2507,10 +2850,7 @@ function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone
 			className: "ml-auto flex items-center gap-1 text-[12.5px] text-ink-4",
 			children: [
 				asideOnPhone && aside,
-				count !== null && /* @__PURE__ */ jsxs("span", { children: [/* @__PURE__ */ jsx("span", {
-					className: "num",
-					children: count
-				}), " 条"] }),
+				countNode,
 				onToggle && /* @__PURE__ */ jsx(IconChevronDown, {
 					size: 15,
 					className: `transition-transform duration-200 ${collapsed ? "-rotate-90" : ""}`
@@ -2524,7 +2864,7 @@ function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone
 			type: "button",
 			onClick: onToggle,
 			"aria-expanded": !collapsed,
-			"aria-label": `${collapsed ? "展开" : "收起"}${date}`,
+			"aria-label": t(lang, `${collapsed ? "Expand" : "Collapse"} ${date}`, `${collapsed ? "展开" : "收起"}${date}`),
 			className: "flex h-11 w-full items-center gap-2 text-left lg:hidden",
 			children: phoneRow
 		}) : /* @__PURE__ */ jsx("div", {
@@ -2548,7 +2888,7 @@ function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone
 					type: "button",
 					onClick: onToggle,
 					"aria-expanded": !collapsed,
-					"aria-label": collapsed ? `展开${date}` : `收起${date}`,
+					"aria-label": t(lang, `${collapsed ? "Expand" : "Collapse"} ${date}`, collapsed ? `展开${date}` : `收起${date}`),
 					className: "grid size-6 place-items-center justify-self-center rounded-full text-ink-4 transition-colors hover:bg-bg-sunk hover:text-ink",
 					children: /* @__PURE__ */ jsx(IconChevronDown, {
 						size: 14,
@@ -2557,14 +2897,7 @@ function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone
 				}) : null,
 				/* @__PURE__ */ jsxs("span", {
 					className: "text-[13px] text-ink-4",
-					children: [weekday, count !== null && /* @__PURE__ */ jsxs(Fragment, { children: [
-						" · ",
-						/* @__PURE__ */ jsx("span", {
-							className: "num",
-							children: count
-						}),
-						" 条"
-					] })]
+					children: [weekday, countNode && /* @__PURE__ */ jsxs(Fragment, { children: [" · ", countNode] })]
 				}),
 				aside && /* @__PURE__ */ jsx("span", {
 					className: "ml-auto text-[12px] text-ink-4",

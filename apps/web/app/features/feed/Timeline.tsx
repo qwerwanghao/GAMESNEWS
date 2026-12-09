@@ -13,6 +13,7 @@ import { RingMark } from "@aihot/site/brand/Logo.tsx";
 import { EmptyState } from "../../components/ui/Page";
 import { beijingDate, beijingTime, beijingWeekday, monthDay } from "@aihot/contracts/time";
 import { byBeijingDay, weekdayShort } from "../../lib/format";
+import { t, useLang } from "../../lib/i18n";
 import { isHydrated } from "../../lib/hydration";
 import { markRead, setUnreadOnly, useReadSet, useUnreadOnly } from "../../lib/local-state";
 import { filterParams, listPath } from "../../lib/seo";
@@ -39,21 +40,23 @@ function fromResponse(r: TimelineResponse): ListState {
  * whole bar is the fold button).
  */
 export function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone = true }: { day: string; today: string; count: number | null; collapsed?: boolean; onToggle?: () => void; aside?: React.ReactNode; asideOnPhone?: boolean }) {
-  const date = monthDay(day, today);
-  const weekday = beijingWeekday(day);
-  const short = weekdayShort(day);
+  const lang = useLang();
+  const date = monthDay(day, today, lang);
+  const weekday = beijingWeekday(day, lang);
+  const short = weekdayShort(day, lang);
+  const countNode = count !== null && (
+    lang === "en"
+      ? <span><span className="num">{count}</span> {count === 1 ? "item" : "items"}</span>
+      : <span><span className="num">{count}</span> 条</span>
+  );
   const phoneRow = (
     <>
-      <span className="text-[14px] font-bold text-ink">{day === today ? "今天" : date}</span>
+      <span className="text-[14px] font-bold text-ink">{day === today ? t(lang, "Today", "今天") : date}</span>
       {day === today && <span className="text-[12.5px] text-ink-4">{date}</span>}
       <span className="text-[12.5px] text-ink-4">{short}</span>
       <span className="ml-auto flex items-center gap-1 text-[12.5px] text-ink-4">
         {asideOnPhone && aside}
-        {count !== null && (
-          <span>
-            <span className="num">{count}</span> 条
-          </span>
-        )}
+        {countNode}
         {onToggle && <IconChevronDown size={15} className={`transition-transform duration-200 ${collapsed ? "-rotate-90" : ""}`} />}
       </span>
     </>
@@ -62,7 +65,7 @@ export function DayHeader({ day, today, count, collapsed, onToggle, aside, aside
     <div className="bleed sticky top-[var(--bar-h)] z-20 bg-daybar lg:mx-0 lg:bg-bg lg:px-0">
       {/* Phones: a full-width day bar; on the timeline the whole bar folds the day. */}
       {onToggle ? (
-        <button type="button" onClick={onToggle} aria-expanded={!collapsed} aria-label={`${collapsed ? "展开" : "收起"}${date}`} className="flex h-11 w-full items-center gap-2 text-left lg:hidden">
+        <button type="button" onClick={onToggle} aria-expanded={!collapsed} aria-label={t(lang, `${collapsed ? "Expand" : "Collapse"} ${date}`, `${collapsed ? "展开" : "收起"}${date}`)} className="flex h-11 w-full items-center gap-2 text-left lg:hidden">
           {phoneRow}
         </button>
       ) : (
@@ -82,7 +85,7 @@ export function DayHeader({ day, today, count, collapsed, onToggle, aside, aside
             type="button"
             onClick={onToggle}
             aria-expanded={!collapsed}
-            aria-label={collapsed ? `展开${date}` : `收起${date}`}
+            aria-label={t(lang, `${collapsed ? "Expand" : "Collapse"} ${date}`, collapsed ? `展开${date}` : `收起${date}`)}
             className="grid size-6 place-items-center justify-self-center rounded-full text-ink-4 transition-colors hover:bg-bg-sunk hover:text-ink"
           >
             <IconChevronDown size={14} className={`transition-transform duration-200 ${collapsed ? "-rotate-90" : ""}`} />
@@ -90,10 +93,10 @@ export function DayHeader({ day, today, count, collapsed, onToggle, aside, aside
         ) : null}
         <span className="text-[13px] text-ink-4">
           {weekday}
-          {count !== null && (
+          {countNode && (
             <>
               {" · "}
-              <span className="num">{count}</span> 条
+              {countNode}
             </>
           )}
         </span>
@@ -130,6 +133,7 @@ export function TimelineSlot({ at, children, fresh = false, delay = 0, dataKey }
 }
 
 export function Timeline({ initial, filters }: { initial: TimelineResponse; filters: TimelineFilters }) {
+  const lang = useLang();
   const location = useLocation();
   const navigation = useNavigation();
   const readSet = useReadSet();
@@ -299,7 +303,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   let pictured = 0;
   const unreadToggle = (
     <ToggleChip on={unreadOnly} onToggle={() => setUnreadOnly(!unreadOnly)}>
-      只看未读
+      {t(lang, "Unread only", "只看未读")}
     </ToggleChip>
   );
   return (
@@ -311,12 +315,18 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
         <div className="lg:card">
           {unreadOnly ? (
             state.nextCursor ? (
-              <EmptyState title="这批精选都读过了">点下方的按钮，继续找更早的未读精选。</EmptyState>
+              <EmptyState title={t(lang, "All loaded items read", "这批精选都读过了")}>
+                {t(lang, "Click below to load earlier unread items.", "点下方的按钮，继续找更早的未读精选。")}
+              </EmptyState>
             ) : (
-              <EmptyState title="没有未读的精选内容">关掉「只看未读」可以看到全部内容。</EmptyState>
+              <EmptyState title={t(lang, "No unread featured items", "没有未读的精选内容")}>
+                {t(lang, 'Turn off "Unread only" to see everything.', "关掉「只看未读」可以看到全部内容。")}
+              </EmptyState>
             )
           ) : (
-            <EmptyState title="这个筛选下还没有精选内容">换个类别看看，或者去全部动态里找找。</EmptyState>
+            <EmptyState title={t(lang, "No featured items for this filter yet", "这个筛选下还没有精选内容")}>
+              {t(lang, "Try another category or browse All News.", "换个类别看看，或者去全部动态里找找。")}
+            </EmptyState>
           )}
         </div>
       )}
@@ -356,24 +366,25 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
 
 /** The foot of a paged list: loading, retry, "加载更多" after a few automatic pages, or the end. */
 function FeedEnd({ loading, error, hasMore, manual, empty, onMore }: { loading: boolean; error: boolean; hasMore: boolean; manual: boolean; empty: boolean; onMore: () => void }) {
+  const lang = useLang();
   return (
     <div className="flex justify-center py-6">
       {loading ? (
         <span className="inline-flex items-center gap-2 text-[12.5px] text-ink-4">
-          <RingMark className="size-4 text-accent" spinning /> 正在加载
+          <RingMark className="size-4 text-accent" spinning /> {t(lang, "Loading", "正在加载")}
         </span>
       ) : error ? (
         <button type="button" onClick={onMore} className="h-9 rounded-full border border-hot/30 px-4 text-[13px] text-hot hover:bg-hot-soft">
-          加载失败，点此重试
+          {t(lang, "Failed to load. Retry", "加载失败，点此重试")}
         </button>
       ) : hasMore ? (
         manual && (
           <button type="button" onClick={onMore} className="h-9 rounded-full border border-line-strong bg-surface px-5 text-[13px] font-medium text-ink-2 transition-colors hover:border-ink-4 hover:text-ink">
-            加载更多
+            {t(lang, "Load more", "加载更多")}
           </button>
         )
       ) : (
-        !empty && <span className="text-[12px] text-ink-4">已经到底了</span>
+        !empty && <span className="text-[12px] text-ink-4">{t(lang, "You're all caught up", "已经到底了")}</span>
       )}
     </div>
   );

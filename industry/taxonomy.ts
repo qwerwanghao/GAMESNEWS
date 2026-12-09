@@ -10,7 +10,7 @@ export const CATEGORIES = [
 ] as const satisfies ReadonlyArray<{ key: string; tagColor: string; label: string; labelEn?: string; feedLabel?: string; feedLabelEn?: string; section: string; sectionEn?: string; guide: string; commentary?: true }>;
 
 // 只有实际发售或正式开启抢先体验的条目计入报头，公告、预约和试玩不计。
-export const RELEASE: { category: string; tag: string; unit: string } | null = { category: "game-releases", tag: "游戏发售", unit: "款新作" };
+export const RELEASE: { category: string; tag: string; unit: string; unitEn: string } | null = { category: "game-releases", tag: "游戏发售", unit: "款新作", unitEn: "new releases" };
 
 export const PLAIN_TERMS: readonly string[] = ["pc", "dlc", "rpg", "fps", "mmo", "pvp", "pve", "vr", "ceo", "ipo"];
 
@@ -53,24 +53,42 @@ export const TAG_LABELS_EN: Readonly<Record<string, string>> = {
   跨平台: "Cross-Platform",
   抢先体验: "Early Access",
   游戏订阅: "Subscription",
-  限时免费: "Free Giveaway",
+  限时免费: "Free to Keep",
   游戏推荐: "Game Picks",
   电竞: "Esports",
   无障碍: "Accessibility",
   开发工具: "Dev Tools",
+  Steam: "Steam",
+  PlayStation: "PlayStation",
+  Xbox: "Xbox",
   任天堂: "Nintendo",
+  "Epic Games": "Epic Games",
   拳头游戏: "Riot Games",
+  Supercell: "Supercell",
   米哈游: "HoYoverse",
   腾讯游戏: "Tencent Games",
   网易游戏: "NetEase Games",
   暴雪: "Blizzard",
   卡普空: "Capcom",
+  "Square Enix": "Square Enix",
   世嘉: "SEGA",
   万代南梦宫: "Bandai Namco",
+  "Rockstar Games": "Rockstar Games",
   育碧: "Ubisoft",
+  EA: "EA",
+  Bungie: "Bungie",
+  NVIDIA: "NVIDIA",
+  AMD: "AMD",
+  FromSoftware: "FromSoftware",
+  "CD Projekt RED": "CD Projekt RED",
   拉瑞安: "Larian Studios",
   游戏科学: "Game Science",
+  KRAFTON: "KRAFTON",
 };
+
+export function localizeTag(tag: string, lang: "en" | "zh"): string {
+  return lang === "en" ? (TAG_LABELS_EN[tag] ?? tag) : tag;
+}
 
 export const TAG_SYNONYMS: Readonly<Record<string, string>> = {
   新作: "新作公布", 游戏公布: "新作公布", 发售: "游戏发售", 已发售: "游戏发售", 更新: "游戏更新", 补丁: "游戏更新", 赛季更新: "游戏更新",

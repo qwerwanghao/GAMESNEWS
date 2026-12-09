@@ -1,12 +1,12 @@
 // Public vocabularies shared by the website, the API and the worker. The categories themselves belong to
 // the industry pack (industry/taxonomy.ts); their keys are external identities (URLs, API, RSS) and never change.
 // How the public API, RSS and MCP differ from the website is the site's (site/site.ts PUBLIC_CATEGORIES).
-import { CATEGORIES } from "@aihot/industry/taxonomy";
+import { CATEGORIES, localizeTag } from "@aihot/industry/taxonomy";
 import { SECTION_KEYS, isSectionKey, type SectionKey } from "@aihot/industry/sections";
 import { PUBLIC_CATEGORIES } from "@aihot/site";
 import type { SiteLang } from "./locale.ts";
 
-export { isSectionKey, SECTION_KEYS };
+export { isSectionKey, localizeTag, SECTION_KEYS };
 export type { SectionKey };
 
 type Category = (typeof CATEGORIES)[number];
@@ -56,6 +56,21 @@ export const CHANNEL_LABELS: Record<ChannelKey, string> = {
   x: "X",
   firstParty: "一手",
 };
+
+export const CHANNEL_LABELS_EN: Record<ChannelKey, string> = {
+  all: "All",
+  news: "News",
+  x: "X",
+  firstParty: "Official",
+};
+
+export function categoryLabel(key: CategoryKey, lang: SiteLang = "zh"): string {
+  return lang === "en" ? CATEGORY_LABELS_EN[key] : CATEGORY_LABELS[key];
+}
+
+export function channelLabel(key: ChannelKey, lang: SiteLang = "zh"): string {
+  return lang === "en" ? CHANNEL_LABELS_EN[key] : CHANNEL_LABELS[key];
+}
 
 export function isChannelKey(value: unknown): value is ChannelKey {
   return typeof value === "string" && (CHANNEL_KEYS as readonly string[]).includes(value);

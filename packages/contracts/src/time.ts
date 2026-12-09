@@ -1,6 +1,8 @@
 // Beijing (Asia/Shanghai, fixed UTC+8, no DST) calendar helpers shared by web and backend.
+import type { SiteLang } from "./locale.ts";
 
 const OFFSET_MS = 8 * 3600 * 1000;
+export const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 /** YYYY-MM-DD of the instant in Beijing time. */
 export function beijingDate(instant: Date | string | number): string {
@@ -20,19 +22,27 @@ export function beijingIso(instant: Date | string | number): string {
 }
 
 /**
- * "9月28日" of a calendar date (YYYY-MM-DD). Given `today` (YYYY-MM-DD, Beijing), a day of another year carries its
- * year, so an archived item is not read as this year's: "2019年2月19日".
+ * "9月28日" / "Sep 28" of a calendar date (YYYY-MM-DD). Given `today` (YYYY-MM-DD, Beijing), a day of another year
+ * carries its year, so an archived item is not read as this year's: "2019年2月19日" / "Feb 19, 2019".
  */
-export function monthDay(date: string, today?: string): string {
-  const year = today && date.slice(0, 4) !== today.slice(0, 4) ? `${date.slice(0, 4)}年` : "";
-  return `${year}${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`;
+export function monthDay(date: string, today?: string, lang: SiteLang = "zh"): string {
+  const year = date.slice(0, 4);
+  const m = Number(date.slice(5, 7));
+  const d = Number(date.slice(8, 10));
+  const diffYear = Boolean(today && year !== today.slice(0, 4));
+  if (lang === "en") {
+    const base = `${MONTHS_EN[m - 1] ?? date.slice(5, 7)} ${d}`;
+    return diffYear ? `${base}, ${year}` : base;
+  }
+  return `${diffYear ? `${year}年` : ""}${m}月${d}日`;
 }
 
-/** "9月29日" in Beijing time. */
-export const beijingDay = (instant: Date | string | number) => monthDay(beijingDate(instant));
+/** "9月29日" / "Sep 29" in Beijing time. */
+export const beijingDay = (instant: Date | string | number, lang: SiteLang = "zh") => monthDay(beijingDate(instant), undefined, lang);
 
-/** "9月29日 13:40" in Beijing time. */
-export const beijingStamp = (instant: Date | string | number) => `${beijingDay(instant)} ${beijingTime(instant)}`;
+/** "9月29日 13:40" / "Sep 29, 13:40" in Beijing time. */
+export const beijingStamp = (instant: Date | string | number, lang: SiteLang = "zh") =>
+  lang === "en" ? `${beijingDay(instant, "en")}, ${beijingTime(instant)}` : `${beijingDay(instant)} ${beijingTime(instant)}`;
 
 /** The zone's name, for whatever takes one (a scheduler, a report's metadata, SQL `AT TIME ZONE`). */
 export const BEIJING_TIMEZONE = "Asia/Shanghai" as const;
@@ -53,9 +63,17 @@ export function addDays(date: string, days: number): string {
 }
 
 const WEEKDAYS = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+const WEEKDAYS_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKDAYS_SHORT_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-export function beijingWeekday(date: string): string {
-  return WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()]!;
+export function beijingWeekday(date: string, lang: SiteLang = "zh"): string {
+  const idx = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return lang === "en" ? WEEKDAYS_EN[idx]! : WEEKDAYS[idx]!;
+}
+
+export function beijingWeekdayShort(date: string, lang: SiteLang = "zh"): string {
+  const idx = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return lang === "en" ? WEEKDAYS_SHORT_EN[idx]! : WEEKDAYS[idx]!.replace("星期", "周");
 }
 
 /** ISO week label (e.g. 2026-W38) of a calendar date. */

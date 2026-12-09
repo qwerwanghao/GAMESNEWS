@@ -41,10 +41,16 @@ export function render(component: ComponentType<any>, props: Record<string, unkn
   return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(component, props)));
 }
 
-export async function renderPage(Component: ComponentType, data: unknown) {
+export async function renderPage(Component: ComponentType, data: unknown, lang: "en" | "zh" = "en") {
+  const { LanguageProvider } = await import("../app/lib/i18n.tsx");
   const handler = createStaticHandler([{ id: "test", path: "/", loader: () => data, Component }]);
-  const context = await handler.query(new Request("http://localhost/"));
+  const context = await handler.query(new Request(lang === "zh" ? "http://localhost/?lang=zh" : "http://localhost/"));
   if (context instanceof Response) throw new Error(`Unexpected response ${context.status}`);
   const router = createStaticRouter(handler.dataRoutes, context);
-  return renderToStaticMarkup(createElement(StaticRouterProvider, { router, context, hydrate: false }));
+  return renderToStaticMarkup(
+    createElement(LanguageProvider, {
+      initialLang: lang,
+      children: createElement(StaticRouterProvider, { router, context, hydrate: false }),
+    }),
+  );
 }

@@ -2,14 +2,18 @@
 // button on phones), the phone bar of 精选 and 全部, and search.
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
-import { CATEGORY_LABELS, type CategoryKey, type ChannelKey, type SectionKey } from "@aihot/contracts/taxonomy";
-import { SECTIONS, sectionRule } from "@aihot/industry/sections";
+import type { SiteLang } from "@aihot/contracts/locale";
+import { categoryLabel, type CategoryKey, type ChannelKey, type SectionKey } from "@aihot/contracts/taxonomy";
+import { SECTIONS, sectionLabel, sectionRule } from "@aihot/industry/sections";
+import { localizeTag } from "@aihot/industry/taxonomy";
 import { SITE } from "@aihot/site";
 import { IconClose, IconFilter, IconSearch } from "../../components/icons";
 import { PillTabs } from "../../components/ui/Tabs";
 import { ChoiceTick, Sheet, sheetChoice } from "../../components/ui/Sheet";
 import { Wordmark } from "@aihot/site/brand/Logo.tsx";
+import { LanguageSwitch } from "../../components/shell/LanguageSwitch";
 import { BarButton, PhoneBar } from "../../components/shell/PhoneBar";
+import { t, useLang } from "../../lib/i18n";
 import { openSearch } from "../search/SearchOverlay";
 
 /** Same page with some query parameters changed (paging state dropped). */
@@ -27,11 +31,15 @@ function hrefWith(base: string, params: URLSearchParams, patch: Record<string, s
 
 export const FIRST_PARTY_LABEL = "官方公告";
 
+export function firstPartyLabel(lang: SiteLang): string {
+  return lang === "en" ? "Official" : FIRST_PARTY_LABEL;
+}
+
 /**
- * The feed's one-level tabs: 全部, the five event sections, or 官方公告 (channel=firstParty).
+ * The feed's one-level tabs: All, the six event sections, or Official (channel=firstParty).
  * Old category links still filter; the choice then shows as none.
  */
-function filterOptions(base: string, params: URLSearchParams, noneLabel: string) {
+function filterOptions(base: string, params: URLSearchParams, noneLabel: string, lang: SiteLang) {
   const patchFor = (targetSection: string | null) => ({
     section: targetSection,
     category: null,
@@ -39,8 +47,8 @@ function filterOptions(base: string, params: URLSearchParams, noneLabel: string)
   });
   return [
     { key: "all", label: noneLabel, to: hrefWith(base, params, patchFor(null)) },
-    ...SECTIONS.map((s) => ({ key: s.key, label: s.label, to: hrefWith(base, params, patchFor(s.key)) })),
-    { key: "firstParty", label: FIRST_PARTY_LABEL, to: hrefWith(base, params, { ...patchFor(null), channel: "firstParty" }) },
+    ...SECTIONS.map((s) => ({ key: s.key, label: sectionLabel(s, lang), to: hrefWith(base, params, patchFor(s.key)) })),
+    { key: "firstParty", label: firstPartyLabel(lang), to: hrefWith(base, params, { ...patchFor(null), channel: "firstParty" }) },
   ];
 }
 
@@ -50,15 +58,16 @@ function filterKey(section: SectionKey | null, channel: ChannelKey): string {
 
 /** Desktop: the one-level tabs beside the search field. */
 export function SectionTabs({ base, section, channel = "all", layoutId, className = "" }: { base: string; section: SectionKey | null; channel?: ChannelKey; layoutId: string; className?: string }) {
+  const lang = useLang();
   const [params] = useSearchParams();
-  return <PillTabs wrap items={filterOptions(base, params, "全部").map(o => ({ ...o, prefetchOnPress: true }))} active={filterKey(section, channel)} layoutId={layoutId} label="筛选" className={className} />;
+  return <PillTabs wrap items={filterOptions(base, params, t(lang, "All", "全部"), lang).map(o => ({ ...o, prefetchOnPress: true }))} active={filterKey(section, channel)} layoutId={layoutId} label={t(lang, "Filter", "筛选")} className={className} />;
 }
 
 /**
- * The phone bar of 精选 and 全部: the brand, the 精选 | 全部 switch (a filter in use carries over), and
- * buttons for the filter sheet and search.
+ * The phone bar of Featured and All: the brand, the Featured | All switch, language toggle, and filter/search buttons.
  */
 export function FeedBar({ base, section, channel }: { base: "/" | "/all"; section: SectionKey | null; channel: ChannelKey }) {
+  const lang = useLang();
   const [params] = useSearchParams();
   const [sheet, setSheet] = useState(false);
   const scope = (to: string) => hrefWith(to, params, { q: null, tab: null, search: null });
@@ -67,25 +76,26 @@ export function FeedBar({ base, section, channel }: { base: "/" | "/all"; sectio
     <>
       <PhoneBar
         leading={
-          <Link to="/" aria-label={`${SITE.name} 首页`} className="flex h-11 items-center pl-2.5 pr-2 text-ink">
-            <Wordmark size={17} />
+          <Link to="/" aria-label={t(lang, `${SITE.name} Home`, `${SITE.name} 首页`)} className="flex h-11 items-center pl-2 pr-1 text-ink">
+            <Wordmark size={16} />
           </Link>
         }
         center={
           <PillTabs
             size="sm"
             layoutId="feed-scope"
-            label="看精选或全部"
+            label={t(lang, "Feed view", "看精选或全部")}
             active={base === "/" ? "featured" : "all"}
             items={[
-              { key: "featured", label: "精选", to: scope("/"), resetScroll: true, prefetchOnPress: true },
-              { key: "all", label: "全部", to: scope("/all"), resetScroll: true, prefetchOnPress: true },
+              { key: "featured", label: t(lang, "Featured", "精选"), to: scope("/"), resetScroll: true, prefetchOnPress: true },
+              { key: "all", label: t(lang, "All", "全部"), to: scope("/all"), resetScroll: true, prefetchOnPress: true },
             ]}
           />
         }
         actions={
           <>
-            <BarButton label={filtered ? "筛选（已选）" : "筛选"} on={filtered} onClick={() => setSheet(true)}>
+            <LanguageSwitch compact className="mr-0.5 h-[28px] min-w-[30px] px-1.5" />
+            <BarButton label={filtered ? t(lang, "Filter (active)", "筛选（已选）") : t(lang, "Filter", "筛选")} on={filtered} onClick={() => setSheet(true)}>
               <IconFilter size={21} />
               {filtered && <span aria-hidden="true" className="absolute right-[9px] top-[9px] size-[7px] rounded-full bg-accent ring-2 ring-bg" />}
             </BarButton>
@@ -100,11 +110,12 @@ export function FeedBar({ base, section, channel }: { base: "/" | "/all"; sectio
 
 /** Phones: the filter as a sheet of options, the one in use ticked; choosing one applies it. */
 function FilterSheet({ open, onClose, base, active }: { open: boolean; onClose: () => void; base: string; active: string }) {
+  const lang = useLang();
   const [params] = useSearchParams();
   return (
-    <Sheet open={open} onClose={onClose} title="筛选">
+    <Sheet open={open} onClose={onClose} title={t(lang, "Filter", "筛选")}>
       <ul className="mx-4 divide-y divide-line-soft">
-        {filterOptions(base, params, "不限").map((o) => {
+        {filterOptions(base, params, t(lang, "Any", "不限"), lang).map((o) => {
           const on = o.key === active;
           return (
             <li key={o.key}>
@@ -129,22 +140,25 @@ function FilterSheet({ open, onClose, base, active }: { open: boolean; onClose: 
 export function ActiveFilters({ base, category, channel, section, tag }: {
   base: string; category: CategoryKey | null; channel: ChannelKey; section: SectionKey | null; tag: string | null;
 }) {
+  const lang = useLang();
   const [params] = useSearchParams();
-  const sectionLabel = section ? sectionRule(section).title : null;
-  const label = channel === "firstParty" ? FIRST_PARTY_LABEL : sectionLabel ?? (category ? CATEGORY_LABELS[category] : null);
+  const secRule = section ? sectionRule(section) : null;
+  const secTitle = secRule ? (lang === "en" ? secRule.titleEn : secRule.title) : null;
+  const label = channel === "firstParty" ? firstPartyLabel(lang) : secTitle ?? (category ? categoryLabel(category, lang) : null);
+  const tagLabel = tag ? localizeTag(tag, lang) : null;
   if (!label && !tag) return null;
   const chip = "inline-flex min-h-11 max-w-full items-center gap-1 rounded-full bg-accent-soft pl-3 pr-2 text-[13px] font-medium text-accent transition-opacity active:opacity-60";
   return (
     <div className="flex flex-wrap gap-2 pb-3 pt-1 lg:hidden">
       {label && (
-        <Link to={hrefWith(base, params, { category: null, section: null, channel: null })} aria-label={`取消筛选：${label}`} className={chip}>
-          只看{label}
+        <Link to={hrefWith(base, params, { category: null, section: null, channel: null })} aria-label={t(lang, `Clear filter: ${label}`, `取消筛选：${label}`)} className={chip}>
+          {t(lang, label, `只看${label}`)}
           <IconClose size={14} strokeWidth={2} />
         </Link>
       )}
       {tag && (
-        <Link to={hrefWith(base, params, { tag: null })} aria-label={`取消标签：${tag}`} className={chip}>
-          <span className="truncate">#{tag}</span>
+        <Link to={hrefWith(base, params, { tag: null })} aria-label={t(lang, `Clear tag: ${tagLabel}`, `取消标签：${tagLabel}`)} className={chip}>
+          <span className="truncate">#{tagLabel}</span>
           <IconClose size={14} strokeWidth={2} className="shrink-0" />
         </Link>
       )}
@@ -154,8 +168,9 @@ export function ActiveFilters({ base, category, channel, section, tag }: {
 
 /** Phones: the magnifier in a bar; the search opens over the page with the keyboard up. */
 function SearchButton() {
+  const lang = useLang();
   return (
-    <BarButton label="搜索" onClick={(event) => openSearch("", event.currentTarget)}>
+    <BarButton label={t(lang, "Search", "搜索")} onClick={(event) => openSearch("", event.currentTarget)}>
       <IconSearch size={21} />
     </BarButton>
   );
@@ -176,6 +191,7 @@ function useSlashFocus(ref: React.RefObject<HTMLInputElement | null>) {
 
 /** Desktop search field (GET /all?q=…): at the end of the filter row as the same grey track, at the height of md tabs, with a "/" hint. */
 export function SearchField({ defaultValue = "", keep = {} }: { defaultValue?: string; keep?: Record<string, string | null> }) {
+  const lang = useLang();
   const [value, setValue] = useState(defaultValue);
   const navigation = useNavigation();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -188,7 +204,7 @@ export function SearchField({ defaultValue = "", keep = {} }: { defaultValue?: s
     <Form method="get" action="/all" role="search" className="group relative w-full shrink-0 lg:w-60">
       {hidden}
       <label htmlFor="site-search" className="sr-only">
-        搜索标题和摘要
+        {t(lang, "Search titles and summaries", "搜索标题和摘要")}
       </label>
       <IconSearch size={16} className={`pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 transition-colors ${searching ? "text-accent" : "text-ink-4 group-focus-within:text-ink-3"}`} />
       <input
@@ -197,7 +213,7 @@ export function SearchField({ defaultValue = "", keep = {} }: { defaultValue?: s
         name="q"
         value={value}
         onChange={(e) => setValue(e.target.value)}
-        placeholder="搜索标题、摘要…"
+        placeholder={t(lang, "Search titles, summaries…", "搜索标题、摘要…")}
         maxLength={200}
         autoComplete="off"
         className="h-[42px] w-full rounded-full bg-well pl-10 pr-10 text-[16px] text-ink outline-none ring-1 ring-inset ring-line-soft transition-[background-color,box-shadow] placeholder:text-ink-4 hover:ring-line-strong focus:bg-surface focus:shadow-[0_0_0_3px_var(--accent-soft)] focus:ring-accent sm:text-[14px]"
@@ -205,7 +221,7 @@ export function SearchField({ defaultValue = "", keep = {} }: { defaultValue?: s
       {value ? (
         <button
           type="button"
-          aria-label="清空"
+          aria-label={t(lang, "Clear", "清空")}
           onClick={() => {
             setValue("");
             inputRef.current?.focus();

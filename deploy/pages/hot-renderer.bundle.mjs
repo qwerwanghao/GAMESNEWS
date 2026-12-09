@@ -1,8 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { Link, MemoryRouter } from "react-router";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-import { useEffect, useId, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+//#region packages/contracts/src/locale.ts
+/** Pick localized copy with graceful fallback to the other language when unbackfilled. */
+function pickLocalized(lang, en, zh) {
+	const e = typeof en === "string" ? en.trim() : "";
+	const z = typeof zh === "string" ? zh.trim() : "";
+	return lang === "en" ? e || z : z || e;
+}
+//#endregion
 //#region apps/web/app/components/icons.tsx
 function Svg({ size = 18, children, ...rest }) {
 	return /* @__PURE__ */ jsx("svg", {
@@ -85,17 +93,51 @@ function SourceAvatar({ name, iconUrl, avatarUrl, iconSrcSet, avatarSrcSet, size
 	});
 }
 //#endregion
+//#region apps/web/app/lib/local-state.ts
+const KEYS = {
+	starred: "aihot-starred-items",
+	read: "aihot-read-items",
+	unreadOnly: "aihot-unread-only",
+	theme: "aihot-theme",
+	font: "aihot-font",
+	lang: "gamehot-lang",
+	changelogSeen: "aihot-changelog-seen-version",
+	feedbackDraft: "aihot-feedback-draft-v1",
+	recentSearches: "aihot-recent-searches"
+};
+KEYS.starred;
+KEYS.read;
+KEYS.unreadOnly;
+KEYS.theme;
+KEYS.font;
+KEYS.lang;
+KEYS.changelogSeen;
+KEYS.recentSearches;
+const THEME_COLOR = {
+	light: "#faf9f6",
+	dark: "#13191c"
+};
+`${KEYS.lang}${KEYS.lang}${KEYS.font}${KEYS.theme}${THEME_COLOR.dark}${THEME_COLOR.light}`;
+//#endregion
+//#region apps/web/app/lib/i18n.tsx
+const LanguageContext = createContext("en");
+createContext(() => {});
+function useLang() {
+	return useContext(LanguageContext);
+}
+function t(lang, en, zh) {
+	return lang === "zh" ? zh : en;
+}
+//#endregion
 //#region apps/web/app/features/hot/Faces.tsx
 /**
-* Who is talking about a hot story: overlapping faces of the 精选组 sources in the order the server
-* gives (T1, T1.5, T2), then a count for everyone else, 氛围组 included. Hover lists every name; where
-* the faces are their own control (not inside a link), a tap or Enter opens the list, so phones and
-* keyboards reach it too.
+* Who is talking about a hot story.
 */
 function Faces({ participants, total, size = 24, interactive = true }) {
+	const lang = useLang();
 	const shown = participants.filter((p) => p.kind === "editorial").slice(0, 6);
 	const rest = total - shown.length;
-	const names = participants.map((p) => p.name).join("、");
+	const names = participants.map((p) => p.name).join(lang === "en" ? ", " : "、");
 	const faces = /* @__PURE__ */ jsxs(Fragment, { children: [shown.map((p, i) => /* @__PURE__ */ jsx("span", {
 		className: `rounded-full ring-2 ring-surface ${i ? "-ml-1.5" : ""}`,
 		children: /* @__PURE__ */ jsx(SourceAvatar, {
@@ -125,6 +167,7 @@ function Faces({ participants, total, size = 24, interactive = true }) {
 	});
 }
 function FacesButton({ participants, total, names, children }) {
+	const lang = useLang();
 	const [at, setAt] = useState(null);
 	const open = at !== null;
 	const root = useRef(null);
@@ -158,7 +201,7 @@ function FacesButton({ participants, total, names, children }) {
 			title: names,
 			"aria-expanded": open,
 			"aria-controls": id,
-			"aria-label": `${total} 位参与者，查看名单`,
+			"aria-label": t(lang, `${total} participants, view list`, `${total} 位参与者，查看名单`),
 			onClick: (e) => {
 				e.preventDefault();
 				e.stopPropagation();
@@ -176,19 +219,15 @@ function FacesButton({ participants, total, names, children }) {
 			ref: popup,
 			id,
 			role: "dialog",
-			"aria-label": "参与讨论的来源",
+			"aria-label": t(lang, "Sources covering this story", "参与讨论的来源"),
 			style: at,
 			className: "fixed z-50 max-h-[240px] w-[240px] overflow-y-auto rounded-control border border-line bg-raised p-3 text-[12.5px] leading-relaxed text-ink-2 shadow-[var(--shadow-pop)]",
 			children: [/* @__PURE__ */ jsx("span", {
 				className: "block",
-				children: listed.map((p) => p.name).join("、")
-			}), more > 0 && /* @__PURE__ */ jsxs("span", {
+				children: listed.map((p) => p.name).join(lang === "en" ? ", " : "、")
+			}), more > 0 && /* @__PURE__ */ jsx("span", {
 				className: "mt-2 block text-[11.5px] text-ink-4",
-				children: [
-					"另有 ",
-					more,
-					" 位未列出"
-				]
+				children: t(lang, `${more} more not listed`, `另有 ${more} 位未列出`)
 			})]
 		}), document.body)]
 	});
@@ -240,6 +279,7 @@ function capSrcSet(srcSet, maxWidth) {
 }
 /** Content artwork, never an avatar or a decorative substitute for a missing picture. */
 function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100vw - 32px)", priority = false, eager = false, maxWidth, linked = true, nativeRatio = false, className = "" }) {
+	const lang = useLang();
 	const [failed, setFailed] = useState(null);
 	const [loaded, setLoaded] = useState(null);
 	if (!image) return null;
@@ -251,7 +291,7 @@ function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100v
 	const picture = broken ? /* @__PURE__ */ jsx("span", {
 		role: "status",
 		className: "flex size-full items-center justify-center px-2 text-center text-[12px] text-ink-4",
-		children: "图片暂不可用"
+		children: t(lang, "Image unavailable", "图片暂不可用")
 	}) : /* @__PURE__ */ jsx(Picture, {
 		src: image.url,
 		srcSet,
@@ -275,7 +315,7 @@ function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100v
 			href: image.sourceUrl,
 			target: "_blank",
 			rel: "noopener noreferrer",
-			"aria-label": `图片来源：${description}`,
+			"aria-label": t(lang, `Image source: ${description}`, `图片来源：${description}`),
 			className: "relative z-10 block size-full",
 			children: picture
 		}) : picture
@@ -291,39 +331,38 @@ const RANK_COLOR = [
 function hrefOf(e) {
 	return e.storyPublicId ? `/story/${e.storyPublicId}` : e.itemId ? `/items/${e.itemId}` : "/hot";
 }
-/** Where the heat is heading, as a small arrow (a "新" mark for a story new to the ranking). */
+/** Where the heat is heading, as a small arrow (a New mark for a story new to the ranking). */
 function TrendMark({ trend }) {
+	const lang = useLang();
 	if (trend === "up") return /* @__PURE__ */ jsx(IconTrendUp, {
 		size: 14,
 		strokeWidth: 2.2,
 		className: "text-hot",
-		"aria-label": "热度上升"
+		"aria-label": t(lang, "Rising heat", "热度上升")
 	});
 	if (trend === "down") return /* @__PURE__ */ jsx(IconTrendDown, {
 		size: 14,
 		strokeWidth: 2.2,
 		className: "text-ink-4",
-		"aria-label": "热度回落"
+		"aria-label": t(lang, "Cooling heat", "热度回落")
 	});
 	if (trend === "new") return /* @__PURE__ */ jsx("span", {
 		className: "rounded-full bg-accent-soft px-1.5 text-[10.5px] font-semibold leading-4 text-accent",
-		children: "新"
+		children: t(lang, "New", "新")
 	});
 	if (trend === "unknown") return null;
 	return /* @__PURE__ */ jsx(IconMinus, {
 		size: 14,
 		strokeWidth: 2.2,
 		className: "text-ink-4",
-		"aria-label": "热度持平"
+		"aria-label": t(lang, "Steady", "热度持平")
 	});
 }
 /**
-* The top of the hot ranking on the home page, kept quiet: a live dot, coloured ranks and titles, then
-* columns of fixed width so every row lines up — who is talking (精选组 faces, from sm), "N 热度" and an arrow for
-* where it is heading. The whole row lights up on hover. Phones show the top three in one line each, so
-* the feed starts on the first screen.
+* The top of the hot ranking on the home page.
 */
 function HotTopics({ entries }) {
+	const lang = useLang();
 	if (entries.length === 0) return null;
 	return /* @__PURE__ */ jsxs("section", {
 		"aria-labelledby": "hot-topics",
@@ -337,67 +376,78 @@ function HotTopics({ entries }) {
 					className: "relative flex size-2",
 					"aria-hidden": "true",
 					children: [/* @__PURE__ */ jsx("span", { className: "absolute inline-flex size-full animate-ping rounded-full bg-hot opacity-40" }), /* @__PURE__ */ jsx("span", { className: "relative inline-flex size-2 rounded-full bg-hot" })]
-				}), "当前热点"]
+				}), t(lang, "Trending Now", "当前热点")]
 			}), /* @__PURE__ */ jsxs(Link, {
 				to: "/hot",
 				className: "group -my-2 -mr-1.5 inline-flex h-10 items-center gap-1 px-1.5 text-[12.5px] text-ink-3 transition-colors hover:text-accent lg:my-0 lg:mr-0 lg:h-auto lg:px-0",
-				children: ["完整榜单 ", /* @__PURE__ */ jsx(IconArrowRight, {
-					size: 13,
-					className: "transition-transform duration-200 group-hover:translate-x-0.5"
-				})]
-			})]
-		}), /* @__PURE__ */ jsx("ol", { children: entries.slice(0, 5).map((e, i) => /* @__PURE__ */ jsx("li", {
-			className: i >= 3 ? "max-sm:hidden" : void 0,
-			children: /* @__PURE__ */ jsxs(Link, {
-				viewTransition: true,
-				to: hrefOf(e),
-				className: "group -mx-2 grid min-h-10 sm:min-h-0 grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-x-3 rounded-tile px-2 py-1.5 transition-colors hover:bg-bg-sunk/70 active:bg-bg-sunk sm:grid-cols-[20px_minmax(0,1fr)_120px_64px_20px] sm:gap-x-4 sm:py-2 dark:hover:bg-bg-muted/40",
 				children: [
-					/* @__PURE__ */ jsx("span", {
-						className: `num text-center leading-none ${RANK_COLOR[i] ?? "text-[14px] font-bold text-rank-rest"}`,
-						children: e.rank
-					}),
-					/* @__PURE__ */ jsxs("span", {
-						className: "flex min-w-0 items-center gap-2",
-						children: [/* @__PURE__ */ jsx(ContentImage, {
-							image: e.image,
-							alt: `${e.title}配图`,
-							linked: false,
-							eager: i < 3,
-							maxWidth: 336,
-							sizes: "40px",
-							className: "w-10 max-h-10"
-						}), /* @__PURE__ */ jsx("span", {
-							className: "line-clamp-1 min-w-0 text-[14.5px] font-semibold leading-[1.5] text-ink transition-colors group-hover:text-accent lg:text-[14px]",
-							children: e.title
-						})]
-					}),
-					/* @__PURE__ */ jsx("span", {
-						className: "hidden justify-end sm:flex",
-						children: /* @__PURE__ */ jsx(Faces, {
-							participants: e.participants,
-							total: e.participantCount,
-							size: 20,
-							interactive: false
-						})
-					}),
-					/* @__PURE__ */ jsxs("span", {
-						className: "flex items-center justify-end gap-2.5 sm:contents",
-						children: [/* @__PURE__ */ jsxs("span", {
-							className: "whitespace-nowrap text-right text-[12.5px] text-ink-4",
-							title: "热度指数",
-							children: [/* @__PURE__ */ jsx("span", {
-								className: "num text-[13.5px] font-semibold text-ink-2",
-								children: Math.round(e.heat)
-							}), " 热度"]
-						}), /* @__PURE__ */ jsx("span", {
-							className: "flex w-5 justify-center",
-							children: /* @__PURE__ */ jsx(TrendMark, { trend: e.trend })
-						})]
+					t(lang, "Full chart", "完整榜单"),
+					" ",
+					/* @__PURE__ */ jsx(IconArrowRight, {
+						size: 13,
+						className: "transition-transform duration-200 group-hover:translate-x-0.5"
 					})
 				]
-			})
-		}, e.rank)) })]
+			})]
+		}), /* @__PURE__ */ jsx("ol", { children: entries.slice(0, 5).map((e, i) => {
+			const title = pickLocalized(lang, e.titleEn, e.title) ?? e.title;
+			return /* @__PURE__ */ jsx("li", {
+				className: i >= 3 ? "max-sm:hidden" : void 0,
+				children: /* @__PURE__ */ jsxs(Link, {
+					viewTransition: true,
+					to: hrefOf(e),
+					className: "group -mx-2 grid min-h-10 sm:min-h-0 grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-x-3 rounded-tile px-2 py-1.5 transition-colors hover:bg-bg-sunk/70 active:bg-bg-sunk sm:grid-cols-[20px_minmax(0,1fr)_120px_64px_20px] sm:gap-x-4 sm:py-2 dark:hover:bg-bg-muted/40",
+					children: [
+						/* @__PURE__ */ jsx("span", {
+							className: `num text-center leading-none ${RANK_COLOR[i] ?? "text-[14px] font-bold text-rank-rest"}`,
+							children: e.rank
+						}),
+						/* @__PURE__ */ jsxs("span", {
+							className: "flex min-w-0 items-center gap-2",
+							children: [/* @__PURE__ */ jsx(ContentImage, {
+								image: e.image,
+								alt: t(lang, `${title} illustration`, `${title}配图`),
+								linked: false,
+								eager: i < 3,
+								maxWidth: 336,
+								sizes: "40px",
+								className: "w-10 max-h-10"
+							}), /* @__PURE__ */ jsx("span", {
+								className: "line-clamp-1 min-w-0 text-[14.5px] font-semibold leading-[1.5] text-ink transition-colors group-hover:text-accent lg:text-[14px]",
+								children: title
+							})]
+						}),
+						/* @__PURE__ */ jsx("span", {
+							className: "hidden justify-end sm:flex",
+							children: /* @__PURE__ */ jsx(Faces, {
+								participants: e.participants,
+								total: e.participantCount,
+								size: 20,
+								interactive: false
+							})
+						}),
+						/* @__PURE__ */ jsxs("span", {
+							className: "flex items-center justify-end gap-2.5 sm:contents",
+							children: [/* @__PURE__ */ jsxs("span", {
+								className: "whitespace-nowrap text-right text-[12.5px] text-ink-4",
+								title: t(lang, "Heat index", "热度指数"),
+								children: [
+									/* @__PURE__ */ jsx("span", {
+										className: "num text-[13.5px] font-semibold text-ink-2",
+										children: Math.round(e.heat)
+									}),
+									" ",
+									t(lang, "heat", "热度")
+								]
+							}), /* @__PURE__ */ jsx("span", {
+								className: "flex w-5 justify-center",
+								children: /* @__PURE__ */ jsx(TrendMark, { trend: e.trend })
+							})]
+						})
+					]
+				})
+			}, e.rank);
+		}) })]
 	});
 }
 //#endregion

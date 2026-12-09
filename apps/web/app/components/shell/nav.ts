@@ -1,6 +1,7 @@
 // Site navigation in one place: the desktop sidebar's sections and the phone tab bar's tabs, the engine's
 // and the site's modules'.
 import type { ReactNode } from "react";
+import { DEFAULT_LANG, type SiteLang } from "@aihot/contracts/locale";
 import { NAV, subjectAfter, withSubject } from "@aihot/site";
 import { webModules } from "../../site-modules";
 import {
@@ -10,6 +11,7 @@ import {
 export interface NavItem {
   to: string;
   label: string;
+  labelEn?: string;
   icon: (p: { size?: number }) => ReactNode;
   /** Match the path exactly (the home page). */
   end?: boolean;
@@ -19,25 +21,27 @@ export interface NavItem {
   changelog?: boolean;
 }
 
-const SECTIONS: Array<{ title: string; items: NavItem[] }> = [
+const SECTIONS: Array<{ title: string; titleEn: string; items: NavItem[] }> = [
   {
     title: "内容",
+    titleEn: "Content",
     items: [
-      { to: "/", label: "精选", icon: IconBolt, end: true },
-      { to: "/all", label: subjectAfter("全部", "动态"), icon: IconList },
-      { to: "/hot", label: "热点榜", icon: IconFlame },
-      { to: "/daily", label: withSubject("日报"), icon: IconDoc, covers: ["/weekly", "/monthly"] },
-      { to: "/topics", label: "主题", icon: IconGrid },
-      { to: "/starred", label: "收藏", icon: IconBookmark },
+      { to: "/", label: "精选", labelEn: "Featured", icon: IconBolt, end: true },
+      { to: "/all", label: subjectAfter("全部", "动态"), labelEn: "All News", icon: IconList },
+      { to: "/hot", label: "热点榜", labelEn: "Hot", icon: IconFlame },
+      { to: "/daily", label: withSubject("日报"), labelEn: "Daily", icon: IconDoc, covers: ["/weekly", "/monthly"] },
+      { to: "/topics", label: "主题", labelEn: "Topics", icon: IconGrid },
+      { to: "/starred", label: "收藏", labelEn: "Saved", icon: IconBookmark },
     ],
   },
   {
     title: "更多",
+    titleEn: "More",
     items: [
-      { to: "/agent", label: "Agent 接入", icon: IconPlug },
-      { to: "/about", label: "关于", icon: IconHeart },
-      { to: "/changelog", label: "更新日志", icon: IconHistory, changelog: true },
-      { to: "/feedback", label: "反馈", icon: IconMessage },
+      { to: "/agent", label: "Agent 接入", labelEn: "Agent & API", icon: IconPlug },
+      { to: "/about", label: "关于", labelEn: "About", icon: IconHeart },
+      { to: "/changelog", label: "更新日志", labelEn: "Changelog", icon: IconHistory, changelog: true },
+      { to: "/feedback", label: "反馈", labelEn: "Feedback", icon: IconMessage },
     ],
   },
 ];
@@ -46,40 +50,50 @@ const SECTIONS: Array<{ title: string; items: NavItem[] }> = [
 export const inNav = (to: string) => !(NAV.hidden as readonly string[]).includes(to);
 
 const UP = {
-  "/hot": { name: "热点榜", back: "热点", tab: "hot" },
-  "/topics": { name: "主题", back: "全部主题", tab: "me" },
+  "/hot": { name: "热点榜", nameEn: "Hot", back: "热点", backEn: "Hot", tab: "hot" },
+  "/topics": { name: "主题", nameEn: "Topics", back: "全部主题", backEn: "Topics", tab: "me" },
 } as const;
 
-/**
- * Where pages under a navigation entry lead back up to: the entry, or 精选 in its place while the site hides
- * it. `name` is for breadcrumbs and desktop back links (热点榜), `back` for the phone bar (热点), `tab` the
- * phone tab it sits under, `crumbs` its breadcrumb after the site's home.
- */
-export function navUp(entry: keyof typeof UP): { to: string; name: string; back: string; tab: TabKey; crumbs: Array<{ name: string; path: string }> } {
-  if (!inNav(entry)) return { to: "/", name: "精选", back: "精选", tab: "featured", crumbs: [] };
-  return { to: entry, ...UP[entry], crumbs: [{ name: UP[entry].name, path: entry }] };
+export function navUp(entry: keyof typeof UP, lang: SiteLang = DEFAULT_LANG): { to: string; name: string; back: string; tab: TabKey; crumbs: Array<{ name: string; path: string }> } {
+  if (!inNav(entry)) {
+    const label = lang === "en" ? "Featured" : "精选";
+    return { to: "/", name: label, back: label, tab: "featured", crumbs: [] };
+  }
+  const u = UP[entry];
+  const name = lang === "en" ? u.nameEn : u.name;
+  const back = lang === "en" ? u.backEn : u.back;
+  return { to: entry, name, back, tab: u.tab, crumbs: [{ name, path: entry }] };
+}
+
+function resolveNavLabel(item: { label: string; labelEn?: string }, lang: SiteLang): string {
+  return lang === "en" ? (item.labelEn ?? item.label) : item.label;
 }
 
 /**
- * The sidebar: the engine's sections with the modules' between 内容 and 更多; a module naming a section
+ * The sidebar: the engine's sections with the modules' between Content and More; a module naming a section
  * that is already there adds to it.
  */
-export function sidebar(): Array<{ title: string; items: NavItem[] }> {
+export function sidebar(lang: SiteLang = DEFAULT_LANG): Array<{ title: string; items: NavItem[] }> {
   const [content, ...rest] = SECTIONS;
   const more = rest.pop()!;
   const sections = [content!, ...rest].map((s) => ({ ...s, items: [...s.items] }));
   for (const m of webModules()) {
     if (!m.sidebar) continue;
     const { section: title, items, before } = m.sidebar;
-    const section = sections.find((s) => s.title === title);
+    const section = sections.find((s) => s.title === title || s.titleEn === title);
     if (!section) {
-      sections.push({ title, items: [...items] });
+      sections.push({ title, titleEn: title, items: [...items] });
       continue;
     }
     const at = section.items.findIndex((item) => item.to === before);
     section.items.splice(at === -1 ? section.items.length : at, 0, ...items);
   }
-  return [...sections, more].map((s) => ({ ...s, items: s.items.filter((i) => inNav(i.to)) }));
+  return [...sections, more].map((s) => ({
+    title: lang === "en" ? s.titleEn : s.title,
+    items: s.items
+      .filter((i) => inNav(i.to))
+      .map((i) => ({ ...i, label: resolveNavLabel(i, lang) })),
+  }));
 }
 
 /** A sidebar entry is lit on its pages and the ones it covers (日报 also covers weekly and monthly reports). */
@@ -117,6 +131,7 @@ export interface Tab {
   key: TabKey;
   to: string;
   label: string;
+  labelEn?: string;
   icon: (p: { size?: number }) => ReactNode;
   /** As NavItem.covers. */
   covers?: string[];
@@ -124,26 +139,28 @@ export interface Tab {
 }
 
 const ENGINE_TABS: Tab[] = [
-  { key: "featured", to: "/", label: "精选", icon: IconBolt },
-  { key: "hot", to: "/hot", label: "热点", icon: IconFlame },
-  { key: "daily", to: "/daily", label: "日报", icon: IconDoc, covers: ["/weekly", "/monthly"] },
-  { key: "me", to: "/more", label: "我的", icon: IconUser, changelog: true },
+  { key: "featured", to: "/", label: "精选", labelEn: "Featured", icon: IconBolt },
+  { key: "hot", to: "/hot", label: "热点", labelEn: "Hot", icon: IconFlame },
+  { key: "daily", to: "/daily", label: "日报", labelEn: "Daily", icon: IconDoc, covers: ["/weekly", "/monthly"] },
+  { key: "me", to: "/more", label: "我的", labelEn: "More", icon: IconUser, changelog: true },
 ];
 
-/** The tab bar: the engine's, the modules' before 我的. */
-export function tabs(): Tab[] {
-  return [...ENGINE_TABS.slice(0, -1).filter((t) => inNav(t.to)), ...webModules().flatMap((m) => m.tabs ?? []), ENGINE_TABS.at(-1)!];
+/** The tab bar: the engine's, the modules' before More. */
+export function tabs(lang: SiteLang = DEFAULT_LANG): Tab[] {
+  return [...ENGINE_TABS.slice(0, -1).filter((t) => inNav(t.to)), ...webModules().flatMap((m) => m.tabs ?? []), ENGINE_TABS.at(-1)!].map((t) => ({
+    ...t,
+    label: resolveNavLabel(t, lang),
+  }));
 }
 
 /**
- * The rail that stands in for the sidebar on narrow desktops (unfolded foldables, tablets upright): the
- * tabs, with 全部 after 精选 since desktop pages have no 精选 | 全部 switch.
+ * The rail that stands in for the sidebar on narrow desktops: the tabs, with All after Featured.
  */
-export function rail(): Tab[] {
-  const all = tabs();
+export function rail(lang: SiteLang = DEFAULT_LANG): Tab[] {
+  const all = tabs(lang);
   if (!inNav("/all")) return all;
   const at = all.findIndex((t) => t.key === "featured") + 1;
-  return [...all.slice(0, at), { key: "all", to: "/all", label: "全部", icon: IconList }, ...all.slice(at)];
+  return [...all.slice(0, at), { key: "all", to: "/all", label: lang === "en" ? "All" : "全部", icon: IconList }, ...all.slice(at)];
 }
 
 /** A rail entry is lit on its pages; 我的 also on the pages that sit under it on phones. */

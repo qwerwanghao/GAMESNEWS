@@ -11,7 +11,7 @@ import { after, before, test } from "node:test";
 import * as cheerio from "cheerio";
 import type { SiteItemDetail, StoryDetail } from "@aihot/contracts/site";
 import { beijingDate } from "@aihot/contracts/time";
-import { ITEM_COPY, withSubject } from "@aihot/site";
+import { ITEM_COPY_EN, withSubject } from "@aihot/site";
 import { fakeApi, FIXTURE_AT, itemDetail, startWebServer, type WebServer } from "../apps/web/tests/web-server.ts";
 
 const agent = { slug: "agent", name: "Agent 智能体" };
@@ -56,21 +56,26 @@ function railOf($: cheerio.CheerioAPI, heading: string): string[] {
 }
 
 test("an article a daily carries links to that issue, in the rail and first among the phone chips", async () => {
-  const daily = withSubject("日报");
-  for (const [id, name] of [["links-lead", `11月7日 ${daily} · 头条`], ["links-entry", `11月7日 ${daily}`]] as const) {
+  for (const [id, name] of [["links-lead", "Nov 7 Daily · Lead"], ["links-entry", "Nov 7 Daily"]] as const) {
     const $ = await page(`/items/${id}`);
     const links = $("a[href='/daily/2026-11-07']");
     // On phones it heads the row of topic and tag chips at the end of the text; wide screens have it in the rail.
-    assert.deepEqual(links.toArray().map((el) => $(el).text()), [`收录于 ${name}`, name], id);
+    assert.deepEqual(links.toArray().map((el) => $(el).text()), [`In ${name}`, name], id);
     const chip = links.eq(0);
     assert.ok(chip.closest("article").length && chip.is(chip.parent().children().first()), id);
-    assert.equal(links.eq(1).closest("section").find("h2").text(), "收录于");
+    assert.equal(links.eq(1).closest("section").find("h2").text(), "Featured In");
   }
   // Between the reason and the topics.
-  assert.deepEqual(railOf(await page("/items/links-lead"), "收录于"), [ITEM_COPY.reasonLabel, "收录于", "主题"]);
+  assert.deepEqual(railOf(await page("/items/links-lead"), "Featured In"), [ITEM_COPY_EN.reasonLabel, "Featured In", "Topics"]);
+  const dailyZh = withSubject("日报", "zh");
+  const $zh = await page("/items/links-lead?lang=zh");
+  assert.deepEqual(
+    $zh("a[href='/daily/2026-11-07']").toArray().map((el) => $zh(el).text()),
+    [`收录于 11月7日 ${dailyZh} · 头条`, `11月7日 ${dailyZh} · 头条`],
+  );
   const $ = await page("/items/links-none");
   assert.equal($("a[href^='/daily/2']").length, 0);
-  assert.equal($("h2").filter((_, el) => $(el).text() === "收录于").length, 0);
+  assert.equal($("h2").filter((_, el) => $(el).text() === "Featured In").length, 0);
 });
 
 test("a tag that is a topic's own leads to the topic page, and not beside that topic's chip", async () => {
@@ -85,14 +90,24 @@ test("a tag that is a topic's own leads to the topic page, and not beside that t
 });
 
 test("an event page says when it was first reported, by the Beijing day and its year when not this one", async () => {
+  const MONTHS_EN = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const day = beijingDate(recent);
-  for (const [id, date, at] of [["links-this-year", `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`, recent], ["links-last-year", "2025年12月31日", "2025-12-30T17:00:00.000Z"]] as const) {
+  const enThisYear = `${MONTHS_EN[Number(day.slice(5, 7))]} ${Number(day.slice(8, 10))}`;
+  for (const [id, dateEn, dateZh, at] of [
+    ["links-this-year", enThisYear, `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`, recent],
+    ["links-last-year", "Dec 31, 2025", "2025年12月31日", "2025-12-30T17:00:00.000Z"],
+  ] as const) {
     const header = (await page(`/story/${id}`))("h1").closest("header");
     const line = header.text();
-    assert.ok(line.includes(`${date}首报`), `${id}: ${line}`);
-    assert.ok(line.indexOf("个报道来源") < line.indexOf("首报") && line.indexOf("首报") < line.indexOf("更新"), line);
+    assert.ok(line.includes(`First reported ${dateEn}`), `${id}: ${line}`);
+    assert.ok(line.indexOf("sources") < line.indexOf("First reported") && line.indexOf("First reported") < line.indexOf("Updated"), line);
     assert.equal(header.find("time").attr("datetime"), at);
+
+    const headerZh = (await page(`/story/${id}?lang=zh`))("h1").closest("header");
+    const lineZh = headerZh.text();
+    assert.ok(lineZh.includes(`${dateZh} 首报`), `${id} zh: ${lineZh}`);
+    assert.ok(lineZh.indexOf("个报道来源") < lineZh.indexOf("首报") && lineZh.indexOf("首报") < lineZh.indexOf("更新"), lineZh);
   }
   const undated = await page("/story/links-undated");
-  assert.ok(!undated("h1").closest("header").text().includes("首报"));
+  assert.ok(!undated("h1").closest("header").text().includes("First reported"));
 });

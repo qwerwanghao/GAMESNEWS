@@ -70,9 +70,13 @@ export interface SteamPriceWatch {
 
 export interface PickReviewView {
   title: string;
+  titleEn?: string;
   source: string;
+  sourceEn?: string;
   url: string;
   summary: string;
+  summaryEn?: string;
+  zhSource?: boolean;
 }
 
 export interface PickNomineeView {
@@ -95,6 +99,7 @@ export interface PickItemView extends PickNomineeView {
   rank: number;
   platforms?: string[];
   note: string;
+  noteEn?: string;
   review: PickReviewView;
 }
 
@@ -102,8 +107,11 @@ export interface PickCollectionView {
   slug: string;
   kind: "editorial" | "tga";
   label?: string;
+  labelEn?: string;
   title: string;
+  titleEn?: string;
   description: string;
+  descriptionEn?: string;
   sourceUrl?: string;
   updatedAt: string;
   image?: ImageView | null;

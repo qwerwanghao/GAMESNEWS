@@ -40,6 +40,7 @@ const CHINESE_SOURCE_HOSTS = [
   "zhihu.com",
   "weibo.com",
   "indienova.com",
+  "gouhuo.qq.com",
 ] as const;
 
 const CHINESE_URL_LOCALE = /\/(?:zh-cn|zh-tw|zh-hant|zh-hans|zh_cn|zh_tw)(?:\/|$|\?)/i;
@@ -75,4 +76,9 @@ export function detectSourceLanguage(source: { language?: string | null; title?:
   const title = source.title ?? "";
   if (/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(title)) return "other";
   return /[A-Za-z]/.test(title) ? "en" : "other";
+}
+
+/** Whether arbitrary text is predominantly Chinese (Han script, not Japanese/Korean). */
+export function isChineseText(text: string | null | undefined): boolean {
+  return !!text && /\p{Script=Han}/u.test(text) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text);
 }

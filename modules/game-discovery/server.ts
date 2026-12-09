@@ -22,5 +22,5 @@ export const gameDiscoveryServer = defineServerModule({
   workerStart: primeGameDiscovery,
   schedules,
   mediaSurfaces: { offers: prepareOffersMedia, rankings: prepareRankingsMedia, picks: preparePicksMedia },
-  topics: { index: () => PICKS.map(({ slug, label, title }) => ({ slug, label, title })) },
+  topics: { index: () => PICKS.map(({ slug, label, labelEn, title, titleEn }) => ({ slug, label, labelEn, title, titleEn })) },
 });

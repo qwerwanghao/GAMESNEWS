@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ImageView } from "@aihot/contracts/site";
+import { t, useLang } from "../../lib/i18n";
 import { Picture } from "./Picture";
 
 /**
@@ -36,6 +37,7 @@ export function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, ca
   nativeRatio?: boolean;
   className?: string;
 }) {
+  const lang = useLang();
   const [failed, setFailed] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<string | null>(null);
   if (!image) return null;
@@ -45,7 +47,7 @@ export function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, ca
   const broken = failed === image.url;
   const srcSet = capSrcSet(image.srcSet, maxWidth);
   const picture = broken ? (
-    <span role="status" className="flex size-full items-center justify-center px-2 text-center text-[12px] text-ink-4">图片暂不可用</span>
+    <span role="status" className="flex size-full items-center justify-center px-2 text-center text-[12px] text-ink-4">{t(lang, "Image unavailable", "图片暂不可用")}</span>
   ) : (
     <Picture src={image.url} srcSet={srcSet} sizes={sizes} width={width} height={height} alt={description}
       loading={priority || eager ? "eager" : "lazy"} fetchPriority={priority ? "high" : "auto"} decoding="async"
@@ -55,7 +57,7 @@ export function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, ca
     <span data-content-image="" data-image-status={broken ? "error" : loaded === image.url ? "loaded" : "pending"}
       className={`relative block shrink-0 overflow-hidden rounded-control bg-bg-sunk ${className}`} style={{ aspectRatio: nativeRatio ? `${width} / ${height}` : "16 / 9" }}>
       {linked ? (
-        <a href={image.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={`图片来源：${description}`} className="relative z-10 block size-full">
+        <a href={image.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={t(lang, `Image source: ${description}`, `图片来源：${description}`)} className="relative z-10 block size-full">
           {picture}
         </a>
       ) : picture}

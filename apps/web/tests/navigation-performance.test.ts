@@ -91,39 +91,39 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
       await visit(page,origin+'/');
       await expect(page.getByRole('navigation',{name:'按平台找全部动态'})).toHaveCount(0);
       if(viewport.width>=1024){
-        const sections=page.getByRole('navigation',{name:'筛选'});
-        for(const label of ['全部','新作发售','版本更新','优惠与订阅','游戏硬件','行业与赛事','评测与深度','官方公告'])
+        const sections=page.getByRole('navigation',{name:'Filter'});
+        for(const label of ['All','Releases','Updates','Deals & Subs','Hardware','Industry','Reviews','Official'])
           await expect(sections.getByRole('link',{name:label,exact:true})).toBeVisible();
         for(const removed of ['大厂新作','游戏推荐','游戏攻略','一手'])
           await expect(sections.getByRole('link',{name:removed,exact:true})).toHaveCount(0);
       }else{
-        await page.getByRole('button',{name:/^筛选/}).click();
+        await page.getByRole('button',{name:/^Filter/}).click();
         const sheet=page.getByRole('dialog');
-        for(const label of ['不限','新作发售','版本更新','优惠与订阅','游戏硬件','行业与赛事','评测与深度','官方公告'])
+        for(const label of ['Any','Releases','Updates','Deals & Subs','Hardware','Industry','Reviews','Official'])
           await expect(sheet.getByRole('link',{name:label,exact:true})).toBeVisible();
         for(const removed of ['大厂新作','游戏推荐','游戏攻略','一手','PC'])
           await expect(sheet.getByRole('link',{name:removed,exact:true})).toHaveCount(0);
-        await sheet.getByRole('button',{name:'关闭'}).click();
+        await sheet.getByRole('button',{name:'Close'}).click();
       }
       if(viewport.width>=1024){
-        await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'游戏硬件',exact:true}).click();
+        await page.getByRole('navigation',{name:'Filter'}).getByRole('link',{name:'Hardware',exact:true}).click();
       }else{
-        await page.getByRole('button',{name:/^筛选/}).click();
-        await page.getByRole('dialog').getByRole('link',{name:'游戏硬件',exact:true}).click();
+        await page.getByRole('button',{name:/^Filter/}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'Hardware',exact:true}).click();
       }
       await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('platform');
       if(viewport.width>=1024){
-        await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'行业与赛事',exact:true}).click();
+        await page.getByRole('navigation',{name:'Filter'}).getByRole('link',{name:'Industry',exact:true}).click();
       }else{
-        await page.getByRole('button',{name:/^筛选/}).click();
-        await page.getByRole('dialog').getByRole('link',{name:'行业与赛事',exact:true}).click();
+        await page.getByRole('button',{name:/^Filter/}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'Industry',exact:true}).click();
       }
       await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('industry');
       if(viewport.width>=1024){
-        await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'新作发售',exact:true}).click();
+        await page.getByRole('navigation',{name:'Filter'}).getByRole('link',{name:'Releases',exact:true}).click();
       }else{
-        await page.getByRole('button',{name:/^筛选/}).click();
-        await page.getByRole('dialog').getByRole('link',{name:'新作发售',exact:true}).click();
+        await page.getByRole('button',{name:/^Filter/}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'Releases',exact:true}).click();
       }
       await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('releases');
     }finally{await context.close();}
@@ -135,14 +135,14 @@ test('search from a filtered feed keeps tag and category on desktop and phone',a
     const context=await browser.newContext({viewport});const page=await context.newPage();
     try{
       await visit(page,origin+'/all?tag='+encodeURIComponent('游戏硬件')+'&category=platform-offers');
-      if(viewport.width<500) await page.getByRole('link',{name:'取消标签：游戏硬件'}).click();
-      else await page.getByRole('link',{name:'取消标签',exact:true}).click();
+      if(viewport.width<500) await page.getByRole('link',{name:'Clear tag: Hardware'}).click();
+      else await page.getByRole('link',{name:'Clear tag',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.has('tag')).toBe(false);
       assert.equal(new URL(page.url()).searchParams.get('category'),'platform-offers');
       await visit(page,origin+'/all?tag='+encodeURIComponent('游戏硬件')+'&category=platform-offers');
       if(viewport.width<500){
-        await page.getByRole('button',{name:'搜索',exact:true}).click();
-        const dialog=page.getByRole('dialog',{name:'搜索'});
+        await page.getByRole('button',{name:'Search',exact:true}).click();
+        const dialog=page.getByRole('dialog',{name:'Search'});
         await dialog.getByRole('searchbox').fill('显卡');
         await dialog.getByRole('searchbox').press('Enter');
       }else{
@@ -154,7 +154,7 @@ test('search from a filtered feed keeps tag and category on desktop and phone',a
       assert.equal(params.get('tag'),'游戏硬件');
       assert.equal(params.get('category'),'platform-offers');
       if(viewport.width>=500){
-        await page.getByRole('link',{name:'取消标签',exact:true}).click();
+        await page.getByRole('link',{name:'Clear tag',exact:true}).click();
         await expect.poll(()=>new URL(page.url()).searchParams.has('tag')).toBe(false);
         assert.equal(new URL(page.url()).searchParams.get('q'),'显卡');
         assert.equal(new URL(page.url()).searchParams.get('category'),'platform-offers');
@@ -251,11 +251,11 @@ test('SSR list and visited query variants return offline without another read',a
     await page.goBack();
     await expect(page.getByRole('link',{name:'性能检查文章',exact:true})).toBeVisible({timeout:1500});
     await context.setOffline(false);
-    await page.getByRole('button',{name:/^筛选/}).click();
-    await page.getByRole('link',{name:'新作发售',exact:true}).click();
+    await page.getByRole('button',{name:/^Filter/}).click();
+    await page.getByRole('link',{name:'Releases',exact:true}).click();
     await expect(page.getByRole('link',{name:'分类 releases',exact:true})).toBeVisible();
-    await page.getByRole('button',{name:/^筛选/}).click();
-    await page.getByRole('link',{name:'版本更新',exact:true}).click();
+    await page.getByRole('button',{name:/^Filter/}).click();
+    await page.getByRole('link',{name:'Updates',exact:true}).click();
     await expect(page.getByRole('link',{name:'分类 updates',exact:true})).toBeVisible();
     await context.setOffline(true);
     await page.goBack();
@@ -276,7 +276,7 @@ test('hover downloads nothing, a press fetches article data once for its click, 
     await link.hover();
     await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     await expect(page.locator('link[rel="prefetch"]')).toHaveCount(0);
-    await page.getByRole('heading',{name:'精选',exact:true}).click();
+    await page.getByRole('heading',{name:'Featured',exact:true}).click();
     assert.equal(hits.slice(start).filter(x=>x.startsWith('/api/site/items/')).length,0);
     await link.click();await expect(page.getByText('固定正文',{exact:true})).toBeVisible();
     assert.equal(hits.slice(start).filter(x=>x.startsWith('/api/site/items/')).length,1,'the click reuses the prefetch its press started');
@@ -285,7 +285,7 @@ test('hover downloads nothing, a press fetches article data once for its click, 
       await visit(freshPage,origin+'/');failing='/api/site/items/navigation-fixture';
       const failed=freshPage.waitForResponse(r=>r.url().includes('/items/navigation-fixture.data')&&r.status()===503);
       await freshPage.getByRole('link',{name:'性能检查文章',exact:true}).dispatchEvent('pointerdown',press);await failed;
-      await expect(freshPage.getByRole('heading',{name:'精选',exact:true})).toBeVisible();
+      await expect(freshPage.getByRole('heading',{name:'Featured',exact:true})).toBeVisible();
     }finally{await fresh.close();}
   }finally{failing='';await context.close();}
 });
@@ -299,10 +299,10 @@ test('SSR all-pages and report kinds return offline with their own content',asyn
     await context.setOffline(true);await page.goBack();
     await expect(page.getByRole('link',{name:'全部第 1 页',exact:true})).toBeVisible({timeout:1500});
     await context.setOffline(false);await visit(page,origin+'/daily');
-    await page.getByRole('link',{name:'周报',exact:true}).click();
-    await expect(page.locator('#report-start')).toContainText('周报');
-    await context.setOffline(true);await page.getByRole('link',{name:'日报',exact:true}).click();
-    await expect(page.locator('#report-start')).toContainText('日报',{timeout:1500});
+    await page.locator('#main').getByRole('link',{name:'Weekly',exact:true}).click();
+    await expect(page.locator('#report-start')).toContainText('Weekly Gaming Roundup');
+    await context.setOffline(true);await page.locator('#main').getByRole('link',{name:'Daily',exact:true}).click();
+    await expect(page.locator('#report-start')).toContainText('Daily Gaming Briefing',{timeout:1500});
   }finally{await context.close();}
 });
 
@@ -315,18 +315,18 @@ test('a press on a selected link preserves visited data and the next revisit sta
   page.on('request',request=>{if(request.url().includes('.data'))requests.push(request.url());});
   try{
     await visit(page,origin+'/');
-    await page.getByRole('link',{name:'新作发售',exact:true}).click();
+    await page.getByRole('link',{name:'Releases',exact:true}).click();
     await expect(page.getByRole('link',{name:'分类 releases',exact:true})).toBeVisible();
-    await page.getByRole('link',{name:'新作发售',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
+    await page.getByRole('link',{name:'Releases',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
     await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     await expect(page.locator('link[rel="prefetch"]')).toHaveCount(0);
-    await page.getByRole('link',{name:'版本更新',exact:true}).click();
+    await page.getByRole('link',{name:'Updates',exact:true}).click();
     await expect(page.getByRole('link',{name:'分类 updates',exact:true})).toBeVisible();
-    await page.getByRole('link',{name:'版本更新',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
+    await page.getByRole('link',{name:'Updates',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
     await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     await expect(page.locator('link[rel="prefetch"]')).toHaveCount(0);
     const before=requests.length;
-    await page.getByRole('link',{name:'新作发售',exact:true}).click();
+    await page.getByRole('link',{name:'Releases',exact:true}).click();
     await expect(page.getByRole('link',{name:'分类 releases',exact:true})).toBeVisible();
     assert.deepEqual(requests.slice(before),[],'neither prefetch nor navigation may evict and reload a still-valid visited page');
   }finally{await context.close();}
@@ -340,7 +340,7 @@ test('a revisit never renews the original deadline; an expired read shows an err
     await page.getByRole('link',{name:'性能检查文章',exact:true}).click();await expect(page.getByText('固定正文',{exact:true})).toBeVisible();
     failing='/api/site/timeline';
     await page.clock.runFor(1500);
-    await page.goBack();await expect(page.getByRole('heading',{name:'暂时无法加载',exact:true})).toBeVisible();
+    await page.goBack();await expect(page.getByRole('heading',{name:'Temporarily unavailable',exact:true})).toBeVisible();
     failing='';ttl=60;
     await page.reload();await expect(page.getByRole('link',{name:'性能检查文章',exact:true})).toBeVisible();
   }finally{ttl=60;failing='';await context.close();}
@@ -362,7 +362,7 @@ test('Agent tabs finish offline with matching canonical; invalid direct tabs and
   try{
     await visit(page,origin+'/agent');
     await context.setOffline(true);
-    await page.getByRole('tablist',{name:'接入方式'}).getByRole('tab',{selected:true}).click();
+    await page.getByRole('tablist',{name:'Interfaces'}).getByRole('tab',{selected:true}).click();
     await expect(page.locator('#agent-panel')).not.toBeEmpty();
     for(const [tab,name] of [['mcp',/^MCP/],['rss',/^RSS/],['api',/^REST API/]] as const){
       const choice=page.getByRole('tab',{name});
@@ -381,9 +381,9 @@ test('Agent tabs finish offline with matching canonical; invalid direct tabs and
     await expect(page.locator('#agent-panel')).not.toBeEmpty();
     await visit(page,origin+'/agent#agent-api-recovery');
     await expect(page.locator('#agent-api-recovery')).toBeVisible();
-    // Non-link PillTabs (客户端) supports roving tabindex and Arrow/Home/End keyboard navigation.
+    // Non-link PillTabs (Client) supports roving tabindex and Arrow/Home/End keyboard navigation.
     await visit(page,origin+'/agent?tab=mcp');
-    const clientTabs=page.getByRole('tablist',{name:'客户端'}).getByRole('tab');
+    const clientTabs=page.getByRole('tablist',{name:'Client'}).getByRole('tab');
     const tabCount=await clientTabs.count();
     assert.ok(tabCount>=2,'expected multiple client tabs');
     const firstTab=clientTabs.first();
@@ -415,19 +415,19 @@ test('phone suggestions load only on opening, use one small read, retry failures
     suggestionsVersion=1;await visit(page,origin+'/');
     assert.equal(hits.filter(x=>x==='/api/site/search/suggestions').length,prior);
     let start=hits.length;
-    await page.getByRole('button',{name:'搜索',exact:true}).click();
+    await page.getByRole('button',{name:'Search',exact:true}).click();
     await expect(page.getByRole('link',{name:'1 建议版本 1',exact:true})).toBeVisible();
     assert.deepEqual(hits.slice(start),['/api/site/search/suggestions']);
-    await page.getByRole('button',{name:'取消',exact:true}).click();
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
     suggestionsVersion=2;start=hits.length;
-    await page.getByRole('button',{name:'搜索',exact:true}).click();
+    await page.getByRole('button',{name:'Search',exact:true}).click();
     await expect(page.getByRole('link',{name:'1 建议版本 2',exact:true})).toBeVisible();
     assert.deepEqual(hits.slice(start),['/api/site/search/suggestions']);
-    await page.getByRole('button',{name:'取消',exact:true}).click();
-    failing='/api/site/search/suggestions';await page.getByRole('button',{name:'搜索',exact:true}).click();
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
+    failing='/api/site/search/suggestions';await page.getByRole('button',{name:'Search',exact:true}).click();
     await expect(page.getByRole('link',{name:'1 建议版本 2',exact:true})).not.toBeVisible();
-    await page.getByRole('button',{name:'取消',exact:true}).click();failing='';suggestionsVersion=3;
-    await page.getByRole('button',{name:'搜索',exact:true}).click();
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();failing='';suggestionsVersion=3;
+    await page.getByRole('button',{name:'Search',exact:true}).click();
     await expect(page.getByRole('link',{name:'1 建议版本 3',exact:true})).toBeVisible();
   }finally{failing='';await context.close();}
 });
@@ -439,7 +439,7 @@ test('reader enhancements wait for visible code and update only the picture that
   await page.route('**/reader-image/*.svg',route=>route.fulfill({contentType:'image/svg+xml',body:`<svg xmlns="http://www.w3.org/2000/svg" width="${route.request().url().endsWith('/tiny.svg')?16:640}" height="360"><rect width="640" height="360" fill="red"/></svg>`}));
   try{
     await visit(page,origin+'/items/reader-fixture');
-    await expect(page.getByRole('heading',{name:'阅读增强检查',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Fixture article',exact:true})).toBeVisible();
     await expect(page.locator('.code-block-copy')).toHaveCount(2);
     assert.deepEqual(scripts,[],'reading the introduction must not download the offscreen highlighter');
     const source=page.locator('.prose pre code').first();
@@ -449,7 +449,7 @@ test('reader enhancements wait for visible code and update only the picture that
     assert.equal(await source.textContent(),codeSource,'colouring preserves the copyable text');
     assert.equal(scripts.length,1);
     await page.locator('.code-block-copy').first().click();
-    await expect(page.locator('.code-block-copy').first()).toHaveText('已复制');
+    await expect(page.locator('.code-block-copy').first()).toHaveText('Copied');
     assert.equal(await page.locator('.prose pre code').nth(1).textContent(),'x = 1');
     for(let i=0;i<12;i++){
       const picture=page.locator(`.prose img[alt="正文配图 ${i}"]`);
@@ -459,7 +459,7 @@ test('reader enhancements wait for visible code and update only the picture that
     const tiny=page.locator('.prose img[alt="小图标"]');await tiny.scrollIntoViewIfNeeded();
     await expect(tiny).not.toHaveAttribute('role','button');
     await expect(page.locator('.prose a img')).not.toHaveAttribute('role','button');
-    await page.getByRole('navigation',{name:'正文语言'}).getByRole('link',{name:'原文',exact:true}).click();
+    await page.getByRole('navigation',{name:'Article language'}).getByRole('link',{name:'Original',exact:true}).click();
     await expect(page.getByText('Original reader text',{exact:true})).toBeVisible();
     assert.equal(await page.locator('.code-block-copy').count(),0);
   }finally{await context.close();}
@@ -471,7 +471,7 @@ test('deep reading returns to its anchor, including folded dates',async()=>{
   try{
     await visit(page,origin+'/?tag=long-reading');
     await expect(page.locator('[data-card-key]')).toHaveCount(180);
-    await page.getByRole('button',{name:'收起10月4日',exact:true}).click();
+    await page.getByRole('button',{name:'Collapse Oct 4',exact:true}).click();
     await expect(page.locator('[data-card-key]')).toHaveCount(120);
     await page.getByRole('link',{name:'长列表文章 160',exact:true}).scrollIntoViewIfNeeded();
     const before=await page.evaluate(()=>{
@@ -483,6 +483,6 @@ test('deep reading returns to its anchor, including folded dates',async()=>{
     await page.goBack();
     await expect(page.locator('[data-card-key]')).toHaveCount(120);
     await expect.poll(()=>page.locator(`[data-card-key="${before.key}"]`).evaluate((e,top)=>Math.abs(e.getBoundingClientRect().top-top),before.top)).toBeLessThan(2);
-    await expect(page.getByRole('button',{name:'展开10月4日',exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Expand Oct 4',exact:true})).toBeVisible();
   }finally{await context.close();}
 });

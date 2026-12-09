@@ -20,7 +20,7 @@ test("a short laptop window keeps several outline entries and can reach the last
     for (const height of [657, 560]) {
       const page = await browser.newPage({ viewport: { width: 1366, height }, reducedMotion: "reduce" });
       await page.goto(web.origin + "/items/outline-short");
-      const nav = page.getByRole("navigation", { name: "本文目录" });
+      const nav = page.getByRole("navigation", { name: "Contents" });
       await expect(nav).toBeVisible();
       await page.waitForTimeout(100);
       const entry = await nav.locator("a").first().evaluate((a) => a.getBoundingClientRect().height);
@@ -50,7 +50,7 @@ test("outline keyboard scrolling stays inside its boundary in WebKit", async () 
     await visit(page, web.origin + "/items/outline-keys");
     // The router can be initialized before its initial scroll restoration runs.
     await page.waitForFunction(() => history.scrollRestoration === "manual");
-    const nav = page.getByRole("navigation", { name: "本文目录" });
+    const nav = page.getByRole("navigation", { name: "Contents" });
     await expect(nav).toBeVisible();
     for (const [boundary, keys] of [["end", ["End", "PageDown", "ArrowDown", "Space"]], ["start", ["Home", "PageUp", "ArrowUp", "Shift+Space"]]] as const) {
       for (const key of keys) {

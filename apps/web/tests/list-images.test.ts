@@ -115,5 +115,5 @@ test("report sections keep sized images while highlights, related and flashes st
   for (const url of [highlightImage.url, relatedImage.url, flashImage.url, withdrawnImage.url]) assert.ok(!html.includes(url), url);
   assert.equal((html.match(/<img\b/g) ?? []).length, 1);
   for (const title of ["highlight", "removed-highlight", "section", "related", "no-image", "removed", "removed-related", "flash", "removed-flash"]) assert.ok(html.includes(title));
-  assert.ok(html.includes("该内容已按来源方要求下架或调整展示方式。"));
+  assert.ok(html.includes("Content removed or restricted at source request."));
 });
