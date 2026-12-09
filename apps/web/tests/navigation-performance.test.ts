@@ -168,7 +168,7 @@ test('static tag browsing keeps exact tags while combining categories and search
   const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="http://snapshot.invalid/"></head>
   <body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
     <header data-phone-bar><button type="button" aria-label="筛选">筛选</button><button type="button" aria-label="搜索">搜索</button></header>
-    <h1>全部</h1><nav aria-label="筛选"><a href="/all/">全部</a><a href="/filtered/all/s-offers/">优惠与订阅</a><a href="/filtered/all/s-platform/">游戏硬件</a></nav>
+    <h1>All</h1><nav aria-label="Filter"><a href="/all/">All</a><a href="/filtered/all/s-offers/">Deals &amp; Subs</a><a href="/filtered/all/s-platform/">Hardware</a></nav>
     <form role="search"><input id="site-search"></form><p data-search-status></p><div data-search-results></div>
   </div></div></main><script charset="utf-8" src="/static.js"></script></body></html>`;
   const rows=[
@@ -189,22 +189,22 @@ test('static tag browsing keeps exact tags while combining categories and search
       });
       await page.goto('http://snapshot.invalid/search/?tag='+encodeURIComponent('限时免费'));
       const results=page.locator('[data-search-results]');
-      await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
+      await expect(page.locator('[data-search-status]')).toContainText('1 result · archived news');
       await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
       await expect(results.getByRole('link',{name:'限时免费试玩'})).toHaveCount(0);
-      await expect(page.getByRole('link',{name:'取消标签',exact:true})).toBeVisible();
-      await page.getByRole('link',{name:'取消标签',exact:true}).click();
+      await expect(page.getByRole('link',{name:'Clear tag',exact:true})).toBeVisible();
+      await page.getByRole('link',{name:'Clear tag',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).pathname).toBe('/all/');
       await page.goto('http://snapshot.invalid/search/?tag='+encodeURIComponent('限时免费'));
       await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
       if(viewport.width<500){
         await page.getByRole('button',{name:'筛选'}).click();
-        await page.getByRole('dialog').getByRole('link',{name:'游戏硬件',exact:true}).click();
-      }else await page.getByRole('navigation',{name:'筛选'}).getByRole('link',{name:'游戏硬件',exact:true}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'Hardware',exact:true}).click();
+      }else await page.getByRole('navigation',{name:'Filter'}).getByRole('link',{name:'Hardware',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('platform');
       assert.equal(new URL(page.url()).searchParams.get('tag'),'限时免费');
       await expect(results.getByRole('link',{name:'显卡驱动更新'})).toHaveCount(0);
-      await page.getByRole('link',{name:'取消标签',exact:true}).click();
+      await page.getByRole('link',{name:'Clear tag',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).pathname).toBe('/filtered/all/s-platform/');
       await page.goto('http://snapshot.invalid/search/?tag='+encodeURIComponent('限时免费')+'&section=platform');
       await expect(results.getByRole('link',{name:'显卡驱动更新'})).toHaveCount(0);
@@ -217,13 +217,13 @@ test('static tag browsing keeps exact tags while combining categories and search
         assert.equal(new URL(page.url()).searchParams.get('tag'),'限时免费');
         assert.equal(new URL(page.url()).searchParams.get('section'),'platform');
       }else await page.locator('#site-search').fill('显卡');
-      await expect(page.locator('[data-search-status]')).toContainText('没有找到相关资讯');
-      await page.getByRole('link',{name:'取消标签',exact:true}).click();
+      await expect(page.locator('[data-search-status]')).toContainText('No matching news found');
+      await page.getByRole('link',{name:'Clear tag',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.has('tag')).toBe(false);
       assert.equal(new URL(page.url()).searchParams.get('q'),'显卡');
       assert.equal(new URL(page.url()).searchParams.get('section'),'platform');
       await page.goto('http://snapshot.invalid/search/?section=offers');
-      await expect(page.locator('[data-search-status]')).toContainText('找到 1 条');
+      await expect(page.locator('[data-search-status]')).toContainText('1 result · archived news');
       await expect(results.getByRole('link',{name:'Amazon 买二送一游戏促销'})).toBeVisible();
       if(viewport.width<500){
         await page.goto('http://snapshot.invalid/filtered/all/s-platform/');

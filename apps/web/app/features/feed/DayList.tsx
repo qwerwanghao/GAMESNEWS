@@ -49,7 +49,7 @@ export function Pagination({ page, pageCount, href }: { page: number; pageCount:
   const pages = [...new Set([1, pageCount, page - 2, page - 1, page, page + 1, page + 2].filter((p) => p >= 1 && p <= pageCount))].sort((a, b) => a - b);
   const btn = "inline-flex h-9 min-w-9 items-center justify-center rounded-full px-2.5 text-[13px] transition-colors";
   return (
-    <nav aria-label={t(lang, "Pagination", "分页")} className="mt-6 flex flex-wrap items-center justify-center gap-3 lg:gap-1">
+    <nav data-feed-pagination="" aria-label={t(lang, "Pagination", "分页")} className="mt-6 flex flex-wrap items-center justify-center gap-3 lg:gap-1">
       {page > 1 && (
         <IntentLink to={href(page - 1)} className={`${btn} h-11 border border-line-strong bg-surface px-5 text-[14px] text-ink-2 active:bg-bg-sunk lg:h-9 lg:px-3 lg:text-[13px] lg:text-ink-3 lg:hover:border-ink-4 lg:hover:text-ink`}>
           {t(lang, "Previous", "上一页")}

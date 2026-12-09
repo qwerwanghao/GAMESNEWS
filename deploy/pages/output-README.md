@@ -1,31 +1,25 @@
 # GAMEHOT
 
-**值得关注的游戏动态。**
+**Gaming news worth your time. / 值得关注的游戏动态。**
 
-[打开 GAMEHOT](https://qwerwanghao.github.io/gamehot-pages/)
+[Open GAMEHOT / 打开 GAMEHOT](https://qwerwanghao.github.io/gamehot-pages/)
 
-GAMEHOT 是一个中文游戏资讯站，关注全球 PC、主机和手游的发售、更新、平台优惠及行业动态。站点从平台、厂商公告和游戏媒体收集公开信息，整理成中文摘要，帮助读者快速了解正在发生的事。
+GAMEHOT is a bilingual (English default / 中文) gaming news site covering global PC, console, and mobile releases, updates, deals & subscriptions, hardware, and industry events from first-party announcements and gaming media. Use the in-site `EN / 中文` switcher to switch languages at any time.
 
-## 在这里可以做什么
+## Features / 在这里可以做什么
 
-- 浏览精选、全部动态与热点，查看同一事件的不同报道。
-- 搜索已收录的资讯，按主题浏览，并阅读日报、周报与月报。
-- 在“排行榜”查看 20 大游戏类型的 Steam 国区当前热销前十与玩家口碑，在“游戏推荐”浏览历年 TGA 年度游戏与场景必玩等 10 套清单（附权威媒体深度评测简述与原文链接）。
-- 在“喜加一”查看已核实的 Epic 与 Steam 官方限时 `-100%` 永久入库免费活动（含原价与截止时间）、GamerPower 第三方赠品外链，以及按国区热销顺序展示的最多 100 款 / 5 页 Steam 史低与热门跟踪价；ITAD 历史最低记录和本站跟踪最低价分开显示，缺少记录时不猜价格。
-- 从排行榜、游戏推荐、免费领取与 Steam 史低卡片可直接点击“站内动态”跳转到搜索页，串联查看本站已收录的新闻与更新。
-- 收藏感兴趣的内容；收藏和阅读状态保存在当前浏览器，不会自动同步到其他设备。
-- 通过文章中的原文链接回到信源，了解完整背景。
+- Browse **Featured**, **All News**, and **Hot** stories with corroborated event grouping across sources.
+- Search archived news in both English and Chinese, filter by section/category/tag, browse **Topics**, and read **Daily / Weekly / Monthly** reports.
+- Explore **Rankings** (Steam Top 10 across 20 genres in US USD `$` and CN CNY `¥` views) and **Game Picks** (10 curated collections + TGA Game of the Year archive with editorial notes and linked reviews).
+- Track **Freebies** (`-100%` Epic & Steam verified giveaways, GamerPower links, and Steam historical/current low deals in US USD `$` and CN CNY `¥`), and subscribe via English (`feed.xml`) or Chinese (`feed/zh.xml`) RSS feeds.
+- Bookmarks and language preference (`gamehot-lang`) are stored locally in your browser.
 
-报告以实际发布内容为准。摘要经过自动处理，可能存在错误或遗漏；涉及发售时间、价格等信息时，请以原始来源为准。
+Reports and summaries are generated from public sources; verify release timing, pricing, and regional eligibility directly with the original publisher or store page.
 
-## 关于本仓库
+## About This Repository / 关于本仓库
 
-本仓库存放 [GAMEHOT 网站](https://qwerwanghao.github.io/gamehot-pages/)的静态页面和资源，由服务器定期生成并发布。它是**发布产物，不是应用源码**；采集、模型处理、数据库和管理后台不在本仓库中。静态站的部分功能与动态站不同，仍在逐步完善。
+This repository hosts the generated static snapshot of [GAMEHOT](https://qwerwanghao.github.io/gamehot-pages/). It is a **published build artifact, not the source repository** — collection, AI processing, PostgreSQL storage, and admin tools run elsewhere and publish snapshots here periodically. Do not edit generated files directly, as the next snapshot will overwrite them.
 
-仓库内容会在自动发布时被更新，请不要直接在这里编辑页面或资源；修改可能被下一次发布覆盖。
+## Attribution / 来源与致谢
 
-## 来源与致谢
-
-GAMEHOT 基于 [AIHOT](https://github.com/KKKKhazix/AIHOT) 开源框架构建。新闻原文、图片及其他来源内容的权利归各自权利人所有；本站摘要和链接用于资讯整理与导读。
-
-Steam 国区历史价来自 [IsThereAnyDeal](https://isthereanydeal.com/) 收录的 Steam 中国区 CNY 记录，展示其低价发生日期和来源链接，不代表已覆盖发售以来全部历史。本站与数据提供方没有隶属关系；购买价格以 Steam 结算页为准。
+Built on [AIHOT](https://github.com/KKKKhazix/AIHOT). Original article text, artwork, and trademarks belong to their respective owners. Steam historical low records incorporate regional data from [IsThereAnyDeal](https://isthereanydeal.com/) with source links and verification dates; check Steam checkout for final store pricing.

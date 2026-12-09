@@ -125,7 +125,7 @@ export default function MorePage() {
           <li className="flex min-h-[56px] items-center gap-3 px-4 text-[16px] font-medium text-ink">
             <span className="w-5 text-center text-ink-3" aria-hidden="true">Aa</span>
             <span className="flex-1">{t(lang, "Font", "字体")}</span>
-            <Select aria-label={t(lang, "Font", "字体")} value={font ?? "system"} onChange={(e) => setFontPreference(e.target.value === "browser" ? "browser" : null)}>
+            <Select data-font-select="" aria-label={t(lang, "Font", "字体")} value={font ?? "system"} onChange={(e) => setFontPreference(e.target.value === "browser" ? "browser" : null)}>
               <option value="system">{t(lang, "Default", "默认字体")}</option>
               <option value="browser">{t(lang, "Browser default", "浏览器默认字体")}</option>
             </Select>

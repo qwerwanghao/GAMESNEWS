@@ -62,6 +62,7 @@ export function LanguageSwitch({ compact = false, className = "" }: { compact?: 
             key={o.key}
             type="button"
             role="radio"
+            data-lang-choice={o.key}
             aria-checked={active}
             aria-label={o.aria}
             onClick={() => {

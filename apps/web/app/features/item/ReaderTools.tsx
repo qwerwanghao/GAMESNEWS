@@ -40,7 +40,7 @@ function useReadingDown(): boolean {
   return down;
 }
 
-function Tool({ icon, label, onClick, href, pressed }: { icon: ReactNode; label: string; onClick?: () => void; href?: string; pressed?: boolean }) {
+function Tool({ icon, label, onClick, href, pressed, starButton }: { icon: ReactNode; label: string; onClick?: () => void; href?: string; pressed?: boolean; starButton?: boolean }) {
   const cls = `flex flex-col items-center justify-center gap-[2px] text-[10.5px] transition-colors active:opacity-50 disabled:opacity-40 ${pressed ? "font-semibold text-accent" : "text-ink-3"}`;
   return href ? (
     <a href={href} target="_blank" rel="noopener noreferrer" className={cls}>
@@ -48,7 +48,7 @@ function Tool({ icon, label, onClick, href, pressed }: { icon: ReactNode; label:
       {label}
     </a>
   ) : (
-    <button type="button" onClick={onClick} disabled={!onClick} aria-pressed={pressed} className={cls}>
+    <button type="button" onClick={onClick} disabled={!onClick} aria-pressed={pressed} data-star-button={starButton ? "" : undefined} className={cls}>
       {icon}
       {label}
     </button>
@@ -69,11 +69,13 @@ export function ReaderToolbar({ item, originalUrl, originalLabel, onOutline, onS
   const star = useStar(item);
   return (
     <nav
+      data-reader-tools=""
       aria-label={t(lang, "Reading tools", "阅读工具")}
       className={`fixed inset-x-0 bottom-0 z-40 bg-surface/90 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] shadow-[0_-1px_0_var(--line)] backdrop-blur-xl backdrop-saturate-150 transition-transform duration-300 ease-[var(--ease-out-quart)] lg:hidden ${hidden ? "translate-y-full" : ""}`}
     >
       <div className={`mx-auto grid h-[50px] max-w-[640px] ${onOutline ? "grid-cols-4" : "grid-cols-3"}`}>
         <Tool
+          starButton
           pressed={star.on}
           onClick={star.toggle}
           label={star.on ? t(lang, "Saved", "已收藏") : t(lang, "Save", "收藏")}

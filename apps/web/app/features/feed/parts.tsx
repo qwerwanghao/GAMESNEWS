@@ -87,6 +87,7 @@ export function StarButton({ item, className = "size-[26px]" }: { item: Starrabl
   return (
     <button
       type="button"
+      data-star-button=""
       aria-pressed={on}
       aria-label={label}
       title={label}

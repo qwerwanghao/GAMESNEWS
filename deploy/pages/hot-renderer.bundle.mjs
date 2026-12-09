@@ -1,9 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { Link, MemoryRouter } from "react-router";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-//#region packages/contracts/src/locale.ts
+/** Normalize any query/header/stored locale value to `"en"` or `"zh"`. */
+function normalizeLang(value, fallback = "en") {
+	if (typeof value !== "string") return fallback;
+	const v = value.trim().toLowerCase().replaceAll("_", "-");
+	if (!v) return fallback;
+	if (v === "zh" || v.startsWith("zh-")) return "zh";
+	if (v === "en" || v.startsWith("en-")) return "en";
+	return fallback;
+}
 /** Pick localized copy with graceful fallback to the other language when unbackfilled. */
 function pickLocalized(lang, en, zh) {
 	const e = typeof en === "string" ? en.trim() : "";
@@ -105,23 +113,145 @@ const KEYS = {
 	feedbackDraft: "aihot-feedback-draft-v1",
 	recentSearches: "aihot-recent-searches"
 };
+function storage(kind) {
+	try {
+		return kind === "local" ? window.localStorage : window.sessionStorage;
+	} catch {
+		return null;
+	}
+}
+/** A stored string; null when it is missing or storage is unavailable. */
+function readRaw(key, kind = "local") {
+	try {
+		return storage(kind)?.getItem(key) ?? null;
+	} catch {
+		return null;
+	}
+}
+/** Stores a string, or removes the key for null; false when nothing was saved (storage full or unavailable). */
+function writeRaw(key, value, kind = "local") {
+	try {
+		const s = storage(kind);
+		if (!s) return false;
+		if (value === null) s.removeItem(key);
+		else s.setItem(key, value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+const listeners = /* @__PURE__ */ new Map();
+let subscribers = 0;
+function emit(key) {
+	for (const [subscribedKey, callbacks] of listeners) if (key === void 0 || key === subscribedKey) for (const callback of callbacks) callback();
+}
+function onStorage(event) {
+	if (event.storageArea && event.storageArea !== storage("local")) return;
+	if (event.key === null || event.key === KEYS.font) unsavedFont = void 0;
+	if (event.key === null || event.key === KEYS.unreadOnly) unsavedUnreadOnly = void 0;
+	if (event.key === null || event.key === KEYS.lang) unsavedLang = void 0;
+	if (event.key === null) cache.clear();
+	else cache.delete(event.key);
+	emit(event.key ?? void 0);
+}
+function subscribeKey(key) {
+	return (listener) => {
+		let callbacks = listeners.get(key);
+		if (!callbacks) listeners.set(key, callbacks = /* @__PURE__ */ new Set());
+		callbacks.add(listener);
+		if (subscribers++ === 0) window.addEventListener("storage", onStorage);
+		return () => {
+			callbacks.delete(listener);
+			if (callbacks.size === 0) listeners.delete(key);
+			if (--subscribers === 0) window.removeEventListener("storage", onStorage);
+		};
+	};
+}
 KEYS.starred;
 KEYS.read;
 KEYS.unreadOnly;
 KEYS.theme;
 KEYS.font;
-KEYS.lang;
+const subscribeLang = subscribeKey(KEYS.lang);
 KEYS.changelogSeen;
 KEYS.recentSearches;
+const cache = /* @__PURE__ */ new Map();
+function invalidate(key) {
+	cache.delete(key);
+	emit(key);
+}
+let unsavedUnreadOnly;
+let unsavedFont;
+let unsavedLang;
+function getLangPreference() {
+	if (unsavedLang !== void 0) return unsavedLang;
+	const v = readRaw(KEYS.lang);
+	return v === "en" || v === "zh" ? v : null;
+}
+function setLangPreference(lang) {
+	const next = lang === null ? null : normalizeLang(lang);
+	unsavedLang = writeRaw(KEYS.lang, next) ? void 0 : next;
+	invalidate(KEYS.lang);
+}
 const THEME_COLOR = {
 	light: "#faf9f6",
 	dark: "#13191c"
 };
 `${KEYS.lang}${KEYS.lang}${KEYS.font}${KEYS.theme}${THEME_COLOR.dark}${THEME_COLOR.light}`;
+function useLangPreference() {
+	return useSyncExternalStore(subscribeLang, getLangPreference, () => null);
+}
 //#endregion
 //#region apps/web/app/lib/i18n.tsx
 const LanguageContext = createContext("en");
-createContext(() => {});
+const LanguageSetterContext = createContext(() => {});
+function applyDocumentLang(lang) {
+	if (typeof document === "undefined") return;
+	document.documentElement.dataset.lang = lang;
+	document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+}
+function LanguageProvider({ initialLang, children }) {
+	const [lang, setLangState] = useState(initialLang);
+	const storedLang = useLangPreference();
+	const prevStoredRef = useRef(storedLang);
+	useEffect(() => {
+		const queryParam = new URLSearchParams(window.location.search).get("lang");
+		const explicitQuery = queryParam === "en" || queryParam === "zh" ? queryParam : null;
+		const resolved = explicitQuery ?? getLangPreference() ?? initialLang;
+		if (explicitQuery && getLangPreference() !== explicitQuery) setLangPreference(explicitQuery);
+		prevStoredRef.current = getLangPreference();
+		setLangState(resolved);
+		applyDocumentLang(resolved);
+	}, [initialLang]);
+	useEffect(() => {
+		if (storedLang && storedLang !== prevStoredRef.current) {
+			prevStoredRef.current = storedLang;
+			setLangState(storedLang);
+			applyDocumentLang(storedLang);
+		} else prevStoredRef.current = storedLang;
+	}, [storedLang]);
+	const setLang = useCallback((next) => {
+		const normalized = normalizeLang(next);
+		setLangPreference(normalized);
+		setLangState(normalized);
+		applyDocumentLang(normalized);
+		if (typeof window !== "undefined") {
+			const url = new URL(window.location.href);
+			if (url.searchParams.has("lang")) {
+				url.searchParams.delete("lang");
+				const clean = url.pathname + (url.searchParams.toString() ? `?${url.searchParams.toString()}` : "") + url.hash;
+				window.history.replaceState(window.history.state, "", clean);
+			}
+		}
+	}, []);
+	return /* @__PURE__ */ jsx(LanguageContext.Provider, {
+		value: lang,
+		children: /* @__PURE__ */ jsx(LanguageSetterContext.Provider, {
+			value: setLang,
+			children
+		})
+	});
+}
 function useLang() {
 	return useContext(LanguageContext);
 }
@@ -452,8 +582,11 @@ function HotTopics({ entries }) {
 }
 //#endregion
 //#region deploy/pages/hot-renderer.tsx
-function renderHotStrip(entries) {
-	return renderToStaticMarkup(/* @__PURE__ */ jsx(MemoryRouter, { children: /* @__PURE__ */ jsx(HotTopics, { entries }) }));
+function renderHotStrip(entries, lang = "en") {
+	return renderToStaticMarkup(/* @__PURE__ */ jsx(LanguageProvider, {
+		initialLang: lang,
+		children: /* @__PURE__ */ jsx(MemoryRouter, { children: /* @__PURE__ */ jsx(HotTopics, { entries }) })
+	}));
 }
 //#endregion
 export { renderHotStrip };

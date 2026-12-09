@@ -151,7 +151,7 @@ test("Pages preserves combined filters, scope, pagination, and folded pool group
       await page.goto(second.href);
       await page.locator('article[data-item-id="game41"]').waitFor();
       assert.deepEqual(await page.locator("article[data-item-id]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-item-id"))), ["game41"]);
-      const previous = page.getByRole("link", { name: "上一页" });
+      const previous = page.getByRole("link", { name: "Previous" });
       assert.deepEqual(Object.fromEntries(new URL((await previous.getAttribute("href"))!).searchParams), Object.fromEntries(params));
       await previous.click();
       await page.locator('article[data-item-id="game1"]').waitFor();
@@ -164,14 +164,14 @@ test("Pages preserves combined filters, scope, pagination, and folded pool group
       await page.locator('article[data-item-id="game1"]').waitFor();
       assert.equal(await page.locator("article[data-item-id]").count(), 1);
       await page.goto(`${published}search/?q=game&section=releases`);
-      await page.getByRole("link", { name: "下一页" }).waitFor();
+      await page.getByRole("link", { name: "Next" }).waitFor();
       await page.locator("#site-search").fill("");
-      const next = new URL((await page.getByRole("link", { name: "下一页" }).getAttribute("href"))!);
+      const next = new URL((await page.getByRole("link", { name: "Next" }).getAttribute("href"))!);
       assert.deepEqual(Object.fromEntries(next.searchParams), { section: "releases", page: "2" });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(`${published}filtered/all/s-releases/`);
       await page.getByRole("button", { name: "筛选" }).click();
-      const official = page.getByRole("dialog").getByRole("link", { name: "官方公告" });
+      const official = page.getByRole("dialog").getByRole("link", { name: "Official" });
       assert.equal(new URL((await official.getAttribute("href"))!).pathname, "/gamehot/filtered/all/first-party/");
     } finally { await browser.close(); }
   } finally { await fixture.cleanup(); }
@@ -189,7 +189,7 @@ test("Pages exports linked topic archives and retains their navigation under the
     const $first = load(await readFile(path.join(fixture.output, "topics/steam/index.html"), "utf8"));
     assert.equal($first("main a").attr("href"), `${published}topics/steam/page/2/#news`);
     const $second = load(await readFile(path.join(fixture.output, "topics/steam/page/2/index.html"), "utf8"));
-    assert.equal($second("h1").text(), "专题第二页");
+    assert.equal($second("main h1").text(), "专题第二页");
     assert.deepEqual($second("main a").toArray().map((a) => $second(a).attr("href")), [`${published}topics/steam/`, `${published}topics/steam/page/3/`]);
     assert.match(await readFile(path.join(fixture.output, "topics/steam/page/3/index.html"), "utf8"), /专题第三页/);
   } finally { await fixture.cleanup(); }
@@ -1025,7 +1025,7 @@ test("Pages preserves PhoneBar on /starred/ across render and unstar, and caps l
     await page.locator('article[data-item-id="s1"]').waitFor();
     assert.equal(await page.locator('header[data-phone-bar] button[data-snapshot-back="more/"]').count(), 1);
 
-    await page.locator('article[data-item-id="s1"] button[aria-label="取消收藏"]').click();
+    await page.locator('article[data-item-id="s1"] button[aria-label="Remove bookmark"]').click();
     await page.waitForFunction(() => document.querySelectorAll("article[data-item-id]").length === 1);
     assert.equal(await page.locator('header[data-phone-bar] button[data-snapshot-back="more/"]').count(), 1);
     assert.equal(await page.locator('article[data-item-id="s2"]').count(), 1);
@@ -1078,12 +1078,12 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(3000);
     const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
-      <nav aria-label="筛选"><a href="${published}all/">全部</a><a href="${published}filtered/all/s-releases/">新作发售</a></nav>
+      <nav aria-label="Filter"><a href="${published}all/">All</a><a href="${published}filtered/all/s-releases/">Releases</a></nav>
       <input id="site-search"><p data-search-status></p><div data-search-results></div>
-      <button type="button" aria-label="筛选（已选）">筛选</button>
-      <button type="button" id="outside-btn">背景按钮</button>
+      <button type="button" aria-label="Filter (active)">Filter</button>
+      <button type="button" id="outside-btn">Outside button</button>
       <div style="height: 3000px"></div>
-    </div></div></main><button type="button" aria-label="回到顶部" class="pointer-events-none translate-y-2 opacity-0">顶</button></body>`;
+    </div></div></main><button type="button" data-back-to-top="" aria-label="Back to top" class="pointer-events-none translate-y-2 opacity-0">Top</button></body>`;
     await page.route("https://example.invalid/**", async (route) => {
       if (route.request().url().endsWith("search-index.json")) await route.fulfill({ json: [] });
       else if (route.request().url().endsWith("search-feed.json")) await route.fulfill({ json: { cards: {}, days: {} } });
@@ -1092,28 +1092,28 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     await page.goto(`${published}search/?section=releases`);
     await page.addScriptTag({ path: "deploy/pages/static.js" });
 
-    const topButton = page.getByRole("button", { name: "回到顶部" });
+    const topButton = page.getByRole("button", { name: "Back to top" });
     assert.ok((await topButton.getAttribute("class"))?.includes("opacity-0"));
     await page.evaluate(() => window.scrollTo(0, 1200));
-    await page.waitForFunction(() => document.querySelector('button[aria-label="回到顶部"]')?.classList.contains("opacity-100"));
+    await page.waitForFunction(() => document.querySelector('button[aria-label="Back to top"]')?.classList.contains("opacity-100"));
     const shownClass = (await topButton.getAttribute("class")) ?? "";
     assert.ok(shownClass.includes("translate-y-0") && !shownClass.includes("pointer-events-none") && !shownClass.includes("opacity-0"));
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.waitForFunction(() => document.querySelector('button[aria-label="回到顶部"]')?.classList.contains("opacity-0"));
+    await page.waitForFunction(() => document.querySelector('button[aria-label="Back to top"]')?.classList.contains("opacity-0"));
 
-    const filterTrigger = page.getByRole("button", { name: "筛选（已选）" });
+    const filterTrigger = page.getByRole("button", { name: "Filter (active)" });
     await filterTrigger.focus();
     await filterTrigger.click();
     const dialog = page.getByRole("dialog");
     await dialog.waitFor();
     const labelledBy = await dialog.getAttribute("aria-labelledby");
     assert.ok(labelledBy);
-    assert.equal(await page.locator(`#${labelledBy}`).textContent(), "筛选");
+    assert.equal(await page.locator(`#${labelledBy}`).textContent(), "Filter");
     assert.ok(await dialog.evaluate((el) => el.contains(document.activeElement)));
-    assert.equal(await dialog.getByRole("link", { name: "新作发售" }).getAttribute("aria-current"), "true");
-    assert.equal(await dialog.getByRole("link", { name: "不限" }).count(), 1);
-    assert.equal(await dialog.getByRole("link", { name: "游戏硬件" }).count(), 1);
-    assert.equal(await dialog.getByRole("link", { name: "平台与硬件" }).count(), 0);
+    assert.equal(await dialog.getByRole("link", { name: "Releases" }).getAttribute("aria-current"), "true");
+    assert.equal(await dialog.getByRole("link", { name: "Any" }).count(), 1);
+    assert.equal(await dialog.getByRole("link", { name: "Hardware" }).count(), 1);
+    assert.equal(await dialog.getByRole("link", { name: "Platform & Hardware" }).count(), 0);
     assert.equal(await dialog.getByRole("link", { name: "PC", exact: true }).count(), 0);
 
     // Keyboard Tab and Shift+Tab must stay trapped inside the modal and wrap cleanly.
@@ -1121,7 +1121,7 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     assert.ok(await dialog.evaluate((el) => el.contains(document.activeElement)), "Shift+Tab wraps to last element inside dialog");
     const lastText = await page.evaluate(() => document.activeElement?.textContent?.trim());
     await page.keyboard.press("Tab");
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "关闭", "Tab wraps from last element back to close button");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Close", "Tab wraps from last element back to close button");
     await page.keyboard.press("Shift+Tab");
     assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), lastText, "Shift+Tab from first element wraps to last element");
 
@@ -1131,7 +1131,7 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
 
     await filterTrigger.click();
     await dialog.waitFor();
-    await dialog.getByRole("button", { name: "关闭" }).click();
+    await dialog.getByRole("button", { name: "Close" }).click();
     assert.equal(await dialog.count(), 0);
     assert.equal(await filterTrigger.evaluate((el) => el === document.activeElement), true);
   } finally { await browser.close(); }
@@ -1294,8 +1294,9 @@ test("Pages exports translated /items/:id/original pages and degrades unavailabl
     assert.equal($t2("nav[aria-label='正文语言'] a:not([href])").length, 0);
 
     const $t3 = load(await readFile(path.join(fixture.output, "items/trans3/index.html"), "utf8"));
-    assert.equal($t3('nav[aria-label="正文语言"]').length, 0, "removes language switcher when neither original page nor verified external URL exists");
-    assert.equal($t3("[data-item-incomplete-translation]").text(), "译文尚不完整。");
+    assert.equal($t3('main nav[aria-label="正文语言"], main nav[aria-label="Article language"]').length, 0, "removes language switcher when neither original page nor verified external URL exists");
+    assert.equal($t3("main [data-item-incomplete-translation]").text(), "Translation is incomplete.");
+    assert.match($t3("#snapshot-lang-zh").html() ?? "", /译文尚不完整。/);
   } finally { await fixture.cleanup(); }
 });
 
@@ -1346,15 +1347,16 @@ test("Pages replaces media zoom buttons, isolates search SEO metadata, injects p
     assert.equal($home("span img[hidden]").length, 1, "missing image degrades to non-interactive span");
 
     const $search = load(await readFile(path.join(fixture.output, "search/index.html"), "utf8"));
-    assert.equal($search("title").text(), "搜索 · GAMEHOT");
+    assert.equal($search("title").text(), "Search · GAMEHOT");
     assert.equal($search('meta[name="robots"]').attr("content"), "noindex");
     assert.equal($search('link[rel="canonical"]').attr("href"), `${published}search/`);
-    assert.equal($search('meta[property="og:title"]').attr("content"), "搜索 · GAMEHOT");
+    assert.equal($search('meta[property="og:title"]').attr("content"), "Search · GAMEHOT");
     assert.equal($search('meta[property="og:url"]').attr("content"), `${published}search/`);
-    assert.equal($search('meta[name="twitter:title"]').attr("content"), "搜索 · GAMEHOT");
-    assert.match($search('meta[name="description"]').attr("content") ?? "", /搜索/);
+    assert.equal($search('meta[name="twitter:title"]').attr("content"), "Search · GAMEHOT");
+    assert.match($search('meta[name="description"]').attr("content") ?? "", /Search/);
     assert.equal($search('meta[property="og:description"]').attr("content"), $search('meta[name="description"]').attr("content"));
     assert.equal($search('meta[name="twitter:description"]').attr("content"), $search('meta[name="description"]').attr("content"));
+    assert.equal($search("#snapshot-lang-zh").attr("data-title"), "搜索 · GAMEHOT");
 
     const clientFile = new URL($home("script[src*='assets/snapshot-'][src$='.js']").attr("src")!).pathname.replace("/gamehot/", "");
     const clientCode = await readFile(path.join(fixture.output, clientFile), "utf8");
@@ -1366,9 +1368,9 @@ test("Pages replaces media zoom buttons, isolates search SEO metadata, injects p
     assert.doesNotMatch(cssCode, /max-width: 1023px/);
 
     const $privacy = load(await readFile(path.join(fixture.output, "privacy/index.html"), "utf8"));
-    assert.match($privacy(".prose p").text(), /动态站点可通过反馈页提交/);
-    assert.equal($privacy('.prose a[href="https://github.com/qwerwanghao/gamehot-pages/issues"]').length, 1);
-    assert.equal($privacy("footer a[href='/feedback']").length, 0);
+    assert.match($privacy("main .prose p").text(), /动态站点可通过反馈页提交/);
+    assert.equal($privacy('main .prose a[href="https://github.com/qwerwanghao/gamehot-pages/issues"]').length, 1);
+    assert.equal($privacy("main footer a[href='/feedback']").length, 0);
   } finally { await fixture.cleanup(); }
 });
 
@@ -1400,7 +1402,7 @@ test("Pages degrades cleanly when search-feed.json fails, renders local starred 
     await page.goto(`${published}search/?q=降级`);
     await page.addScriptTag({ path: "deploy/pages/static.js" });
     await page.locator('article[data-item-id="retry1"]').waitFor();
-    assert.match(await page.locator("[data-search-status]").textContent() ?? "", /找到 1 条/);
+    assert.match(await page.locator("[data-search-status]").textContent() ?? "", /1 result/);
 
     // 2) Starred page renders local bookmarks immediately even when search-index.json fails,
     //    and clears the rejected index promise so a subsequent star action retries cleanly.
@@ -1416,7 +1418,7 @@ test("Pages degrades cleanly when search-feed.json fails, renders local starred 
     await page.addScriptTag({ path: "deploy/pages/static.js" });
     await page.locator('article[data-item-id="local1"]').waitFor();
     assert.equal(await page.locator('article[data-item-id="local1"] h2 a').getAttribute("href"), "https://news.example/local1");
-    await page.waitForFunction(() => document.querySelector(".snapshot-status")?.textContent === "1 条收藏");
+    await page.waitForFunction(() => document.querySelector(".snapshot-status")?.textContent === "1 saved");
     assert.equal(indexHits, 1, "initial starred enhancement attempted index once");
 
     // Now bring search-index.json back online and star a new card; cleared promise must allow retry.
@@ -1468,5 +1470,161 @@ test("retain-assets.py fails non-zero when reading git HEAD fails and skips boot
     assert.equal(await readFile(path.join(rootSnapshot, "media/first.webp"), "utf8"), "first-bytes");
   } finally {
     await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and supports live switching, reload persistence, and bilingual search", async () => {
+  const sidebarAndShell = `
+    <aside><a href="/" aria-label="GAMEHOT Home">Logo</a><nav aria-label="Primary navigation"><div><div>Content</div><div><a href="/"><span>Featured</span></a><a href="/all"><span>All News</span></a><a href="/hot"><span>Hot</span></a><a href="/daily"><span>Daily</span></a></div></div></nav>
+      <div data-lang-switch="pill" role="radiogroup" aria-label="Language"><span aria-hidden="true"></span><button type="button" role="radio" data-lang-choice="en" aria-checked="true">EN</button><button type="button" role="radio" data-lang-choice="zh" aria-checked="false">中文</button></div>
+      <div data-theme-switch="" role="radiogroup" aria-label="Appearance"><span aria-hidden="true"></span><button type="button" role="radio" data-theme-choice="dark" title="Dark"><span class="sr-only">Dark</span></button><button type="button" role="radio" data-theme-choice="system" title="Auto"><span class="sr-only">Auto</span></button><button type="button" role="radio" data-theme-choice="light" title="Light"><span class="sr-only">Light</span></button></div>
+    </aside>`;
+  const enMainHome = `${sidebarAndShell.replace(/^[\s\S]*?<\/aside>/, "")}<h1>Featured Gaming News</h1><a href="/items/bi-1">Elden Ring Nightreign Launches Co-op Update</a>`;
+  const zhMainHome = `<h1>精选游戏动态</h1><a href="/items/bi-1">《艾尔登法环：黑夜君临》多人合作更新上线</a>`;
+  const allEn = `<h1>All News</h1><nav aria-label="Filter"><a href="/all">All</a><a href="/all?section=releases">Releases</a></nav><form role="search"><input id="site-search" name="q"></form><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>Dec 8</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">Elden Ring Nightreign Launches Co-op Update</a></article></li></ol></section></div>`;
+  const allZh = `<h1>全部游戏动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?section=releases">新作发售</a></nav><form role="search"><input id="site-search" name="q"></form><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>12月8日</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">《艾尔登法环：黑夜君临》多人合作更新上线</a></article></li></ol></section></div>`;
+  const feedPaths = [
+    "feed.xml", "feed/all.xml", "feed/daily.xml", "feed/weekly.xml", "feed/monthly.xml",
+    "feed/zh.xml", "feed/zh/all.xml", "feed/zh/daily.xml", "feed/zh/weekly.xml", "feed/zh/monthly.xml",
+  ];
+  const makeFeed = (self: string) => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>GAMEHOT</title><link>http://127.0.0.1:3000/</link><atom:link href="http://127.0.0.1:3000/${self}" rel="self" type="application/rss+xml"/><item><title>Entry</title><link>http://127.0.0.1:3000/items/bi-1</link><guid>bi-1</guid><description>Summary</description></item></channel></rss>`;
+  const date = "2026-12-08T10:00:00Z";
+  const pool = [{
+    id: "bi-1",
+    title: "《艾尔登法环：黑夜君临》多人合作更新上线",
+    titleEn: "Elden Ring Nightreign Launches Co-op Update",
+    summary: "支持三人联机挑战新 Boss。",
+    summaryEn: "Adds three-player co-op matchmaking and new bosses.",
+    reason: "热门联机动作更新",
+    reasonEn: "Major co-op mode update",
+    sourceLanguage: "zh",
+    category: "game-releases",
+    tags: ["游戏发售", "Steam"],
+    publishedAt: date,
+    timelineAt: date,
+    source: { name: "机核 GCORES" },
+    selected: true,
+    channel: "news",
+  }];
+
+  const directory = await mkdtemp(path.join(tmpdir(), "gamehot-bilingual-pages-"));
+  const output = path.join(directory, "snapshot");
+  const server = createServer((req, res) => {
+    const u = new URL(req.url!, "http://127.0.0.1");
+    if (u.pathname === "/assets/site.css") { res.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
+    if (u.pathname === "/og/site.png") { res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])); return; }
+    if (u.pathname.startsWith("/feed")) {
+      const f = feedPaths.find((p) => `/${p}` === u.pathname);
+      if (f) res.writeHead(200, { "content-type": "application/rss+xml" }).end(makeFeed(f));
+      else res.writeHead(404).end();
+      return;
+    }
+    if (u.pathname.startsWith("/api/")) {
+      const json = u.pathname === "/api/v1/items" ? { schemaVersion: 1, items: [] }
+        : u.pathname === "/api/site/timeline" ? { cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } }
+        : u.pathname === "/api/site/pool" ? { pageCount: 1, items: pool }
+        : u.pathname === "/api/site/hot" ? { entries: [] }
+        : u.pathname === "/api/site/stats" ? { latest: [], sampleSources: [] }
+        : {};
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(json));
+      return;
+    }
+    const lang = u.searchParams.get("lang") === "zh" ? "zh" : "en";
+    const body = u.pathname === "/" ? (lang === "zh" ? zhMainHome : enMainHome)
+      : u.pathname === "/all" ? (lang === "zh" ? allZh : allEn)
+      : u.pathname === "/items/bi-1" ? (lang === "zh" ? "<h1>《艾尔登法环：黑夜君临》多人合作更新上线</h1>" : "<h1>Elden Ring Nightreign Launches Co-op Update</h1>")
+      : `<h1>${u.pathname} (${lang})</h1>`;
+    res.writeHead(200, { "content-type": "text/html" }).end(
+      `<!DOCTYPE html><html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>${lang === "zh" ? "GAMEHOT 中文" : "GAMEHOT English"}</title><link rel="canonical" href="http://127.0.0.1:3000${u.pathname}"><link rel="stylesheet" href="/assets/site.css"><link rel="alternate" type="application/rss+xml" href="/feed.xml"><link rel="alternate" type="application/rss+xml" href="/feed/zh.xml"></head><body>${sidebarAndShell}<main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`,
+    );
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const pagesBase = "https://qwerwanghao.github.io/gamehot-pages/";
+  try {
+    const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", pagesBase, "--output", output], {
+      env: { ...process.env, MEDIA_BASE_URL: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const status = await new Promise<number | null>((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
+    assert.equal(status, 0, `${stdout}\n${stderr}`);
+
+    // 1) Zero extra HTML routes, EN default root, clean canonical, all 10 RSS feeds written.
+    const allFiles = (await readdir(output, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name);
+    assert.ok(!allFiles.some((f) => f === "en" || f === "zh"), "0 extra /en or /zh HTML directory trees");
+    for (const f of feedPaths) {
+      const xml = await readFile(path.join(output, f), "utf8");
+      assert.ok(xml.includes(`${pagesBase}items/bi-1/`), `${f} rewrites links to /gamehot-pages/`);
+    }
+    const $home = load(await readFile(path.join(output, "index.html"), "utf8"));
+    assert.equal($home("html").attr("lang"), "en");
+    assert.equal($home("html").attr("data-lang"), "en");
+    assert.equal($home('link[rel="canonical"]').attr("href"), pagesBase);
+    assert.equal($home("main h1").text(), "Featured Gaming News");
+    assert.equal($home("#snapshot-lang-zh").attr("data-title"), "GAMEHOT 中文");
+
+    const searchIndex = JSON.parse(await readFile(path.join(output, "search-index.json"), "utf8")) as Array<{ id: string; titleEn?: string; tagsEn?: string[] }>;
+    assert.equal(searchIndex[0]?.titleEn, "Elden Ring Nightreign Launches Co-op Update");
+    assert.ok(searchIndex[0]?.tagsEn?.includes("Release"));
+
+    // 2) Playwright verification: default EN, live toggle to ZH, reload persistence, ?lang=en override, and bilingual static search.
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.route(`${pagesBase}**`, async (route) => {
+        const reqUrl = new URL(route.request().url());
+        const rel = reqUrl.pathname.slice("/gamehot-pages/".length);
+        const filePath = path.join(output, !rel || rel.endsWith("/") ? `${rel}index.html` : rel);
+        const body = await readFile(filePath).catch(() => null);
+        if (!body) { await route.fulfill({ status: 404 }); return; }
+        const contentType = filePath.endsWith(".html") ? "text/html" : filePath.endsWith(".js") ? "text/javascript" : filePath.endsWith(".json") ? "application/json" : filePath.endsWith(".css") ? "text/css" : filePath.endsWith(".svg") ? "image/svg+xml" : "application/octet-stream";
+        await route.fulfill({ contentType, body });
+      });
+
+      await page.goto(pagesBase);
+      await page.locator("main h1").waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "en");
+      assert.equal(await page.locator("main h1").textContent(), "Featured Gaming News");
+      assert.equal(await page.locator('aside nav a[href="https://qwerwanghao.github.io/gamehot-pages/all/"]').first().textContent(), "All News");
+
+      // Switch to ZH via pill LanguageSwitch -> content & sidebar chrome update + saved to gamehot-lang.
+      await page.locator('[data-lang-choice="zh"]').click();
+      await page.waitForFunction(() => document.documentElement.dataset.lang === "zh");
+      assert.equal(await page.locator("main h1").textContent(), "精选游戏动态");
+      assert.equal(await page.evaluate(() => document.title), "GAMEHOT 中文");
+      assert.equal(await page.locator('aside nav a[href="https://qwerwanghao.github.io/gamehot-pages/all/"]').first().textContent(), "全部游戏动态");
+      assert.equal(await page.evaluate(() => localStorage.getItem("gamehot-lang")), "zh");
+
+      // Reload persists ZH immediately via pre-paint boot + swap scripts.
+      await page.reload();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "zh");
+      assert.equal(await page.locator("main h1").textContent(), "精选游戏动态");
+
+      // ?lang=en query parameter overrides stored ZH preference and persists.
+      await page.goto(`${pagesBase}?lang=en`);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "en");
+      assert.equal(await page.locator("main h1").textContent(), "Featured Gaming News");
+      assert.equal(await page.evaluate(() => localStorage.getItem("gamehot-lang")), "en");
+
+      // Bilingual static search: EN keyword finds the item in EN mode; ?lang=zh renders ZH card.
+      await page.goto(`${pagesBase}search/?q=Nightreign`);
+      await page.locator('article[data-item-id="bi-1"]').waitFor();
+      assert.match(await page.locator('article[data-item-id="bi-1"]').textContent() ?? "", /Nightreign/);
+      await page.goto(`${pagesBase}search/?q=${encodeURIComponent("黑夜君临")}&lang=zh`);
+      await page.locator('article[data-item-id="bi-1"]').waitFor();
+      assert.match(await page.locator('article[data-item-id="bi-1"]').textContent() ?? "", /艾尔登法环：黑夜君临/);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
   }
 });

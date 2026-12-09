@@ -1,14 +1,18 @@
 // Mount the original about-page illustration on the static snapshot. The surrounding
 // server-rendered page stays in place, including its links and accessible description.
 import { useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
+import type { SiteLang } from "@aihot/contracts/locale";
 import { SignalRiver, type RiverSource } from "../../apps/web/app/features/about/SignalRiver";
+import { LanguageProvider } from "../../apps/web/app/lib/i18n";
 import { SITE_ROOT_SELECTOR } from "./site-root";
 
-interface LatestItem { id: string; title: string; source: string }
+interface LatestItem { id: string; title: string; titleEn?: string | null; source: string }
 interface RiverData { sources: RiverSource[]; latest: LatestItem[] }
 
-function River({ data, root, section }: { data: RiverData; root: URL; section: HTMLElement }) {
+const currentLang = (): SiteLang => (document.documentElement.dataset.lang === "zh" ? "zh" : "en");
+
+function River({ data, root, section, lang }: { data: RiverData; root: URL; section: HTMLElement; lang: SiteLang }) {
   const [focus, setFocus] = useState<number | null>(null);
   const shown = useRef(0);
   const position = useRef(0);
@@ -37,25 +41,47 @@ function River({ data, root, section }: { data: RiverData; root: URL; section: H
     shown.current = Date.now();
     position.current = (position.current + 1) % data.latest.length;
     const item = data.latest[position.current]!;
+    const itemTitle = lang === "en" ? (item.titleEn || item.title) : item.title;
     for (const link of section.querySelectorAll<HTMLAnchorElement>("a[data-snapshot-latest]")) {
       const title = link.querySelector<HTMLElement>("span span:first-child");
       const source = link.querySelector<HTMLElement>("span span:last-child");
-      if (title) title.textContent = item.title;
+      if (title) title.textContent = itemTitle;
       if (source) source.textContent = item.source;
       link.href = new URL(`items/${encodeURIComponent(item.id)}/`, root).href;
     }
   };
 
-  return <SignalRiver sources={data.sources} focus={focus} onArrive={onArrive} className="size-full" />;
+  return (
+    <LanguageProvider initialLang={lang}>
+      <SignalRiver sources={data.sources} focus={focus} onArrive={onArrive} className="size-full" />
+    </LanguageProvider>
+  );
 }
 
-const host = document.querySelector<HTMLElement>("[data-snapshot-river]");
-const section = host?.closest<HTMLElement>('section[aria-labelledby="how"]');
-const rootValue = document.querySelector<HTMLMetaElement>(SITE_ROOT_SELECTOR)?.content;
-if (host && section && rootValue) {
+let mountedRoot: Root | null = null;
+let cachedData: Promise<RiverData> | null = null;
+
+function mount() {
+  mountedRoot?.unmount();
+  mountedRoot = null;
+  const host = document.querySelector<HTMLElement>("[data-snapshot-river]");
+  const section = host?.closest<HTMLElement>('section[aria-labelledby="how"]');
+  const rootValue = document.querySelector<HTMLMetaElement>(SITE_ROOT_SELECTOR)?.content;
+  if (!host || !section || !rootValue) return;
   const root = new URL(rootValue);
-  fetch(new URL("about-data.json", root))
-    .then((response) => { if (!response.ok) throw new Error("About data unavailable"); return response.json() as Promise<RiverData>; })
-    .catch((): RiverData => ({ sources: [], latest: [] }))
-    .then((data) => createRoot(host).render(<River data={data} root={root} section={section} />));
+  if (!cachedData) {
+    cachedData = fetch(new URL("about-data.json", root))
+      .then((response) => { if (!response.ok) throw new Error("About data unavailable"); return response.json() as Promise<RiverData>; })
+      .catch((): RiverData => ({ sources: [], latest: [] }));
+  }
+  const activeHost = host;
+  const activeSection = section;
+  void cachedData.then((data) => {
+    if (!activeHost.isConnected) return;
+    mountedRoot = createRoot(activeHost);
+    mountedRoot.render(<River data={data} root={root} section={activeSection} lang={currentLang()} />);
+  });
 }
+
+mount();
+window.addEventListener("gamehot:langchange", mount);

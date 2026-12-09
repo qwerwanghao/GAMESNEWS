@@ -35,7 +35,7 @@ export function ThemeSwitch({ className = "" }: { className?: string }) {
   };
 
   return (
-    <div role="radiogroup" aria-label={t(lang, "Appearance", "外观")} className={`relative grid h-[34px] grid-cols-3 rounded-full border border-line bg-bg-sunk p-[3px] ${className}`}>
+    <div data-theme-switch="" role="radiogroup" aria-label={t(lang, "Appearance", "外观")} className={`relative grid h-[34px] grid-cols-3 rounded-full border border-line bg-bg-sunk p-[3px] ${className}`}>
       <span
         aria-hidden="true"
         className="absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/3)] rounded-full border border-line bg-surface shadow-[var(--shadow-card)] transition-transform duration-200 ease-[var(--ease-out-quart)]"
@@ -48,6 +48,7 @@ export function ThemeSwitch({ className = "" }: { className?: string }) {
             key={o.key}
             type="button"
             role="radio"
+            data-theme-choice={o.key}
             aria-checked={current === o.key}
             title={label}
             onClick={() => choose(o.key)}

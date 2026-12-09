@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { Link, MemoryRouter, PrefetchPageLinks, UNSAFE_DataRouterContext, UNSAFE_FrameworkContext, useHref, useLocation } from "react-router";
-import { cloneElement, createContext, memo, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { cloneElement, createContext, memo, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { createPortal } from "react-dom";
 //#region apps/web/app/components/ui/Presence.tsx
@@ -168,8 +168,15 @@ function addressRuns(text) {
 function shortAddresses(text) {
 	return addressRuns(text).map((run) => typeof run === "string" ? run : run.text).join("");
 }
-//#endregion
-//#region packages/contracts/src/locale.ts
+/** Normalize any query/header/stored locale value to `"en"` or `"zh"`. */
+function normalizeLang(value, fallback = "en") {
+	if (typeof value !== "string") return fallback;
+	const v = value.trim().toLowerCase().replaceAll("_", "-");
+	if (!v) return fallback;
+	if (v === "zh" || v.startsWith("zh-")) return "zh";
+	if (v === "en" || v.startsWith("en-")) return "en";
+	return fallback;
+}
 /** Pick localized copy with graceful fallback to the other language when unbackfilled. */
 function pickLocalized(lang, en, zh) {
 	const e = typeof en === "string" ? en.trim() : "";
@@ -1326,7 +1333,7 @@ const subscribeRead = subscribeKey(KEYS.read);
 KEYS.unreadOnly;
 KEYS.theme;
 KEYS.font;
-KEYS.lang;
+const subscribeLang = subscribeKey(KEYS.lang);
 KEYS.changelogSeen;
 KEYS.recentSearches;
 const cache = /* @__PURE__ */ new Map();
@@ -1421,6 +1428,16 @@ function getReadSet() {
 let unsavedUnreadOnly;
 let unsavedFont;
 let unsavedLang;
+function getLangPreference() {
+	if (unsavedLang !== void 0) return unsavedLang;
+	const v = readRaw(KEYS.lang);
+	return v === "en" || v === "zh" ? v : null;
+}
+function setLangPreference(lang) {
+	const next = lang === null ? null : normalizeLang(lang);
+	unsavedLang = writeRaw(KEYS.lang, next) ? void 0 : next;
+	invalidate(KEYS.lang);
+}
 const THEME_COLOR = {
 	light: "#faf9f6",
 	dark: "#13191c"
@@ -1443,10 +1460,60 @@ function useIsStarred(id) {
 function useReadSet() {
 	return useSyncExternalStore(subscribeRead, getReadSet, () => EMPTY_SET);
 }
+function useLangPreference() {
+	return useSyncExternalStore(subscribeLang, getLangPreference, () => null);
+}
 //#endregion
 //#region apps/web/app/lib/i18n.tsx
 const LanguageContext = createContext("en");
-createContext(() => {});
+const LanguageSetterContext = createContext(() => {});
+function applyDocumentLang(lang) {
+	if (typeof document === "undefined") return;
+	document.documentElement.dataset.lang = lang;
+	document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+}
+function LanguageProvider({ initialLang, children }) {
+	const [lang, setLangState] = useState(initialLang);
+	const storedLang = useLangPreference();
+	const prevStoredRef = useRef(storedLang);
+	useEffect(() => {
+		const queryParam = new URLSearchParams(window.location.search).get("lang");
+		const explicitQuery = queryParam === "en" || queryParam === "zh" ? queryParam : null;
+		const resolved = explicitQuery ?? getLangPreference() ?? initialLang;
+		if (explicitQuery && getLangPreference() !== explicitQuery) setLangPreference(explicitQuery);
+		prevStoredRef.current = getLangPreference();
+		setLangState(resolved);
+		applyDocumentLang(resolved);
+	}, [initialLang]);
+	useEffect(() => {
+		if (storedLang && storedLang !== prevStoredRef.current) {
+			prevStoredRef.current = storedLang;
+			setLangState(storedLang);
+			applyDocumentLang(storedLang);
+		} else prevStoredRef.current = storedLang;
+	}, [storedLang]);
+	const setLang = useCallback((next) => {
+		const normalized = normalizeLang(next);
+		setLangPreference(normalized);
+		setLangState(normalized);
+		applyDocumentLang(normalized);
+		if (typeof window !== "undefined") {
+			const url = new URL(window.location.href);
+			if (url.searchParams.has("lang")) {
+				url.searchParams.delete("lang");
+				const clean = url.pathname + (url.searchParams.toString() ? `?${url.searchParams.toString()}` : "") + url.hash;
+				window.history.replaceState(window.history.state, "", clean);
+			}
+		}
+	}, []);
+	return /* @__PURE__ */ jsx(LanguageContext.Provider, {
+		value: lang,
+		children: /* @__PURE__ */ jsx(LanguageSetterContext.Provider, {
+			value: setLang,
+			children
+		})
+	});
+}
 function useLang() {
 	return useContext(LanguageContext);
 }
@@ -1990,6 +2057,7 @@ function StarButton({ item, className = "size-[26px]" }) {
 	const label = on ? t(lang, "Remove bookmark", "取消收藏") : t(lang, "Save", "收藏");
 	return /* @__PURE__ */ jsx("button", {
 		type: "button",
+		"data-star-button": "",
 		"aria-pressed": on,
 		"aria-label": label,
 		title: label,
@@ -2936,43 +3004,49 @@ function TimelineSlot({ at, children, fresh = false, delay = 0, dataKey }) {
 }
 //#endregion
 //#region deploy/pages/timeline-renderer.tsx
-function renderTimelineSlot(card, filters, imagePriority) {
-	return renderToStaticMarkup(/* @__PURE__ */ jsx(MemoryRouter, { children: /* @__PURE__ */ jsx(TimelineSlot, {
-		dataKey: card.key,
-		at: card.anchorAt,
-		children: /* @__PURE__ */ jsx(FeedItem, {
-			item: card.item,
-			group: card.group,
-			filters,
+function renderTimelineSlot(card, filters, imagePriority, lang = "en") {
+	return renderToStaticMarkup(/* @__PURE__ */ jsx(LanguageProvider, {
+		initialLang: lang,
+		children: /* @__PURE__ */ jsx(MemoryRouter, { children: /* @__PURE__ */ jsx(TimelineSlot, {
+			dataKey: card.key,
 			at: card.anchorAt,
-			imagePriority
-		})
-	}) }));
-}
-function renderTimelineSection(day, today, count, first) {
-	return renderToStaticMarkup(/* @__PURE__ */ jsxs("section", {
-		"aria-label": day,
-		className: "lg:mb-1",
-		children: [/* @__PURE__ */ jsx(DayHeader, {
-			day,
-			today,
-			count,
-			collapsed: false,
-			onToggle: () => {},
-			asideOnPhone: false,
-			aside: first ? /* @__PURE__ */ jsx(ToggleChip, {
-				on: false,
-				onToggle: () => {},
-				children: "只看未读"
-			}) : void 0
-		}), /* @__PURE__ */ jsx("div", {
-			className: "grid grid-cols-[minmax(0,1fr)]",
-			style: { "--anim-ms": "240ms" },
-			children: /* @__PURE__ */ jsx("div", {
-				className: "min-h-0 overflow-x-visible overflow-y-clip",
-				children: /* @__PURE__ */ jsx("ol", { className: "lg:pt-1" })
+			children: /* @__PURE__ */ jsx(FeedItem, {
+				item: card.item,
+				group: card.group,
+				filters,
+				at: card.anchorAt,
+				imagePriority
 			})
-		})]
+		}) })
+	}));
+}
+function renderTimelineSection(day, today, count, first, lang = "en") {
+	return renderToStaticMarkup(/* @__PURE__ */ jsx(LanguageProvider, {
+		initialLang: lang,
+		children: /* @__PURE__ */ jsxs("section", {
+			"aria-label": day,
+			className: "lg:mb-1",
+			children: [/* @__PURE__ */ jsx(DayHeader, {
+				day,
+				today,
+				count,
+				collapsed: false,
+				onToggle: () => {},
+				asideOnPhone: false,
+				aside: first ? /* @__PURE__ */ jsx(ToggleChip, {
+					on: false,
+					onToggle: () => {},
+					children: lang === "zh" ? "只看未读" : "Unread only"
+				}) : void 0
+			}), /* @__PURE__ */ jsx("div", {
+				className: "grid grid-cols-[minmax(0,1fr)]",
+				style: { "--anim-ms": "240ms" },
+				children: /* @__PURE__ */ jsx("div", {
+					className: "min-h-0 overflow-x-visible overflow-y-clip",
+					children: /* @__PURE__ */ jsx("ol", { className: "lg:pt-1" })
+				})
+			})]
+		})
 	}));
 }
 //#endregion
