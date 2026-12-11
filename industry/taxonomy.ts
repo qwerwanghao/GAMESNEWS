@@ -1,63 +1,208 @@
 // GAMESNEWS 的类别、标签和主体词表。类别 key 同时用于网页、RSS、API 和 MCP。
 export const CATEGORIES = [
-  { key: "game-releases", tagColor: "indigo", label: "新作", labelEn: "Releases", feedLabel: "新作与发售", feedLabelEn: "New Releases", section: "新作与发售", sectionEn: "New Releases", guide: "新游戏的正式公布、发售日期、公开试玩、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段；游戏官方公布的最低/推荐 PC 配置要求或掌机兼容认证也按正文所处阶段归入新作或更新，不归游戏硬件；新作发售附带首发折扣时保留新作分类并加“优惠”标签。旧作新增内容归更新。" },
-  { key: "game-updates", tagColor: "turquoise", label: "更新", labelEn: "Updates", feedLabel: "更新与 DLC", feedLabelEn: "Updates & DLC", section: "更新与 DLC", sectionEn: "Updates & DLC", guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进、配合更新开启的免费周末/试玩或附带折扣、已有游戏新增掌机兼容认证与画质档位，以及游戏服务的重大变更。" },
-  { key: "game-offers", tagColor: "blue", label: "优惠与订阅", labelEn: "Deals & Subs", feedLabel: "优惠与订阅", feedLabelEn: "Deals & Subscriptions", section: "优惠与订阅", sectionEn: "Deals & Subscriptions", guide: "专门报道游戏折扣促销、条件优惠（买二送一、满减、游戏捆绑包）、数字商店大促、限时免费领取/免费游戏、Game Pass/PS Plus/Switch Online 等游戏订阅阵容增减，以及黑五/网一等零售商临时硬件优惠。附带于新作发售或版本更新的折扣/免费周末保留新作或更新分类并加“优惠”标签；非优惠类的设备新品、硬件实测、官方定价调价、系统固件与驱动归游戏硬件；订阅涨价或商店规则变更归行业。" },
-  { key: "platform-offers", tagColor: "violet", label: "游戏硬件", labelEn: "Hardware", feedLabel: "游戏硬件", feedLabelEn: "Gaming Hardware", section: "游戏硬件", sectionEn: "Gaming Hardware", guide: "仅限游戏主机、掌机、VR 头显及 PC 游戏硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键盘、鼠标、音响耳机、手柄等）的设备新品发布、硬件评测/实测、官方定价/官方调价、系统固件、驱动与游戏图形技术更新。单作 PC 配置要求、Steam Deck Verified 等兼容认证、单款游戏免费周末/试玩/打折促销、条件优惠、订阅阵容及零售商临时硬件优惠不归此类。" },
-  { key: "industry", tagColor: "orange", label: "行业", labelEn: "Industry", feedLabel: "行业动态", feedLabelEn: "Industry", section: "行业动态", sectionEn: "Industry", guide: "已发生的工作室裁员/重组/并购/破产与高管人事变动、公司财报与销量/在线数据、诉讼/监管与商店/订阅平台规则变更、行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与底层技术动态。设备新品、硬件实测、官方定价与驱动固件归游戏硬件，具体新作公布与设定情报归新作，周边玩偶、模型、衍生动画与主播花边不收。" },
-  { key: "tip", tagColor: "green", label: "攻略", labelEn: "Guides", section: "攻略与评测", sectionEn: "Guides & Reviews", guide: "有清楚前提和可复现方法的玩法、性能或无障碍指南，重点是解决具体问题。例行攻略、兑换码和刷榜合集不收。", commentary: true },
-  { key: "opinion", tagColor: "purple", label: "评测与分析", labelEn: "Reviews & Analysis", section: "攻略与评测", sectionEn: "Guides & Reviews", guide: "提供实测信息的独立评测、有事实支持的行业分析和访谈。只写个人反应、预测或复述公告的文章不收。", commentary: true },
-] as const satisfies ReadonlyArray<{ key: string; tagColor: string; label: string; labelEn?: string; feedLabel?: string; feedLabelEn?: string; section: string; sectionEn?: string; guide: string; commentary?: true }>;
+  {
+    key: "releases",
+    tagColor: "indigo",
+    label: "新作发售",
+    labelEn: "Releases",
+    feedLabel: "新作发售",
+    feedLabelEn: "New Releases",
+    section: "新作发售",
+    sectionEn: "New Releases",
+    defaultSubtype: "新作公布",
+    subtypes: ["新作公布", "测试/试玩", "抢先体验", "游戏发售"] as const,
+    guide: "未发售或刚发售的新作全周期：新作正式公布、立项、公布发售日期、公开测试/试玩、开启抢先体验、正式发售或首次登陆重要平台。游戏官方公布的最低/推荐 PC 配置要求或掌机兼容认证若围绕新作发售前宣传一并归入此类；新作发售附带首发折扣时保留 releases 并加“附带优惠”话题标签。非新作的已有游戏新增内容归 updates；评测、访谈、深度解析归 reviews。",
+  },
+  {
+    key: "updates",
+    tagColor: "turquoise",
+    label: "版本更新",
+    labelEn: "Updates",
+    feedLabel: "版本更新与 DLC",
+    feedLabelEn: "Updates & DLC",
+    section: "版本更新",
+    sectionEn: "Updates & DLC",
+    defaultSubtype: "版本更新",
+    subtypes: ["版本更新", "DLC/资料片", "服务变更"] as const,
+    guide: "已发售具体游戏的持续演进：扩展包、DLC、资料片、新赛季、新模式、大型补丁、跨平台联机、性能与无障碍改进、已有游戏新增掌机兼容认证，以及停服、合服、运营方式变更。配合更新开启的免费周末或附带折扣保留 updates 并加“附带优惠”标签。非具体游戏、属于平台客户端或 OS 的功能更新归 hardware。",
+  },
+  {
+    key: "deals",
+    tagColor: "blue",
+    label: "优惠与订阅",
+    labelEn: "Deals & Subs",
+    feedLabel: "优惠与订阅",
+    feedLabelEn: "Deals & Subscriptions",
+    section: "优惠与订阅",
+    sectionEn: "Deals & Subscriptions",
+    defaultSubtype: "折扣促销",
+    subtypes: ["限时免费", "折扣促销", "订阅阵容"] as const,
+    guide: "省钱玩游戏与订阅阵容动态：高价值游戏折扣促销、买二送一与捆绑包等条件优惠、数字商店大促、零门槛限时免费领取/免费周末活动，以及 Game Pass / PS Plus / Switch Online 等游戏订阅阵容增减（含零售商临时游戏硬件降价促销）。附带于新作发售或版本更新的折扣保留 releases 或 updates；订阅涨价或商店规则变更归 industry；游戏硬件新品与官方永久调价归 hardware。",
+  },
+  {
+    key: "hardware",
+    tagColor: "violet",
+    label: "硬件与平台",
+    labelEn: "Hardware",
+    feedLabel: "硬件与平台",
+    feedLabelEn: "Hardware & Platforms",
+    section: "硬件与平台",
+    sectionEn: "Hardware & Platforms",
+    defaultSubtype: "硬件新品",
+    subtypes: ["硬件新品", "系统与驱动", "平台功能"] as const,
+    guide: "游戏主机、掌机、VR 头显及 PC 游戏硬件外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、显示器、游戏本/整机、键鼠、耳机、手柄）的新品发布、官方定价与调价；主机/掌机系统固件（如 SteamOS）、显卡驱动与图形技术（DLSS/FSR/Reflex/SteamVR）；以及 Steam/PlayStation/Xbox 等游戏平台客户端、商店功能与云游戏服务更新。单作 PC 配置要求与掌机兼容认证归 releases/updates；硬件独立评测实测归 reviews；非游戏通用/商用硬件不收。",
+  },
+  {
+    key: "industry",
+    tagColor: "orange",
+    label: "行业与赛事",
+    labelEn: "Industry",
+    feedLabel: "行业与赛事",
+    feedLabelEn: "Industry & Esports",
+    section: "行业与赛事",
+    sectionEn: "Industry & Esports",
+    defaultSubtype: "行业动态",
+    subtypes: ["行业动态", "电竞赛事", "展会与奖项", "政策监管", "开发技术"] as const,
+    guide: "工作室裁员/重组/并购/关停与高管人事变动、公司财报与销量/在线数据、政策监管与诉讼、商店或订阅平台商业规则与涨价变更、TGA 等行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与底层研发技术动态。具体新作公布归 releases；游戏改编影视/动画及衍生玩偶不收。",
+  },
+  {
+    key: "reviews",
+    tagColor: "purple",
+    label: "评测与深度",
+    labelEn: "Reviews",
+    feedLabel: "评测与深度",
+    feedLabelEn: "Reviews & Guides",
+    section: "评测与深度",
+    sectionEn: "Reviews & Guides",
+    defaultSubtype: "深度分析",
+    subtypes: ["评测实测", "专访", "深度分析", "实用攻略"] as const,
+    guide: "非公告类原创深度内容：独立游戏/硬件评测与性能帧率实测、开发者/从业者专访访谈、有事实支撑的深度专题解析与开发复盘，以及有清楚前提和可复现方法的实用玩法/性能/无障碍攻略。纯公告复述、个人主观情绪输出、例行兑换码和刷榜合集不收。",
+    commentary: true,
+  },
+] as const satisfies ReadonlyArray<{
+  key: string;
+  tagColor: string;
+  label: string;
+  labelEn?: string;
+  feedLabel?: string;
+  feedLabelEn?: string;
+  section: string;
+  sectionEn?: string;
+  defaultSubtype: string;
+  subtypes: readonly string[];
+  guide: string;
+  commentary?: true;
+}>;
+
+export type TaxonomyCategoryKey = (typeof CATEGORIES)[number]["key"];
 
 // 只有实际发售或正式开启抢先体验的条目计入报头，公告、预约和试玩不计。
-export const RELEASE: { category: string; tag: string; unit: string; unitEn: string } | null = { category: "game-releases", tag: "游戏发售", unit: "款新作", unitEn: "new releases" };
+export const RELEASE: { category: string; tags: readonly string[]; unit: string; unitEn: string } | null = {
+  category: "releases",
+  tags: ["游戏发售", "抢先体验"],
+  unit: "款新作",
+  unitEn: "new releases",
+};
 
 export const PLAIN_TERMS: readonly string[] = ["pc", "dlc", "rpg", "fps", "mmo", "pvp", "pve", "vr", "ceo", "ipo"];
 
 // 与内容理解的枚举及评分权重表同步。
-export const ITEM_TYPES = ["game_release", "game_update", "platform_offer", "technical_report", "industry_event", "opinion_analysis", "tutorial_explainer"] as const;
-
-export const CATEGORY_TAGS = [
-  "新作公布", "游戏发售", "游戏更新", "DLC", "平台动态", "优惠", "行业动态", "政策/监管", "测试/试玩", "评测", "攻略", "其他",
+export const ITEM_TYPES = [
+  "game_release",
+  "game_update",
+  "game_deal",
+  "hardware_platform",
+  "industry_event",
+  "review_analysis",
+  "guide_tutorial",
 ] as const;
 
+export const CATEGORY_SUBTYPES: Readonly<Record<TaxonomyCategoryKey, readonly string[]>> = Object.fromEntries(
+  CATEGORIES.map((c) => [c.key, c.subtypes]),
+) as unknown as Record<TaxonomyCategoryKey, readonly string[]>;
+
+export const DEFAULT_SUBTYPE_BY_CATEGORY: Readonly<Record<TaxonomyCategoryKey, string>> = Object.fromEntries(
+  CATEGORIES.map((c) => [c.key, c.defaultSubtype]),
+) as Record<TaxonomyCategoryKey, string>;
+
+export const SUBTYPE_TAGS = CATEGORIES.flatMap((c) => c.subtypes) as unknown as readonly string[];
+
+export const CATEGORY_TAGS = SUBTYPE_TAGS;
+
+export const SUBTYPE_TO_CATEGORY: Readonly<Record<string, TaxonomyCategoryKey>> = Object.fromEntries(
+  CATEGORIES.flatMap((c) => c.subtypes.map((sub) => [sub, c.key] as const)),
+);
+
+/** 强信号细分标签：与 category 冲突时可反推修正主分类。 */
+export const STRONG_SUBTYPE_OVERRIDES: ReadonlySet<string> = new Set([
+  "专访",
+  "实用攻略",
+  "评测实测",
+  "电竞赛事",
+  "DLC/资料片",
+]);
+
+/** 卡片展示时与主分类名称同义或重复的默认细分标签。 */
+export const CARD_REDUNDANT_SUBTYPES: Partial<Record<TaxonomyCategoryKey, string>> = {
+  updates: "版本更新",
+  industry: "行业动态",
+};
+
+/** 平台标签（仅设备形态，不与平台方厂商重叠）。 */
+export const PLATFORM_TAGS = ["PC", "主机", "掌机", "手游", "VR"] as const;
+
+/** 题材与横切特性标签（独立于主分类自由组合）。 */
 export const TOPIC_TAGS = [
-  "PC", "主机", "手游", "掌机", "VR", "Switch", "游戏硬件", "独立游戏", "RPG", "动作游戏", "策略游戏", "多人联机", "跨平台", "抢先体验", "游戏订阅", "限时免费", "游戏推荐", "电竞", "无障碍", "开发工具",
+  "独立游戏",
+  "RPG",
+  "动作游戏",
+  "策略游戏",
+  "多人联机",
+  "跨平台",
+  "无障碍",
+  "附带优惠",
 ] as const;
 
 export const TAG_LABELS_EN: Readonly<Record<string, string>> = {
+  // 22 个细分动作标签
   新作公布: "Announcement",
-  游戏发售: "Release",
-  游戏更新: "Update",
-  DLC: "DLC",
-  平台动态: "Platform",
-  优惠: "Deals",
-  行业动态: "Industry",
-  "政策/监管": "Policy",
   "测试/试玩": "Playtest",
-  评测: "Review",
-  攻略: "Guide",
-  其他: "Other",
+  抢先体验: "Early Access",
+  游戏发售: "Release",
+  版本更新: "Update",
+  "DLC/资料片": "DLC & Expansion",
+  服务变更: "Service Change",
+  限时免费: "Free to Keep",
+  折扣促销: "Deals",
+  订阅阵容: "Subscription",
+  硬件新品: "Hardware",
+  系统与驱动: "OS & Drivers",
+  平台功能: "Platform Feature",
+  行业动态: "Industry",
+  电竞赛事: "Esports",
+  展会与奖项: "Events & Awards",
+  政策监管: "Policy",
+  开发技术: "Dev Tech",
+  评测实测: "Review",
+  专访: "Interview",
+  深度分析: "Deep Dive",
+  实用攻略: "Guide",
+  // 5 个平台标签
   PC: "PC",
   主机: "Console",
-  手游: "Mobile",
   掌机: "Handheld",
+  手游: "Mobile",
   VR: "VR",
-  Switch: "Switch",
-  游戏硬件: "Hardware",
+  // 8 个题材与特性标签
   独立游戏: "Indie",
   RPG: "RPG",
   动作游戏: "Action",
   策略游戏: "Strategy",
   多人联机: "Multiplayer",
   跨平台: "Cross-Platform",
-  抢先体验: "Early Access",
-  游戏订阅: "Subscription",
-  限时免费: "Free to Keep",
-  游戏推荐: "Game Picks",
-  电竞: "Esports",
   无障碍: "Accessibility",
-  开发工具: "Dev Tools",
+  附带优惠: "Launch Deal",
+  // 26 个核心厂商主体标签
   Steam: "Steam",
   PlayStation: "PlayStation",
   Xbox: "Xbox",
@@ -90,14 +235,101 @@ export function localizeTag(tag: string, lang: "en" | "zh"): string {
   return lang === "en" ? (TAG_LABELS_EN[tag] ?? tag) : tag;
 }
 
+export function isRedundantCardTag(category: string | null | undefined, tag: string, lang: "en" | "zh" = "zh"): boolean {
+  if (!category) return false;
+  if (CARD_REDUNDANT_SUBTYPES[category as TaxonomyCategoryKey] === tag) return true;
+  const cat = CATEGORIES.find((c) => c.key === category);
+  if (!cat) return false;
+  const catLabel = lang === "en" ? cat.labelEn : cat.label;
+  return localizeTag(tag, lang) === catLabel;
+}
+
+// 严禁把“推荐/盘点/必玩/游戏清单/合集”或“EA”（与厂商冲突）放进同义词表。
 export const TAG_SYNONYMS: Readonly<Record<string, string>> = {
-  新作: "新作公布", 游戏公布: "新作公布", 发售: "游戏发售", 已发售: "游戏发售", 更新: "游戏更新", 补丁: "游戏更新", 赛季更新: "游戏更新",
-  扩展包: "DLC", 资料片: "DLC", dlc: "DLC", 折扣: "优惠", 促销: "优惠", 限免: "限时免费", 免费领取: "限时免费",
-  测试: "测试/试玩", 试玩: "测试/试玩", 指南: "攻略", 行业: "行业动态", 并购: "行业动态", 监管: "政策/监管",
-  pc: "PC", 电脑: "PC", 移动端: "手游", 手机游戏: "手游", iphone: "手游", android: "手游", ios: "手游",
-  vr: "VR", 虚拟现实: "VR", psvr: "VR", psvr2: "VR", "ps vr2": "VR", steamvr: "VR", "meta quest": "VR",
-  switch: "Switch", "switch 2": "Switch", 任天堂主机: "Switch", ps5: "PlayStation", playstation: "PlayStation", xbox: "Xbox",
-  steam: "Steam", rpg: "RPG", 跨平台联机: "跨平台", 订阅: "游戏订阅", 电竞赛事: "电竞",
+  新作: "新作公布",
+  游戏公布: "新作公布",
+  发售: "游戏发售",
+  已发售: "游戏发售",
+  测试: "测试/试玩",
+  试玩: "测试/试玩",
+  试玩版: "测试/试玩",
+  beta: "测试/试玩",
+  demo: "测试/试玩",
+  "early access": "抢先体验",
+  更新: "版本更新",
+  游戏更新: "版本更新",
+  补丁: "版本更新",
+  赛季更新: "版本更新",
+  重大更新: "版本更新",
+  dlc: "DLC/资料片",
+  扩展包: "DLC/资料片",
+  资料片: "DLC/资料片",
+  停服: "服务变更",
+  运营变更: "服务变更",
+  限免: "限时免费",
+  免费领取: "限时免费",
+  喜加一: "限时免费",
+  优惠: "折扣促销",
+  折扣: "折扣促销",
+  促销: "折扣促销",
+  特卖: "折扣促销",
+  首发优惠: "附带优惠",
+  订阅: "订阅阵容",
+  游戏订阅: "订阅阵容",
+  游戏硬件: "硬件新品",
+  硬件: "硬件新品",
+  驱动: "系统与驱动",
+  固件: "系统与驱动",
+  系统更新: "系统与驱动",
+  平台动态: "平台功能",
+  商店功能: "平台功能",
+  行业: "行业动态",
+  并购: "行业动态",
+  财报: "行业动态",
+  电竞: "电竞赛事",
+  赛事: "电竞赛事",
+  展会: "展会与奖项",
+  奖项: "展会与奖项",
+  发布会: "展会与奖项",
+  "政策/监管": "政策监管",
+  政策: "政策监管",
+  监管: "政策监管",
+  开发工具: "开发技术",
+  游戏引擎: "开发技术",
+  评测: "评测实测",
+  实测: "评测实测",
+  性能实测: "评测实测",
+  访谈: "专访",
+  采访: "专访",
+  深度: "深度分析",
+  前瞻: "深度分析",
+  分析: "深度分析",
+  攻略: "实用攻略",
+  指南: "实用攻略",
+  pc: "PC",
+  电脑: "PC",
+  主机游戏: "主机",
+  switch: "主机",
+  "switch 2": "主机",
+  任天堂主机: "主机",
+  移动端: "手游",
+  手机游戏: "手游",
+  iphone: "手游",
+  android: "手游",
+  ios: "手游",
+  vr: "VR",
+  虚拟现实: "VR",
+  psvr: "VR",
+  psvr2: "VR",
+  "ps vr2": "VR",
+  steamvr: "VR",
+  "meta quest": "VR",
+  rpg: "RPG",
+  跨平台联机: "跨平台",
+  ps5: "PlayStation",
+  playstation: "PlayStation",
+  xbox: "Xbox",
+  steam: "Steam",
 };
 
 export const ENTITIES: Record<string, { name: string; displayTag: string | null; aliases: string[]; orgNames?: string[]; otherNames?: string[] }> = {
@@ -130,7 +362,7 @@ export const ENTITIES: Record<string, { name: string; displayTag: string | null;
   krafton: { name: "KRAFTON / 魁匠团", displayTag: "KRAFTON", aliases: ["KRAFTON", "魁匠团", "PUBG", "绝地求生", "PUBG Studios", "inZOI"], orgNames: ["KRAFTON", "魁匠团"] },
 };
 
-export const ENTITY_TAGS = Object.values(ENTITIES).flatMap(({ displayTag }) => displayTag ? [displayTag] : []);
+export const ENTITY_TAGS = Object.values(ENTITIES).flatMap(({ displayTag }) => (displayTag ? [displayTag] : []));
 
 export const IDENTITY_LEXICON: ReadonlyArray<{ id: string; name: string; patterns: RegExp[] }> = [
   { id: "valve", name: "Valve / Steam", patterns: [/\bValve\b|\bSteam(?:OS|VR)?\b|V\s?社/u] },

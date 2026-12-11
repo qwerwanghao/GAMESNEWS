@@ -123,6 +123,6 @@ npm run build -w @gamesnews/web && npm run test:web
 node scripts/smoke.ts --base http://localhost:3000   # 站点跑起来以后
 ```
 
-改写提示词、重新校准门槛不会让测试失败：测试按每一步实际渲染出的提示词认请求，门槛从 `industry/selection.ts` 读。`tests/` 里有些测试用的是当前行业词表中的分类、标签和公司（比如 `game-releases`、“游戏发售”、Valve / Steam）。再次改换 `industry/taxonomy.ts` 的行业配置后，把这些例子换成对应行业项即可，测的规则本身不用改。
+改写提示词、重新校准门槛不会让测试失败：测试按每一步实际渲染出的提示词认请求，门槛从 `industry/selection.ts` 读。`tests/` 里有些测试用的是当前行业词表中的分类、标签和公司（比如 `releases`、“游戏发售”、Valve / Steam）。再次改换 `industry/taxonomy.ts` 的行业配置后，把这些例子换成对应行业项即可，测的规则本身不用改。
 
 然后打开网站看一眼首页、全部动态、日报、主题页和关于页，再去后台“信源”页看信源是不是都抓成功了。

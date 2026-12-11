@@ -39,7 +39,7 @@ async function report(n: number, hoursAgo: number, subject = "capcom"): Promise<
   });
   await sql`UPDATE articles SET discovered_at = ${at}, timeline_at = ${at}, grouped_at = now() WHERE id = ${articleId}`;
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected, subjects, tags)
-            VALUES (${articleId}, 1, 'rule', 'pass', 'game-releases', ${`${subject} 消息 ${n}`}, '摘要', 80, true, ${[subject]}, ${['游戏发售']})`;
+            VALUES (${articleId}, 1, 'rule', 'pass', 'releases', ${`${subject} 消息 ${n}`}, '摘要', 80, true, ${[subject]}, ${['游戏发售']})`;
   await publishArticle(articleId, { releasedAt: new Date(at.getTime() + 60_000) });
   return articleId;
 }
@@ -65,11 +65,11 @@ test("a correction refreshes named content and its topic membership before the i
   assert.equal(retitled?.topic.latest?.title, title, "the page headline");
   assert.equal((await listTopicSummaries()).topics.find((t) => t.slug === "nintendo")?.latest?.title, title, "the directory headline");
 
-  await overrideFields(corrected, { fields: { category: "tip" }, version: 1, reason: "实际是教程" }, "test-topics");
+  await overrideFields(corrected, { fields: { category: "reviews" }, version: 1, reason: "实际是教程" }, "test-topics");
   const reclassified = await loadTopicPage("nintendo", 1);
   assert.equal(reclassified?.items[0]?.id, corrected, "it remains a selected report");
 
-  await overrideFields(corrected, { fields: { tags: ["攻略", "entity:hoyoverse"] }, version: 2, reason: "更正主体公司" }, "test-topics");
+  await overrideFields(corrected, { fields: { tags: ["实用攻略", "entity:hoyoverse"] }, version: 2, reason: "更正主体公司" }, "test-topics");
   const moved = await loadTopicPage("nintendo", 1);
   assert.deepEqual(moved?.items, [], "the old topic list drops it");
   assert.equal(moved?.topic.latest, null, "the old topic headline drops it");

@@ -29,7 +29,15 @@ import {
   needsShortTweetTranslation, parseTranslateOutput, PREFILTER_SYSTEM, prefilterUser, translateInputOf, UNDERSTAND_SYSTEM, understandUser,
   type IdentityGuard,
 } from "./writing.ts";
-import { CATEGORY_GUIDE, CATEGORY_TAGS, ENTITIES, ENTITY_TAGS, ITEM_TYPES, normalizeTags, TOPIC_TAGS } from "./vocabulary.ts";
+import {
+  CATEGORY_GUIDE,
+  ITEM_TYPES,
+  PLATFORM_TAGS,
+  resolveTaxonomy,
+  SUBTYPE_GUIDE,
+  TOPIC_TAGS,
+  ENTITIES,
+} from "./vocabulary.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
 import { wordingProblems } from "./wording.ts";
@@ -135,7 +143,10 @@ const FactSchema = z
 export const StructureSchema = z.object({
   scope: z.enum(["single", "composite", "unknown"]).catch("unknown"),
   category: z.enum(CATEGORY_KEYS).nullable().catch(null),
-  tags: z.array(z.string()).max(12).catch([]),
+  subtype: z.string().nullable().optional().catch(null),
+  platforms: z.array(z.string()).max(6).optional().catch(undefined),
+  topics: z.array(z.string()).max(6).optional().catch(undefined),
+  tags: z.array(z.string()).max(12).optional().catch([]),
   subjects: z.array(z.string()).max(6).catch([]),
   fact: FactSchema,
 });
@@ -146,8 +157,6 @@ export type FactFrame = z.infer<typeof FactSchema>;
 const UnderstandSchema = z.object({
   itemType: z.enum(ITEM_TYPES),
   authorRole: z.enum(["principal", "observer", "relayer"]).catch("relayer"),
-  // Understanding shares `rules-tags.md`, while the `structure` step owns the persisted category and tags.
-  tags: z.array(z.string()).max(12).catch([]),
   editorialJudgment: z.string().max(400).catch(""),
   editorialJudgmentEn: z.string().max(500).optional().catch(""),
   titleZh: z.string().trim().min(1).max(200),
@@ -171,9 +180,9 @@ const ZH_COUNT = ["零", "一", "二", "三", "四", "五", "六", "七", "八",
 export const STRUCTURE_SYSTEM = promptText("structure", {
   categoryCount: ZH_COUNT[CATEGORIES.length] ?? String(CATEGORIES.length),
   categoryGuide: CATEGORY_GUIDE,
-  categoryTags: CATEGORY_TAGS.join("、"),
+  subtypeGuide: SUBTYPE_GUIDE,
+  platformTags: PLATFORM_TAGS.join("、"),
   topicTags: TOPIC_TAGS.join("、"),
-  entityTags: ENTITY_TAGS.join("、"),
   entities: Object.entries(ENTITIES).map(([id, e]) => `${id}（${e.aliases.slice(0, 3).join("/")}）`).join("，"),
 });
 
@@ -198,10 +207,21 @@ export function normalizeStructure(data: z.infer<typeof StructureSchema>, a: Ana
       return quote ? [{ text: c.text ?? quote, quote }] : [];
     }).slice(0, 4),
   };
+  const taxonomy = resolveTaxonomy({
+    category: data.category,
+    subtype: data.subtype,
+    platforms: data.platforms,
+    topics: data.topics,
+    tags: data.tags,
+    subjects: data.subjects,
+    scope,
+  });
   return {
-    category: data.category, tags: normalizeTags(data.tags),
-    subjects: [...new Set(data.subjects.map((s) => s.trim().toLowerCase()).filter((s) => s in ENTITIES))],
-    scope, fact,
+    category: taxonomy.category,
+    tags: taxonomy.tags,
+    subjects: taxonomy.subjects,
+    scope,
+    fact,
   };
 }
 
@@ -563,10 +583,6 @@ export function normalizeAnalysis(run: AnalysisRun) {
   const selected = relevance === "pass" && scoresSelect(run.scores);
   const subjects = run.structure?.subjects ?? [];
   const tags = [...(run.structure?.tags ?? [])];
-  for (const s of subjects) {
-    const display = ENTITIES[s]?.displayTag;
-    if (display && !tags.includes(display)) tags.push(display);
-  }
   return {
     relevance,
     selected,

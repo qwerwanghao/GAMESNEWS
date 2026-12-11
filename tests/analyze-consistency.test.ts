@@ -20,8 +20,8 @@ const provider = await stub(async (_hit, request) => {
   }
   const content = step === "prefilter" ? { label: "PASS", reason: "local fixture" }
     : step === "score" ? { attentionScore: SELECTING_SCORE }
-    : step === "structure" ? { category: "game-releases", tags: [], subjects: [], scope: "single", fact: null }
-    : { itemType: "game_release", authorRole: "principal", tags: ["新作公布"], editorialJudgment: "实机画面有升级", titleZh: "工作室公布新游戏发售", summaryZh: "工作室公布新游戏发售，并公布了评测结果与价格。" };
+    : step === "structure" ? { category: "releases", subtype: "新作公布", platforms: [], topics: [], subjects: [], scope: "single", fact: null }
+    : { itemType: "game_release", authorRole: "principal", editorialJudgment: "实机画面有升级", titleZh: "工作室公布新游戏发售", summaryZh: "工作室公布新游戏发售，并公布了评测结果与价格。" };
   return { choices: [{ message: { content: JSON.stringify(content) } }] };
 });
 pointModels(provider.url);

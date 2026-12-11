@@ -4,7 +4,7 @@
 import type { MetaDescriptor } from "react-router";
 import { DEFAULT_LANG, pickLocalized, type SiteLang } from "@gamesnews/contracts/locale";
 import { reportDateLabel, reportName, type ReportDetail, type StoryDetail, type TimelineFilters } from "@gamesnews/contracts/site";
-import { isCategoryKey, isChannelKey, isSectionKey } from "@gamesnews/contracts/taxonomy";
+import { isCategoryKey, isChannelKey } from "@gamesnews/contracts/taxonomy";
 import { SITE, SITE_EN, siteCopy, subjectAfter, withSubject } from "@gamesnews/site";
 
 /**
@@ -56,27 +56,25 @@ export function listPath(path: string, params: Record<string, string | number | 
   return qs ? `${path}?${qs}` : path;
 }
 
-/** The feed filters an address asks for; an unknown channel, category or section means none. */
+/** The feed filters an address asks for; an unknown channel or category means none. */
 export function readFilters(params: URLSearchParams): TimelineFilters {
   const channel = params.get("channel") ?? "all";
   const category = params.get("category");
-  const section = params.get("section");
   return {
     channel: isChannelKey(channel) ? channel : "all",
     category: category && isCategoryKey(category) ? category : null,
     tag: params.get("tag")?.trim() || null,
-    section: section && isSectionKey(section) ? section : null,
   };
 }
 
 /** Feed filters as list address parameters: the default channel and unset filters are left out. */
 export function filterParams(f: TimelineFilters) {
-  return { channel: f.channel === "all" ? null : f.channel, category: f.category, tag: f.tag, section: f.section ?? null };
+  return { channel: f.channel === "all" ? null : f.channel, category: f.category, tag: f.tag };
 }
 
 /** Filter combinations are browsing views; the unfiltered feed and its archive pages remain indexable. */
 export function hasFeedFilters(filters: TimelineFilters | undefined): boolean {
-  return !!filters && (filters.channel !== "all" || !!filters.category || !!filters.tag || !!filters.section);
+  return !!filters && (filters.channel !== "all" || !!filters.category || !!filters.tag);
 }
 
 /** "Title · Site". */

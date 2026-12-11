@@ -1,13 +1,14 @@
-// Feed filters: the channel and category choice (a row of tabs on desktop, a sheet behind the bar's filter
-// button on phones), the phone bar of 精选 and 全部, and search.
+// Feed filters: 6 content category tabs paired with an independent Official-only toggle
+// (a pill row + toggle on desktop, a sheet behind the bar's filter button on phones), the phone bar
+// of 精选 and 全部, and search.
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
 import type { SiteLang } from "@gamesnews/contracts/locale";
-import { categoryLabel, type CategoryKey, type ChannelKey, type SectionKey } from "@gamesnews/contracts/taxonomy";
-import { SECTIONS, sectionLabel, sectionRule } from "@gamesnews/industry/sections";
-import { localizeTag } from "@gamesnews/industry/taxonomy";
+import { categoryLabel, type CategoryKey, type ChannelKey } from "@gamesnews/contracts/taxonomy";
+import { CATEGORIES, localizeTag } from "@gamesnews/industry/taxonomy";
 import { SITE } from "@gamesnews/site";
-import { IconClose, IconFilter, IconSearch } from "../../components/icons";
+import { IconCheck, IconClose, IconFilter, IconSearch } from "../../components/icons";
+import { IntentLink } from "../../components/ui/IntentLink";
 import { PillTabs } from "../../components/ui/Tabs";
 import { ChoiceTick, Sheet, sheetChoice } from "../../components/ui/Sheet";
 import { Wordmark } from "@gamesnews/site/brand/Logo.tsx";
@@ -35,43 +36,74 @@ export function firstPartyLabel(lang: SiteLang): string {
   return lang === "en" ? "Official" : FIRST_PARTY_LABEL;
 }
 
+export function officialToggleLabel(lang: SiteLang): string {
+  return lang === "en" ? "Official only" : "只看官方";
+}
+
 /**
- * The feed's one-level tabs: All, the six event sections, or Official (channel=firstParty).
- * Old category links still filter; the choice then shows as none.
+ * The feed's 6 mutually exclusive content categories, keeping any active channel (e.g. firstParty), tag, or search.
  */
-function filterOptions(base: string, params: URLSearchParams, noneLabel: string, lang: SiteLang) {
-  const patchFor = (targetSection: string | null) => ({
-    section: targetSection,
-    category: null,
-    channel: null as string | null,
-  });
+function categoryOptions(base: string, params: URLSearchParams, noneLabel: string, lang: SiteLang) {
   return [
-    { key: "all", label: noneLabel, to: hrefWith(base, params, patchFor(null)) },
-    ...SECTIONS.map((s) => ({ key: s.key, label: sectionLabel(s, lang), to: hrefWith(base, params, patchFor(s.key)) })),
-    { key: "firstParty", label: firstPartyLabel(lang), to: hrefWith(base, params, { ...patchFor(null), channel: "firstParty" }) },
+    { key: "all", label: noneLabel, to: hrefWith(base, params, { category: null }) },
+    ...CATEGORIES.map((c) => ({ key: c.key, label: categoryLabel(c.key, lang), to: hrefWith(base, params, { category: c.key }) })),
   ];
 }
 
-function filterKey(section: SectionKey | null, channel: ChannelKey): string {
-  return channel === "firstParty" ? "firstParty" : (section ?? "all");
-}
-
-/** Desktop: the one-level tabs beside the search field. */
-export function SectionTabs({ base, section, channel = "all", layoutId, className = "" }: { base: string; section: SectionKey | null; channel?: ChannelKey; layoutId: string; className?: string }) {
+/** Desktop: the 6 content category tabs paired with an independent Official-only toggle. */
+export function CategoryTabs({
+  base, category, channel = "all", layoutId, className = "",
+}: {
+  base: string; category: CategoryKey | null; channel?: ChannelKey; layoutId: string; className?: string;
+}) {
   const lang = useLang();
   const [params] = useSearchParams();
-  return <PillTabs wrap items={filterOptions(base, params, t(lang, "All", "全部"), lang).map(o => ({ ...o, prefetchOnPress: true }))} active={filterKey(section, channel)} layoutId={layoutId} label={t(lang, "Filter", "筛选")} className={className} />;
+  const isOfficial = channel === "firstParty";
+  const officialTo = hrefWith(base, params, { channel: isOfficial ? null : "firstParty" });
+  return (
+    <div className={`flex flex-wrap items-center gap-2 ${className}`}>
+      <PillTabs
+        wrap
+        items={categoryOptions(base, params, t(lang, "All", "全部"), lang).map((o) => ({ ...o, prefetchOnPress: true }))}
+        active={category ?? "all"}
+        layoutId={layoutId}
+        label={t(lang, "Filter", "筛选")}
+        className="min-w-0"
+      />
+      <IntentLink
+        to={officialTo}
+        preventScrollReset
+        data-official-toggle=""
+        aria-current={isOfficial ? "true" : undefined}
+        className={`inline-flex h-11 shrink-0 select-none items-center gap-1.5 whitespace-nowrap rounded-full border pl-2.5 pr-3.5 text-[13px] font-medium transition-colors duration-150 active:scale-[0.98] lg:h-[42px] ${
+          isOfficial
+            ? "border-accent/35 bg-accent-soft text-accent"
+            : "border-line-soft bg-well text-ink-2 hover:border-line-strong hover:text-ink"
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className={`inline-flex size-4 items-center justify-center rounded-full border transition-colors duration-150 ${
+            isOfficial ? "border-accent bg-accent text-accent-contrast" : "border-line-strong bg-surface"
+          }`}
+        >
+          {isOfficial && <IconCheck size={11} strokeWidth={3} />}
+        </span>
+        {officialToggleLabel(lang)}
+      </IntentLink>
+    </div>
+  );
 }
 
 /**
  * The phone bar of Featured and All: the brand, the Featured | All switch, language toggle, and filter/search buttons.
  */
-export function FeedBar({ base, section, channel }: { base: "/" | "/all"; section: SectionKey | null; channel: ChannelKey }) {
+export function FeedBar({ base, category, channel }: { base: "/" | "/all"; category: CategoryKey | null; channel: ChannelKey }) {
   const lang = useLang();
   const [params] = useSearchParams();
   const [sheet, setSheet] = useState(false);
   const scope = (to: string) => hrefWith(to, params, { q: null, tab: null, search: null });
-  const filtered = filterKey(section, channel) !== "all";
+  const filtered = Boolean(category) || channel === "firstParty";
   return (
     <>
       <PhoneBar
@@ -103,60 +135,90 @@ export function FeedBar({ base, section, channel }: { base: "/" | "/all"; sectio
           </>
         }
       />
-      <FilterSheet open={sheet} onClose={() => setSheet(false)} base={base} active={filterKey(section, channel)} />
+      <FilterSheet open={sheet} onClose={() => setSheet(false)} base={base} category={category} channel={channel} />
     </>
   );
 }
 
-/** Phones: the filter as a sheet of options, the one in use ticked; choosing one applies it. */
-function FilterSheet({ open, onClose, base, active }: { open: boolean; onClose: () => void; base: string; active: string }) {
+/** Phones: Official-only toggle at the top of the sheet, followed by the 6 content categories. */
+function FilterSheet({
+  open, onClose, base, category, channel,
+}: {
+  open: boolean; onClose: () => void; base: string; category: CategoryKey | null; channel: ChannelKey;
+}) {
   const lang = useLang();
   const [params] = useSearchParams();
+  const isOfficial = channel === "firstParty";
+  const officialTo = hrefWith(base, params, { channel: isOfficial ? null : "firstParty" });
   return (
     <Sheet open={open} onClose={onClose} title={t(lang, "Filter", "筛选")}>
-      <ul className="mx-4 divide-y divide-line-soft">
-        {filterOptions(base, params, t(lang, "Any", "不限"), lang).map((o) => {
-          const on = o.key === active;
-          return (
-            <li key={o.key}>
-              <Link
-                to={o.to}
-                onClick={onClose}
-                aria-current={on ? "true" : undefined}
-                className={`-mx-2 rounded-tile px-2 ${sheetChoice(on)}`}
-              >
-                {o.label}
-                {on && <ChoiceTick />}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+      <div className="mx-4">
+        <Link
+          to={officialTo}
+          onClick={onClose}
+          data-official-toggle=""
+          aria-current={isOfficial ? "true" : undefined}
+          className={`-mx-2 mb-2 flex h-12 items-center justify-between rounded-tile px-2 text-[16px] transition-colors active:bg-bg-sunk ${isOfficial ? "font-semibold text-accent" : "text-ink"}`}
+        >
+          <span>{officialToggleLabel(lang)}</span>
+          <span
+            aria-hidden="true"
+            className={`inline-flex size-5 items-center justify-center rounded-full border transition-colors ${
+              isOfficial ? "border-accent bg-accent text-accent-contrast" : "border-line-strong"
+            }`}
+          >
+            {isOfficial && <IconCheck size={12} strokeWidth={3} />}
+          </span>
+        </Link>
+        <ul className="divide-y divide-line-soft border-t border-line-soft">
+          {categoryOptions(base, params, t(lang, "Any", "不限"), lang).map((o) => {
+            const on = o.key === (category ?? "all");
+            return (
+              <li key={o.key}>
+                <Link
+                  to={o.to}
+                  onClick={onClose}
+                  aria-current={on ? "true" : undefined}
+                  className={`-mx-2 rounded-tile px-2 ${sheetChoice(on)}`}
+                >
+                  {o.label}
+                  {on && <ChoiceTick />}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     </Sheet>
   );
 }
 
-/** Phones: the section, category or tag in use as chips under the bar; each one clears itself when tapped. */
-export function ActiveFilters({ base, category, channel, section, tag }: {
-  base: string; category: CategoryKey | null; channel: ChannelKey; section: SectionKey | null; tag: string | null;
+/** Phones: active category, Official-only, and tag filters as dismissible chips under the bar. */
+export function ActiveFilters({ base, category, channel, tag }: {
+  base: string; category: CategoryKey | null; channel: ChannelKey; tag: string | null;
 }) {
   const lang = useLang();
   const [params] = useSearchParams();
-  const secRule = section ? sectionRule(section) : null;
-  const secTitle = secRule ? (lang === "en" ? secRule.titleEn : secRule.title) : null;
-  const label = channel === "firstParty" ? firstPartyLabel(lang) : secTitle ?? (category ? categoryLabel(category, lang) : null);
+  const catLabel = category ? categoryLabel(category, lang) : null;
+  const official = channel === "firstParty";
   const tagLabel = tag ? localizeTag(tag, lang) : null;
-  if (!label && !tag) return null;
+  if (!catLabel && !official && !tagLabel) return null;
   const chip = "inline-flex min-h-11 max-w-full items-center gap-1 rounded-full bg-accent-soft pl-3 pr-2 text-[13px] font-medium text-accent transition-opacity active:opacity-60";
   return (
     <div className="flex flex-wrap gap-2 pb-3 pt-1 lg:hidden">
-      {label && (
-        <Link to={hrefWith(base, params, { category: null, section: null, channel: null })} aria-label={t(lang, `Clear filter: ${label}`, `取消筛选：${label}`)} className={chip}>
-          {t(lang, label, `只看${label}`)}
+      {catLabel && (
+        <Link to={hrefWith(base, params, { category: null })} aria-label={t(lang, `Clear filter: ${catLabel}`, `取消筛选：${catLabel}`)} className={chip}>
+          {t(lang, catLabel, `只看${catLabel}`)}
           <IconClose size={14} strokeWidth={2} />
         </Link>
       )}
-      {tag && (
+      {official && (
+        <Link to={hrefWith(base, params, { channel: null })} aria-label={t(lang, `Clear filter: ${officialToggleLabel(lang)}`, `取消筛选：${officialToggleLabel(lang)}`)} className={chip}>
+          {officialToggleLabel(lang)}
+          <IconClose size={14} strokeWidth={2} />
+        </Link>
+      )}
+      {tagLabel && (
         <Link to={hrefWith(base, params, { tag: null })} aria-label={t(lang, `Clear tag: ${tagLabel}`, `取消标签：${tagLabel}`)} className={chip}>
           <span className="truncate">#{tagLabel}</span>
           <IconClose size={14} strokeWidth={2} className="shrink-0" />

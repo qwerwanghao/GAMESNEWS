@@ -3,6 +3,7 @@ import { Link, redirect, useLoaderData, useNavigation, useSearchParams } from "r
 import type { SiteLang } from "@gamesnews/contracts/locale";
 import type { Route } from "./+types/all";
 import type { PoolResponse } from "@gamesnews/contracts/site";
+import { categoryLabel } from "@gamesnews/contracts/taxonomy";
 import { seoTitles, siteCopy, subjectAfter } from "@gamesnews/site";
 import { localizeTag } from "@gamesnews/industry/taxonomy";
 import { beijingTime } from "@gamesnews/contracts/time";
@@ -10,8 +11,7 @@ import { cachedPage, loadOr404 } from "../lib/api.server";
 import { itemTitle, metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageReuse } from "../lib/page-reuse";
 import { filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters, titled } from "../lib/seo";
-import { ActiveFilters, FeedBar, firstPartyLabel, SearchField, SectionTabs } from "../features/feed/Filters";
-import { sectionRule } from "@gamesnews/industry/sections";
+import { ActiveFilters, CategoryTabs, FeedBar, firstPartyLabel, SearchField } from "../features/feed/Filters";
 import { PillTabs } from "../components/ui/Tabs";
 import { DayList, Pagination } from "../features/feed/DayList";
 import { EmptyState } from "../components/ui/Page";
@@ -69,8 +69,8 @@ export function meta({ loaderData, matches, location }: Route.MetaArgs) {
     title,
     description: t(
       lang,
-      `All gaming news tracked by ${copy.name}, filterable by section, category, and tag with bilingual keyword search.`,
-      `${copy.name} 收录的${subjectAfter("全部", "相关动态", "zh")}，可按频道、类别与标签筛选，支持中英文搜索。`,
+      `All gaming news tracked by ${copy.name}, filterable by category, official source, and tag with bilingual keyword search.`,
+      `${copy.name} 收录的${subjectAfter("全部", "相关动态", "zh")}，可按分类、官方来源与标签筛选，支持中英文搜索。`,
     ),
     path,
     noindex,
@@ -109,17 +109,13 @@ export default function AllPage() {
     else sp.delete("tab");
     return `/all?${sp}`;
   };
-  const sec = f.section ? sectionRule(f.section) : null;
+  const catLabel = f.category ? categoryLabel(f.category, lang) : null;
   const tagLabel = f.tag ? localizeTag(f.tag, lang) : null;
+  const officialLabel = f.channel === "firstParty" ? firstPartyLabel(lang) : null;
+  const filterTitle = [tagLabel ? `#${tagLabel}` : null, catLabel, officialLabel].filter(Boolean).join(" · ") || null;
   const title = f.q
     ? t(lang, `Search “${f.q}”`, `搜索“${f.q}”`)
-    : f.tag
-      ? `#${tagLabel}`
-      : sec
-        ? t(lang, sec.titleEn, sec.title)
-        : f.channel === "firstParty"
-          ? firstPartyLabel(lang)
-          : null;
+    : filterTitle;
   const updated = beijingTime(data.freshness);
   // Searches are remembered in this browser for the phone search (listed in the privacy notice).
   useEffect(() => {
@@ -143,14 +139,14 @@ export default function AllPage() {
           }
         />
       ) : (
-        <FeedBar base="/all" section={f.section ?? null} channel={f.channel} />
+        <FeedBar base="/all" category={f.category} channel={f.channel} />
       )}
-      <ActiveFilters base="/all" category={f.category} channel={f.channel} section={f.section ?? null} tag={f.tag} />
+      <ActiveFilters base="/all" category={f.category} channel={f.channel} tag={f.tag} />
 
       <div className="hidden lg:block">
         <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">{title ?? allHeading(lang)}</h1>
         <div className="mb-5 mt-4 flex items-center justify-between gap-4">
-          <SectionTabs base="/all" section={f.section ?? null} channel={f.channel} layoutId="all-cat-desk" className="min-w-0" />
+          <CategoryTabs base="/all" category={f.category} channel={f.channel} layoutId="all-cat-desk" className="min-w-0" />
           <SearchField defaultValue={f.q ?? ""} keep={keep} />
         </div>
         {f.tag && (

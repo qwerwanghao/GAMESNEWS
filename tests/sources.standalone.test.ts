@@ -15,11 +15,11 @@ import { config, REPO_ROOT } from "@gamesnews/backend/config";
 import { extractFromUrl, pageRules } from "@gamesnews/backend/content/extract";
 import { sanitizeBody, trimTrailingChrome } from "@gamesnews/backend/content/sanitize";
 import { unsupportedConfig } from "@gamesnews/backend/sources/config-keys";
-import { isHardwareReport } from "@gamesnews/industry/discovery";
-import { sectionOf, SECTIONS } from "@gamesnews/industry/sections";
 import { SELECTION } from "@gamesnews/industry/selection";
-import { TAG_SYNONYMS } from "@gamesnews/industry/taxonomy";
-import { normalizeTags } from "@gamesnews/backend/editorial/vocabulary";
+import { CATEGORIES, isRedundantCardTag, SUBTYPE_TAGS, SUBTYPE_TO_CATEGORY, TAG_LABELS_EN, TAG_SYNONYMS } from "@gamesnews/industry/taxonomy";
+import { normalizeTags, resolveTaxonomy } from "@gamesnews/backend/editorial/vocabulary";
+import { isRelease } from "../packages/backend/src/editorial/vocabulary.ts";
+import { migrateLegacyClassification, migrateOverrideFields, migrateReportContent } from "../scripts/backfill-taxonomy.ts";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@gamesnews/backend/sources/web-list";
 import { fetchRss } from "@gamesnews/backend/sources/rss";
 import { fetchJsonList } from "@gamesnews/backend/sources/json-list";
@@ -353,21 +353,219 @@ test("industry/sources.json uses only supported configs and platform rules cover
     "https://www.techspot.com/downloads/drivers/essentials/nvidia-geforce-hotfix/",
   ]);
 
-  assert.equal(isHardwareReport("新一代 VR 头显正式发布", []), true);
-  assert.equal(sectionOf({ title: "节奏光剑登陆 PS VR2 平台", tags: ["VR"], category: "game-releases" }), "releases");
-  assert.equal(sectionOf({ category: "tip" }), "reviews");
-  assert.equal(sectionOf({ category: "platform-offers" }), "platform");
-
-  // Offers section & strict recommendation/hardware boundaries.
-  assert.equal(sectionOf({ category: "game-offers" }), "offers");
-  assert.ok(SECTIONS.some((s) => s.key === "offers" && s.label === "优惠与订阅"));
-  for (const noisyKey of ["推荐", "盘点", "必玩", "游戏清单", "合集"]) {
+  // Unified 6-category, 22-subtype tree consistency, tag priority, and legacy migration rules.
+  assert.equal(CATEGORIES.length, 6);
+  assert.equal(SUBTYPE_TAGS.length, 22);
+  for (const sub of SUBTYPE_TAGS) {
+    assert.ok(TAG_LABELS_EN[sub], `missing EN label for subtype ${sub}`);
+    assert.ok(SUBTYPE_TO_CATEGORY[sub], `missing parent category for subtype ${sub}`);
+  }
+  for (const noisyKey of ["推荐", "盘点", "必玩", "游戏清单", "合集", "其他", "游戏推荐", "ea"]) {
     assert.equal(Object.hasOwn(TAG_SYNONYMS, noisyKey), false, noisyKey);
   }
-  assert.deepEqual(normalizeTags(["新作公布", "盘点", "合集", "游戏推荐"]), ["新作公布", "游戏推荐"]);
+  assert.deepEqual(normalizeTags(["新作公布", "盘点", "合集", "游戏推荐"]), ["新作公布"]);
+  assert.deepEqual(normalizeTags(["新作公布", "游戏更新", "评测实测", "PC", "RPG"]), ["新作公布", "RPG", "PC"]);
 
-  assert.equal(isHardwareReport("GeForce RTX 5090 显卡正式发布", []), true);
-  assert.equal(isHardwareReport("《Exodus》公布 PC 最低与推荐配置要求：RTX 2060 起，4K 需 RTX 5080", []), false);
-  assert.equal(isHardwareReport("Steam Deck 最常玩游戏排行榜 Top 20 公布", []), false);
-  assert.equal(isHardwareReport("25 款即将推出且已获 Steam Deck Verified 认证的重点新作盘点", []), false);
+  // Slotted taxonomy resolution: parent-child alignment, strong overrides, composite subject cap, priority sort, max 5.
+  assert.deepEqual(
+    resolveTaxonomy({
+      category: "releases",
+      subtype: "专访",
+      platforms: ["PC", "主机", "掌机"],
+      topics: ["RPG", "附带优惠", "动作游戏"],
+      subjects: ["cdpr", "unknown-co", "playstation"],
+      scope: "single",
+    }),
+    { category: "reviews", tags: ["专访", "CD Projekt RED", "PlayStation", "RPG", "附带优惠"], subjects: ["cdpr", "playstation"] },
+  );
+  assert.deepEqual(
+    resolveTaxonomy({
+      category: "deals",
+      subtype: "限时免费",
+      platforms: ["PC"],
+      topics: ["附带优惠", "独立游戏"],
+      subjects: ["epic", "ubisoft"],
+      scope: "single",
+    }),
+    { category: "deals", tags: ["限时免费", "Epic Games", "育碧", "独立游戏", "PC"], subjects: ["epic", "ubisoft"] },
+  );
+  assert.deepEqual(
+    resolveTaxonomy({
+      category: "industry",
+      subtype: "展会与奖项",
+      platforms: ["PC", "主机"],
+      topics: [],
+      subjects: ["rockstar", "nintendo", "cdpr"],
+      scope: "composite",
+    }),
+    { category: "industry", tags: ["展会与奖项", "Rockstar Games", "PC", "主机"], subjects: ["rockstar"] },
+  );
+  assert.deepEqual(
+    resolveTaxonomy({ category: "hardware", subtype: "游戏发售", platforms: ["Switch"], topics: [], subjects: ["valve"], scope: "single" }),
+    { category: "hardware", tags: ["硬件新品", "Steam", "主机"], subjects: ["valve"] },
+  );
+  assert.deepEqual(
+    resolveTaxonomy({ category: null, subtype: null, tags: ["其他"], subjects: [] }),
+    { category: null, tags: [], subjects: [] },
+  );
+  assert.equal(isRedundantCardTag("updates", "版本更新", "zh"), true);
+  assert.equal(isRedundantCardTag("updates", "版本更新", "en"), true);
+  assert.equal(isRedundantCardTag("updates", "DLC/资料片", "zh"), false);
+  assert.equal(isRedundantCardTag("industry", "行业动态", "zh"), true);
+  assert.equal(isRedundantCardTag("industry", "行业动态", "en"), true);
+
+  // Legacy migration covers real production cases cleanly.
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "platform-offers", tags: ["其他", "游戏硬件", "PC", "NVIDIA"], subjects: ["nvidia"], title: "NVIDIA Reflex 2 Frame Warp 现已登陆 THE FINALS" }),
+    { category: "hardware", tags: ["系统与驱动", "NVIDIA", "PC"], subjects: ["nvidia"] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "platform-offers", tags: ["平台动态", "游戏硬件", "Steam"], subjects: ["valve"], title: "Steam Beta 更新引入后量子 ML-KEM 密钥交换" }),
+    { category: "hardware", tags: ["平台功能", "Steam"], subjects: ["valve"] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "opinion", tags: ["评测", "RPG", "新作公布", "CD Projekt RED"], subjects: ["cdpr"], title: "《巫师4》叙事总监访谈：希里主演与选择系统进化" }),
+    { category: "reviews", tags: ["专访", "CD Projekt RED", "RPG"], subjects: ["cdpr"] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "game-updates", tags: ["游戏更新", "抢先体验", "VR", "限时免费"], subjects: [], title: "《Marathon》1.3.0 更新加入 PvE 模式与免费试玩周" }),
+    { category: "updates", tags: ["版本更新", "附带优惠", "VR"], subjects: [] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "game-releases", tags: ["新作公布", "其他", "Switch", "PlayStation", "Xbox", "PC", "卡普空", "任天堂"], subjects: ["capcom"], title: "卡普空公布《逆转裁判：新章》" }),
+    { category: "releases", tags: ["新作公布", "卡普空", "主机", "PC"], subjects: ["capcom"] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "tip", tags: ["攻略", "动作游戏"], subjects: ["rockstar"], title: "《GTA 6》完美通关攻略" }),
+    { category: "reviews", tags: ["实用攻略", "Rockstar Games", "动作游戏"], subjects: ["rockstar"] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "industry", tags: ["行业动态", "电竞", "政策/监管"], subjects: [], title: "电竞赛事新闻" }),
+    { category: "industry", tags: ["电竞赛事"], subjects: [] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "game-offers", tags: ["优惠", "限时免费"], subjects: ["epic"], title: "Epic 喜加一" }),
+    { category: "deals", tags: ["限时免费", "Epic Games"], subjects: ["epic"] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "game-updates", tags: ["游戏更新", "DLC"], subjects: [], title: "大型资料片发布" }),
+    { category: "updates", tags: ["DLC/资料片"], subjects: [] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "game-releases", tags: ["新作公布", "游戏发售"], subjects: [], title: "今日正式发售" }),
+    { category: "releases", tags: ["游戏发售"], subjects: [] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "game-releases", tags: ["新作公布", "抢先体验", "PC"], subjects: [], title: "新作宣布明年开启抢先体验" }),
+    { category: "releases", tags: ["新作公布", "PC"], subjects: [] },
+  );
+  assert.equal(isRelease("releases", ["新作公布", "PC"]), false);
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "game-releases", tags: ["抢先体验", "新作公布", "PC"], subjects: [], title: "新作宣布明年开启抢先体验" }),
+    { category: "releases", tags: ["新作公布", "PC"], subjects: [] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "game-releases", tags: ["测试/试玩", "抢先体验", "PC"], subjects: [], title: "试玩版上线，下月开启抢先体验" }),
+    { category: "releases", tags: ["测试/试玩", "PC"], subjects: [] },
+  );
+  const launchedEa = migrateLegacyClassification({ category: "game-releases", tags: ["游戏发售", "抢先体验", "PC"], subjects: [], title: "正式开启抢先体验" });
+  assert.deepEqual(launchedEa, { category: "releases", tags: ["抢先体验", "PC"], subjects: [] });
+  assert.equal(isRelease(launchedEa.category, launchedEa.tags), true);
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "releases", tags: ["抢先体验", "PC"], subjects: [], title: "现已开启抢先体验" }),
+    { category: "releases", tags: ["抢先体验", "PC"], subjects: [] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "platform-offers", tags: ["评测", "游戏硬件", "PC"], subjects: [], title: "RTX 5090 评测" }),
+    { category: "reviews", tags: ["评测实测", "PC"], subjects: [] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "platform-offers", tags: ["平台动态", "评测", "游戏硬件"], subjects: [], title: "Steam Deck OLED 深度体验" }),
+    { category: "reviews", tags: ["评测实测"], subjects: [] },
+  );
+  assert.deepEqual(
+    migrateOverrideFields({ title: "人工标题", selected: true, category: "tip", tags: ["攻略", "Switch", "entity:hoyoverse", "entity:invalid"] }),
+    { next: { title: "人工标题", selected: true, category: "reviews", tags: ["实用攻略", "主机", "entity:hoyoverse"] }, changed: true },
+  );
+  assert.deepEqual(
+    migrateOverrideFields({ title: "RTX 5090 实测精修", category: "platform-offers", tags: ["评测", "游戏硬件", "PC"] }),
+    { next: { title: "RTX 5090 实测精修", category: "reviews", tags: ["评测实测", "PC"] }, changed: true },
+  );
+  const tagOnlyHwReview = migrateOverrideFields({ tags: ["评测", "游戏硬件", "PC"] }, "hardware");
+  assert.deepEqual(tagOnlyHwReview, { next: { category: "reviews", tags: ["评测实测", "PC"] }, changed: true });
+  assert.equal(migrateOverrideFields(tagOnlyHwReview.next, "reviews").changed, false);
+  assert.equal(migrateOverrideFields({ title: "人工标题", category: "reviews", tags: ["实用攻略", "entity:hoyoverse"] }).changed, false);
+  assert.deepEqual(
+    migrateReportContent("daily", {
+      sections: [
+        { label: "新作与发售", labelEn: "New Releases", items: [{ itemId: "a" }] },
+        { label: "更新与 DLC", labelEn: "Updates & DLC", items: [{ itemId: "b" }] },
+        { label: "游戏硬件", labelEn: "Gaming Hardware", items: [{ itemId: "c" }] },
+        { label: "行业动态", labelEn: "Industry", items: [{ itemId: "d" }] },
+        { label: "攻略与评测", labelEn: "Guides & Reviews", items: [{ itemId: "e" }] },
+      ],
+    }),
+    {
+      next: {
+        sections: [
+          { label: "新作发售", labelEn: "New Releases", items: [{ itemId: "a" }] },
+          { label: "版本更新", labelEn: "Updates & DLC", items: [{ itemId: "b" }] },
+          { label: "硬件与平台", labelEn: "Hardware & Platforms", items: [{ itemId: "c" }] },
+          { label: "行业与赛事", labelEn: "Industry & Esports", items: [{ itemId: "d" }] },
+          { label: "评测与深度", labelEn: "Reviews & Guides", items: [{ itemId: "e" }] },
+        ],
+      },
+      changed: true,
+    },
+  );
+  const mergedDaily = migrateReportContent("daily", {
+    sections: [
+      { label: "优惠与订阅", labelEn: "Deals & Subscriptions", items: [{ itemId: "deal1" }] },
+      { label: "新作与发售", labelEn: "New Releases", items: [{ itemId: "a" }, { itemId: "shared" }] },
+      { label: "新作发售", labelEn: "New Releases", items: [{ itemId: "shared" }, { itemId: "b" }] },
+    ],
+  });
+  assert.deepEqual(mergedDaily, {
+    next: {
+      sections: [
+        { label: "新作发售", labelEn: "New Releases", items: [{ itemId: "a" }, { itemId: "shared" }, { itemId: "b" }] },
+        { label: "优惠与订阅", labelEn: "Deals & Subscriptions", items: [{ itemId: "deal1" }] },
+      ],
+    },
+    changed: true,
+  });
+  assert.equal(migrateReportContent("daily", mergedDaily.next).changed, false);
+  assert.deepEqual(
+    migrateReportContent("weekly", {
+      themes: [
+        { heading: "更新与 DLC", headingEn: "Updates & DLC", storyRefs: [{ itemId: "x" }] },
+        { heading: "手写专题标题", headingEn: "Custom Theme", storyRefs: [{ itemId: "y" }] },
+      ],
+    }),
+    {
+      next: {
+        themes: [
+          { heading: "版本更新", headingEn: "Updates & DLC", storyRefs: [{ itemId: "x" }] },
+          { heading: "手写专题标题", headingEn: "Custom Theme", storyRefs: [{ itemId: "y" }] },
+        ],
+      },
+      changed: true,
+    },
+  );
+  assert.deepEqual(
+    migrateReportContent("weekly", {
+      themes: [
+        { heading: "新作与发售", headingEn: "New Releases", summary: "旧摘要", storyRefs: [{ itemId: "a" }] },
+        { heading: "新作发售", headingEn: "New Releases", summary: "新摘要", storyRefs: [{ itemId: "b" }] },
+      ],
+    }),
+    {
+      next: {
+        themes: [
+          { heading: "新作发售", headingEn: "New Releases", summary: null, storyRefs: [{ itemId: "a" }, { itemId: "b" }] },
+        ],
+      },
+      changed: true,
+    },
+  );
 });

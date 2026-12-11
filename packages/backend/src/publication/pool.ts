@@ -4,7 +4,7 @@ import { beijingDate, beijingMidnight } from "@gamesnews/contracts/time";
 import { one, sql, withCustomPlans, type Db } from "../db.ts";
 import { cachedByKey, sharedSearch } from "../lib/cache.ts";
 import {
-  categoryCondition, channelCondition, FULL_BODY_CONDITION, ITEM_COLUMNS, ITEM_FROM, seatHolders, sectionCondition, tagCondition, toFeedItemSummary,
+  categoryCondition, channelCondition, FULL_BODY_CONDITION, ITEM_COLUMNS, ITEM_FROM, seatHolders, tagCondition, toFeedItemSummary,
   type ItemRow,
 } from "./items.ts";
 import { isIndependentSelectedSource } from "./rules.ts";
@@ -125,12 +125,12 @@ async function listedCount(f: TimelineFilters, now: Date): Promise<number> {
     SELECT count(*) AS n FROM (
       SELECT DISTINCT ${foldKey()} AS gk FROM publications p WHERE ${browsedCondition(now)}
         ${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)}
-        ${sectionCondition(f.section)} LIMIT ${POOL_MAX_PAGES * POOL_PAGE_SIZE}
+        LIMIT ${POOL_MAX_PAGES * POOL_PAGE_SIZE}
     ) t`).n);
 }
 
 /** Without a search the total only sets the page count: it is reused for 30 seconds per filter. */
-const poolTotal = cachedByKey((f: TimelineFilters) => JSON.stringify([f.channel, f.category, f.tag, f.section]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 30_000, maxKeys: 200 });
+const poolTotal = cachedByKey((f: TimelineFilters) => JSON.stringify([f.channel, f.category, f.tag]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 30_000, maxKeys: 200 });
 
 export interface PoolQuery extends TimelineFilters {
   q?: string | null;
@@ -141,7 +141,7 @@ export interface PoolQuery extends TimelineFilters {
 
 // Identical searches share their read before taking search capacity.
 const searchPool = sharedSearch(
-  (q: PoolQuery) => JSON.stringify([q.channel, q.category, q.tag, q.section, q.q, q.tab, q.page]),
+  (q: PoolQuery) => JSON.stringify([q.channel, q.category, q.tag, q.q, q.tab, q.page]),
   queryPool, (q) => !!q.q?.trim(),
 );
 
@@ -158,7 +158,7 @@ async function poolGroups(rows: ItemRow[], query: TimelineFilters, now: Date): P
       SELECT DISTINCT f.id AS fact_id, p.article_id, p.source_id
       FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
       WHERE f.id IN ${sql(factIds)} AND ${evidenceCondition()} AND ${listedCondition(now)}
-        ${channelCondition(query.channel)} ${categoryCondition(query.category)} ${tagCondition(query.tag)} ${sectionCondition(query.section)}`,
+        ${channelCondition(query.channel)} ${categoryCondition(query.category)} ${tagCondition(query.tag)}`,
   ]);
   const factInfo = new Map(factRows.map((f) => [Number(f.id), f.public_id]));
   const out = new Map<string, GroupInfo>();
@@ -185,7 +185,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const tab = q && query.tab === "relevance" ? "relevance" : "time";
   const terms = q ? searchTerms(q) : [];
   const entityTag = q ? queryEntityTag(q) : null;
-  const filters = sql`${channelCondition(query.channel)} ${categoryCondition(query.category)} ${tagCondition(query.tag)} ${sectionCondition(query.section)}`;
+  const filters = sql`${channelCondition(query.channel)} ${categoryCondition(query.category)} ${tagCondition(query.tag)}`;
   const offset = (page - 1) * POOL_PAGE_SIZE;
   const cap = POOL_MAX_PAGES * POOL_PAGE_SIZE;
 
@@ -220,7 +220,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
       // can make PostgreSQL scan every toasted body instead. Keep other searches inline so short
       // terms, additional terms and selective publication filters retain their existing plans.
       const splitFields = terms.length === 1 && /[\p{L}\p{N}]{3}/u.test(terms[0]!)
-        && (!query.channel || query.channel === "all") && !query.category && !query.tag && !query.section;
+        && (!query.channel || query.channel === "all") && !query.category && !query.tag;
       const searchFrom = sql`FROM pool_search ps JOIN publications p ON p.article_id = ps.article_id JOIN sources s ON s.id = p.source_id`;
       const bodyLike = (t: string) => sql`(${FULL_BODY_CONDITION} AND ${like(sql`ps.body`, t)})`;
       const partScore = terms.reduce(
@@ -299,7 +299,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
 
   const [holders, groups] = await Promise.all([seatHolders(rows, now), poolGroups(rows, query, now)]);
   return {
-    filters: { channel: query.channel, category: query.category, tag: query.tag, section: query.section, q, tab },
+    filters: { channel: query.channel, category: query.category, tag: query.tag, q, tab },
     items: rows.map((r) => ({
       ...(holders.has(r.id) ? { ...toFeedItemSummary(r), reason: null, reasonEn: null, sameEvent: holders.get(r.id)! } : toFeedItemSummary(r)),
       ...(groups.has(r.id) ? { group: groups.get(r.id)! } : {}),

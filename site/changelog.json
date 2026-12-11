@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-11T15:15",
+  "latestVersion": "2026-12-12T01:17",
   "releases": [
+    {
+      "date": "2026-12-12",
+      "time": "01:17",
+      "kind": "优化",
+      "title": "重构 6 类目与 4 层标签分类体系，支持独立「只看官方」筛选",
+      "titleEn": "Redesigned 6-Category Classification, 4-Tier Tags, and Composable Official Filter",
+      "body": [
+        "全站筛选统一收敛为「新作发售」「版本更新」「优惠与订阅」「硬件与平台」「行业与赛事」「评测与深度」6 个互斥内容分类，并将「只看官方」拆分为可与任意分类自由组合的独立开关（桌面端筛选栏与移动端筛选抽屉均已上线，同步覆盖 GitHub Pages 静态快照）。",
+        "标签升级为「细分动作 + 厂商主体 + 题材特性 + 游戏平台」4 层严格树形校验（每条最多 5 枚，前置精准动作标签；信息流卡片自动去重与所属分类重复的首枚标签），并完善了游戏衍生影视、周边及非游戏硬件的预过滤规则与零模型成本存量回填。"
+      ],
+      "bodyEn": [
+        "Unified site filtering into six mutually exclusive categories (Releases, Updates, Deals & Subs, Hardware, Industry, and Reviews) and separated \"Official only\" into an independent toggle composable with any category on both the live site and GitHub Pages snapshots.",
+        "Upgraded tagging to a strict 4-tier hierarchy (Subtype, Entities, Topics, Platforms; capped at 5 tags per article) with feed-card deduplication of redundant category subtypes, stricter prefiltering for non-game media/hardware, and a zero-LLM backfill script."
+      ]
+    },
     {
       "date": "2026-12-11",
       "time": "15:15",

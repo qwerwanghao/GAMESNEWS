@@ -273,29 +273,42 @@ function IntentLink({ onPointerDown, onTouchStart, onTouchMove, onTouchEnd, onTo
 //#region industry/taxonomy.ts
 const CATEGORIES = [
 	{
-		key: "game-releases",
+		key: "releases",
 		tagColor: "indigo",
-		label: "新作",
+		label: "新作发售",
 		labelEn: "Releases",
-		feedLabel: "新作与发售",
+		feedLabel: "新作发售",
 		feedLabelEn: "New Releases",
-		section: "新作与发售",
+		section: "新作发售",
 		sectionEn: "New Releases",
-		guide: "新游戏的正式公布、发售日期、公开试玩、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段；游戏官方公布的最低/推荐 PC 配置要求或掌机兼容认证也按正文所处阶段归入新作或更新，不归游戏硬件；新作发售附带首发折扣时保留新作分类并加“优惠”标签。旧作新增内容归更新。"
+		defaultSubtype: "新作公布",
+		subtypes: [
+			"新作公布",
+			"测试/试玩",
+			"抢先体验",
+			"游戏发售"
+		],
+		guide: "未发售或刚发售的新作全周期：新作正式公布、立项、公布发售日期、公开测试/试玩、开启抢先体验、正式发售或首次登陆重要平台。游戏官方公布的最低/推荐 PC 配置要求或掌机兼容认证若围绕新作发售前宣传一并归入此类；新作发售附带首发折扣时保留 releases 并加“附带优惠”话题标签。非新作的已有游戏新增内容归 updates；评测、访谈、深度解析归 reviews。"
 	},
 	{
-		key: "game-updates",
+		key: "updates",
 		tagColor: "turquoise",
-		label: "更新",
+		label: "版本更新",
 		labelEn: "Updates",
-		feedLabel: "更新与 DLC",
+		feedLabel: "版本更新与 DLC",
 		feedLabelEn: "Updates & DLC",
-		section: "更新与 DLC",
+		section: "版本更新",
 		sectionEn: "Updates & DLC",
-		guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进、配合更新开启的免费周末/试玩或附带折扣、已有游戏新增掌机兼容认证与画质档位，以及游戏服务的重大变更。"
+		defaultSubtype: "版本更新",
+		subtypes: [
+			"版本更新",
+			"DLC/资料片",
+			"服务变更"
+		],
+		guide: "已发售具体游戏的持续演进：扩展包、DLC、资料片、新赛季、新模式、大型补丁、跨平台联机、性能与无障碍改进、已有游戏新增掌机兼容认证，以及停服、合服、运营方式变更。配合更新开启的免费周末或附带折扣保留 updates 并加“附带优惠”标签。非具体游戏、属于平台客户端或 OS 的功能更新归 hardware。"
 	},
 	{
-		key: "game-offers",
+		key: "deals",
 		tagColor: "blue",
 		label: "优惠与订阅",
 		labelEn: "Deals & Subs",
@@ -303,84 +316,115 @@ const CATEGORIES = [
 		feedLabelEn: "Deals & Subscriptions",
 		section: "优惠与订阅",
 		sectionEn: "Deals & Subscriptions",
-		guide: "专门报道游戏折扣促销、条件优惠（买二送一、满减、游戏捆绑包）、数字商店大促、限时免费领取/免费游戏、Game Pass/PS Plus/Switch Online 等游戏订阅阵容增减，以及黑五/网一等零售商临时硬件优惠。附带于新作发售或版本更新的折扣/免费周末保留新作或更新分类并加“优惠”标签；非优惠类的设备新品、硬件实测、官方定价调价、系统固件与驱动归游戏硬件；订阅涨价或商店规则变更归行业。"
+		defaultSubtype: "折扣促销",
+		subtypes: [
+			"限时免费",
+			"折扣促销",
+			"订阅阵容"
+		],
+		guide: "省钱玩游戏与订阅阵容动态：高价值游戏折扣促销、买二送一与捆绑包等条件优惠、数字商店大促、零门槛限时免费领取/免费周末活动，以及 Game Pass / PS Plus / Switch Online 等游戏订阅阵容增减（含零售商临时游戏硬件降价促销）。附带于新作发售或版本更新的折扣保留 releases 或 updates；订阅涨价或商店规则变更归 industry；游戏硬件新品与官方永久调价归 hardware。"
 	},
 	{
-		key: "platform-offers",
+		key: "hardware",
 		tagColor: "violet",
-		label: "游戏硬件",
+		label: "硬件与平台",
 		labelEn: "Hardware",
-		feedLabel: "游戏硬件",
-		feedLabelEn: "Gaming Hardware",
-		section: "游戏硬件",
-		sectionEn: "Gaming Hardware",
-		guide: "仅限游戏主机、掌机、VR 头显及 PC 游戏硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键盘、鼠标、音响耳机、手柄等）的设备新品发布、硬件评测/实测、官方定价/官方调价、系统固件、驱动与游戏图形技术更新。单作 PC 配置要求、Steam Deck Verified 等兼容认证、单款游戏免费周末/试玩/打折促销、条件优惠、订阅阵容及零售商临时硬件优惠不归此类。"
+		feedLabel: "硬件与平台",
+		feedLabelEn: "Hardware & Platforms",
+		section: "硬件与平台",
+		sectionEn: "Hardware & Platforms",
+		defaultSubtype: "硬件新品",
+		subtypes: [
+			"硬件新品",
+			"系统与驱动",
+			"平台功能"
+		],
+		guide: "游戏主机、掌机、VR 头显及 PC 游戏硬件外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、显示器、游戏本/整机、键鼠、耳机、手柄）的新品发布、官方定价与调价；主机/掌机系统固件（如 SteamOS）、显卡驱动与图形技术（DLSS/FSR/Reflex/SteamVR）；以及 Steam/PlayStation/Xbox 等游戏平台客户端、商店功能与云游戏服务更新。单作 PC 配置要求与掌机兼容认证归 releases/updates；硬件独立评测实测归 reviews；非游戏通用/商用硬件不收。"
 	},
 	{
 		key: "industry",
 		tagColor: "orange",
-		label: "行业",
+		label: "行业与赛事",
 		labelEn: "Industry",
-		feedLabel: "行业动态",
-		feedLabelEn: "Industry",
-		section: "行业动态",
-		sectionEn: "Industry",
-		guide: "已发生的工作室裁员/重组/并购/破产与高管人事变动、公司财报与销量/在线数据、诉讼/监管与商店/订阅平台规则变更、行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与底层技术动态。设备新品、硬件实测、官方定价与驱动固件归游戏硬件，具体新作公布与设定情报归新作，周边玩偶、模型、衍生动画与主播花边不收。"
+		feedLabel: "行业与赛事",
+		feedLabelEn: "Industry & Esports",
+		section: "行业与赛事",
+		sectionEn: "Industry & Esports",
+		defaultSubtype: "行业动态",
+		subtypes: [
+			"行业动态",
+			"电竞赛事",
+			"展会与奖项",
+			"政策监管",
+			"开发技术"
+		],
+		guide: "工作室裁员/重组/并购/关停与高管人事变动、公司财报与销量/在线数据、政策监管与诉讼、商店或订阅平台商业规则与涨价变更、TGA 等行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与底层研发技术动态。具体新作公布归 releases；游戏改编影视/动画及衍生玩偶不收。"
 	},
 	{
-		key: "tip",
-		tagColor: "green",
-		label: "攻略",
-		labelEn: "Guides",
-		section: "攻略与评测",
-		sectionEn: "Guides & Reviews",
-		guide: "有清楚前提和可复现方法的玩法、性能或无障碍指南，重点是解决具体问题。例行攻略、兑换码和刷榜合集不收。",
-		commentary: true
-	},
-	{
-		key: "opinion",
+		key: "reviews",
 		tagColor: "purple",
-		label: "评测与分析",
-		labelEn: "Reviews & Analysis",
-		section: "攻略与评测",
-		sectionEn: "Guides & Reviews",
-		guide: "提供实测信息的独立评测、有事实支持的行业分析和访谈。只写个人反应、预测或复述公告的文章不收。",
+		label: "评测与深度",
+		labelEn: "Reviews",
+		feedLabel: "评测与深度",
+		feedLabelEn: "Reviews & Guides",
+		section: "评测与深度",
+		sectionEn: "Reviews & Guides",
+		defaultSubtype: "深度分析",
+		subtypes: [
+			"评测实测",
+			"专访",
+			"深度分析",
+			"实用攻略"
+		],
+		guide: "非公告类原创深度内容：独立游戏/硬件评测与性能帧率实测、开发者/从业者专访访谈、有事实支撑的深度专题解析与开发复盘，以及有清楚前提和可复现方法的实用玩法/性能/无障碍攻略。纯公告复述、个人主观情绪输出、例行兑换码和刷榜合集不收。",
 		commentary: true
 	}
 ];
+Object.fromEntries(CATEGORIES.map((c) => [c.key, c.subtypes]));
+Object.fromEntries(CATEGORIES.map((c) => [c.key, c.defaultSubtype]));
+CATEGORIES.flatMap((c) => c.subtypes);
+Object.fromEntries(CATEGORIES.flatMap((c) => c.subtypes.map((sub) => [sub, c.key])));
+/** 卡片展示时与主分类名称同义或重复的默认细分标签。 */
+const CARD_REDUNDANT_SUBTYPES = {
+	updates: "版本更新",
+	industry: "行业动态"
+};
 const TAG_LABELS_EN = {
 	新作公布: "Announcement",
-	游戏发售: "Release",
-	游戏更新: "Update",
-	DLC: "DLC",
-	平台动态: "Platform",
-	优惠: "Deals",
-	行业动态: "Industry",
-	"政策/监管": "Policy",
 	"测试/试玩": "Playtest",
-	评测: "Review",
-	攻略: "Guide",
-	其他: "Other",
+	抢先体验: "Early Access",
+	游戏发售: "Release",
+	版本更新: "Update",
+	"DLC/资料片": "DLC & Expansion",
+	服务变更: "Service Change",
+	限时免费: "Free to Keep",
+	折扣促销: "Deals",
+	订阅阵容: "Subscription",
+	硬件新品: "Hardware",
+	系统与驱动: "OS & Drivers",
+	平台功能: "Platform Feature",
+	行业动态: "Industry",
+	电竞赛事: "Esports",
+	展会与奖项: "Events & Awards",
+	政策监管: "Policy",
+	开发技术: "Dev Tech",
+	评测实测: "Review",
+	专访: "Interview",
+	深度分析: "Deep Dive",
+	实用攻略: "Guide",
 	PC: "PC",
 	主机: "Console",
-	手游: "Mobile",
 	掌机: "Handheld",
+	手游: "Mobile",
 	VR: "VR",
-	Switch: "Switch",
-	游戏硬件: "Hardware",
 	独立游戏: "Indie",
 	RPG: "RPG",
 	动作游戏: "Action",
 	策略游戏: "Strategy",
 	多人联机: "Multiplayer",
 	跨平台: "Cross-Platform",
-	抢先体验: "Early Access",
-	游戏订阅: "Subscription",
-	限时免费: "Free to Keep",
-	游戏推荐: "Game Picks",
-	电竞: "Esports",
 	无障碍: "Accessibility",
-	开发工具: "Dev Tools",
+	附带优惠: "Launch Deal",
 	Steam: "Steam",
 	PlayStation: "PlayStation",
 	Xbox: "Xbox",
@@ -410,6 +454,14 @@ const TAG_LABELS_EN = {
 };
 function localizeTag(tag, lang) {
 	return lang === "en" ? TAG_LABELS_EN[tag] ?? tag : tag;
+}
+function isRedundantCardTag(category, tag, lang = "zh") {
+	if (!category) return false;
+	if (CARD_REDUNDANT_SUBTYPES[category] === tag) return true;
+	const cat = CATEGORIES.find((c) => c.key === category);
+	if (!cat) return false;
+	const catLabel = lang === "en" ? cat.labelEn : cat.label;
+	return localizeTag(tag, lang) === catLabel;
 }
 Object.values({
 	valve: {
@@ -810,68 +862,6 @@ Object.values({
 		orgNames: ["KRAFTON", "魁匠团"]
 	}
 }).flatMap(({ displayTag }) => displayTag ? [displayTag] : []);
-[
-	{
-		key: "releases",
-		label: "新作发售",
-		labelEn: "Releases",
-		title: "新作与发售",
-		titleEn: "New Releases",
-		blurb: "新作公布、定档、开启试玩、抢先体验与正式发售。",
-		blurbEn: "Game announcements, release dates, demos, Early Access, and launches.",
-		categories: ["game-releases"]
-	},
-	{
-		key: "updates",
-		label: "版本更新",
-		labelEn: "Updates",
-		title: "版本更新与 DLC",
-		titleEn: "Updates & DLC",
-		blurb: "已有游戏的新赛季、资料片、大型补丁与服务重大变更。",
-		blurbEn: "New seasons, expansions, major patches, and live-service changes.",
-		categories: ["game-updates"]
-	},
-	{
-		key: "offers",
-		label: "优惠与订阅",
-		labelEn: "Deals & Subs",
-		title: "优惠与订阅",
-		titleEn: "Deals & Subscriptions",
-		blurb: "游戏折扣促销、买二送一与捆绑包条件优惠、数字商店大促、限时免费领取及 Game Pass / PS Plus 等订阅阵容动态。",
-		blurbEn: "Discounts, bundles, store sales, free-to-keep giveaways, and Game Pass / PS Plus updates.",
-		categories: ["game-offers"]
-	},
-	{
-		key: "platform",
-		label: "游戏硬件",
-		labelEn: "Hardware",
-		title: "游戏硬件",
-		titleEn: "Gaming Hardware",
-		blurb: "PC 硬件与外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、笔记本、整机、键鼠、音响耳机、手柄等）、主机、掌机、VR 头显及系统驱动更新。",
-		blurbEn: "PC hardware and peripherals, consoles, handhelds, VR headsets, firmware, and driver updates.",
-		categories: ["platform-offers"]
-	},
-	{
-		key: "industry",
-		label: "行业与赛事",
-		labelEn: "Industry",
-		title: "行业动态与赛事",
-		titleEn: "Industry & Esports",
-		blurb: "厂商与人事、财报销量、政策法务与商店规则、展会奖项、电竞赛事及游戏开发技术。",
-		blurbEn: "Studio news, leadership changes, earnings, store policies, showcases, awards, esports, and game tech.",
-		categories: ["industry"]
-	},
-	{
-		key: "reviews",
-		label: "评测与深度",
-		labelEn: "Reviews",
-		title: "评测、分析与指南",
-		titleEn: "Reviews & Analysis",
-		blurb: "独立评测、技术性能实测、深度分析、行业访谈与实用攻略。",
-		blurbEn: "Independent reviews, technical benchmarks, deep-dive analysis, interviews, and practical guides.",
-		categories: ["opinion", "tip"]
-	}
-].map((s) => s.key);
 //#endregion
 //#region site/site.ts
 /**
@@ -962,7 +952,7 @@ const SITE = {
 	* 公开接口（MCP、OpenAPI、llms.txt）的版本号，只升不降。
 	* 改了接口里已有的字段或含义时升主版本，并在部署说明里写清。
 	*/
-	interfaceVersion: "5.0.0",
+	interfaceVersion: "6.0.0",
 	/** 对外联系邮箱（选填）：llms.txt 和给 Agent 的使用说明里会写。 */
 	contactEmail: null,
 	/** 关于页底部的一行小字（选填）。 */
@@ -2397,8 +2387,7 @@ function filterParams(f) {
 	return {
 		channel: f.channel === "all" ? null : f.channel,
 		category: f.category,
-		tag: f.tag,
-		section: f.section ?? null
+		tag: f.tag
 	};
 }
 //#endregion
@@ -2745,7 +2734,7 @@ const FeedItem = memo(function FeedItem({ item, group, filters, read = false, on
 		onOpen?.(item.id);
 	};
 	const showSources = !!group && (group.additionalSourceCount > 0 || group.reportCount > 1);
-	const tags = showTags ? item.tags.slice(0, 3) : [];
+	const tags = showTags ? item.tags.filter((tag, index) => !(index === 0 && isRedundantCardTag(item.category, tag, lang))).slice(0, 3) : [];
 	const titleText = itemTitle(item, lang);
 	const summaryText = itemSummary(item, lang);
 	const reasonText = itemReason(item, lang);

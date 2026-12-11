@@ -2,7 +2,7 @@
 // but it is served from the same public read layer as v1, RSS and MCP.
 import type { MentionTarget } from "./mentions.ts";
 import type { SiteLang } from "./locale.ts";
-import type { CategoryKey, ChannelKey, SectionKey } from "./taxonomy.ts";
+import type { CategoryKey, ChannelKey } from "./taxonomy.ts";
 import { MONTHS_EN, isoWeekRange, monthDay } from "./time.ts";
 
 export interface SourceRef {
@@ -150,8 +150,6 @@ export interface TimelineFilters {
   channel: ChannelKey;
   category: CategoryKey | null;
   tag: string | null;
-  /** 全部动态的一级标签（网站自己的浏览视图，不是公开 API 的分类契约）。旧调用可省略。 */
-  section?: SectionKey | null;
 }
 
 export interface TimelineResponse {
@@ -220,6 +218,10 @@ export interface GroupReport {
   timelineAt: string;
   originalUrl: string;
   image?: ImageView | null;
+  category?: string | null;
+  channel?: "news" | "x";
+  firstParty?: boolean;
+  tags?: string[];
 }
 
 export interface GroupReportsResponse {

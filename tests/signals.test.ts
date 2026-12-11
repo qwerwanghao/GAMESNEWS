@@ -70,7 +70,7 @@ async function report(suffix: string, opts: { title: string; backfill?: string; 
     publishedAt: opts.publishedAt ?? new Date(), backfill: opts.backfill ?? null,
   });
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected, output)
-            VALUES (${articleId}, 1, 'rule', 'pass', 'game-releases', ${opts.title}, '摘要', 80, false, ${sql.json({ fact: { title: opts.title } })})`;
+            VALUES (${articleId}, 1, 'rule', 'pass', 'releases', ${opts.title}, '摘要', 80, false, ${sql.json({ fact: { title: opts.title } })})`;
   await publishArticle(articleId);
   return articleId;
 }
@@ -235,7 +235,7 @@ test("a discussion post that quotes a post not yet collected joins its story whe
     via: "fetch", publishedAt: new Date(), xPost: { tweetId, authorName: "Lantern Studio", handle: "LanternGames", text: `Introducing ${TOPIC} Emberfall` },
   });
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected, output)
-            VALUES (${originalId}, 1, 'rule', 'pass', 'game-releases', ${`Lantern Studio 发布 ${TOPIC} Emberfall`}, '摘要', 80, false, ${sql.json({ fact: { title: "Emberfall" } })})`;
+            VALUES (${originalId}, 1, 'rule', 'pass', 'releases', ${`Lantern Studio 发布 ${TOPIC} Emberfall`}, '摘要', 80, false, ${sql.json({ fact: { title: "Emberfall" } })})`;
   const joined = await groupArticle(originalId);
   assert.equal(joined.verdict, "same-fact");
   assert.equal(joined.storyId, first.storyId);

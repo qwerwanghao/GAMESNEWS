@@ -13,7 +13,7 @@ import { toFeedItemSummary, toItemSummary, type ItemRow } from "@gamesnews/backe
 const at = new Date("2026-11-17T00:00:00Z");
 const row = {
   id: "pictured-news", title: "A game update", title_en: null, original_title: null, summary: "An update is available.", summary_en: null,
-  reason: null, reason_en: null, category: "game-updates", tags: [], score: 80, selected: false, channel: "news",
+  reason: null, reason_en: null, category: "updates", tags: [], score: 80, selected: false, channel: "news",
   url: "https://publisher.example/news/update", published_at: at, discovered_at: at, timeline_at: at,
   seat: false, visibility: "public", body_mode: "summary", indexable: false, fact_id: null,
   source_name: "Publisher", source_mode: "editorial", x_post: null, x_article: null,

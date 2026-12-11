@@ -486,6 +486,121 @@ function useLang() {
 function t(lang, en, zh) {
 	return lang === "zh" ? zh : en;
 }
+//#endregion
+//#region industry/taxonomy.ts
+const CATEGORIES = [
+	{
+		key: "releases",
+		tagColor: "indigo",
+		label: "新作发售",
+		labelEn: "Releases",
+		feedLabel: "新作发售",
+		feedLabelEn: "New Releases",
+		section: "新作发售",
+		sectionEn: "New Releases",
+		defaultSubtype: "新作公布",
+		subtypes: [
+			"新作公布",
+			"测试/试玩",
+			"抢先体验",
+			"游戏发售"
+		],
+		guide: "未发售或刚发售的新作全周期：新作正式公布、立项、公布发售日期、公开测试/试玩、开启抢先体验、正式发售或首次登陆重要平台。游戏官方公布的最低/推荐 PC 配置要求或掌机兼容认证若围绕新作发售前宣传一并归入此类；新作发售附带首发折扣时保留 releases 并加“附带优惠”话题标签。非新作的已有游戏新增内容归 updates；评测、访谈、深度解析归 reviews。"
+	},
+	{
+		key: "updates",
+		tagColor: "turquoise",
+		label: "版本更新",
+		labelEn: "Updates",
+		feedLabel: "版本更新与 DLC",
+		feedLabelEn: "Updates & DLC",
+		section: "版本更新",
+		sectionEn: "Updates & DLC",
+		defaultSubtype: "版本更新",
+		subtypes: [
+			"版本更新",
+			"DLC/资料片",
+			"服务变更"
+		],
+		guide: "已发售具体游戏的持续演进：扩展包、DLC、资料片、新赛季、新模式、大型补丁、跨平台联机、性能与无障碍改进、已有游戏新增掌机兼容认证，以及停服、合服、运营方式变更。配合更新开启的免费周末或附带折扣保留 updates 并加“附带优惠”标签。非具体游戏、属于平台客户端或 OS 的功能更新归 hardware。"
+	},
+	{
+		key: "deals",
+		tagColor: "blue",
+		label: "优惠与订阅",
+		labelEn: "Deals & Subs",
+		feedLabel: "优惠与订阅",
+		feedLabelEn: "Deals & Subscriptions",
+		section: "优惠与订阅",
+		sectionEn: "Deals & Subscriptions",
+		defaultSubtype: "折扣促销",
+		subtypes: [
+			"限时免费",
+			"折扣促销",
+			"订阅阵容"
+		],
+		guide: "省钱玩游戏与订阅阵容动态：高价值游戏折扣促销、买二送一与捆绑包等条件优惠、数字商店大促、零门槛限时免费领取/免费周末活动，以及 Game Pass / PS Plus / Switch Online 等游戏订阅阵容增减（含零售商临时游戏硬件降价促销）。附带于新作发售或版本更新的折扣保留 releases 或 updates；订阅涨价或商店规则变更归 industry；游戏硬件新品与官方永久调价归 hardware。"
+	},
+	{
+		key: "hardware",
+		tagColor: "violet",
+		label: "硬件与平台",
+		labelEn: "Hardware",
+		feedLabel: "硬件与平台",
+		feedLabelEn: "Hardware & Platforms",
+		section: "硬件与平台",
+		sectionEn: "Hardware & Platforms",
+		defaultSubtype: "硬件新品",
+		subtypes: [
+			"硬件新品",
+			"系统与驱动",
+			"平台功能"
+		],
+		guide: "游戏主机、掌机、VR 头显及 PC 游戏硬件外设（显卡、CPU、主板、内存、硬盘、电源、机箱、散热、显示器、游戏本/整机、键鼠、耳机、手柄）的新品发布、官方定价与调价；主机/掌机系统固件（如 SteamOS）、显卡驱动与图形技术（DLSS/FSR/Reflex/SteamVR）；以及 Steam/PlayStation/Xbox 等游戏平台客户端、商店功能与云游戏服务更新。单作 PC 配置要求与掌机兼容认证归 releases/updates；硬件独立评测实测归 reviews；非游戏通用/商用硬件不收。"
+	},
+	{
+		key: "industry",
+		tagColor: "orange",
+		label: "行业与赛事",
+		labelEn: "Industry",
+		feedLabel: "行业与赛事",
+		feedLabelEn: "Industry & Esports",
+		section: "行业与赛事",
+		sectionEn: "Industry & Esports",
+		defaultSubtype: "行业动态",
+		subtypes: [
+			"行业动态",
+			"电竞赛事",
+			"展会与奖项",
+			"政策监管",
+			"开发技术"
+		],
+		guide: "工作室裁员/重组/并购/关停与高管人事变动、公司财报与销量/在线数据、政策监管与诉讼、商店或订阅平台商业规则与涨价变更、TGA 等行业展会发布会与游戏奖项、重大电竞赛事，以及游戏引擎、开发工具与底层研发技术动态。具体新作公布归 releases；游戏改编影视/动画及衍生玩偶不收。"
+	},
+	{
+		key: "reviews",
+		tagColor: "purple",
+		label: "评测与深度",
+		labelEn: "Reviews",
+		feedLabel: "评测与深度",
+		feedLabelEn: "Reviews & Guides",
+		section: "评测与深度",
+		sectionEn: "Reviews & Guides",
+		defaultSubtype: "深度分析",
+		subtypes: [
+			"评测实测",
+			"专访",
+			"深度分析",
+			"实用攻略"
+		],
+		guide: "非公告类原创深度内容：独立游戏/硬件评测与性能帧率实测、开发者/从业者专访访谈、有事实支撑的深度专题解析与开发复盘，以及有清楚前提和可复现方法的实用玩法/性能/无障碍攻略。纯公告复述、个人主观情绪输出、例行兑换码和刷榜合集不收。",
+		commentary: true
+	}
+];
+Object.fromEntries(CATEGORIES.map((c) => [c.key, c.subtypes]));
+Object.fromEntries(CATEGORIES.map((c) => [c.key, c.defaultSubtype]));
+CATEGORIES.flatMap((c) => c.subtypes);
+Object.fromEntries(CATEGORIES.flatMap((c) => c.subtypes.map((sub) => [sub, c.key])));
 Object.values({
 	valve: {
 		name: "Valve / Steam",

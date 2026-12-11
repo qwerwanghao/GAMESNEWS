@@ -1,6 +1,6 @@
 import { Link, redirect, useLoaderData } from "react-router";
+import { categoryLabel } from "@gamesnews/contracts/taxonomy";
 import { localizeTag } from "@gamesnews/industry/taxonomy";
-import { sectionRule } from "@gamesnews/industry/sections";
 import { SITE, siteCopy } from "@gamesnews/site";
 import type { Route } from "./+types/home";
 import type { TimelineResponse } from "@gamesnews/contracts/site";
@@ -12,7 +12,7 @@ import { inNav } from "../components/shell/nav";
 import type { Screen } from "../components/shell/screens";
 import { Timeline } from "../features/feed/Timeline";
 import { HotTopics } from "../features/feed/HotTopics";
-import { ActiveFilters, FeedBar, firstPartyLabel, SearchField, SectionTabs } from "../features/feed/Filters";
+import { ActiveFilters, CategoryTabs, FeedBar, firstPartyLabel, SearchField } from "../features/feed/Filters";
 
 export const handle: Screen = { tab: "featured", name: "精选", nameEn: "Featured" };
 export { pageHeaders as headers } from "../lib/api.server";
@@ -48,24 +48,20 @@ export function meta({ loaderData, matches, location }: Route.MetaArgs) {
 export default function Home() {
   const lang = useLang();
   const { data, filters } = useLoaderData<typeof loader>();
-  const sec = filters.section ? sectionRule(filters.section) : null;
+  const catLabel = filters.category ? categoryLabel(filters.category, lang) : null;
   const tagLabel = filters.tag ? localizeTag(filters.tag, lang) : null;
-  const title = filters.tag
-    ? `#${tagLabel}`
-    : sec
-      ? t(lang, sec.titleEn, sec.title)
-      : filters.channel === "firstParty"
-        ? firstPartyLabel(lang)
-        : t(lang, "Featured", "精选");
+  const officialLabel = filters.channel === "firstParty" ? firstPartyLabel(lang) : null;
+  const headingParts = [tagLabel ? `#${tagLabel}` : null, catLabel, officialLabel].filter(Boolean);
+  const title = headingParts.length ? headingParts.join(" · ") : t(lang, "Featured", "精选");
   useDocumentTitle(hasFeedFilters(filters) ? titled(title, lang) : siteCopy(lang).homeTitle);
   return (
     <div data-feed-page="" className="pb-6">
-      <FeedBar base="/" section={filters.section ?? null} channel={filters.channel} />
-      <ActiveFilters base="/" category={filters.category} channel={filters.channel} section={filters.section ?? null} tag={filters.tag} />
+      <FeedBar base="/" category={filters.category} channel={filters.channel} />
+      <ActiveFilters base="/" category={filters.category} channel={filters.channel} tag={filters.tag} />
       <div className="hidden lg:block">
         <h1 className="text-[24px] font-semibold leading-[1.3] text-ink">{title}</h1>
         <div className="mb-5 mt-4 flex items-center justify-between gap-4">
-          <SectionTabs base="/" section={filters.section ?? null} channel={filters.channel} layoutId="home-cat-desk" className="min-w-0" />
+          <CategoryTabs base="/" category={filters.category} channel={filters.channel} layoutId="home-cat-desk" className="min-w-0" />
           <SearchField keep={filterParams(filters)} />
         </div>
         {filters.tag && (

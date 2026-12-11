@@ -21,8 +21,8 @@ const provider = await stub((_hit, req) => {
   requests.push(step);
   const content = step === "prefilter" ? { label: "UNKNOWN", reason: "No standalone text evidence" }
     : step === "score" ? { attentionScore: req.body.includes("high-score") ? SELECTING_SCORE : 12 }
-    : step === "structure" ? { category: "game-updates", tags: [], subjects: [], scope: "single", fact: null }
-    : step === "understand" ? { itemType: "product_update", authorRole: "principal", tags: [], editorialJudgment: "产品更新", titleZh: "实际正文标题", summaryZh: "这是实际正文的中文摘要。" }
+    : step === "structure" ? { category: "updates", subtype: "版本更新", platforms: [], topics: [], subjects: [], scope: "single", fact: null }
+    : step === "understand" ? { itemType: "game_update", authorRole: "principal", editorialJudgment: "版本更新", titleZh: "实际正文标题", summaryZh: "这是实际正文的中文摘要。" }
     : "title_zh: 实际正文标题\nbody_zh: 这是实际正文的中文摘要。";
   return { choices: [{ message: { content: typeof content === "string" ? content : JSON.stringify(content) } }] };
 });

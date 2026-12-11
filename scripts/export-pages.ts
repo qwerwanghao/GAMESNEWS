@@ -16,8 +16,6 @@ import { isChineseText, type SiteLang } from "../packages/contracts/src/locale.t
 import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { isChannelKey } from "../packages/contracts/src/taxonomy.ts";
 import { CATEGORIES, localizeTag } from "../industry/taxonomy.ts";
-import { isHardwareReport } from "../industry/discovery.ts";
-import { SECTION_KEYS, sectionOf } from "../industry/sections.ts";
 import { renderHotStrip } from "../deploy/pages/hot-renderer.bundle.mjs";
 import { renderTimelineSection, renderTimelineSlot } from "../deploy/pages/timeline-renderer.bundle.mjs";
 import { renderReportArchive } from "../deploy/pages/archive-renderer.bundle.mjs";
@@ -83,7 +81,7 @@ function dimensionOf(file: string): DimensionKey | undefined {
   if (file.startsWith("story/")) return "stories";
   if (/^(daily|weekly|monthly|report-data)\//.test(file)) return "reports";
   const filter = file.match(/^filtered\/(?:all|selected)\/([^/]+)\//)?.[1];
-  if (filter) return filter === "first-party" ? "firstParty" : filter.startsWith("s-") ? "sections" : "categories";
+  if (filter) return filter === "first-party" ? "firstParty" : "categories";
 }
 
 function checkRouteCapacity(routes: Iterable<string>) {
@@ -104,7 +102,6 @@ function checkRouteCapacity(routes: Iterable<string>) {
 
 const origin = source.origin;
 const categories: ReadonlySet<string> = new Set(CATEGORIES.map((c) => c.key));
-const sections: ReadonlySet<string> = new Set(SECTION_KEYS);
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const topicPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const backRoutes: Record<string, string> = Object.assign(
@@ -242,10 +239,8 @@ function destination(url: URL): string | null {
     const filters = new URLSearchParams();
     const category = url.searchParams.get("category");
     const channel = url.searchParams.get("channel");
-    const section = url.searchParams.get("section");
     if (isChannelKey(channel) && channel !== "all") filters.set("channel", channel);
     if (category && categories.has(category)) filters.set("category", category);
-    if (section && sections.has(section)) filters.set("section", section);
     const q = url.searchParams.get("q")?.trim();
     const tag = url.searchParams.get("tag")?.trim();
     const scope = pathname === "/" ? "selected" : "all";
@@ -258,8 +253,7 @@ function destination(url: URL): string | null {
       if (page > 1) filters.set("page", String(page));
       return `search/?${filters}`;
     }
-    const filter = filters.has("section") ? `s-${section}`
-      : filters.has("category") ? category : filters.has("channel") ? "first-party" : null;
+    const filter = filters.has("category") ? category : filters.has("channel") ? "first-party" : null;
     const base = filter ? `filtered/${scope}/${filter}/` : scope === "all" ? "all/" : "";
     return page > 1 ? `${base}page/${page}/` : base;
   }
@@ -289,7 +283,6 @@ function inputFor(outputRoute: string): string {
     const section = bits[1] === "selected" ? "/" : "/all";
     const query = new URLSearchParams();
     if (bits[2] === "first-party") query.set("channel", "firstParty");
-    else if (bits[2]!.startsWith("s-")) query.set("section", bits[2]!.slice(2));
     else query.set("category", bits[2]!);
     if (bits[3] === "page") query.set("page", bits[4]!);
     return `${section}?${query}`;
@@ -341,16 +334,42 @@ const items = new Map<string, Item>();
 for (const item of [...all.items, ...selected.items]) if (idPattern.test(item.id)) items.set(item.id, item);
 const poolItems = new Map<string, PoolItem>();
 for (const item of pool.items) if (idPattern.test(item.id)) poolItems.set(item.id, item);
-// The upstream pool exposes at most 50 pages. Capture every page it exposes.
+// The upstream pool exposes at most 50 pages. Capture every page it exposes (including first-party pool pages).
 const furtherPoolPages = Array.from({ length: Math.max(0, Math.min(pool.pageCount, 50) - 1) }, (_value, i) => i + 2);
+const furtherFirstPartyPages = Array.from({ length: Math.max(0, Math.min(firstPartyPool.pageCount, 50) - 1) }, (_value, i) => i + 2);
 const furtherPools: Pool[] = [];
-await batches(furtherPoolPages, async (page) => {
-  furtherPools[page - 2] = await get(`/api/site/pool?page=${page}`).then((r) => r.json() as Promise<Pool>);
-});
+const furtherFirstPartyPools: Pool[] = [];
+await Promise.all([
+  batches(furtherPoolPages, async (page) => {
+    furtherPools[page - 2] = await get(`/api/site/pool?page=${page}`).then((r) => r.json() as Promise<Pool>);
+  }),
+  batches(furtherFirstPartyPages, async (page) => {
+    furtherFirstPartyPools[page - 2] = await get(`/api/site/pool?channel=firstParty&page=${page}`).then((r) => r.json() as Promise<Pool>);
+  }),
+]);
 for (const result of furtherPools) {
   for (const item of result.items) if (idPattern.test(item.id)) poolItems.set(item.id, item);
 }
-const firstPartyIds = new Set(firstPartyPool.items.map((item) => item.id));
+const firstPartyPoolItems = new Map<string, PoolItem>();
+for (const result of [firstPartyPool, ...furtherFirstPartyPools]) {
+  for (const item of result.items) if (idPattern.test(item.id)) firstPartyPoolItems.set(item.id, item);
+}
+const firstPartyIds = new Set(firstPartyPoolItems.keys());
+const firstPartyPage1Ids = new Set(firstPartyPool.items.filter((item) => idPattern.test(item.id)).map((item) => item.id));
+// Include first-party representatives folded behind media articles in the unfiltered pool while
+// respecting the live window so mature sites stay within the L1 detail page budget.
+const poolTimestamps = [...poolItems.values()].map((item) => Date.parse(item.timelineAt)).filter(Number.isFinite);
+const oldestPoolMs = poolItems.size >= LIMITS.liveItems && poolTimestamps.length
+  ? Math.min(...poolTimestamps)
+  : Number.NEGATIVE_INFINITY;
+const firstPartyOnlyItems = new Map<string, PoolItem>();
+for (const [id, item] of firstPartyPoolItems) {
+  if (poolItems.has(id)) continue;
+  const ts = Date.parse(item.timelineAt);
+  if (firstPartyPage1Ids.has(id) || !Number.isFinite(ts) || ts >= oldestPoolMs) {
+    firstPartyOnlyItems.set(id, item);
+  }
+}
 const moduleRoutes = new Map(snapshots.flatMap(({ routes }) => Object.entries(routes)));
 // Keep compressed SSR responses between passes. Parsing a page only materializes that page.
 const pages = new Map<string, Uint8Array>();
@@ -369,7 +388,6 @@ const primary = ["", "all/", "hot/", "daily/", "daily/archive/", "weekly/", "mon
 for (const section of ["selected", "all"]) {
   primary.push(`filtered/${section}/first-party/`);
   for (const category of categories) primary.push(`filtered/${section}/${category}/`);
-  for (const key of sections) primary.push(`filtered/${section}/s-${key}/`);
 }
 // L1 keeps only page 1 of every filter dimension; deeper filtering is served by the local search
 // page, so one crowded category can never multiply the snapshot.
@@ -461,7 +479,9 @@ function injectPoolGroups($: ReturnType<typeof load>, route: string, allowNewReq
   $("article[data-item-id]").each((_i, el) => {
     const article = $(el);
     const id = article.attr("data-item-id") ?? "";
-    const group = poolItems.get(id)?.group;
+    const group = route === "filtered/all/first-party/"
+      ? (firstPartyPoolItems.get(id)?.group ?? poolItems.get(id)?.group)
+      : (poolItems.get(id)?.group ?? firstPartyPoolItems.get(id)?.group);
     if (!group || !idPattern.test(group.factId) || (group.additionalSourceCount <= 0 && group.reportCount <= 1)) return;
     const toggle = findGroupToggles($, article);
     if (!toggle.length) return;
@@ -572,6 +592,7 @@ const addLinks = (markup: string) => {
 for (const route of [...pages.keys()].sort()) addLinks(pageMarkup(route)!);
 for (const item of items.values()) pending.add(`items/${item.id}/`);
 for (const item of poolItems.values()) pending.add(`items/${item.id}/`);
+for (const item of firstPartyOnlyItems.values()) pending.add(`items/${item.id}/`);
 for (const item of stats?.latest ?? []) if (idPattern.test(item.id)) pending.add(`items/${item.id}/`);
 for (const group of groupReports.values()) for (const report of group.reports) if (idPattern.test(report.id)) pending.add(`items/${report.id}/`);
 const failed = new Set<string>();
@@ -747,20 +768,39 @@ for (const route of [...reportVisuals.keys()].sort()) {
   const visual = reportVisuals.get(route)!;
   await emit(`report-data/${visual.kind}-${visual.key}.json`, JSON.stringify(visual));
 }
+function exportGroupReportMeta(report: GroupReportsResponse["reports"][number]) {
+  if (!idPattern.test(report.id)) return null;
+  const external = original(report.originalUrl);
+  const available = pages.has(`items/${report.id}/`);
+  if (!available && !external) return null;
+  const pooled = poolItems.get(report.id) ?? firstPartyPoolItems.get(report.id);
+  const category = report.category ?? pooled?.category ?? null;
+  const channel = report.channel ?? pooled?.channel;
+  const tags = report.tags ?? pooled?.tags;
+  const firstParty = typeof report.firstParty === "boolean" ? report.firstParty : firstPartyIds.has(report.id);
+  return {
+    id: report.id,
+    source: report.source.name,
+    external,
+    available,
+    ...(category ? { category } : {}),
+    ...(channel ? { channel } : {}),
+    firstParty,
+    ...(tags?.length ? { tags } : {}),
+  };
+}
 for (const [key, group] of groupReports) {
   await emit(`groups/${key}.json`, JSON.stringify({ reports: group.reports.flatMap((report) => {
-    if (!idPattern.test(report.id)) return [];
-    const external = original(report.originalUrl);
-    const available = pages.has(`items/${report.id}/`);
-    return available || external ? [{
-      id: report.id,
+    const meta = exportGroupReportMeta(report);
+    if (!meta) return [];
+    const { external, ...fields } = meta;
+    return [{
+      ...fields,
       title: report.title,
       ...(report.titleEn ? { titleEn: report.titleEn } : {}),
       ...(report.sourceLanguage ? { sourceLanguage: report.sourceLanguage } : {}),
-      source: report.source.name,
       original: external,
-      available,
-    }] : [];
+    }];
   }) }));
 }
 const extraCss = await readFile(new URL("../deploy/pages/static.css", import.meta.url), "utf8");
@@ -910,6 +950,7 @@ for (const route of [...pages.keys()].sort()) {
 // The pool, module and hot JSON surfaces ship in the snapshot or feed its client-side
 // redraws; their images are part of the export even when no server page rendered them.
 for (const item of poolItems.values()) collectMediaTree(item.image, 720);
+for (const item of firstPartyOnlyItems.values()) collectMediaTree(item.image, 720);
 for (const snapshot of snapshots) {
   for (const { image, maxWidth } of snapshot.media) collectMediaTree(image, maxWidth);
 }
@@ -1043,7 +1084,15 @@ await emit("about-data.json", JSON.stringify({
   sources: stats?.sampleSources ?? [],
   latest: (stats?.latest ?? []).filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`)).map((item) => rewriteMediaTree(item, 720)),
 }));
-const index = [...poolItems.values()].map((item) => {
+const indexEntries = [
+  ...[...poolItems.values()].map((item) => ({ item, firstPartyOnly: false })),
+  ...[...firstPartyOnlyItems.values()].map((item) => ({ item, firstPartyOnly: true })),
+].sort((a, b) => {
+  const ta = Date.parse(a.item.timelineAt);
+  const tb = Date.parse(b.item.timelineAt);
+  return Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb ? tb - ta : 0;
+});
+const index = indexEntries.map(({ item, firstPartyOnly }) => {
   const v1 = items.get(item.id);
   const detail = pageMarkup(`items/${item.id}/`);
   let sourceLink = v1?.links.original ?? "";
@@ -1056,9 +1105,8 @@ const index = [...poolItems.values()].map((item) => {
       }).first().attr("href")?.trim()
       || "";
   }
-  const tags = isHardwareReport(item.title, item.tags) && !item.tags.includes("游戏硬件") ? [...item.tags, "游戏硬件"] : item.tags;
+  const tags = item.tags;
   const image = mediaImage(item.image);
-  const section = sectionOf({ category: item.category });
   const titleEn = item.titleEn ?? (!isChineseText(item.originalTitle) ? item.originalTitle : null);
   return {
     id: item.id,
@@ -1072,8 +1120,8 @@ const index = [...poolItems.values()].map((item) => {
     category: item.category,
     tags,
     tagsEn: tags.map((tag) => localizeTag(tag, "en")),
-    section,
     source: item.source.name, score: item.score, selected: item.selected, channel: item.channel, firstParty: firstPartyIds.has(item.id),
+    ...(firstPartyOnly ? { firstPartyOnly: true } : {}),
     time: beijingStamp(item.publishedAt ?? item.timelineAt), day: beijingDate(item.timelineAt), original: original(sourceLink),
     image,
     available: pages.has(`items/${item.id}/`),
@@ -1335,9 +1383,7 @@ function transformDocument($: ReturnType<typeof load>, route: string, lang: Site
       if (deepFilter[1] === "selected") params.set("scope", "selected");
       params.set("page", deepFilter[3]!);
       const key = deepFilter[2]!;
-      if (key.startsWith("s-")) params.set("section", key.slice(2));
-      else if (key.startsWith("p-")) params.set("platform", key.slice(2));
-      else if (key === "first-party") params.set("channel", "firstParty");
+      if (key === "first-party") params.set("channel", "firstParty");
       else params.set("category", key);
       link.attr("href", publicUrl(`search/?${params}`));
       return;
@@ -1656,7 +1702,7 @@ function appendTodayFallback(
   const list = day.find("ol").first();
   const candidates = list.children("li").toArray().flatMap((el) => {
     const id = $source(el).find("article[data-item-id]").first().attr("data-item-id") ?? "";
-    const item = poolItems.get(id);
+    const item = poolItems.get(id) ?? firstPartyPoolItems.get(id);
     return item && !item.selected && pages.has(`items/${id}/`) ? [{ el, item }] : [];
   }).sort((a, b) => Date.parse(b.item.publishedAt ?? b.item.timelineAt) - Date.parse(a.item.publishedAt ?? a.item.timelineAt)).slice(0, 3);
   const count = candidates.length;
@@ -1700,8 +1746,10 @@ for (const route of ["", ...selectedFilters]) {
 }
 // Reuse the already-sanitized, original list rows and day headers in local search.
 // This keeps search visually consistent with the site's own cards and time rail.
-const searchFeed: { cards: Record<string, { html: string; htmlZh?: string }>; days: Record<string, { en: string; zh?: string }> } = { cards: {}, days: {} };
-for (const route of ["all/", ...furtherPoolPages.map((page) => `all/page/${page}/`)]) {
+type SearchFeedGroupReport = { id: string; source: string; category?: string; channel?: string; firstParty: boolean; tags?: string[] };
+const searchFeed: { cards: Record<string, { html: string; htmlZh?: string }>; days: Record<string, { en: string; zh?: string }>; groups: Record<string, SearchFeedGroupReport[]> } = { cards: {}, days: {}, groups: {} };
+const searchFeedGroupKeys = new Set<string>();
+for (const route of ["all/", ...furtherPoolPages.map((page) => `all/page/${page}/`), "filtered/all/first-party/"]) {
   const $ = load(await readFile(path.join(output, route, "index.html"), "utf8"));
   $("main section[aria-label]").each((_i, el) => {
     const section = $(el);
@@ -1719,7 +1767,13 @@ for (const route of ["all/", ...furtherPoolPages.map((page) => `all/page/${page}
       const slot = item.closest("li");
       if (idPattern.test(id) && slot.length) {
         const entry = searchFeed.cards[id] ?? { html: "" };
-        if (!entry.html) entry.html = $.html(slot);
+        if (!entry.html) {
+          entry.html = $.html(slot);
+          item.find("button[data-snapshot-group]").each((_k, btn) => {
+            const key = $(btn).attr("data-snapshot-group");
+            if (key) searchFeedGroupKeys.add(key);
+          });
+        }
         searchFeed.cards[id] = entry;
       }
     });
@@ -1743,12 +1797,28 @@ for (const route of ["all/", ...furtherPoolPages.map((page) => `all/page/${page}
         const slot = item.closest("li");
         if (idPattern.test(id) && slot.length) {
           const entry = searchFeed.cards[id] ?? { html: "" };
-          if (!entry.htmlZh) entry.htmlZh = $zh.html(slot);
+          if (!entry.htmlZh) {
+            entry.htmlZh = $zh.html(slot);
+            item.find("button[data-snapshot-group]").each((_k, btn) => {
+              const key = $zh(btn).attr("data-snapshot-group");
+              if (key) searchFeedGroupKeys.add(key);
+            });
+          }
           searchFeed.cards[id] = entry;
         }
       });
     });
   }
+}
+for (const key of searchFeedGroupKeys) {
+  const group = groupReports.get(key);
+  if (!group) continue;
+  searchFeed.groups[key] = group.reports.flatMap((report) => {
+    const meta = exportGroupReportMeta(report);
+    if (!meta) return [];
+    const { external: _external, available: _available, ...fields } = meta;
+    return [fields];
+  });
 }
 await emit("search-feed.json", JSON.stringify(searchFeed));
 

@@ -325,8 +325,8 @@ cleanup() {
   fi
   if (( PUBLISH_LOCK_HELD == 1 )); then flock -u 9; fi
   if (( PAGES_TIMER_PAUSED == 1 )); then
-    if [[ -n "$EXPECTED_PAGES_HEAD" ]] && (( CUTOVER_STARTED == 1 )); then
-      printf '%s\n' 'Pages timer remains paused for public verification or recovery.'
+    if ([[ -n "$EXPECTED_PAGES_HEAD" ]] && (( CUTOVER_STARTED == 1 ))) || (( SKIP_PAGES == 1 && RELEASE_VERIFIED == 1 )); then
+      printf '%s\n' 'Pages timer remains paused for post-release steps, public verification, or recovery.'
     elif (( RELEASE_VERIFIED == 1 )); then
       systemctl --user enable --now gamesnews-pages.timer >/dev/null 2>&1 || true
     elif (( PAGES_PREVIOUSLY_PAUSED == 0 && (CUTOVER_STARTED == 0 || ROLLBACK_OK == 1) )); then
@@ -591,7 +591,7 @@ else
   printf 'Skipping Pages publish (--skip-pages)\n'
 fi
 
-if [[ -z "$EXPECTED_PAGES_HEAD" ]] && (( PAGES_TIMER_INSTALLED == 1 )); then
+if (( SKIP_PAGES == 0 )) && [[ -z "$EXPECTED_PAGES_HEAD" ]] && (( PAGES_TIMER_INSTALLED == 1 )); then
   systemctl --user enable --now gamesnews-pages.timer
   PAGES_TIMER_PAUSED=0
 fi

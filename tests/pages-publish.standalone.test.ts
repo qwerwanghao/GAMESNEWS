@@ -46,10 +46,20 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
         }
         const data = url.pathname === "/api/v1/items" ? { schemaVersion: 1, items: [] }
           : url.pathname === "/api/site/timeline" ? options.timeline ?? { cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } }
-          : url.pathname === "/api/site/pool" ? { pageCount: 1, items: (url.searchParams.get("channel") === "firstParty" ? options.firstParty ?? options.pool : options.pool) ?? [] }
+          : url.pathname === "/api/site/pool" ? (() => {
+            const list = ((url.searchParams.get("channel") === "firstParty" ? options.firstParty ?? options.pool : options.pool) ?? []) as unknown[];
+            const page = Math.max(1, Number(url.searchParams.get("page") ?? 1));
+            return { pageCount: Math.max(1, Math.ceil(list.length / 40)), items: list.slice((page - 1) * 40, page * 40) };
+          })()
           : url.pathname === "/api/site/hot" ? { entries: [] }
           : url.pathname === "/api/site/stats" ? options.stats ?? { latest: [], sampleSources: [] }
-          : url.pathname.startsWith("/api/site/groups/") ? options.group ?? { reports: [] }
+          : url.pathname.startsWith("/api/site/groups/") ? (() => {
+            const factId = decodeURIComponent(url.pathname.split("/")[4] ?? "");
+            const byFact = options.group && typeof options.group === "object" && !Array.isArray(options.group) && !("reports" in options.group)
+              ? (options.group as Record<string, unknown>)[factId]
+              : undefined;
+            return byFact ?? options.group ?? { reports: [] };
+          })()
           : url.pathname.includes("/navigation/") ? { items: [] }
           : url.pathname.startsWith("/api/site/reports/") ? { report: options.report ?? null, index: [] }
           : {};
@@ -97,31 +107,62 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
 }
 
 test("Pages preserves combined filters, scope, pagination, and folded pool groups on desktop and mobile", async () => {
-  const combined = "/all?channel=firstParty&category=game-releases&section=releases";
+  const combined = "/all?channel=firstParty&category=releases";
   const params = new URL(combined, published).searchParams;
   const date = "2026-11-20T10:00:00Z";
-  const row = (id: string, extra = {}) => ({ id, title: `Steam 游戏 ${id}`, category: "game-releases", tags: ["Steam", "游戏发售"],
+  const row = (id: string, extra = {}) => ({ id, title: `Steam 游戏 ${id}`, category: "releases", tags: ["游戏发售", "Steam"],
     publishedAt: date, timelineAt: date, source: { name: "信源" }, selected: true, channel: "news", ...extra });
   const matching = Array.from({ length: 41 }, (_, i) => row(`game${i + 1}`, {
     selected: i === 0,
-    ...(i === 0 ? { group: { factId: "fact-pool-1", additionalSourceCount: 1, reportCount: 2 } } : {}),
+    ...(i === 0 ? { group: { factId: "fact-pool-1", additionalSourceCount: 3, reportCount: 4 } } : {}),
   }));
+  const mediaSelected = row("media-selected", {
+    title: "同事件媒体先发稿 media-selected",
+    selected: true,
+    group: { factId: "fact-folded-official", additionalSourceCount: 1, reportCount: 2 },
+  });
+  const officialFolded = row("official-folded", {
+    title: "同事件官方声明稿 official-folded",
+    selected: false,
+    group: { factId: "fact-folded-official", additionalSourceCount: 1, reportCount: 2 },
+  });
+  const officialOnlyMediaGroup = row("game-only-media-sibling", {
+    title: "仅媒体的群组官宣",
+    selected: false,
+    group: { factId: "fact-media-only", additionalSourceCount: 1, reportCount: 2 },
+  });
   const excluded = [
-    row("review", { category: "opinion" }),
-    row("mobile", { title: "安卓游戏更新", category: "game-updates", tags: ["手游"] }),
-    row("hardware-item", { title: "GeForce RTX 5090 显卡", category: "platform-offers", tags: ["游戏硬件"], selected: false }),
+    row("review", { category: "reviews", tags: ["评测实测"] }),
+    row("mobile", { title: "安卓游戏更新", category: "updates", tags: ["版本更新", "手游"] }),
+    row("hardware-item", { title: "GeForce RTX 5090 显卡", category: "hardware", tags: ["硬件新品"], selected: false }),
     row("wine-tech", { title: "Wine 11.23 发布", category: "industry", tags: ["行业动态"], selected: false }),
   ];
-  const poolCard = (id: string, hasGroup = false) =>
-    `<section aria-label="2026-11-20"><ol><li><article data-item-id="${id}"><a href="/items/${id}">游戏 ${id}</a>${hasGroup ? '<button type="button" data-group-toggle="" aria-expanded="false">另外 1 家也报道了</button>' : ""}</article></li></ol></section>`;
+  const poolCard = (id: string, groupSources = 0) =>
+    `<section aria-label="2026-11-20"><ol><li><article data-item-id="${id}"><a href="/items/${id}">游戏 ${id}</a>${groupSources > 0 ? `<div class="mt-2 hidden lg:block"><div><button type="button" data-group-toggle="" aria-expanded="false">另外 ${groupSources} 家也报道了</button></div></div>` : ""}</article></li></ol></section>`;
   const fixture = await exportFixture({
     home: `<a href="${combined}&amp;page=2">组合第二页</a><a href="${combined.slice(4)}">精选组合</a>`,
     htmlByPath: {
-      "/all": `<h1>全部动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?section=releases">新作发售</a><a href="/all?channel=firstParty">官方公告</a></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button><div data-feed-list="" class="transition-opacity">${poolCard("game1", true)}</div>`,
+      "/all": `<h1>全部动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?category=releases">新作发售</a></nav><a href="/all?channel=firstParty" data-official-toggle="">只看官方</a><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button><div data-feed-list="" class="transition-opacity">${poolCard("game1", 3)}${poolCard("game-only-media-sibling", 1)}</div>`,
+      "/all?channel=firstParty": `<h1>全部动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?category=releases">新作发售</a></nav><a href="/all?channel=firstParty" data-official-toggle="">只看官方</a><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button><div data-feed-list="" class="transition-opacity">${poolCard("official-folded", 1)}</div>`,
     },
-    pool: [...matching, ...excluded, row("unofficial")],
-    firstParty: [...matching, ...excluded],
-    group: { reports: [{ id: "game1", title: "游戏 game1", source: { name: "信源" }, originalUrl: "https://example.org/1" }, { id: "game-dup", title: "同事件跟进报道", source: { name: "另一媒体" }, originalUrl: "https://example.org/2" }] },
+    pool: [...matching, mediaSelected, officialOnlyMediaGroup, ...excluded, row("unofficial")],
+    firstParty: [...matching, officialFolded, officialOnlyMediaGroup, ...excluded],
+    group: {
+      "fact-pool-1": { reports: [
+        { id: "game1", title: "游戏 game1", source: { name: "信源" }, originalUrl: "https://example.org/1", category: "releases", channel: "news", firstParty: true },
+        { id: "game-dup-official", title: "同事件官方跟进报道", source: { name: "另一官方" }, originalUrl: "https://example.org/2", category: "releases", channel: "news", firstParty: true },
+        { id: "game-dup-media", title: "同事件非官方媒体报道", source: { name: "普通媒体" }, originalUrl: "https://example.org/3", category: "releases", channel: "news", firstParty: false },
+        { id: "game-dup-other-cat", title: "同事件行业分析报道", source: { name: "行业观察" }, originalUrl: "https://example.org/4", category: "industry", channel: "news", firstParty: true },
+      ] },
+      "fact-media-only": { reports: [
+        { id: "game-only-media-sibling", title: "仅媒体的群组官宣", source: { name: "信源" }, originalUrl: "https://example.org/5", category: "releases", channel: "news", firstParty: true },
+        { id: "media-only-sib", title: "纯媒体跟进", source: { name: "纯媒体" }, originalUrl: "https://example.org/6", category: "releases", channel: "news", firstParty: false },
+      ] },
+      "fact-folded-official": { reports: [
+        { id: "official-folded", title: "同事件官方声明稿", source: { name: "信源" }, originalUrl: "https://example.org/7", category: "releases", channel: "news", firstParty: true },
+        { id: "media-selected", title: "同事件媒体先发稿", source: { name: "普通媒体" }, originalUrl: "https://example.org/8", category: "releases", channel: "news", firstParty: false },
+      ] },
+    },
   });
   try {
     assert.equal(fixture.status, 0, fixture.stderr);
@@ -151,29 +192,48 @@ test("Pages preserves combined filters, scope, pagination, and folded pool group
       });
       await page.goto(second.href);
       await page.locator('article[data-item-id="game41"]').waitFor();
-      assert.deepEqual(await page.locator("article[data-item-id]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-item-id"))), ["game41"]);
+      assert.deepEqual(
+        await page.locator("article[data-item-id]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-item-id"))),
+        ["game41", "game-only-media-sibling", "official-folded"],
+      );
+      assert.equal(await page.locator('article[data-item-id="game-only-media-sibling"] button[data-group-toggle]').count(), 0);
+      assert.equal(await page.locator('article[data-item-id="media-selected"]').count(), 0);
       const previous = page.getByRole("link", { name: "Previous" });
       assert.deepEqual(Object.fromEntries(new URL((await previous.getAttribute("href"))!).searchParams), Object.fromEntries(params));
       await previous.click();
       await page.locator('article[data-item-id="game1"]').waitFor();
       assert.equal(await page.locator("article[data-item-id]").count(), 40);
-      await page.locator('article[data-item-id="game1"] button[data-group-toggle]').click();
-      await page.getByText("同事件跟进报道").waitFor();
+      const game1Toggle = page.locator('article[data-item-id="game1"] button[data-group-toggle]');
+      assert.equal((await game1Toggle.innerText()).trim(), "1 more source");
+      await game1Toggle.click();
+      await page.getByText("同事件官方跟进报道").waitFor();
+      assert.equal(await page.getByText("同事件非官方媒体报道").count(), 0);
+      assert.equal(await page.getByText("同事件行业分析报道").count(), 0);
+      await page.locator("#site-search").fill("official-folded");
+      await page.locator('article[data-item-id="official-folded"]').waitFor();
+      assert.equal(await page.locator("article[data-item-id]").count(), 1);
       await page.locator("#site-search").fill("game1");
       assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), { ...Object.fromEntries(params), q: "game1" });
+      await page.goto(`${published}search/?category=releases&q=同事件`);
+      await page.locator('article[data-item-id="media-selected"]').waitFor();
+      assert.equal(await page.locator('article[data-item-id="official-folded"]').count(), 0);
       await page.goto(featured.href);
       await page.locator('article[data-item-id="game1"]').waitFor();
       assert.equal(await page.locator("article[data-item-id]").count(), 1);
-      await page.goto(`${published}search/?q=game&section=releases`);
+      await page.goto(`${published}search/?q=game&category=releases`);
       await page.getByRole("link", { name: "Next" }).waitFor();
       await page.locator("#site-search").fill("");
       const next = new URL((await page.getByRole("link", { name: "Next" }).getAttribute("href"))!);
-      assert.deepEqual(Object.fromEntries(next.searchParams), { section: "releases", page: "2" });
+      assert.deepEqual(Object.fromEntries(next.searchParams), { category: "releases", page: "2" });
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.goto(`${published}filtered/all/s-releases/`);
+      await page.goto(`${published}filtered/all/releases/`);
       await page.getByRole("button", { name: "筛选" }).click();
-      const official = page.getByRole("dialog").getByRole("link", { name: "Official" });
-      assert.equal(new URL((await official.getAttribute("href"))!).pathname, "/gamesnews/filtered/all/first-party/");
+      const official = page.getByRole("dialog").getByRole("link", { name: "Official only" });
+      assert.equal(await official.getAttribute("href"), `${published}search/?category=releases&channel=firstParty`);
+      await page.goto(`${published}all/`);
+      await page.getByRole("button", { name: "筛选" }).click();
+      const officialAll = page.getByRole("dialog").getByRole("link", { name: "Official only" });
+      assert.equal(new URL((await officialAll.getAttribute("href"))!).pathname, "/gamesnews/filtered/all/first-party/");
     } finally { await browser.close(); }
   } finally { await fixture.cleanup(); }
 });
@@ -485,7 +545,7 @@ test("Pages stops reading an oversized image before the response ends", async ()
 });
 
 test("Pages saves and rewrites responsive candidates and video posters", async () => {
-  const item = { id: "responsive1", title: "测试", summary: "", reason: null, category: "game-releases", source: { name: "源" }, score: 5, selected: false, publishedAt: new Date().toISOString(), timelineAt: new Date().toISOString(), tags: [], image: { url: proxy("51"), srcSet: `${proxy("52")} 720w, ${proxy("53")} 2x` } };
+  const item = { id: "responsive1", title: "测试", summary: "", reason: null, category: "releases", source: { name: "源" }, score: 5, selected: false, publishedAt: new Date().toISOString(), timelineAt: new Date().toISOString(), tags: [], image: { url: proxy("51"), srcSet: `${proxy("52")} 720w, ${proxy("53")} 2x` } };
   const fixture = await exportFixture({ home: `<picture><source srcset="${proxy("54")} 720w, ${proxy("55")} 2x"><img src="${proxy("51")}" srcset="${proxy("52")} 720w, ${proxy("99")} 2x"></picture><video poster="${proxy("56")}"></video>`, pool: [item], fail: ["99"] });
   try {
     assert.equal(fixture.status, 0, fixture.stderr);
@@ -516,7 +576,7 @@ test("Pages report JSON stores navigation metadata only without report media ref
 
 test("Pages exports images referenced only by exported JSON and reports download failures", async () => {
   const image = (id: string) => ({ url: proxy(id), srcSet: `${proxy(id, "2000000000", "thumb")} 720w, ${proxy(id)} 336w`, width: 90, height: 60, alt: `图 ${id}`, sourceUrl: "https://images.example/" });
-  const poolItem = (id: string, photo: string) => ({ id, title: `${id} 标题`, summary: "", reason: null, category: "game-releases", source: { name: "测试源" }, score: 5, selected: false, publishedAt: new Date().toISOString(), timelineAt: new Date().toISOString(), tags: [], image: image(photo) });
+  const poolItem = (id: string, photo: string) => ({ id, title: `${id} 标题`, summary: "", reason: null, category: "releases", source: { name: "测试源" }, score: 5, selected: false, publishedAt: new Date().toISOString(), timelineAt: new Date().toISOString(), tags: [], image: image(photo) });
   const fixture = await exportFixture({
     pool: [poolItem("a1b2c3d4e5f6g7h8i9j0", "41"), poolItem("z9y8x7w6v5u4t3s2r1q0", "42")],
     json: {
@@ -805,6 +865,8 @@ cat > "$fixture/bin/systemctl" <<'SYSTEMCTL'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$SYSTEMCTL_LOG"
 case "$*" in
+  '--user is-enabled --quiet gamesnews-pages.timer') exit 0 ;;
+  '--user is-active --quiet gamesnews-pages.timer') exit 0 ;;
   '--user show gamesnews-pages.service -p ActiveState --value') printf 'inactive\n' ;;
   '--user list-unit-files gamesnews-pages.service --no-legend') printf 'gamesnews-pages.service static\n' ;;
   '--user start gamesnews-pages.service')
@@ -816,12 +878,13 @@ esac
 SYSTEMCTL
 cat > "$fixture/bin/curl" <<'CURL'
 #!/usr/bin/env bash
-printf '{"ok":true,"db":"ok","release":"%s"}\n' "$SHA"
+printf '{"ok":true,"db":"ok","release":"%s"}\n' "$(git -C "$LIVE_DIR" rev-parse HEAD)"
 CURL
 cat > "$fixture/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 case "$*" in
   'image inspect '*) printf 'fixture-image\n' ;;
+  'inspect gamesnews-api-1 --format {{.Image}}') printf 'fixture-image\n' ;;
   'inspect gamesnews-api-1 gamesnews-worker-1 gamesnews-web-1')
     printf '[{"State":{"Running":true},"Image":"fixture-image"}]\n'
     ;;
@@ -829,33 +892,51 @@ case "$*" in
   *'exec psql '*) printf 'database-identity\n' ;;
   *'exec pg_dump '*) printf 'fixture-dump\n' ;;
   *'--list /backup/database.dump'*) printf 'fixture-list\n' ;;
+  *'scripts/smoke.ts'*) exit "${"$"}{SMOKE_EXIT:-0}" ;;
 esac
 DOCKER
 chmod +x "$fixture/bin/"*
 export PATH="$fixture/bin:$PATH"
 state="$HOME/.local/state/gamesnews"
 old_head=218a5ae9eff87d644968aa153cc0fd529c6c19b0
-for mode in default success failure; do
+for mode in default skip-pages skip-pages-rollback success failure; do
   : > "$SYSTEMCTL_LOG"
   PAGES_EXIT=0
+  SMOKE_EXIT=0
   args=()
-  if [[ $mode != default ]]; then args=(--expect-pages-head="$old_head"); fi
+  if [[ $mode == skip-pages || $mode == skip-pages-rollback ]]; then args=(--skip-pages);
+  elif [[ $mode != default ]]; then args=(--expect-pages-head="$old_head"); fi
   if [[ $mode == failure ]]; then PAGES_EXIT=23; fi
-  export PAGES_EXIT
+  if [[ $mode == skip-pages-rollback ]]; then SMOKE_EXIT=1; fi
+  export PAGES_EXIT SMOKE_EXIT
   status=0
   bash "$release" "$SHA" --skip-ci-check "${"$"}{args[@]}" || status=$?
-  test "$status" = "$PAGES_EXIT"
-  grep -Fx -- '--user disable --now gamesnews-pages.timer' "$SYSTEMCTL_LOG"
-  grep -Fx -- '--user start gamesnews-pages.service' "$SYSTEMCTL_LOG"
-  if [[ $mode == default ]]; then
-    test "$(cat "$PAGES_ATTEMPT")" = default
-    grep -Fx -- '--user enable --now gamesnews-pages.timer' "$SYSTEMCTL_LOG"
-    test ! -e "$state/pages-expected-head"
+  if [[ $mode == skip-pages-rollback ]]; then
+    test "$status" != 0
   else
-    test "$(cat "$PAGES_ATTEMPT")" = "$old_head"
-    test "$(cat "$state/pages-expected-head")" = "$old_head"
+    test "$status" = "$PAGES_EXIT"
+  fi
+  grep -Fx -- '--user disable --now gamesnews-pages.timer' "$SYSTEMCTL_LOG"
+  if [[ $mode == skip-pages ]]; then
+    if grep -Fx -- '--user start gamesnews-pages.service' "$SYSTEMCTL_LOG"; then exit 1; fi
     if grep -E -- '--user (enable|start).*gamesnews-pages.timer' "$SYSTEMCTL_LOG"; then exit 1; fi
-    unlink "$state/pages-expected-head"
+  elif [[ $mode == skip-pages-rollback ]]; then
+    if grep -Fx -- '--user start gamesnews-pages.service' "$SYSTEMCTL_LOG"; then exit 1; fi
+    grep -Fx -- '--user enable gamesnews-pages.timer' "$SYSTEMCTL_LOG"
+    grep -Fx -- '--user start gamesnews-pages.timer' "$SYSTEMCTL_LOG"
+    test ! -e "$state/pages-paused"
+  else
+    grep -Fx -- '--user start gamesnews-pages.service' "$SYSTEMCTL_LOG"
+    if [[ $mode == default ]]; then
+      test "$(cat "$PAGES_ATTEMPT")" = default
+      grep -Fx -- '--user enable --now gamesnews-pages.timer' "$SYSTEMCTL_LOG"
+      test ! -e "$state/pages-expected-head"
+    else
+      test "$(cat "$PAGES_ATTEMPT")" = "$old_head"
+      test "$(cat "$state/pages-expected-head")" = "$old_head"
+      if grep -E -- '--user (enable|start).*gamesnews-pages.timer' "$SYSTEMCTL_LOG"; then exit 1; fi
+      unlink "$state/pages-expected-head"
+    fi
   fi
 done
 `;
@@ -942,8 +1023,8 @@ test("Pages retains X post original URL via data-original-link when absent from 
   const date = "2026-11-20T10:00:00Z";
   const fixture = await exportFixture({
     pool: [
-      { id: "xpost1", title: "Steam 新作官宣", summary: "", reason: null, category: "game-releases", source: { name: "Valve" }, score: 5, selected: false, publishedAt: date, timelineAt: date, tags: [], channel: "x" },
-      { id: "xpost2", title: "X 原推文本链接", summary: "", reason: null, category: "game-releases", source: { name: "PlayStation" }, score: 5, selected: false, publishedAt: date, timelineAt: date, tags: [], channel: "x" },
+      { id: "xpost1", title: "Steam 新作官宣", summary: "", reason: null, category: "releases", source: { name: "Valve" }, score: 5, selected: false, publishedAt: date, timelineAt: date, tags: [], channel: "x" },
+      { id: "xpost2", title: "X 原推文本链接", summary: "", reason: null, category: "releases", source: { name: "PlayStation" }, score: 5, selected: false, publishedAt: date, timelineAt: date, tags: [], channel: "x" },
     ],
     htmlByPath: {
       "/items/xpost1": '<a href="https://news.example/other">无关链接</a><a href="https://store.steampowered.com/news/app/12345" data-original-link="">查看原推文</a>',
@@ -1079,7 +1160,7 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(3000);
     const html = `<meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
-      <nav aria-label="Filter"><a href="${published}all/">All</a><a href="${published}filtered/all/s-releases/">Releases</a></nav>
+      <nav aria-label="Filter"><a href="${published}all/">All</a><a href="${published}filtered/all/releases/">Releases</a></nav><a href="${published}filtered/all/first-party/" data-official-toggle="">Official only</a>
       <input id="site-search"><p data-search-status></p><div data-search-results></div>
       <button type="button" aria-label="Filter (active)">Filter</button>
       <button type="button" id="outside-btn">Outside button</button>
@@ -1090,7 +1171,7 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
       else if (route.request().url().endsWith("search-feed.json")) await route.fulfill({ json: { cards: {}, days: {} } });
       else await route.fulfill({ contentType: "text/html", body: html });
     });
-    await page.goto(`${published}search/?section=releases`);
+    await page.goto(`${published}search/?category=releases`);
     await page.addScriptTag({ path: "deploy/pages/static.js" });
 
     const topButton = page.getByRole("button", { name: "Back to top" });
@@ -1112,6 +1193,7 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
     assert.equal(await page.locator(`#${labelledBy}`).textContent(), "Filter");
     assert.ok(await dialog.evaluate((el) => el.contains(document.activeElement)));
     assert.equal(await dialog.getByRole("link", { name: "Releases" }).getAttribute("aria-current"), "true");
+    assert.equal(await dialog.getByRole("link", { name: "Official only" }).count(), 1);
     assert.equal(await dialog.getByRole("link", { name: "Any" }).count(), 1);
     assert.equal(await dialog.getByRole("link", { name: "Hardware" }).count(), 1);
     assert.equal(await dialog.getByRole("link", { name: "Platform & Hardware" }).count(), 0);
@@ -1482,8 +1564,8 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
     </aside>`;
   const enMainHome = `${sidebarAndShell.replace(/^[\s\S]*?<\/aside>/, "")}<h1>Featured Gaming News</h1><a href="/items/bi-1">Elden Ring Nightreign Launches Co-op Update</a>`;
   const zhMainHome = `<h1>精选游戏动态</h1><a href="/items/bi-1">《艾尔登法环：黑夜君临》多人合作更新上线</a>`;
-  const allEn = `<h1>All News</h1><nav aria-label="Filter"><a href="/all">All</a><a href="/all?section=releases">Releases</a></nav><form role="search"><input id="site-search" name="q"></form><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>Dec 8</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">Elden Ring Nightreign Launches Co-op Update</a></article></li></ol></section></div>`;
-  const allZh = `<h1>全部游戏动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?section=releases">新作发售</a></nav><form role="search"><input id="site-search" name="q"></form><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>12月8日</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">《艾尔登法环：黑夜君临》多人合作更新上线</a></article></li></ol></section></div>`;
+  const allEn = `<h1>All News</h1><nav aria-label="Filter"><a href="/all">All</a><a href="/all?category=releases">Releases</a></nav><a href="/all?channel=firstParty" data-official-toggle="">Official only</a><form role="search"><input id="site-search" name="q"></form><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>Dec 8</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">Elden Ring Nightreign Launches Co-op Update</a></article></li></ol></section></div>`;
+  const allZh = `<h1>全部游戏动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?category=releases">新作发售</a></nav><a href="/all?channel=firstParty" data-official-toggle="">只看官方</a><form role="search"><input id="site-search" name="q"></form><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>12月8日</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">《艾尔登法环：黑夜君临》多人合作更新上线</a></article></li></ol></section></div>`;
   const feedPaths = [
     "feed.xml", "feed/all.xml", "feed/daily.xml", "feed/weekly.xml", "feed/monthly.xml",
     "feed/zh.xml", "feed/zh/all.xml", "feed/zh/daily.xml", "feed/zh/weekly.xml", "feed/zh/monthly.xml",
@@ -1499,7 +1581,7 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
     reason: "热门联机动作更新",
     reasonEn: "Major co-op mode update",
     sourceLanguage: "zh",
-    category: "game-releases",
+    category: "releases",
     tags: ["游戏发售", "Steam"],
     publishedAt: date,
     timelineAt: date,
@@ -1641,10 +1723,10 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
     </aside>`;
   const enMainHome = `<h1>Featured Gaming News</h1><a href="/items/bi-1">Elden Ring Nightreign Launches Co-op Update</a><a href="/topics/steam">Steam Topic</a><a href="/topics/secret-noindex">Hidden Topic</a><a href="/items/bi-1/original">Original Text</a>`;
   const zhMainHome = `<h1>精选游戏动态</h1><a href="/items/bi-1">《艾尔登法环：黑夜君临》多人合作更新上线</a><a href="/topics/steam">Steam 专题</a>`;
-  const allEn = `<h1>All News</h1><nav aria-label="Filter"><a href="/all">All</a><a href="/all?section=releases">Releases</a></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="Filter">Filter</button><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>Dec 8</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">Elden Ring Nightreign Launches Co-op Update</a></article></li></ol></section></div>`;
-  const allZh = `<h1>全部游戏动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?section=releases">新作发售</a></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>12月8日</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">《艾尔登法环：黑夜君临》多人合作更新上线</a></article></li></ol></section></div>`;
-  const releasesEn = `<h1>Releases</h1><nav aria-label="Filter"><a href="/all">All</a><a href="/all?section=releases">Releases</a><a href="/all?channel=firstParty">Official</a></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="Filter">Filter</button><div data-feed-list="" class="transition-opacity"></div>`;
-  const releasesZh = `<h1>新作发售</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?section=releases">新作发售</a><a href="/all?channel=firstParty">官方公告</a></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button><div data-feed-list="" class="transition-opacity"></div>`;
+  const allEn = `<h1>All News</h1><nav aria-label="Filter"><a href="/all">All</a><a href="/all?category=releases">Releases</a></nav><a href="/all?channel=firstParty" data-official-toggle="">Official only</a><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="Filter">Filter</button><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>Dec 8</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">Elden Ring Nightreign Launches Co-op Update</a></article></li></ol></section></div>`;
+  const allZh = `<h1>全部游戏动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?category=releases">新作发售</a></nav><a href="/all?channel=firstParty" data-official-toggle="">只看官方</a><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>12月8日</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">《艾尔登法环：黑夜君临》多人合作更新上线</a></article></li></ol></section></div>`;
+  const releasesEn = `<h1>Releases</h1><nav aria-label="Filter"><a href="/all">All</a><a href="/all?category=releases">Releases</a></nav><a href="/all?channel=firstParty" data-official-toggle="">Official only</a><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="Filter">Filter</button><div data-feed-list="" class="transition-opacity"></div>`;
+  const releasesZh = `<h1>新作发售</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?category=releases">新作发售</a></nav><a href="/all?channel=firstParty" data-official-toggle="">只看官方</a><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button><div data-feed-list="" class="transition-opacity"></div>`;
   const feedPaths = [
     "feed.xml", "feed/all.xml", "feed/daily.xml", "feed/weekly.xml", "feed/monthly.xml",
     "feed/zh.xml", "feed/zh/all.xml", "feed/zh/daily.xml", "feed/zh/weekly.xml", "feed/zh/monthly.xml",
@@ -1660,7 +1742,7 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
     reason: "热门联机动作更新",
     reasonEn: "Major co-op mode update",
     sourceLanguage: "zh",
-    category: "game-releases",
+    category: "releases",
     tags: ["游戏发售", "Steam"],
     publishedAt: date,
     timelineAt: date,
@@ -1692,9 +1774,9 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
       return;
     }
     const lang = u.searchParams.get("lang") === "zh" ? "zh" : "en";
-    const section = u.searchParams.get("section");
+    const category = u.searchParams.get("category");
     const body = u.pathname === "/" ? (lang === "zh" ? zhMainHome : enMainHome)
-      : u.pathname === "/all" && section === "releases" ? (lang === "zh" ? releasesZh : releasesEn)
+      : u.pathname === "/all" && category === "releases" ? (lang === "zh" ? releasesZh : releasesEn)
       : u.pathname === "/all" ? (lang === "zh" ? allZh : allEn)
       : u.pathname === "/topics/steam" ? `<h1>Steam Topic</h1><a href="/topics/steam/page/2">Page 2</a>`
       : u.pathname === "/topics/steam/page/2" ? `<h1>Steam Topic Page 2</h1>`
@@ -1749,7 +1831,7 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
     assert.ok(locs.includes(`${customRoot}items/bi-1/`));
     assert.ok(locs.includes(`${customRoot}topics/steam/`));
     for (const excluded of [
-      `${customRoot}filtered/all/s-releases/`,
+      `${customRoot}filtered/all/releases/`,
       `${customRoot}all/page/2/`,
       `${customRoot}search/`,
       `${customRoot}starred/`,
@@ -1841,10 +1923,10 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
       assert.match(await page.locator('article[data-item-id="bi-1"]').textContent() ?? "", /艾尔登法环：黑夜君临/);
 
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.goto(`${customRoot}filtered/all/s-releases/?lang=en`);
+      await page.goto(`${customRoot}filtered/all/releases/?lang=en`);
       await page.getByRole("button", { name: "Filter" }).click();
-      const official = page.getByRole("dialog").getByRole("link", { name: "Official" });
-      assert.equal(await official.getAttribute("href"), `${customRoot}filtered/all/first-party/`);
+      const official = page.getByRole("dialog").getByRole("link", { name: "Official only" });
+      assert.equal(await official.getAttribute("href"), `${customRoot}search/?category=releases&channel=firstParty`);
 
       assert.deepEqual(notFound, [], `unexpected 404s: ${notFound.join(", ")}`);
       assert.deepEqual(errors, [], `unexpected browser errors: ${errors.join("; ")}`);

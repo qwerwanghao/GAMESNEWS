@@ -18,7 +18,8 @@ import { publishArticle } from "@gamesnews/backend/publication/publish";
 import { loadReport } from "@gamesnews/backend/publication/reports";
 import { loadHot, loadStoryDetail } from "@gamesnews/backend/publication/stories";
 import { composeDaily, composeWeekly } from "@gamesnews/backend/reports/compose";
-import { beijingDate, isoWeekLabel } from "@gamesnews/contracts/time";
+import { beijingAt, beijingDate, isoWeekLabel } from "@gamesnews/contracts/time";
+import { EDITION_TIMES } from "@gamesnews/site";
 import { buildApp } from "../apps/api/src/app.ts";
 
 const execFileAsync = promisify(execFile);
@@ -59,7 +60,6 @@ const chatServer = await stub((_hit, req) => {
     reply = {
       itemType: "game_update",
       authorRole: "observer",
-      tags: ["游戏更新"],
       titleZh: `《黑神话：悟空》1.2大型更新上线-${T}`,
       titleEn: `Black Myth: Wukong 1.2 Major Update Launches (${T})`,
       summaryZh: `游戏科学发布《黑神话：悟空》1.2 版本更新，新增 Boss 挑战模式并优化主机性能。`,
@@ -111,9 +111,11 @@ const chatServer = await stub((_hit, req) => {
   } else if (system.includes("scope") || system.includes("事实")) {
     reply = {
       scope: "single",
-      category: "game-releases",
-      tags: ["游戏更新"],
-      subjects: [],
+      category: "updates",
+      subtype: "版本更新",
+      platforms: ["PC"],
+      topics: [],
+      subjects: ["game-science"],
       fact: {
         title: `《黑神话：悟空》发布1.2更新-${T}`,
         titleEn: `Black Myth: Wukong releases v1.2 update (${T})`,
@@ -232,7 +234,7 @@ test("bilingual AI pipeline, publication projection, dual-language search, repor
   });
   await sql`
     INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, reason_zh, score, selected)
-    VALUES (${enFallbackId}, 1, 'rule', 'pass', 'game-releases', ${`《羊蹄山之魂》实机演示-${T}`}, ${`深入介绍玩法-${T}`}, '第一方重点展示', 85, true)
+    VALUES (${enFallbackId}, 1, 'rule', 'pass', 'releases', ${`《羊蹄山之魂》实机演示-${T}`}, ${`深入介绍玩法-${T}`}, '第一方重点展示', 85, true)
   `;
   await sql`UPDATE articles SET grouping_status = 'complete' WHERE id = ${enFallbackId}`;
   await publishArticle(enFallbackId, { releasedAt: now });
@@ -272,7 +274,8 @@ test("bilingual AI pipeline, publication projection, dual-language search, repor
   }
 
   // 4. Reports: Daily & Weekly bilingual output
-  const today = beijingDate(new Date(Date.now() + 86_400_000));
+  const todayBase = beijingDate(now);
+  const today = now < beijingAt(todayBase, EDITION_TIMES.daily) ? todayBase : beijingDate(new Date(now.getTime() + 86_400_000));
   const dailyOut = await composeDaily(today, "bilingual-test");
   assert.ok(dailyOut.entries >= 1);
   const dailyReport = await loadReport("daily", today);

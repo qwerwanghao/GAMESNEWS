@@ -614,7 +614,7 @@ test("publishing a daily report queues media preparation and warms only rendered
       url: cardUrl, width: 1200, height: 675, alt: `Alt ${suffix}`, sourceUrl: `${base}/news/report-${suffix}`, type: "article",
     } as never)}, processing_state = 'analyzed', grouping_status = 'complete' WHERE id = ${articleId}`;
     await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected)
-      VALUES (${articleId}, 1, 'rule', 'pass', 'game-releases', ${`标题 ${suffix}`}, ${`摘要 ${suffix}`}, ${score}, ${selected})`;
+      VALUES (${articleId}, 1, 'rule', 'pass', 'releases', ${`标题 ${suffix}`}, ${`摘要 ${suffix}`}, ${score}, ${selected})`;
     await sql`INSERT INTO publications (article_id, source_id, channel, title, url, published_at, discovered_at, timeline_at, visible_after, sort_at, visibility, eligible, selected, score, body_mode, summary)
       VALUES (${articleId}, ${sourceId}, 'news', ${`标题 ${suffix}`}, ${`${base}/news/report-${suffix}`}, ${publishedAt}, ${publishedAt}, ${publishedAt}, ${publishedAt}, ${publishedAt}, 'public', true, ${selected}, ${score}, ${bodyMode}, ${`摘要 ${suffix}`})`;
     return articleId;
@@ -740,7 +740,7 @@ test("surface media warmers respect COLLECT_ENABLED and warm only each surface's
     await sql`UPDATE articles SET card_image = ${withImage ? sql.json({ url: hotUrl, width: 1200, height: 675, alt: "Hot", sourceUrl: `${base}/news/hot-${suffix}` } as never) : null},
       processing_state = 'analyzed', grouping_status = 'complete' WHERE id = ${articleId}`;
     await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected)
-      VALUES (${articleId}, 1, 'rule', 'pass', 'game-releases', ${`热点 ${suffix}`}, ${`摘要 ${suffix}`}, 90, true)`;
+      VALUES (${articleId}, 1, 'rule', 'pass', 'releases', ${`热点 ${suffix}`}, ${`摘要 ${suffix}`}, 90, true)`;
     await sql`INSERT INTO publications (article_id, source_id, channel, title, url, published_at, discovered_at, timeline_at, visible_after, sort_at, visibility, eligible, selected, score, body_mode, summary, fact_id, story_id)
       VALUES (${articleId}, ${sid}, 'news', ${`热点 ${suffix}`}, ${`${base}/news/hot-${suffix}`}, ${recentAt}, ${recentAt}, ${recentAt}, ${recentAt}, ${recentAt}, 'public', true, true, 90, 'summary', ${`摘要 ${suffix}`}, ${fact!.id}, ${story!.id})`;
     await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${fact!.id}, ${articleId}, ${withImage ? "primary" : "report"})`;

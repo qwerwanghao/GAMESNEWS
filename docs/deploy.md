@@ -130,6 +130,23 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### 分类与标签体系重构（2026 年 12 月 12 日）
+
+- 分类与筛选收口：全站统一使用 6 个互斥内容分类（`releases` / `updates` / `deals` / `hardware` / `industry` / `reviews`），移除 `section` 查询参数及 `industry/sections.ts`、`industry/discovery.ts`；将「只看官方」（`channel=firstParty`）拆为可与任意分类自由组合的独立筛选开关，公开接口版本升为 `6.0.0`。
+- 4 层标签与分析结构：结构化输出拆槽位并由严格树形校验生成 4 层标签（细分动作、厂商主体、题材特性、游戏平台，上限 5 个）；预过滤收紧游戏衍生影视/周边与非游戏硬件拦截；信息流卡片自动隐藏与所属分类重复的首个动作标签。
+- 无需数据库结构迁移。**有存量数据的站点升级时，必须在首次发布 Pages 前完成分类回填**，避免新筛选页缺少使用旧分类键的历史资讯：
+  1. 使用发布脚本升级时传入 `--skip-pages`（脚本会自动暂停 `gamesnews-pages.timer` 并在完成后保持暂停；手工 Compose 升级时先运行 `systemctl --user disable --now gamesnews-pages.timer` 再升级容器）；
+  2. 服务就绪后执行零模型成本存量回填（迁移 `analyses`、`editorial_overrides`、`reports` 标准栏目名并重发布 `publications`）：
+     ```bash
+     docker compose exec -T api node scripts/backfill-taxonomy.ts --dry-run
+     docker compose exec -T api node scripts/backfill-taxonomy.ts --apply
+     ```
+  3. 再次运行 `--dry-run` 确认待更新数为 0 并验证动态站后，再发布 Pages 并恢复定时任务：
+     ```bash
+     systemctl --user start gamesnews-pages.service
+     systemctl --user enable --now gamesnews-pages.timer
+     ```
+
 #### GAMESNEWS 切名（2026 年 12 月 11 日）
 
 这次切名采用独立的新 PostgreSQL 和数据卷冷启动。上线前备份并保留旧数据库、附件、部署环境和健康的 Pages 快照供回退；新站只执行迁移并导入初始信源，不导入旧库、附件、管理设置或后台任务。新站核验和回退窗口结束后，再按经审批的清单处理旧资产。

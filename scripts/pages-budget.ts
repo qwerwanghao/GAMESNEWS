@@ -107,7 +107,7 @@ export interface BudgetLimits {
 }
 
 /** Every filter/collection family that can multiply the snapshot. New ones must be added here. */
-export const DIMENSION_KEYS = ["categories", "sections", "firstParty", "topics", "stories", "reports", "groups"] as const;
+export const DIMENSION_KEYS = ["categories", "firstParty", "topics", "stories", "reports", "groups"] as const;
 export type DimensionKey = (typeof DIMENSION_KEYS)[number];
 
 /**
@@ -120,7 +120,6 @@ export const LIMITS: BudgetLimits = {
   totalBytes: 640 * 1024 * 1024,
   dimensions: {
     categories: { routes: 120, bytes: 36 * 1024 * 1024 },
-    sections: { routes: 80, bytes: 24 * 1024 * 1024 },
     firstParty: { routes: 40, bytes: 12 * 1024 * 1024 },
     topics: { routes: 600, bytes: 90 * 1024 * 1024 },
     stories: { routes: 600, bytes: 90 * 1024 * 1024 },

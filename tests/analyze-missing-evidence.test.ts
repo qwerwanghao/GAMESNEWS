@@ -15,8 +15,8 @@ const provider = await stub((_hit, request) => {
   steps.push(step);
   const output = step === "prefilter" ? { label, reason: "fixture" }
     : step === "score" ? { attentionScore: SELECTING_SCORE }
-    : step === "structure" ? { scope: "unknown", category: "game-releases", tags: [], subjects: [], fact: null }
-    : { itemType: "game_release", authorRole: "principal", titleZh: "新作公布", summaryZh: "来源确认新作公布。", bodyZh: "来源确认新作公布。", tags: [], editorialJudgment: "fixture" };
+    : step === "structure" ? { scope: "unknown", category: "releases", subtype: "新作公布", platforms: [], topics: [], subjects: [], fact: null }
+    : { itemType: "game_release", authorRole: "principal", titleZh: "新作公布", summaryZh: "来源确认新作公布。", bodyZh: "来源确认新作公布。", editorialJudgment: "fixture" };
   return { choices: [{ message: { content: JSON.stringify(output) } }] };
 });
 pointModels(provider.url);

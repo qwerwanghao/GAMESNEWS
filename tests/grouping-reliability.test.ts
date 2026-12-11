@@ -41,7 +41,7 @@ let factId: number;
 async function report(suffix: string, composite = false) {
   const { articleId } = await upsertMaterial({ sourceId, url: `https://example.org/group-${T}/${suffix}`, title: `新游戏发布${T}`, bodyText: "今日发布新游戏和价格。", bodyStatus: "ok", via: "fetch", publishedAt: new Date() });
   await sql`INSERT INTO analyses (article_id,input_revision,origin,relevance,category,title_zh,summary_zh,score,selected,output)
-    VALUES (${articleId},1,'rule','pass','game-releases',${`新游戏发布${T} ${suffix}`},${`新游戏发布和价格${T} ${suffix}`},80,true,${sql.json({ scope: composite ? "composite" : "single", fact: { title: "新游戏发布", subject: "工作室", action: "发布", object: "游戏" } })})`;
+    VALUES (${articleId},1,'rule','pass','releases',${`新游戏发布${T} ${suffix}`},${`新游戏发布和价格${T} ${suffix}`},80,true,${sql.json({ scope: composite ? "composite" : "single", fact: { title: "新游戏发布", subject: "工作室", action: "发布", object: "游戏" } })})`;
   await sql`UPDATE articles SET processing_state='analyzed' WHERE id=${articleId}`;
   await publishArticle(articleId);
   return articleId;

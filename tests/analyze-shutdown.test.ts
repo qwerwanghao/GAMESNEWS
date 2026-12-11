@@ -34,8 +34,8 @@ const provider = await stub(async (_hit, request) => {
   if (step === "understand" && active.writingAnswer) { active.writingAsked!.open(); await active.writingAnswer.promise; }
   const content = step === "prefilter" ? { label: "PASS", reason: "New game announced" }
     : step === "score" ? { attentionScore: SELECTING_SCORE }
-      : step === "structure" ? { category: "game-releases", tags: ["新作公布"], subjects: [], fact: { title: "新作公布" } }
-        : { itemType: "game_release", authorRole: "principal", tags: ["新作公布"], editorialJudgment: "新作有明确的实机演示", titleZh: `新作公布 ${T}`, summaryZh: "新作公布并提供了评测和价格。" };
+      : step === "structure" ? { category: "releases", subtype: "新作公布", platforms: [], topics: [], subjects: [], fact: { title: "新作公布" } }
+        : { itemType: "game_release", authorRole: "principal", editorialJudgment: "新作有明确的实机演示", titleZh: `新作公布 ${T}`, summaryZh: "新作公布并提供了评测和价格。" };
   return { id: `stub-${active.calls.length}`, choices: [{ message: { content: JSON.stringify(content) } }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } };
 });
 const children = new Set<ReturnType<typeof spawn>>();

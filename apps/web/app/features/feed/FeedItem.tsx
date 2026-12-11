@@ -8,7 +8,7 @@ import { pickLocalized } from "@gamesnews/contracts/locale";
 import { Link } from "react-router";
 import { IntentLink } from "../../components/ui/IntentLink";
 import type { GroupInfo, FeedItemSummary, TimelineFilters } from "@gamesnews/contracts/site";
-import { categoryLabel, localizeTag } from "@gamesnews/contracts/taxonomy";
+import { categoryLabel, isRedundantCardTag, localizeTag } from "@gamesnews/contracts/taxonomy";
 import { itemCopy } from "@gamesnews/site";
 import { CnSourceBadge, SameEventBadge, SelectedBadge } from "../../components/ui/Badge";
 import { ScoreLabel } from "../../components/ui/Score";
@@ -42,7 +42,9 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
     onOpen?.(item.id);
   };
   const showSources = !!group && (group.additionalSourceCount > 0 || group.reportCount > 1);
-  const tags = showTags ? item.tags.slice(0, 3) : [];
+  const tags = showTags
+    ? item.tags.filter((tag, index) => !(index === 0 && isRedundantCardTag(item.category, tag, lang))).slice(0, 3)
+    : [];
   const titleText = itemTitle(item, lang);
   const summaryText = itemSummary(item, lang);
   const reasonText = itemReason(item, lang);

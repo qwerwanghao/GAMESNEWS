@@ -59,7 +59,7 @@ async function report(r: Report): Promise<string> {
   });
   await sql`UPDATE articles SET discovered_at = ${r.at}, timeline_at = ${r.at}, grouped_at = now() WHERE id = ${articleId}`;
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected, subjects, tags)
-            VALUES (${articleId}, 1, 'rule', 'pass', ${r.category ?? "game-releases"}, ${r.title}, ${`摘要 ${n}`}, ${r.score ?? 80}, ${r.selected ?? true}, ${r.subjects ?? []}, ${[r.category === "game-updates" ? "游戏更新" : r.category === "platform-offers" ? "平台动态" : r.category === "tip" ? "攻略" : r.category === "industry" ? "行业动态" : r.category === "opinion" ? "评测" : "游戏发售", ...(r.tags ?? [])]})`;
+            VALUES (${articleId}, 1, 'rule', 'pass', ${r.category ?? "releases"}, ${r.title}, ${`摘要 ${n}`}, ${r.score ?? 80}, ${r.selected ?? true}, ${r.subjects ?? []}, ${[r.category === "updates" ? "版本更新" : r.category === "deals" ? "折扣促销" : r.category === "hardware" ? "平台功能" : r.category === "industry" ? "行业动态" : r.category === "reviews" ? "评测实测" : "游戏发售", ...(r.tags ?? [])]})`;
   if (r.fact) await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${r.fact}, ${articleId}, 'report')`;
   await publishArticle(articleId, { releasedAt: new Date(r.at.getTime() + 60_000) });
   return articleId;
@@ -127,11 +127,11 @@ test("a company topic takes the articles about it, not the ones that only mentio
 
 test("an article page says which of its tags are a topic's own", async () => {
   // A direction's or a form's tags, and the tag cards show for a company (its subject tag is never shown).
-  const id = await report({ at: hoursAgo(3), title: `PlayStation 发布跨平台联机游戏 ${T}`, subjects: ["playstation", "valve"], tags: ["跨平台", "DLC", "PlayStation", "Steam", "框架"] });
+  const id = await report({ at: hoursAgo(3), title: `PlayStation 发布跨平台联机游戏 ${T}`, subjects: ["playstation", "valve"], tags: ["跨平台", "DLC/资料片", "PlayStation", "Steam", "框架"] });
   const res = await app.inject({ method: "GET", url: `/api/site/items/${id}` });
   const body = JSON.parse(res.body) as { tags: string[]; tagTopics: Record<string, string>; topics: Array<{ slug: string }> };
-  assert.deepEqual(body.tags, ["游戏发售", "跨平台", "DLC", "PlayStation", "Steam", "框架"]);
-  assert.deepEqual(body.tagTopics, { "游戏发售": "releases", "跨平台": "multiplayer", "DLC": "updates", PlayStation: "playstation", Steam: "valve" });
+  assert.deepEqual(body.tags, ["游戏发售", "跨平台", "DLC/资料片", "PlayStation", "Steam", "框架"]);
+  assert.deepEqual(body.tagTopics, { "游戏发售": "releases", "跨平台": "multiplayer", "DLC/资料片": "updates", PlayStation: "playstation", Steam: "valve" });
   // The company its title does not name is a topic of the tag, not of the article.
   assert.deepEqual(body.topics.map((t) => t.slug), ["playstation", "multiplayer", "releases", "updates"]);
 });
@@ -148,7 +148,7 @@ test("renaming a company topic keeps its old full name usable for search", async
 test("a story page names the topics of its reports", async () => {
   const launch = await story(`跨平台联机游戏 V2 发布 ${T}`);
   await report({ source: OFFICIAL, at: hoursAgo(26), title: `跨平台联机游戏 V2 发布 ${T}`, tags: ["跨平台"], fact: await fact(launch.id, "发布 V2") });
-  assert.deepEqual(await topicsOfStory(launch.id), [{ slug: "multiplayer", name: "多人联机", nameEn: "Multiplayer" }, { slug: "releases", name: "新作与发售", nameEn: "Releases & Reveals" }]);
+  assert.deepEqual(await topicsOfStory(launch.id), [{ slug: "multiplayer", name: "多人联机", nameEn: "Multiplayer" }, { slug: "releases", name: "新作发售", nameEn: "Releases" }]);
 });
 
 test("withdrawn articles stay out of lists and counts", async () => {

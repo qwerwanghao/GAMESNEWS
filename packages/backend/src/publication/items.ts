@@ -1,9 +1,7 @@
 // Public read layer, item level. Every exit (site API, v1, RSS, MCP, sitemap) reads
 // items through these columns and views; which rows are public is decided by scope.ts.
 import { detectSourceLanguage } from "@gamesnews/contracts/locale";
-import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PublicApiCategoryKey, type SectionKey } from "@gamesnews/contracts/taxonomy";
-import { HARDWARE_EXCLUDE_PATTERN, HARDWARE_TITLE_PATTERN, isHardwareReport } from "@gamesnews/industry/discovery";
-import { isSectionKey, sectionRule } from "@gamesnews/industry/sections";
+import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PublicApiCategoryKey } from "@gamesnews/contracts/taxonomy";
 import { STORY_INDEX_MIN_REPORTS, type FeedItemSummary, type ItemSummary, type MediaView, type XPostView } from "@gamesnews/contracts/site";
 import { POLICY } from "@gamesnews/site";
 import { sql, type Db } from "../db.ts";
@@ -110,14 +108,7 @@ export function publicCategoryCondition(category: PublicApiCategoryKey | null | 
 
 export function tagCondition(tag: string | null | undefined) {
   if (!tag) return sql``;
-  if (tag === "游戏硬件") return sql`AND (p.tags @> ${[tag]}::text[] OR (p.title ~* ${HARDWARE_TITLE_PATTERN} AND p.title !~* ${HARDWARE_EXCLUDE_PATTERN}))`;
   return sql`AND p.tags @> ${[tag]}::text[]`;
-}
-
-/** The website's one-level section filter: mutually exclusive buckets over editorial categories. */
-export function sectionCondition(section: SectionKey | null | undefined) {
-  if (!section || !isSectionKey(section)) return sql``;
-  return sql`AND p.category IN ${sql([...sectionRule(section).categories])}`;
 }
 
 function mediaView(m: StoredMedia, mode: "card" | "thumb" | "full" = "thumb", responsive = false): MediaView | null {
@@ -228,8 +219,7 @@ export function toItemSummary(row: ItemRow): ItemSummary {
     discoveredAt: row.discovered_at.toISOString(),
     timelineAt: row.timeline_at.toISOString(),
     category: (row.category as CategoryKey | null) ?? null,
-    // A hardware report is not an esports story, even when the model tagged it as one.
-    tags: isHardwareReport(row.title, row.tags) ? displayTags(row.tags).filter((t) => t !== "电竞") : displayTags(row.tags),
+    tags: displayTags(row.tags),
     score: row.score === null ? null : Math.round(Number(row.score)),
     selected: row.selected,
     channel: row.channel,

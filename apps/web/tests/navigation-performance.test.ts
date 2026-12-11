@@ -45,13 +45,13 @@ const api=fakeApi((url,res,req)=>{
   if(p==='/api/site/timeline'){
     res.setHeader('X-Accel-Expires','@'+(Math.floor(Date.now()/1000)+ttl));
     const category=url.searchParams.get('category');
-    const section=url.searchParams.get('section');
-    const shown={...item,title:section?'分类 '+section:category?'分类 '+category:'性能检查文章'};
+    const channel=url.searchParams.get('channel')||'all';
+    const shown={...item,title:category?'分类 '+category+(channel==='firstParty'?' official':''):'性能检查文章'};
     if(url.searchParams.get('tag')==='long-reading'){
       const cards=Array.from({length:180},(_,i)=>({key:'long-'+i,anchorAt:i<60?at:'2026-10-03T08:00:00.000Z',item:{...item,id:'long-'+i,title:'长列表文章 '+i,summary:'用于核实深处阅读返回的固定摘要。'.repeat(3)},group:null}));
       return {filters:{channel:'all',category:null,tag:'long-reading'},cards,nextCursor:null,hot:null,dayCounts:{'2026-10-04':60,'2026-10-03':120}};
     }
-    return {filters:{channel:'all',category,tag:null},cards:[{key:shown.id,anchorAt:at,item:shown,group:null}],nextCursor:null,hot:null,dayCounts:{'2026-10-04':1}};
+    return {filters:{channel,category,tag:null},cards:[{key:shown.id,anchorAt:at,item:shown,group:null}],nextCursor:null,hot:null,dayCounts:{'2026-10-04':1}};
   }
   if(p==='/api/site/pool'){
     const page=Number(url.searchParams.get('page')||1);
@@ -59,7 +59,10 @@ const api=fakeApi((url,res,req)=>{
     const category=url.searchParams.get('category');
     const channel=url.searchParams.get('channel')||'all';
     const q=url.searchParams.get('q');
-    return {filters:{channel,category,tag,q,tab:'time'},items:[{...item,title:tag?'兴趣 '+tag:'全部第 '+page+' 页'}],page,pageCount:3,total:3,todayCount:1,freshness:at};
+    const poolItem=category==='updates'&&!tag&&!q
+      ? {...item,title:'更新条目',category:'updates',tags:['版本更新','DLC/资料片','PC']}
+      : {...item,title:tag?'兴趣 '+tag:'全部第 '+page+' 页'};
+    return {filters:{channel,category,tag,q,tab:'time'},items:[poolItem],page,pageCount:3,total:3,todayCount:1,freshness:at};
   }
   if(p==='/api/site/items/navigation-fixture')return detail;
   if(p==='/api/site/items/navigation-fixture/original')return {...detail,body:{zh:null,original:'<p>Original fixture</p>',zhKind:null,complete:true},bodyLanguage:'original'};
@@ -92,16 +95,17 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
       await expect(page.getByRole('navigation',{name:'按平台找全部动态'})).toHaveCount(0);
       if(viewport.width>=1024){
         const sections=page.getByRole('navigation',{name:'Filter'});
-        for(const label of ['All','Releases','Updates','Deals & Subs','Hardware','Industry','Reviews','Official'])
+        for(const label of ['All','Releases','Updates','Deals & Subs','Hardware','Industry','Reviews'])
           await expect(sections.getByRole('link',{name:label,exact:true})).toBeVisible();
-        for(const removed of ['大厂新作','游戏推荐','游戏攻略','一手'])
+        await expect(page.locator('a[data-official-toggle]')).toHaveText('Official only');
+        for(const removed of ['Official','大厂新作','游戏推荐','游戏攻略','一手'])
           await expect(sections.getByRole('link',{name:removed,exact:true})).toHaveCount(0);
       }else{
         await page.getByRole('button',{name:/^Filter/}).click();
         const sheet=page.getByRole('dialog');
-        for(const label of ['Any','Releases','Updates','Deals & Subs','Hardware','Industry','Reviews','Official'])
+        for(const label of ['Official only','Any','Releases','Updates','Deals & Subs','Hardware','Industry','Reviews'])
           await expect(sheet.getByRole('link',{name:label,exact:true})).toBeVisible();
-        for(const removed of ['大厂新作','游戏推荐','游戏攻略','一手','PC'])
+        for(const removed of ['Official','大厂新作','游戏推荐','游戏攻略','一手','PC'])
           await expect(sheet.getByRole('link',{name:removed,exact:true})).toHaveCount(0);
         await sheet.getByRole('button',{name:'Close'}).click();
       }
@@ -111,35 +115,61 @@ test('interest shortcuts are visible on desktop and phone and open all matching 
         await page.getByRole('button',{name:/^Filter/}).click();
         await page.getByRole('dialog').getByRole('link',{name:'Hardware',exact:true}).click();
       }
-      await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('platform');
+      await expect.poll(()=>new URL(page.url()).searchParams.get('category')).toBe('hardware');
+      if(viewport.width>=1024){
+        await page.locator('a[data-official-toggle]').click();
+      }else{
+        await page.getByRole('button',{name:/^Filter/}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'Official only',exact:true}).click();
+      }
+      await expect.poll(()=>new URL(page.url()).searchParams.get('channel')).toBe('firstParty');
+      assert.equal(new URL(page.url()).searchParams.get('category'),'hardware');
+      await expect(page.getByRole('link',{name:'分类 hardware official',exact:true})).toBeVisible();
       if(viewport.width>=1024){
         await page.getByRole('navigation',{name:'Filter'}).getByRole('link',{name:'Industry',exact:true}).click();
       }else{
         await page.getByRole('button',{name:/^Filter/}).click();
         await page.getByRole('dialog').getByRole('link',{name:'Industry',exact:true}).click();
       }
-      await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('industry');
+      await expect.poll(()=>new URL(page.url()).searchParams.get('category')).toBe('industry');
+      assert.equal(new URL(page.url()).searchParams.get('channel'),'firstParty');
+      if(viewport.width>=1024){
+        await page.locator('a[data-official-toggle]').click();
+      }else{
+        await page.getByRole('button',{name:/^Filter/}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'Official only',exact:true}).click();
+      }
+      await expect.poll(()=>new URL(page.url()).searchParams.has('channel')).toBe(false);
+      assert.equal(new URL(page.url()).searchParams.get('category'),'industry');
       if(viewport.width>=1024){
         await page.getByRole('navigation',{name:'Filter'}).getByRole('link',{name:'Releases',exact:true}).click();
       }else{
         await page.getByRole('button',{name:/^Filter/}).click();
         await page.getByRole('dialog').getByRole('link',{name:'Releases',exact:true}).click();
       }
-      await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('releases');
+      await expect.poll(()=>new URL(page.url()).searchParams.get('category')).toBe('releases');
     }finally{await context.close();}
   }
 });
 
-test('search from a filtered feed keeps tag and category on desktop and phone',async()=>{
+test('search from a filtered feed keeps tag and category on desktop and phone and cards dedupe redundant category tag',async()=>{
   for(const [browser,viewport] of [[chrome,{width:1440,height:900}],[safari,{width:390,height:844}]] as const){
     const context=await browser.newContext({viewport});const page=await context.newPage();
     try{
-      await visit(page,origin+'/all?tag='+encodeURIComponent('游戏硬件')+'&category=platform-offers');
+      if(viewport.width>=1024){
+        await visit(page,origin+'/all?category=updates');
+        const card=page.locator('article[data-item-id="navigation-fixture"]');
+        await expect(card.getByRole('link',{name:'更新条目',exact:true})).toBeVisible();
+        await expect(card.getByRole('link',{name:'#Update',exact:true})).toHaveCount(0);
+        await expect(card.getByRole('link',{name:'#DLC & Expansion',exact:true})).toBeVisible();
+        await expect(card.getByRole('link',{name:'#PC',exact:true})).toBeVisible();
+      }
+      await visit(page,origin+'/all?tag='+encodeURIComponent('硬件新品')+'&category=hardware');
       if(viewport.width<500) await page.getByRole('link',{name:'Clear tag: Hardware'}).click();
       else await page.getByRole('link',{name:'Clear tag',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.has('tag')).toBe(false);
-      assert.equal(new URL(page.url()).searchParams.get('category'),'platform-offers');
-      await visit(page,origin+'/all?tag='+encodeURIComponent('游戏硬件')+'&category=platform-offers');
+      assert.equal(new URL(page.url()).searchParams.get('category'),'hardware');
+      await visit(page,origin+'/all?tag='+encodeURIComponent('硬件新品')+'&category=hardware');
       if(viewport.width<500){
         await page.getByRole('button',{name:'Search',exact:true}).click();
         const dialog=page.getByRole('dialog',{name:'Search'});
@@ -151,31 +181,31 @@ test('search from a filtered feed keeps tag and category on desktop and phone',a
       }
       await expect.poll(()=>new URL(page.url()).searchParams.get('q')).toBe('显卡');
       const params=new URL(page.url()).searchParams;
-      assert.equal(params.get('tag'),'游戏硬件');
-      assert.equal(params.get('category'),'platform-offers');
+      assert.equal(params.get('tag'),'硬件新品');
+      assert.equal(params.get('category'),'hardware');
       if(viewport.width>=500){
         await page.getByRole('link',{name:'Clear tag',exact:true}).click();
         await expect.poll(()=>new URL(page.url()).searchParams.has('tag')).toBe(false);
         assert.equal(new URL(page.url()).searchParams.get('q'),'显卡');
-        assert.equal(new URL(page.url()).searchParams.get('category'),'platform-offers');
+        assert.equal(new URL(page.url()).searchParams.get('category'),'hardware');
       }
     }finally{await context.close();}
   }
 });
 
-test('static tag browsing keeps exact tags while combining categories and searches',async()=>{
+test('static tag browsing keeps exact tags while combining categories, official toggle, and searches',async()=>{
   const script=await readFile(new URL('../../../deploy/pages/static.js',import.meta.url),'utf8');
   const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="http://snapshot.invalid/"></head>
   <body data-snapshot-view="search"><main id="main"><div><div class="pb-6">
     <header data-phone-bar><button type="button" aria-label="筛选">筛选</button><button type="button" aria-label="搜索">搜索</button></header>
-    <h1>All</h1><nav aria-label="Filter"><a href="/all/">All</a><a href="/filtered/all/s-offers/">Deals &amp; Subs</a><a href="/filtered/all/s-platform/">Hardware</a></nav>
+    <h1>All</h1><nav aria-label="Filter"><a href="/all/">All</a><a href="/filtered/all/deals/">Deals &amp; Subs</a><a href="/filtered/all/hardware/">Hardware</a></nav><a href="/filtered/all/first-party/" data-official-toggle="">Official only</a>
     <form role="search"><input id="site-search"></form><p data-search-status></p><div data-search-results></div>
   </div></div></main><script charset="utf-8" src="/static.js"></script></body></html>`;
   const rows=[
-    {id:'hardware',title:'显卡驱动更新',summary:'更新',category:'platform-offers',tags:['游戏硬件'],section:'platform',day:'2026-10-04',available:true},
-    {id:'offers-b2g1',title:'Amazon 买二送一游戏促销',summary:'条件优惠',category:'game-offers',tags:['优惠','PC'],section:'offers',day:'2026-10-04',available:true},
-    {id:'offer',title:'游戏限免',summary:'限时免费',category:'game-releases',tags:['限时免费'],section:'releases',day:'2026-10-04',available:true},
-    {id:'not-tagged',title:'限时免费试玩',summary:'仅标题提及',category:'game-releases',tags:[],section:'releases',day:'2026-10-04',available:true},
+    {id:'hardware',title:'显卡驱动更新',summary:'更新',category:'hardware',tags:['系统与驱动'],day:'2026-10-04',available:true,channel:'news',firstParty:false},
+    {id:'offers-b2g1',title:'Amazon 买二送一游戏促销',summary:'条件优惠',category:'deals',tags:['折扣促销','PC'],day:'2026-10-04',available:true,channel:'news',firstParty:false},
+    {id:'offer',title:'游戏限免',summary:'限时免费',category:'deals',tags:['限时免费'],day:'2026-10-04',available:true,channel:'news',firstParty:true},
+    {id:'not-tagged',title:'限时免费试玩',summary:'仅标题提及',category:'releases',tags:['测试/试玩'],day:'2026-10-04',available:true,channel:'news',firstParty:false},
   ];
   for(const [browser,viewport] of [[chrome,{width:1440,height:900}],[safari,{width:390,height:844}]] as const){
     const context=await browser.newContext({viewport});const page=await context.newPage();
@@ -201,12 +231,12 @@ test('static tag browsing keeps exact tags while combining categories and search
         await page.getByRole('button',{name:'筛选'}).click();
         await page.getByRole('dialog').getByRole('link',{name:'Hardware',exact:true}).click();
       }else await page.getByRole('navigation',{name:'Filter'}).getByRole('link',{name:'Hardware',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('platform');
+      await expect.poll(()=>new URL(page.url()).searchParams.get('category')).toBe('hardware');
       assert.equal(new URL(page.url()).searchParams.get('tag'),'限时免费');
       await expect(results.getByRole('link',{name:'显卡驱动更新'})).toHaveCount(0);
       await page.getByRole('link',{name:'Clear tag',exact:true}).click();
-      await expect.poll(()=>new URL(page.url()).pathname).toBe('/filtered/all/s-platform/');
-      await page.goto('http://snapshot.invalid/search/?tag='+encodeURIComponent('限时免费')+'&section=platform');
+      await expect.poll(()=>new URL(page.url()).pathname).toBe('/filtered/all/hardware/');
+      await page.goto('http://snapshot.invalid/search/?tag='+encodeURIComponent('限时免费')+'&category=hardware');
       await expect(results.getByRole('link',{name:'显卡驱动更新'})).toHaveCount(0);
       if(viewport.width<500){
         await page.getByRole('button',{name:'搜索',exact:true}).click();
@@ -215,23 +245,33 @@ test('static tag browsing keeps exact tags while combining categories and search
         await dialog.getByRole('searchbox').press('Enter');
         await expect.poll(()=>new URL(page.url()).searchParams.get('q')).toBe('显卡');
         assert.equal(new URL(page.url()).searchParams.get('tag'),'限时免费');
-        assert.equal(new URL(page.url()).searchParams.get('section'),'platform');
+        assert.equal(new URL(page.url()).searchParams.get('category'),'hardware');
       }else await page.locator('#site-search').fill('显卡');
       await expect(page.locator('[data-search-status]')).toContainText('No matching news found');
       await page.getByRole('link',{name:'Clear tag',exact:true}).click();
       await expect.poll(()=>new URL(page.url()).searchParams.has('tag')).toBe(false);
       assert.equal(new URL(page.url()).searchParams.get('q'),'显卡');
-      assert.equal(new URL(page.url()).searchParams.get('section'),'platform');
-      await page.goto('http://snapshot.invalid/search/?section=offers');
-      await expect(page.locator('[data-search-status]')).toContainText('1 result · archived news');
+      assert.equal(new URL(page.url()).searchParams.get('category'),'hardware');
+      await page.goto('http://snapshot.invalid/search/?category=deals');
+      await expect(page.locator('[data-search-status]')).toContainText('2 results · archived news');
       await expect(results.getByRole('link',{name:'Amazon 买二送一游戏促销'})).toBeVisible();
+      await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
       if(viewport.width<500){
-        await page.goto('http://snapshot.invalid/filtered/all/s-platform/');
+        await page.getByRole('button',{name:'筛选'}).click();
+        await page.getByRole('dialog').getByRole('link',{name:'Official only',exact:true}).click();
+      }else await page.locator('a[data-official-toggle]').click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get('channel')).toBe('firstParty');
+      assert.equal(new URL(page.url()).searchParams.get('category'),'deals');
+      await expect(page.locator('[data-search-status]')).toContainText('1 result · archived news');
+      await expect(results.getByRole('link',{name:'游戏限免'})).toBeVisible();
+      await expect(results.getByRole('link',{name:'Amazon 买二送一游戏促销'})).toHaveCount(0);
+      if(viewport.width<500){
+        await page.goto('http://snapshot.invalid/filtered/all/hardware/');
         await page.getByRole('button',{name:'搜索',exact:true}).click();
         await page.getByRole('dialog').getByRole('searchbox').fill('显卡');
         await page.getByRole('dialog').getByRole('searchbox').press('Enter');
         await expect.poll(()=>new URL(page.url()).searchParams.get('q')).toBe('显卡');
-        assert.equal(new URL(page.url()).searchParams.get('section'),'platform');
+        assert.equal(new URL(page.url()).searchParams.get('category'),'hardware');
       }
     }finally{await context.close();}
   }
@@ -260,7 +300,7 @@ test('SSR list and visited query variants return offline without another read',a
     await context.setOffline(true);
     await page.goBack();
     await expect(page.getByRole('link',{name:'分类 releases',exact:true})).toBeVisible({timeout:1500});
-    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',origin+'/?section=releases');
+    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',origin+'/?category=releases');
   }finally{await context.close();}
 });
 

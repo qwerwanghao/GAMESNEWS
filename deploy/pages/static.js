@@ -17,19 +17,20 @@
  *   sourceLanguage?: "zh" | "en" | "other";
  *   source?: string;
  *   category?: string;
- *   section?: string | null;
  *   tags?: string[];
  *   tagsEn?: string[];
  *   channel?: string;
  *   firstParty?: boolean;
+ *   firstPartyOnly?: boolean;
  *   selected?: boolean;
  *   day?: string;
  *   original?: string | null;
  *   available?: boolean;
  *   image?: SnapshotImage | null;
  * }} SnapshotItem
- * @typedef {{ cards: Record<string, { html?: string; htmlZh?: string }>; days: Record<string, string | { en: string; zh?: string }> }} SearchFeed
- * @typedef {{ id: string; title: string; titleEn?: string | null; sourceLanguage?: "zh" | "en" | "other" | null; source: string; original?: string | null; available?: boolean }} GroupReport
+ * @typedef {{ id: string; source: string; category?: string | null; channel?: string; firstParty?: boolean; tags?: string[] }} GroupReportMeta
+ * @typedef {{ cards: Record<string, { html?: string; htmlZh?: string }>; days: Record<string, string | { en: string; zh?: string }>; groups?: Record<string, GroupReportMeta[]> }} SearchFeed
+ * @typedef {{ id: string; title: string; titleEn?: string | null; sourceLanguage?: "zh" | "en" | "other" | null; source: string; original?: string | null; available?: boolean; category?: string | null; channel?: string; firstParty?: boolean; tags?: string[] }} GroupReport
  * @typedef {{ reports: GroupReport[] }} GroupReportsData
  */
 
@@ -420,7 +421,6 @@
   /** @param {string} key */
   function filterParam(key) {
     if (key === "first-party") return { name: "channel", value: "firstParty" };
-    if (key.startsWith("s-")) return { name: "section", value: key.slice(2) };
     return { name: "category", value: key };
   }
 
@@ -431,7 +431,7 @@
       : current.pathname.replace(/^\/+/, "");
     const filtered = path.match(/^filtered\/(all|selected)\/([^/]+)\//);
     const params = new URLSearchParams();
-    for (const name of ["channel", "category", "section", "tag", "q"]) {
+    for (const name of ["channel", "category", "tag", "q"]) {
       const value = current.searchParams.get(name)?.trim();
       if (value && (name !== "channel" || value !== "all")) params.set(name, value);
     }
@@ -456,8 +456,7 @@
       if (page !== undefined && page > 1) query.set("page", String(page));
       return url(`search/?${query}`);
     }
-    const slug = params.has("section") ? `s-${params.get("section")}`
-      : params.get("category") || (channel === "firstParty" ? "first-party" : "");
+    const slug = params.get("category") || (channel === "firstParty" ? "first-party" : "");
     return url(slug ? `filtered/${scope}/${encodeURIComponent(slug)}/` : scope === "selected" ? "" : "all/");
   }
 
@@ -468,11 +467,19 @@
    */
   function tabHref(scope, params, key) {
     const next = new URLSearchParams(params);
-    for (const name of ["section", "category", "channel"]) next.delete(name);
-    if (key) {
-      const { name, value } = filterParam(key);
-      next.set(name, value);
-    }
+    next.delete("category");
+    if (key) next.set("category", key);
+    return feedHref(scope, next);
+  }
+
+  /**
+   * @param {string} scope
+   * @param {URLSearchParams} params
+   */
+  function officialToggleHref(scope, params) {
+    const next = new URLSearchParams(params);
+    if (next.get("channel") === "firstParty") next.delete("channel");
+    else next.set("channel", "firstParty");
     return feedHref(scope, next);
   }
 
@@ -558,6 +565,63 @@
     return article;
   }
 
+  /**
+   * @template {GroupReportMeta} T
+   * @param {T[]} reports
+   * @param {string} parentId
+   * @param {{ category?: string; channel?: string; tag?: string }} filters
+   * @returns {T[]}
+   */
+  function filterGroupReports(reports, parentId, filters) {
+    const activeCategory = filters.category || "";
+    const activeChannel = filters.channel || "";
+    const activeTag = filters.tag || "";
+    const hasFilter = !!(activeCategory || (activeChannel && activeChannel !== "all") || activeTag);
+    return reports.filter((report) => {
+      if (report.id === parentId) return false;
+      if (!hasFilter) return true;
+      if (activeCategory && report.category !== activeCategory) return false;
+      if (activeChannel && activeChannel !== "all" && (activeChannel === "firstParty" ? report.firstParty !== true : report.channel !== activeChannel)) return false;
+      if (activeTag && !(Array.isArray(report.tags) && report.tags.includes(activeTag))) return false;
+      return true;
+    });
+  }
+
+  /**
+   * @param {DocumentFragment} fragment
+   * @param {string} itemIdValue
+   * @param {string} itemSource
+   * @param {{ category?: string; channel?: string; tag?: string }} filters
+   * @param {Record<string, GroupReportMeta[]>} feedGroups
+   * @param {SiteLang} lang
+   */
+  function syncCardGroupButtons(fragment, itemIdValue, itemSource, filters, feedGroups, lang) {
+    const activeChannel = filters.channel && filters.channel !== "all" ? filters.channel : "";
+    if (!filters.category && !activeChannel && !filters.tag) return;
+    fragment.querySelectorAll("button[data-snapshot-group]").forEach((button) => {
+      if (!(button instanceof HTMLButtonElement)) return;
+      const groupKey = button.dataset.snapshotGroup;
+      const members = groupKey ? feedGroups[groupKey] : undefined;
+      if (!Array.isArray(members)) return;
+      const others = filterGroupReports(members, itemIdValue, filters);
+      if (!others.length) {
+        const wrapper = button.parentElement?.parentElement;
+        if (wrapper && wrapper.matches("div.mt-2")) wrapper.remove();
+        else button.remove();
+        return;
+      }
+      const selfSource = members.find((r) => r.id === itemIdValue)?.source || itemSource || "";
+      const additionalSourceCount = new Set(others.filter((r) => r.source !== selfSource).map((r) => r.source)).size;
+      const reportCount = others.length + 1;
+      const label = additionalSourceCount > 0
+        ? (lang === "zh" ? `另外 ${additionalSourceCount} 家也报道了` : `${additionalSourceCount} more ${additionalSourceCount === 1 ? "source" : "sources"}`)
+        : (lang === "zh" ? `${reportCount} 篇报道` : `${reportCount} articles`);
+      const textNode = [...button.childNodes].find((child) => child.nodeType === Node.TEXT_NODE && (child.textContent || "").trim());
+      if (textNode) textNode.textContent = label;
+      else button.prepend(document.createTextNode(label));
+    });
+  }
+
   let searchRender = 0;
   async function searchCollection() {
     const token = ++searchRender;
@@ -584,7 +648,7 @@
     /** @type {SnapshotItem[]} */
     let entries;
     /** @type {SearchFeed} */
-    let feed = { cards: {}, days: {} };
+    let feed = { cards: {}, days: {}, groups: {} };
     // Pre-rendered list cards are an optional visual enhancement; search still works from the index alone.
     const feedPromise = fetch(url("search-feed.json"), { credentials: "omit" })
       .then((r) => (r.ok ? r.json() : null))
@@ -592,9 +656,10 @@
         ? {
             cards: data.cards && typeof data.cards === "object" ? data.cards : {},
             days: data.days && typeof data.days === "object" ? data.days : {},
+            groups: data.groups && typeof data.groups === "object" ? data.groups : {},
           }
-        : { cards: {}, days: {} }))
-      .catch(() => ({ cards: {}, days: {} }));
+        : { cards: {}, days: {}, groups: {} }))
+      .catch(() => ({ cards: {}, days: {}, groups: {} }));
     try {
       [entries, feed] = await Promise.all([index(), feedPromise]);
     } catch {
@@ -609,15 +674,16 @@
     let query = params.get("q") || "";
     const tag = params.get("tag") || "";
     const category = params.get("category") || "";
-    const section = params.get("section") || "";
     const channel = params.get("channel") || "";
     const heading = page.querySelector("h1");
     /** @type {HTMLAnchorElement | null} */
     let clearTag = null;
+    let displayTagHeading = tag;
     if (tag) {
       const firstTagged = entries.find((item) => (item.tags || []).includes(tag));
       const tagIdx = firstTagged?.tags?.indexOf(tag) ?? -1;
       const displayTag = lang === "en" && tagIdx >= 0 ? (firstTagged?.tagsEn?.[tagIdx] || tag) : tag;
+      displayTagHeading = displayTag;
       const notice = node("p", "snapshot-search-status", `${lang === "zh" ? "当前标签：" : "Tag: "}#${displayTag} · `);
       notice.dataset.snapshotSearchTag = "";
       clearTag = node("a", "", lang === "zh" ? "取消标签" : "Clear tag");
@@ -630,6 +696,7 @@
         const match = new URL(link.href).pathname.match(/\/filtered\/(?:all|selected)\/([^/]+)\//);
         return { link, key: match?.[1] || "" };
       });
+    const officialToggle = page.querySelector("a[data-official-toggle]");
     const scopeLinks = [...page.querySelectorAll('nav[aria-label="Feed view"] a[href], nav[aria-label="看精选或全部"] a[href]')]
       .filter((el) => el instanceof HTMLAnchorElement)
       .map((link) => ({ link, key: feedLocation(new URL(link.href)).scope }));
@@ -645,7 +712,25 @@
       }
       for (const { link, key } of filterLinks) {
         link.href = tabHref(scope, params, key);
-        activateTab(link, key === (channel === "firstParty" ? "first-party" : section ? `s-${section}` : category));
+        activateTab(link, key === category);
+      }
+      if (officialToggle instanceof HTMLAnchorElement) {
+        officialToggle.href = officialToggleHref(scope, params);
+        const isOfficial = channel === "firstParty";
+        if (isOfficial) officialToggle.setAttribute("aria-current", "true");
+        else officialToggle.removeAttribute("aria-current");
+        officialToggle.className = `inline-flex h-11 shrink-0 select-none items-center gap-1.5 whitespace-nowrap rounded-full border pl-2.5 pr-3.5 text-[13px] font-medium transition-colors duration-150 active:scale-[0.98] lg:h-[42px] ${
+          isOfficial
+            ? "border-accent/35 bg-accent-soft text-accent"
+            : "border-line-soft bg-well text-ink-2 hover:border-line-strong hover:text-ink"
+        }`;
+        const dot = officialToggle.querySelector("span[aria-hidden]");
+        if (dot) {
+          dot.className = `inline-flex size-4 items-center justify-center rounded-full border transition-colors duration-150 ${
+            isOfficial ? "border-accent bg-accent text-accent-contrast" : "border-line-strong bg-surface"
+          }`;
+          dot.innerHTML = isOfficial ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>' : "";
+        }
       }
       for (const { link, key } of scopeLinks) {
         const next = new URLSearchParams(params);
@@ -668,17 +753,19 @@
       desktop.value = mobile.value = query;
       updateLinks();
       const currentTab = filterLinks.find(({ link, key }) => key && link.getAttribute("aria-current") === "page")?.link;
+      const officialHeading = channel === "firstParty" ? L("Official", "官方公告") : "";
+      const filterHeading = [tag ? `#${displayTagHeading}` : "", currentTab?.textContent?.trim() || "", officialHeading].filter(Boolean).join(" · ");
       if (heading) {
         heading.textContent = query.trim()
           ? (lang === "zh" ? `搜索“${query.trim()}”` : `Search "${query.trim()}"`)
-          : tag ? `#${tag}` : currentTab?.textContent?.trim() || (lang === "zh" ? "搜索" : "Search");
+          : filterHeading || (lang === "zh" ? "搜索" : "Search");
       }
       const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-      const hasFilters = words.length || tag || category || channel || section;
+      const hasFilters = words.length || tag || category || channel;
       const matched = hasFilters ? entries.filter((item) => {
+        if (item.firstPartyOnly && channel !== "firstParty") return false;
         if (scope === "selected" && !item.selected) return false;
         if (category && item.category !== category) return false;
-        if (section && item.section !== section) return false;
         if (channel && (channel === "firstParty" ? !item.firstParty : item.channel !== channel)) return false;
         if (tag && !(item.tags || []).includes(tag)) return false;
         const text = [
@@ -718,7 +805,9 @@
           const cardHtml = lang === "zh" ? (cardEntry?.htmlZh || cardEntry?.html) : cardEntry?.html;
           if (cardHtml) {
             const template = document.createElement("template"); template.innerHTML = cardHtml;
-            list.append(template.content.cloneNode(true));
+            const fragment = /** @type {DocumentFragment} */ (template.content.cloneNode(true));
+            syncCardGroupButtons(fragment, item.id, item.source || "", { category, channel, tag }, feed.groups || {}, lang);
+            list.append(fragment);
           } else {
             const row = node("li"); row.append(card(item, available)); list.append(row);
           }
@@ -836,6 +925,7 @@
         const rawQuery = input?.value ?? "";
         const words = rawQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
         displayed = words.length ? entries.filter((entry) => {
+          if (entry.firstPartyOnly) return false;
           const text = [
             entry.title, entry.titleEn, entry.summary, entry.summaryEn, entry.source, entry.reason, entry.reasonEn,
             ...(entry.tags || []), ...(entry.tagsEn || []),
@@ -987,20 +1077,25 @@
     } else if (kind === "filter") {
       const group = node("div", "snapshot-filter-list");
       const { params, scope } = feedLocation(new URL(location.href));
-      const activeFilter = params.get("channel") === "firstParty" ? "first-party" : params.get("section") ? `s-${params.get("section")}` : params.get("category") || "";
+      const activeCategory = params.get("category") || "";
+      const isOfficial = params.get("channel") === "firstParty";
+      const officialLink = node("a", `snapshot-filter-link${isOfficial ? " bg-accent-soft font-semibold text-accent" : ""}`, L("Official only", "只看官方"));
+      officialLink.setAttribute("data-official-toggle", "");
+      officialLink.href = officialToggleHref(scope, params);
+      if (isOfficial) officialLink.setAttribute("aria-current", "true");
+      group.append(officialLink);
       /** @type {Array<[string, string]>} */
-      const sectionFilters = [
+      const categoryFilters = [
         [L("Any", "不限"), ""],
-        [L("Releases", "新作发售"), "s-releases"],
-        [L("Updates", "版本更新"), "s-updates"],
-        [L("Deals & Subs", "优惠与订阅"), "s-offers"],
-        [L("Hardware", "游戏硬件"), "s-platform"],
-        [L("Industry", "行业与赛事"), "s-industry"],
-        [L("Reviews", "评测与深度"), "s-reviews"],
-        [L("Official", "官方公告"), "first-party"],
+        [L("Releases", "新作发售"), "releases"],
+        [L("Updates", "版本更新"), "updates"],
+        [L("Deals & Subs", "优惠与订阅"), "deals"],
+        [L("Hardware", "硬件与平台"), "hardware"],
+        [L("Industry", "行业与赛事"), "industry"],
+        [L("Reviews", "评测与深度"), "reviews"],
       ];
-      for (const [label, key] of sectionFilters) {
-        const on = key === activeFilter;
+      for (const [label, key] of categoryFilters) {
+        const on = key === activeCategory;
         const link = node("a", `snapshot-filter-link${on ? " bg-accent-soft font-semibold text-accent" : ""}`, label);
         link.href = tabHref(scope, params, key);
         if (on) link.setAttribute("aria-current", "true");
@@ -1055,7 +1150,14 @@
       }
       const data = await request;
       const lang = getLang();
-      const others = data.reports.filter((report) => report.id !== article.dataset.itemId);
+      const sp = document.body.dataset.snapshotView === "search" ? new URLSearchParams(location.search) : null;
+      const others = filterGroupReports(data.reports, article.dataset.itemId || "", sp
+        ? {
+            category: sp.get("category") || "",
+            channel: sp.get("channel") || "",
+            tag: sp.get("tag") || "",
+          }
+        : {});
       panel.replaceChildren();
       if (!others.length) panel.append(node("p", "snapshot-caption", L("No other reports.", "暂无其他报道。")));
       for (const report of others) {
