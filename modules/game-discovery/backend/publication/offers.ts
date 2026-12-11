@@ -7,10 +7,10 @@ import type {
   FreeOffer, OffersResponse, RegionalOffersView, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch,
 } from "../../contracts.ts";
 import { OFFERS } from "../../offers.ts";
-import { config } from "@aihot/backend/config";
-import { sql } from "@aihot/backend/db";
-import { logError } from "@aihot/backend/lib/log-error";
-import { imageView } from "@aihot/backend/publication/images";
+import { config } from "@gamesnews/backend/config";
+import { sql } from "@gamesnews/backend/db";
+import { logError } from "@gamesnews/backend/lib/log-error";
+import { imageView } from "@gamesnews/backend/publication/images";
 
 const snapshotPath = () => path.join(config.dataDir, "offers.json");
 

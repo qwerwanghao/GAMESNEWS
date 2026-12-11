@@ -1,24 +1,24 @@
 // 排行榜：覆盖 20 个完整游戏类型的 Steam 平台当前热销热度前十，芯片切换直看 Top 10。
-import type { SiteLang } from "@aihot/contracts/locale";
+import type { SiteLang } from "@gamesnews/contracts/locale";
 import type { GenreRankingGame, GenreRankingGroup, GenreRankingView, RankingsResponse } from "../../contracts.ts";
 import { translateSteamReviewLabel } from "../../rankings.ts";
-import { siteCopy } from "@aihot/site";
+import { siteCopy } from "@gamesnews/site";
 import { data as routeData, Link, useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "react-router";
-import { apiGet, cachedPage } from "@aihot/web/lib/api.server.ts";
-import { metaLang, t, useDocumentTitle, useLang } from "@aihot/web/lib/i18n.tsx";
+import { apiGet, cachedPage } from "@gamesnews/web/lib/api.server.ts";
+import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
 import { gameNewsHref } from "../game-links.ts";
-import { pageReuse } from "@aihot/web/lib/page-reuse.ts";
-import { fullDateTime } from "@aihot/web/lib/format.ts";
-import { pageMeta, titled } from "@aihot/web/lib/seo.ts";
-import { PhoneBar } from "@aihot/web/components/shell/PhoneBar.tsx";
-import { IntentLink } from "@aihot/web/components/ui/IntentLink.tsx";
-import { ContentImage } from "@aihot/web/components/ui/ContentImage.tsx";
-import { EmptyState } from "@aihot/web/components/ui/Page.tsx";
-import { IconChevronRight, IconExternal, IconGamepad, IconSearch } from "@aihot/web/components/icons.tsx";
-import type { Screen } from "@aihot/web/components/shell/screens.ts";
+import { pageReuse } from "@gamesnews/web/lib/page-reuse.ts";
+import { fullDateTime } from "@gamesnews/web/lib/format.ts";
+import { pageMeta, titled } from "@gamesnews/web/lib/seo.ts";
+import { PhoneBar } from "@gamesnews/web/components/shell/PhoneBar.tsx";
+import { IntentLink } from "@gamesnews/web/components/ui/IntentLink.tsx";
+import { ContentImage } from "@gamesnews/web/components/ui/ContentImage.tsx";
+import { EmptyState } from "@gamesnews/web/components/ui/Page.tsx";
+import { IconChevronRight, IconExternal, IconGamepad, IconSearch } from "@gamesnews/web/components/icons.tsx";
+import type { Screen } from "@gamesnews/web/components/shell/screens.ts";
 
 export const handle: Screen = { home: "me", name: "排行榜", nameEn: "Rankings" };
-export { pageHeaders as headers } from "@aihot/web/lib/api.server.ts";
+export { pageHeaders as headers } from "@gamesnews/web/lib/api.server.ts";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ params, request }: LoaderFunctionArgs) {

@@ -1,8 +1,8 @@
 // Duplicate reports of one news fact ("另外 N 家也报道了"). Members must pass the same visibility, pool
 // eligibility and parent-page filters as the card they open under.
-import { detectSourceLanguage } from "@aihot/contracts/locale";
-import type { CategoryKey, ChannelKey, SectionKey } from "@aihot/contracts/taxonomy";
-import type { GroupReportsResponse } from "@aihot/contracts/site";
+import { detectSourceLanguage } from "@gamesnews/contracts/locale";
+import type { CategoryKey, ChannelKey, SectionKey } from "@gamesnews/contracts/taxonomy";
+import type { GroupReportsResponse } from "@gamesnews/contracts/site";
 import { sql } from "../db.ts";
 import { categoryCondition, channelCondition, sectionCondition, tagCondition } from "./items.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";

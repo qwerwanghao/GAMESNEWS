@@ -1,6 +1,6 @@
 // Article body extraction: readable text from the article page, or "unconfirmed" — never a wrong body.
 // Jina Reader is the budgeted fallback for pages that only render in a browser.
-import { DEPLOYMENT } from "@aihot/site";
+import { DEPLOYMENT } from "@gamesnews/site";
 import { guardedFetch, languageHeaders } from "../lib/http-fetch.ts";
 import { assertPageContent, contentDocument, UnavailablePageError } from "../lib/page-content.ts";
 import { escapeXml, stripTags } from "../lib/text.ts";

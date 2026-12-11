@@ -1,11 +1,11 @@
 // Public read layer, item level. Every exit (site API, v1, RSS, MCP, sitemap) reads
 // items through these columns and views; which rows are public is decided by scope.ts.
-import { detectSourceLanguage } from "@aihot/contracts/locale";
-import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PublicApiCategoryKey, type SectionKey } from "@aihot/contracts/taxonomy";
-import { HARDWARE_EXCLUDE_PATTERN, HARDWARE_TITLE_PATTERN, isHardwareReport } from "@aihot/industry/discovery";
-import { isSectionKey, sectionRule } from "@aihot/industry/sections";
-import { STORY_INDEX_MIN_REPORTS, type FeedItemSummary, type ItemSummary, type MediaView, type XPostView } from "@aihot/contracts/site";
-import { POLICY } from "@aihot/site";
+import { detectSourceLanguage } from "@gamesnews/contracts/locale";
+import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PublicApiCategoryKey, type SectionKey } from "@gamesnews/contracts/taxonomy";
+import { HARDWARE_EXCLUDE_PATTERN, HARDWARE_TITLE_PATTERN, isHardwareReport } from "@gamesnews/industry/discovery";
+import { isSectionKey, sectionRule } from "@gamesnews/industry/sections";
+import { STORY_INDEX_MIN_REPORTS, type FeedItemSummary, type ItemSummary, type MediaView, type XPostView } from "@gamesnews/contracts/site";
+import { POLICY } from "@gamesnews/site";
 import { sql, type Db } from "../db.ts";
 import { isChineseText } from "../lib/text.ts";
 import { isEmptyOrLinkOnly, withXArticle } from "../content/posts.ts";

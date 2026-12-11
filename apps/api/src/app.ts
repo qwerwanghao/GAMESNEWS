@@ -3,12 +3,12 @@ import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import type { IncomingMessage } from "node:http";
 import { BlockList, isIP } from "node:net";
-import { OAUTH_PROBE_PATHS, resolveRedirect } from "@aihot/contracts/http-policy";
-import { ADMIN } from "@aihot/site";
-import { sql } from "@aihot/backend/db";
-import { logError } from "@aihot/backend/lib/log-error";
-import { cached } from "@aihot/backend/lib/cache";
-import { serverModules } from "@aihot/backend/modules";
+import { OAUTH_PROBE_PATHS, resolveRedirect } from "@gamesnews/contracts/http-policy";
+import { ADMIN } from "@gamesnews/site";
+import { sql } from "@gamesnews/backend/db";
+import { logError } from "@gamesnews/backend/lib/log-error";
+import { cached } from "@gamesnews/backend/lib/cache";
+import { serverModules } from "@gamesnews/backend/modules";
 import { registerSite } from "./routes/site.ts";
 import { registerOg } from "./routes/og.ts";
 import { registerAdminAuth } from "./routes/admin-auth.ts";
@@ -20,7 +20,7 @@ import { registerMedia } from "./routes/media.ts";
 import { registerFeeds } from "./routes/feeds.ts";
 import { registerStatic } from "./routes/static.ts";
 import { registerMcp } from "./routes/mcp.ts";
-import { sendProblem } from "@aihot/backend/http/respond";
+import { sendProblem } from "@gamesnews/backend/http/respond";
 
 /** Quiet ordinary access logs, while keeping errors that happen after the route has returned. */
 class RequestLogs extends LogController {
@@ -120,7 +120,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.get("/api/health", async (_req, reply) => {
     const started = performance.now();
     await sql`SELECT 1`;
-    return reply.header("Cache-Control", "no-store").send({ ok: true, db: "ok", ms: Math.round(performance.now() - started), release: process.env.AIHOT_RELEASE ?? "dev" });
+    return reply.header("Cache-Control", "no-store").send({ ok: true, db: "ok", ms: Math.round(performance.now() - started), release: process.env.GAMESNEWS_RELEASE ?? "dev" });
   });
 
   registerSite(app);

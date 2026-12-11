@@ -8,19 +8,19 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { after, test } from "node:test";
 import sharp from "sharp";
-import { config } from "@aihot/backend/config";
-import { closeDb, sql } from "@aihot/backend/db";
-import { upsertMaterial } from "@aihot/backend/content/materials";
-import { ensureCardImage, verifyCardImage, cardCandidates, originalCardImageUrl } from "@aihot/backend/content/card-image";
-import { prepareArticleMedia, prepareSurfaceMedia, prepareReportMedia } from "@aihot/backend/media/prepare";
-import { saveOffers } from "@aihot/game-discovery/backend/publication/offers";
-import { updateRankings } from "@aihot/game-discovery/backend/publication/rankings";
-import { computeHotRanking } from "@aihot/backend/events/hot";
-import { publishArticleTx } from "@aihot/backend/publication/publish";
-import { composeDaily } from "@aihot/backend/reports/compose";
-import { installModules } from "@aihot/backend/modules";
-import { SERVER_MODULES } from "@aihot/site/modules/server";
-import { stopBoss, QUEUES, getBoss } from "@aihot/backend/jobs/queue";
+import { config } from "@gamesnews/backend/config";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { upsertMaterial } from "@gamesnews/backend/content/materials";
+import { ensureCardImage, verifyCardImage, cardCandidates, originalCardImageUrl } from "@gamesnews/backend/content/card-image";
+import { prepareArticleMedia, prepareSurfaceMedia, prepareReportMedia } from "@gamesnews/backend/media/prepare";
+import { saveOffers } from "@gamesnews/game-discovery/backend/publication/offers";
+import { updateRankings } from "@gamesnews/game-discovery/backend/publication/rankings";
+import { computeHotRanking } from "@gamesnews/backend/events/hot";
+import { publishArticleTx } from "@gamesnews/backend/publication/publish";
+import { composeDaily } from "@gamesnews/backend/reports/compose";
+import { installModules } from "@gamesnews/backend/modules";
+import { SERVER_MODULES } from "@gamesnews/site/modules/server";
+import { stopBoss, QUEUES, getBoss } from "@gamesnews/backend/jobs/queue";
 
 const T = tag();
 const hits = new Map<string, number>();
@@ -116,7 +116,7 @@ test("new Gcores news verifies the original artwork instead of persisting its 20
 });
 
 test("verified historical Gcores upgrades preserve image provenance and semantic state and emit only detail", async () => {
-  const { upgradeCardImage } = await import("@aihot/backend/content/card-image");
+  const { upgradeCardImage } = await import("@gamesnews/backend/content/card-image");
   const id = await news("upgrade-gcores", null);
   const old = { url: `https://image.gcores.com${gcoresPath}${gcoresQuery}`, width: 200, height: 200, alt: "Original alt", sourceUrl: "https://www.gcores.com/articles/222447", type: "article" };
   await sql`UPDATE articles SET card_image = ${sql.json(old)} WHERE id = ${id}`;
@@ -143,7 +143,7 @@ test("verified historical Gcores upgrades preserve image provenance and semantic
 });
 
 test("historical small images use the same article's declared high-resolution image, never guessed CDN paths", async () => {
-  const { upgradeCardImage } = await import("@aihot/backend/content/card-image");
+  const { upgradeCardImage } = await import("@gamesnews/backend/content/card-image");
   const high = await sharp(image).resize(1600, 900).png().toBuffer();
   const low = await sharp(image).resize(320, 180).png().toBuffer();
   pages["/news/upgrade-og"] = { type: "text/html", body: `<html><head><meta property="og:image" content="${base}/declared-high.png"></head></html>` };
@@ -192,7 +192,7 @@ test("new news with a decoded small feed image prefers the page's verified large
 });
 
 test("small verified images remain usable when a declared upgrade fails, is tiny or is a generic publisher image", async () => {
-  const { upgradeCardImage } = await import("@aihot/backend/content/card-image");
+  const { upgradeCardImage } = await import("@gamesnews/backend/content/card-image");
   for (const [suffix, declared] of [["broken-upgrade", "broken.png"], ["pixel-upgrade", "pixel.png"], ["generic-upgrade", "logo.png"], ["same-upgrade", "fallback-small.png"]]) {
     pages[`/news/${suffix}`] = { type: "text/html", body: `<html><head><meta property="og:image" content="${base}/${declared}"></head></html>` };
     pages["/fallback-small.png"] = { type: "image/png", body: await sharp(image).resize(320, 180).png().toBuffer() };
@@ -206,7 +206,7 @@ test("small verified images remain usable when a declared upgrade fails, is tiny
 });
 
 test("a verified Gcores original below 720px still improves its 200px thumbnail without upscaling", async () => {
-  const { upgradeCardImage } = await import("@aihot/backend/content/card-image");
+  const { upgradeCardImage } = await import("@gamesnews/backend/content/card-image");
   const id = await news("upgrade-native-small", null);
   const old = { url: `https://image.gcores.com${gcoresPath}${gcoresQuery}`, width: 200, height: 200, alt: null, sourceUrl: `${base}/news/upgrade-native-small`, type: "article" };
   await sql`UPDATE articles SET card_image = ${sql.json(old)} WHERE id = ${id}`;
@@ -227,7 +227,7 @@ test("a page redirected to a different article cannot donate that article's larg
 });
 
 test("query-identified article redirects cannot donate another article's artwork", async t => {
-  const { upgradeCardImage } = await import("@aihot/backend/content/card-image");
+  const { upgradeCardImage } = await import("@gamesnews/backend/content/card-image");
   const reads: string[] = [];
   const redirects = new Map([
     ["/?p=111", "/?p=222"],
@@ -370,11 +370,11 @@ test("card image auxiliary page reads share the upstream budget and remain retry
         await news(`aux-budget-${index}-other`, null, [], `${origin}/news/other`);
         const id = await news(`aux-budget-${index}`, null, [], `${origin}/news/budget`);
         const code = `
-          import { config } from "@aihot/backend/config";
-          import { sql, closeDb } from "@aihot/backend/db";
-          import { ensureCardImage } from "@aihot/backend/content/card-image";
-          import { ImageBudgetExceeded } from "@aihot/backend/media/images";
-          import { recordUpstream } from "@aihot/backend/media/upstream";
+          import { config } from "@gamesnews/backend/config";
+          import { sql, closeDb } from "@gamesnews/backend/db";
+          import { ensureCardImage } from "@gamesnews/backend/content/card-image";
+          import { ImageBudgetExceeded } from "@gamesnews/backend/media/images";
+          import { recordUpstream } from "@gamesnews/backend/media/upstream";
           config.allowPrivateNetworkFetch = true;
           let now = Date.now();
           Date.now = () => now;
@@ -411,11 +411,11 @@ test("budget exhaustion leaves the article retryable rather than auditing it as 
   const before = hits.get("/budget.png") ?? 0;
   const code = `
     import assert from "node:assert/strict";
-    import { config } from "@aihot/backend/config";
-    import { sql, closeDb } from "@aihot/backend/db";
-    import { ensureCardImage } from "@aihot/backend/content/card-image";
-    import { ImageBudgetExceeded } from "@aihot/backend/media/images";
-    import { recordUpstream } from "@aihot/backend/media/upstream";
+    import { config } from "@gamesnews/backend/config";
+    import { sql, closeDb } from "@gamesnews/backend/db";
+    import { ensureCardImage } from "@gamesnews/backend/content/card-image";
+    import { ImageBudgetExceeded } from "@gamesnews/backend/media/images";
+    import { recordUpstream } from "@gamesnews/backend/media/upstream";
     config.allowPrivateNetworkFetch = true;
     const id = ${JSON.stringify(id)};
     const now = Date.now();

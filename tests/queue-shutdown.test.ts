@@ -2,8 +2,8 @@
 // stop accepting queued work, and distinguish queue drain completion from database shutdown.
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
-import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { getBoss, stopBoss } from "@gamesnews/backend/jobs/queue";
 import { primeOffers } from "../modules/game-discovery/backend/jobs/offers.ts";
 import { primeRankings } from "../modules/game-discovery/backend/jobs/rankings.ts";
 import { saveOffers } from "../modules/game-discovery/backend/publication/offers.ts";

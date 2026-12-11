@@ -1,9 +1,9 @@
 // Stories (events) and the hot ranking through the public read layer. The website sees heat values;
 // v1 and MCP only see ranks and counts.
-import { detectSourceLanguage } from "@aihot/contracts/locale";
+import { detectSourceLanguage } from "@gamesnews/contracts/locale";
 import { FULL_BODY_CONDITION } from "./items.ts";
-import type { HeatPoint, HotResponse, StoryDetail, StoryReportView } from "@aihot/contracts/site";
-import { SITE } from "@aihot/site";
+import type { HeatPoint, HotResponse, StoryDetail, StoryReportView } from "@gamesnews/contracts/site";
+import { SITE } from "@gamesnews/site";
 import { sql } from "../db.ts";
 import { shared } from "../lib/cache.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";

@@ -2,10 +2,10 @@
 // Default: offline inventory. --verify: guarded online dry-run. --apply: verify and write.
 // Does not load .env or enable collection: pass DATABASE_URL and COLLECT_ENABLED explicitly.
 // node scripts/upgrade-card-images.ts [--verify | --apply] [--limit 200] [--batch 50] [--after <id>]
-import { closeDb, sql } from "@aihot/backend/db";
-import { upgradeCardImage, type CardImage, type UpgradeCardImageResult } from "@aihot/backend/content/card-image";
-import { ImageBudgetExceeded } from "@aihot/backend/media/images";
-import { storyReportCondition } from "@aihot/backend/publication/scope";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { upgradeCardImage, type CardImage, type UpgradeCardImageResult } from "@gamesnews/backend/content/card-image";
+import { ImageBudgetExceeded } from "@gamesnews/backend/media/images";
+import { storyReportCondition } from "@gamesnews/backend/publication/scope";
 
 export interface UpgradeCardImagesOptions {
   apply?: boolean;

@@ -11,12 +11,12 @@ import { load } from "cheerio";
 import { chromium } from "@playwright/test";
 import { SITE_ROOT_META } from "../deploy/pages/site-root.ts";
 
-const published = "https://example.invalid/gamehot/";
+const published = "https://example.invalid/gamesnews/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
-const documentHtml = (body = "") => `<html><head><meta charset="utf-8"><title>GAMEHOT</title><meta name="description" content="默认描述"><meta property="og:title" content="默认OG"><meta property="og:description" content="默认OG描述"><meta name="twitter:title" content="默认TW"><meta name="twitter:description" content="默认TW描述"><link rel="canonical" href="http://127.0.0.1:3000/"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`;
+const documentHtml = (body = "") => `<html><head><meta charset="utf-8"><title>GAMESNEWS</title><meta name="description" content="默认描述"><meta property="og:title" content="默认OG"><meta property="og:description" content="默认OG描述"><meta name="twitter:title" content="默认TW"><meta name="twitter:description" content="默认TW描述"><link rel="canonical" href="http://127.0.0.1:3000/"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`;
 
 async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; statusByPath?: Record<string, number>; redirects?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; firstParty?: unknown[]; feeds?: Record<string, string>; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; fileLimit?: number; mediaBudget?: number; mediaBase?: string; padding?: number } = {}) {
-  const directory = await mkdtemp(path.join(tmpdir(), "gamehot-pages-media-"));
+  const directory = await mkdtemp(path.join(tmpdir(), "gamesnews-pages-media-"));
   const output = path.join(directory, "snapshot");
   const requested: string[] = [];
   const images = new Map<string, Buffer>();
@@ -128,7 +128,7 @@ test("Pages preserves combined filters, scope, pagination, and folded pool group
     const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
     const lookup = Object.fromEntries($("main a").toArray().map((a) => [$(a).text(), $(a).attr("href")]));
     const second = new URL(lookup["组合第二页"]!);
-    assert.equal(second.pathname, "/gamehot/search/");
+    assert.equal(second.pathname, "/gamesnews/search/");
     assert.deepEqual(Object.fromEntries(second.searchParams), { ...Object.fromEntries(params), page: "2" });
     const featured = new URL(lookup["精选组合"]!);
     assert.deepEqual(Object.fromEntries(featured.searchParams), { ...Object.fromEntries(params), scope: "selected" });
@@ -141,8 +141,8 @@ test("Pages preserves combined filters, scope, pagination, and folded pool group
     try {
       const page = await context.newPage();
       page.setDefaultTimeout(4000);
-      await page.route("https://example.invalid/gamehot/**", async (route) => {
-        const local = new URL(route.request().url()).pathname.slice("/gamehot/".length);
+      await page.route("https://example.invalid/gamesnews/**", async (route) => {
+        const local = new URL(route.request().url()).pathname.slice("/gamesnews/".length);
         const file = path.join(fixture.output, local.endsWith("/") || !local ? `${local}index.html` : local);
         const body = await readFile(file).catch(() => null);
         if (!body) { await route.fulfill({ status: 404 }); return; }
@@ -173,7 +173,7 @@ test("Pages preserves combined filters, scope, pagination, and folded pool group
       await page.goto(`${published}filtered/all/s-releases/`);
       await page.getByRole("button", { name: "筛选" }).click();
       const official = page.getByRole("dialog").getByRole("link", { name: "Official" });
-      assert.equal(new URL((await official.getAttribute("href"))!).pathname, "/gamehot/filtered/all/first-party/");
+      assert.equal(new URL((await official.getAttribute("href"))!).pathname, "/gamesnews/filtered/all/first-party/");
     } finally { await browser.close(); }
   } finally { await fixture.cleanup(); }
 });
@@ -202,8 +202,8 @@ test("Pages publishes and advertises available RSS with project URLs and unchang
   const issueKeys = { daily: "2026-11-20", weekly: "2026-W47", monthly: "2026-11" };
   const kinds = Object.entries(issueKeys);
   const feeder = (self: string, home: string, issue: string) => `<?xml version="1.0" encoding="UTF-8"?>
-  <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>GAMEHOT</title><link>${canonical}${home}</link>
-    <atom:link href="${canonical}${self}" rel="self" type="application/rss+xml"/><generator>GAMEHOT (${canonical}agent)</generator><item>
+  <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>GAMESNEWS</title><link>${canonical}${home}</link>
+    <atom:link href="${canonical}${self}" rel="self" type="application/rss+xml"/><generator>GAMESNEWS (${canonical}agent)</generator><item>
     <title>报表</title><link>${canonical}${issue}</link><guid isPermaLink="false">issue</guid>
     <description><![CDATA[<p><a href="${external}">原文</a> <a href="${canonical}${issue}">${canonical}${issue}</a></p>]]></description></item>
   </channel></rss>`;
@@ -297,7 +297,7 @@ test("Pages saves every referenced image beyond forty instead of hiding later ne
     assert.equal(fixture.status, 0, fixture.stderr);
     assert.equal((await readdir(path.join(fixture.output, "media"))).length, 45);
     const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
-    assert.equal($("img[src^='https://example.invalid/gamehot/media/']:not([hidden])").length, 45);
+    assert.equal($("img[src^='https://example.invalid/gamesnews/media/']:not([hidden])").length, 45);
   } finally { await fixture.cleanup(); }
 });
 
@@ -320,7 +320,7 @@ test("Pages prefers a working signature over an expired duplicate regardless of 
   try {
     assert.equal(fixture.status, 0, fixture.stderr);
     const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
-    assert.match($("img").eq(0).attr("src") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\//);
+    assert.match($("img").eq(0).attr("src") ?? "", /^https:\/\/example\.invalid\/gamesnews\/media\//);
     assert.equal($("img").eq(0).attr("src"), $("img").eq(1).attr("src"));
   } finally { await fixture.cleanup(); }
 });
@@ -331,7 +331,7 @@ test("Pages removes private and expired proxy URLs from about data", async () =>
   try {
     assert.equal(fixture.status, 0, fixture.stderr);
     const data = JSON.parse(await readFile(path.join(fixture.output, "about-data.json"), "utf8"));
-    assert.match(data.latest[0].image.url, /^https:\/\/example\.invalid\/gamehot\/media\//);
+    assert.match(data.latest[0].image.url, /^https:\/\/example\.invalid\/gamesnews\/media\//);
     assert.equal(data.latest[0].image.srcSet, null);
     assert.ok(!JSON.stringify(data).includes("img-proxy"));
   } finally { await fixture.cleanup(); }
@@ -439,7 +439,7 @@ test("Pages keeps reader pages and primary images when responsive variants exhau
     assert.equal(home("img").attr("srcset"), undefined);
     for (const src of [home("img").attr("src"), detail("img").first().attr("src")]) {
       assert.ok(src && src.startsWith(`${published}media/`));
-      assert.ok((await readFile(path.join(fixture.output, new URL(src).pathname.replace("/gamehot/", "")))).length > 0);
+      assert.ok((await readFile(path.join(fixture.output, new URL(src).pathname.replace("/gamesnews/", "")))).length > 0);
     }
     assert.equal(detail("img").last().attr("src"), home("img").attr("src"));
     assert.ok((await readFile(path.join(fixture.output, "search-index.json"), "utf8")).length > 0);
@@ -490,11 +490,11 @@ test("Pages saves and rewrites responsive candidates and video posters", async (
   try {
     assert.equal(fixture.status, 0, fixture.stderr);
     const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
-    assert.match($("source").attr("srcset") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 720w, https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 2x$/);
-    assert.match($("img").attr("srcset") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 720w$/);
-    assert.match($("video").attr("poster") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\//);
+    assert.match($("source").attr("srcset") ?? "", /^https:\/\/example\.invalid\/gamesnews\/media\/[^ ]+ 720w, https:\/\/example\.invalid\/gamesnews\/media\/[^ ]+ 2x$/);
+    assert.match($("img").attr("srcset") ?? "", /^https:\/\/example\.invalid\/gamesnews\/media\/[^ ]+ 720w$/);
+    assert.match($("video").attr("poster") ?? "", /^https:\/\/example\.invalid\/gamesnews\/media\//);
     const rows = JSON.parse(await readFile(path.join(fixture.output, "search-index.json"), "utf8"));
-    assert.match(rows[0].image.srcSet, /^https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 720w, https:\/\/example\.invalid\/gamehot\/media\/[^ ]+ 2x$/);
+    assert.match(rows[0].image.srcSet, /^https:\/\/example\.invalid\/gamesnews\/media\/[^ ]+ 720w, https:\/\/example\.invalid\/gamesnews\/media\/[^ ]+ 2x$/);
     assert.match(fixture.stderr, /99\.png|99%2Epng/);
     assert.match(fixture.stderr, /Media not saved \(1(?:, [^)]+)?\):/, "only the deliberately missing candidate fails");
     assert.equal(fixture.requested.length, 7, "each individual candidate is fetched once");
@@ -576,18 +576,18 @@ test("Pages emits sw.js, injects LCP preload links, and strips redundant AVIF so
       await pending;
       return [...store];
     };
-    const scopeA = encodeURIComponent("/gamehot/");
+    const scopeA = encodeURIComponent("/gamesnews/");
     const scopeB = encodeURIComponent("/other-site/");
-    const remaining = await runSwActivate("https://example.invalid/gamehot/", [
-      `gamehot-immutable-${scopeA}-v0`,
-      `gamehot-immutable-${scopeA}-v1`,
-      `gamehot-immutable-${scopeB}-v0`,
-      `gamehot-immutable-${scopeB}-v1`,
+    const remaining = await runSwActivate("https://example.invalid/gamesnews/", [
+      `gamesnews-immutable-${scopeA}-v0`,
+      `gamesnews-immutable-${scopeA}-v1`,
+      `gamesnews-immutable-${scopeB}-v0`,
+      `gamesnews-immutable-${scopeB}-v1`,
     ]);
     assert.deepEqual(remaining.sort(), [
-      `gamehot-immutable-${scopeA}-v1`,
-      `gamehot-immutable-${scopeB}-v0`,
-      `gamehot-immutable-${scopeB}-v1`,
+      `gamesnews-immutable-${scopeA}-v1`,
+      `gamesnews-immutable-${scopeB}-v0`,
+      `gamesnews-immutable-${scopeB}-v1`,
     ], "SW activation only deletes stale caches belonging to its own scope");
     const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
     const rulesEl = $('head script[type="speculationrules"]');
@@ -595,22 +595,22 @@ test("Pages emits sw.js, injects LCP preload links, and strips redundant AVIF so
     const rules = JSON.parse(rulesEl.text()) as { prefetch: Array<{ eagerness: string; where: { and: unknown[] } }> };
     assert.equal(rules.prefetch[0]?.eagerness, "moderate");
     assert.deepEqual(rules.prefetch[0]?.where.and, [
-      { href_matches: "/gamehot/*" },
-      { not: { href_matches: "/gamehot/feed*" } },
-      { not: { href_matches: "/gamehot/search/*" } },
-      { not: { href_matches: "/gamehot/media/*" } },
-      { not: { href_matches: "/gamehot/assets/*" } },
-      { not: { href_matches: "/gamehot/report-data/*" } },
-      { not: { href_matches: "/gamehot/groups/*" } },
-      { not: { href_matches: "/gamehot/*.json" } },
-      { not: { href_matches: "/gamehot/*.xml" } },
+      { href_matches: "/gamesnews/*" },
+      { not: { href_matches: "/gamesnews/feed*" } },
+      { not: { href_matches: "/gamesnews/search/*" } },
+      { not: { href_matches: "/gamesnews/media/*" } },
+      { not: { href_matches: "/gamesnews/assets/*" } },
+      { not: { href_matches: "/gamesnews/report-data/*" } },
+      { not: { href_matches: "/gamesnews/groups/*" } },
+      { not: { href_matches: "/gamesnews/*.json" } },
+      { not: { href_matches: "/gamesnews/*.xml" } },
       { not: { selector_matches: "[download], [target=_blank]" } },
     ]);
     const preload = $('head link[rel="preload"][as="image"]');
     assert.equal(preload.length, 1);
     assert.equal(preload.attr("type"), "image/avif");
     assert.equal(preload.attr("imagesizes"), "160px");
-    assert.match(preload.attr("imagesrcset") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\/.+ 336w$/);
+    assert.match(preload.attr("imagesrcset") ?? "", /^https:\/\/example\.invalid\/gamesnews\/media\/.+ 336w$/);
     const pictures = $("picture");
     assert.equal(pictures.eq(0).children('source[type="image/avif"]').length, 1);
     assert.equal(pictures.eq(1).children('source[type="image/avif"]').length, 1);
@@ -638,7 +638,7 @@ test("Pages search and saved cards show current snapshot images, never stale pri
     await page.locator("article img").waitFor();
     assert.equal(await page.locator("article img").getAttribute("src"), imageUrl);
     await page.waitForFunction(() => (document.querySelector("article img") as HTMLImageElement)?.naturalWidth === 90);
-    await page.evaluate(() => localStorage.setItem("gamehot.saved.v1", JSON.stringify({ item1: { id: "item1", title: "旧收藏", image: { url: "http://192.168.1.10/api/img-proxy?exp=1" } }, gone: { id: "gone", title: "已过期", image: { url: "http://192.168.1.10/media/a.png" } } })));
+    await page.evaluate(() => localStorage.setItem("gamesnews.saved.v1", JSON.stringify({ item1: { id: "item1", title: "旧收藏", image: { url: "http://192.168.1.10/api/img-proxy?exp=1" } }, gone: { id: "gone", title: "已过期", image: { url: "http://192.168.1.10/media/a.png" } } })));
     await page.goto(`${published}starred/`);
     await page.evaluate(() => { document.body.dataset.snapshotView = "starred"; });
     await page.addScriptTag({ path: "deploy/pages/static.js" });
@@ -660,7 +660,7 @@ test("Pages hot page names the window the ranking was computed over, and the sna
     assert.ok(hot.includes("近 24 小时热度") && !hot.includes("实时热度"), "the snapshot does not call a windowed ranking real time");
     const $ = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
     assert.equal($(`meta[name="${SITE_ROOT_META}"]`).attr("content"), published);
-    const client = new URL($("script[src*='assets/snapshot-'][src$='.js']").attr("src")!).pathname.replace("/gamehot/", "");
+    const client = new URL($("script[src*='assets/snapshot-'][src$='.js']").attr("src")!).pathname.replace("/gamesnews/", "");
     const script = await readFile(path.join(fixture.output, client), "utf8");
     assert.ok(script.includes(`meta[name="${SITE_ROOT_META}"]`), "static.js reads the site root the exporter writes");
   } finally { await fixture.cleanup(); }
@@ -729,10 +729,10 @@ sed -i "s|__REALCURL__|$realcurl|; s|__REPOSITORY_JSON__|$fixture/repository.jso
 chmod +x "$fixture/bin/git" "$fixture/bin/docker" "$fixture/bin/curl"
 export PATH="$fixture/bin:$PATH"
 export HOME="$fixture/home"
-export GAMEHOT_PAGES_REPO=example/test GAMEHOT_PAGES_URL=https://example.invalid/
-export GAMEHOT_PAGES_KEY=unused GAMEHOT_PAGES_KNOWN_HOSTS=unused GAMEHOT_PAGES_AUTHOR_EMAIL=test@example.invalid
+export GAMESNEWS_PAGES_REPO=example/test GAMESNEWS_PAGES_URL=https://example.invalid/
+export GAMESNEWS_PAGES_KEY=unused GAMESNEWS_PAGES_KNOWN_HOSTS=unused GAMESNEWS_PAGES_AUTHOR_EMAIL=test@example.invalid
 
-state="$HOME/.local/state/gamehot"
+state="$HOME/.local/state/gamesnews"
 mkdir -p "$state"
 old_head=$(git -C "$fixture/remote.git" rev-parse main)
 printf '%040d\n' 0 > "$state/pages-expected-head"
@@ -765,7 +765,7 @@ if [[ $count -ne 2 ]]; then
   printf 'bounded history kept %s commits, expected 2\n' "$count" >&2
   exit 1
 fi
-test "$(ls -1 "$fixture/home/.local/state/gamehot/backups"/pages-*.bundle | wc -l)" -ge 1
+test "$(ls -1 "$fixture/home/.local/state/gamesnews/backups"/pages-*.bundle | wc -l)" -ge 1
 published=$(git -C "$fixture/remote.git" rev-parse main)
 if PUBLISH_FIXTURE_OVERFLOW=1 bash "$fixture/project/deploy/pages/publish.sh" > "$fixture/overflow.log" 2>&1; then
   printf 'Publisher accepted a site whose required files exceed the final limit\n' >&2
@@ -778,7 +778,7 @@ test "$(git -C "$fixture/remote.git" rev-parse main)" = "$published"
   assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stdout}\n${result.stderr}`);
 });
 
-test("GAMEHOT release holds the timer after a controlled Pages attempt", () => {
+test("GAMESNEWS release holds the timer after a controlled Pages attempt", () => {
   const script = String.raw`
 set -euo pipefail
 fixture=$(mktemp -d)
@@ -794,21 +794,21 @@ export SHA
 SHA=$(git -C "$fixture/origin" rev-parse HEAD)
 git clone -q "$fixture/origin" "$LIVE_DIR"
 mkdir -p "$LIVE_DIR/deploy/pages"
-cp deploy/pages/gamehot-pages.{service,timer} "$LIVE_DIR/deploy/pages/"
+cp deploy/pages/gamesnews-pages.{service,timer} "$LIVE_DIR/deploy/pages/"
 git -C "$LIVE_DIR" add deploy
 git -C "$LIVE_DIR" -c user.name=Fixture -c user.email=test@example.invalid commit -qm units
 SHA=$(git -C "$LIVE_DIR" rev-parse HEAD)
-touch "$LIVE_DIR/.env" "$HOME/.config/systemd/user/gamehot-pages.timer"
+touch "$LIVE_DIR/.env" "$HOME/.config/systemd/user/gamesnews-pages.timer"
 release="$PWD/deploy/release.sh"
 
 cat > "$fixture/bin/systemctl" <<'SYSTEMCTL'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$SYSTEMCTL_LOG"
 case "$*" in
-  '--user show gamehot-pages.service -p ActiveState --value') printf 'inactive\n' ;;
-  '--user list-unit-files gamehot-pages.service --no-legend') printf 'gamehot-pages.service static\n' ;;
-  '--user start gamehot-pages.service')
-    file="$HOME/.local/state/gamehot/pages-expected-head"
+  '--user show gamesnews-pages.service -p ActiveState --value') printf 'inactive\n' ;;
+  '--user list-unit-files gamesnews-pages.service --no-legend') printf 'gamesnews-pages.service static\n' ;;
+  '--user start gamesnews-pages.service')
+    file="$HOME/.local/state/gamesnews/pages-expected-head"
     if [[ -f $file ]]; then cat "$file" > "$PAGES_ATTEMPT"; else printf 'default\n' > "$PAGES_ATTEMPT"; fi
     exit "$PAGES_EXIT"
     ;;
@@ -822,10 +822,10 @@ cat > "$fixture/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 case "$*" in
   'image inspect '*) printf 'fixture-image\n' ;;
-  'inspect gamehot-api-1 gamehot-worker-1 gamehot-web-1')
+  'inspect gamesnews-api-1 gamesnews-worker-1 gamesnews-web-1')
     printf '[{"State":{"Running":true},"Image":"fixture-image"}]\n'
     ;;
-  'inspect gamehot-caddy-1 '*) exit 1 ;;
+  'inspect gamesnews-caddy-1 '*) exit 1 ;;
   *'exec psql '*) printf 'database-identity\n' ;;
   *'exec pg_dump '*) printf 'fixture-dump\n' ;;
   *'--list /backup/database.dump'*) printf 'fixture-list\n' ;;
@@ -833,7 +833,7 @@ esac
 DOCKER
 chmod +x "$fixture/bin/"*
 export PATH="$fixture/bin:$PATH"
-state="$HOME/.local/state/gamehot"
+state="$HOME/.local/state/gamesnews"
 old_head=218a5ae9eff87d644968aa153cc0fd529c6c19b0
 for mode in default success failure; do
   : > "$SYSTEMCTL_LOG"
@@ -845,16 +845,16 @@ for mode in default success failure; do
   status=0
   bash "$release" "$SHA" --skip-ci-check "${"$"}{args[@]}" || status=$?
   test "$status" = "$PAGES_EXIT"
-  grep -Fx -- '--user disable --now gamehot-pages.timer' "$SYSTEMCTL_LOG"
-  grep -Fx -- '--user start gamehot-pages.service' "$SYSTEMCTL_LOG"
+  grep -Fx -- '--user disable --now gamesnews-pages.timer' "$SYSTEMCTL_LOG"
+  grep -Fx -- '--user start gamesnews-pages.service' "$SYSTEMCTL_LOG"
   if [[ $mode == default ]]; then
     test "$(cat "$PAGES_ATTEMPT")" = default
-    grep -Fx -- '--user enable --now gamehot-pages.timer' "$SYSTEMCTL_LOG"
+    grep -Fx -- '--user enable --now gamesnews-pages.timer' "$SYSTEMCTL_LOG"
     test ! -e "$state/pages-expected-head"
   else
     test "$(cat "$PAGES_ATTEMPT")" = "$old_head"
     test "$(cat "$state/pages-expected-head")" = "$old_head"
-    if grep -E -- '--user (enable|start).*gamehot-pages.timer' "$SYSTEMCTL_LOG"; then exit 1; fi
+    if grep -E -- '--user (enable|start).*gamesnews-pages.timer' "$SYSTEMCTL_LOG"; then exit 1; fi
     unlink "$state/pages-expected-head"
   fi
 done
@@ -864,7 +864,7 @@ done
 });
 
 test("Pages blobless clone retains recently retired assets and removes expired ones on real git push", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
-  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-blobless-publish-"));
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamesnews-blobless-publish-"));
   try {
     const remote = path.join(fixture, "remote.git");
     const seed = path.join(fixture, "seed");
@@ -989,7 +989,7 @@ test("Pages rejects dangerous URL protocols in static search and starred cards",
     assert.equal(await goodLink.getAttribute("target"), "_blank");
 
     await page.evaluate(() => {
-      localStorage.setItem("gamehot.saved.v1", JSON.stringify({
+      localStorage.setItem("gamesnews.saved.v1", JSON.stringify({
         badjs: { id: "badjs", title: "JS 收藏", original: "javascript:alert(2)" },
         good: { id: "good", title: "正常收藏", original: "https://news.example/saved" },
       }));
@@ -1017,7 +1017,7 @@ test("Pages preserves PhoneBar on /starred/ across render and unstar, and caps l
     await page.goto(`${published}starred/`);
     await page.evaluate(() => {
       document.body.dataset.snapshotView = "starred";
-      localStorage.setItem("gamehot.saved.v1", JSON.stringify({
+      localStorage.setItem("gamesnews.saved.v1", JSON.stringify({
         s1: { id: "s1", title: "第一条收藏", original: "https://news.example/1" },
         s2: { id: "s2", title: "第二条收藏", original: "https://news.example/2" },
       }));
@@ -1032,10 +1032,10 @@ test("Pages preserves PhoneBar on /starred/ across render and unstar, and caps l
     assert.equal(await page.locator('article[data-item-id="s2"]').count(), 1);
 
     await page.evaluate((base) => {
-      localStorage.setItem("gamehot.read.v1", JSON.stringify(Array.from({ length: 5000 }, (_, i) => `r${i}`)));
+      localStorage.setItem("gamesnews.read.v1", JSON.stringify(Array.from({ length: 5000 }, (_, i) => `r${i}`)));
       const savedSeed: Record<string, { id: string; title: string }> = {};
       for (let i = 0; i < 500; i++) savedSeed[`k${i}`] = { id: `k${i}`, title: `收藏 ${i}` };
-      localStorage.setItem("gamehot.saved.v1", JSON.stringify(savedSeed));
+      localStorage.setItem("gamesnews.saved.v1", JSON.stringify(savedSeed));
 
       const readBox = document.createElement("article");
       readBox.dataset.itemId = "new-read";
@@ -1057,12 +1057,12 @@ test("Pages preserves PhoneBar on /starred/ across render and unstar, and caps l
     await page.locator('article[data-item-id="new-read"] a').click();
     await page.locator('article[data-item-id="new-star"] button').click();
     await page.waitForFunction(() => {
-      const saved = JSON.parse(localStorage.getItem("gamehot.saved.v1") || "{}");
+      const saved = JSON.parse(localStorage.getItem("gamesnews.saved.v1") || "{}");
       return Boolean(saved["new-star"]);
     });
     const caps = await page.evaluate(() => ({
-      read: JSON.parse(localStorage.getItem("gamehot.read.v1") || "[]") as string[],
-      savedKeys: Object.keys(JSON.parse(localStorage.getItem("gamehot.saved.v1") || "{}")),
+      read: JSON.parse(localStorage.getItem("gamesnews.read.v1") || "[]") as string[],
+      savedKeys: Object.keys(JSON.parse(localStorage.getItem("gamesnews.saved.v1") || "{}")),
     }));
     assert.equal(caps.read.length, 5000);
     assert.equal(caps.read[0], "r1");
@@ -1139,7 +1139,7 @@ test("Pages toggles BackToTop, traps and restores modal focus with aria-labelled
 });
 
 test("retain-assets.py recovers from corrupt history and rejects boolean timestamps", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
-  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-retain-recover-"));
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamesnews-retain-recover-"));
   try {
     const corruptCheckout = path.join(fixture, "corrupt-checkout");
     const corruptSnapshot = path.join(fixture, "corrupt-snapshot");
@@ -1175,7 +1175,7 @@ test("retain-assets.py recovers from corrupt history and rejects boolean timesta
 });
 
 test("retain-assets.py retains from a single root commit with no asset manifest and no HEAD^", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
-  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-retain-root-"));
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamesnews-retain-root-"));
   try {
     const repo = path.join(fixture, "repo");
     const snapshot = path.join(fixture, "snapshot");
@@ -1206,7 +1206,7 @@ test("retain-assets.py retains from a single root commit with no asset manifest 
 });
 
 test("retention fills 12,000 slots without displacing either cached timeline format", async () => {
-  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-retention-count-"));
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamesnews-retention-count-"));
   try {
     const snapshot = path.join(fixture, "new");
     const previous = path.join(fixture, "old");
@@ -1238,7 +1238,7 @@ for i in range(1499):
 });
 
 test("retain-assets.py keeps old scripts before images when the retention byte cap is reached", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
-  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-retain-cap-"));
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamesnews-retain-cap-"));
   try {
     const repo = path.join(fixture, "repo");
     const snapshot = path.join(fixture, "snapshot");
@@ -1334,7 +1334,7 @@ test("Pages replaces media zoom buttons, isolates search SEO metadata, injects p
     ].join(""),
     fail: ["102"],
     htmlByPath: {
-      "/privacy": '<div class="prose"><p>动态站点可通过<a href="/feedback">反馈页</a>提交，任何情况下均可直接通过 <a href="https://github.com/qwerwanghao/gamehot-pages/issues">GitHub Issues</a> 联系我们。</p></div><footer><a href="/feedback">反馈页</a></footer>',
+      "/privacy": '<div class="prose"><p>动态站点可通过<a href="/feedback">反馈页</a>提交，任何情况下均可直接通过 <a href="https://github.com/qwerwanghao/gamesnews-pages/issues">GitHub Issues</a> 联系我们。</p></div><footer><a href="/feedback">反馈页</a></footer>',
     },
   });
   try {
@@ -1342,35 +1342,35 @@ test("Pages replaces media zoom buttons, isolates search SEO metadata, injects p
     const $home = load(await readFile(path.join(fixture.output, "index.html"), "utf8"));
     assert.equal($home("button[data-media-zoom], button[aria-label^='查看大图'], button[aria-label^='查看图片']").length, 0);
     const galleryLink = $home('a[aria-label="查看大图：截图"]');
-    assert.match(galleryLink.attr("href") ?? "", /^https:\/\/example\.invalid\/gamehot\/media\//);
+    assert.match(galleryLink.attr("href") ?? "", /^https:\/\/example\.invalid\/gamesnews\/media\//);
     assert.equal(galleryLink.attr("target"), "_blank");
     assert.ok(!(galleryLink.attr("class") ?? "").includes("cursor-zoom-in"));
     assert.equal($home("span img[hidden]").length, 1, "missing image degrades to non-interactive span");
 
     const $search = load(await readFile(path.join(fixture.output, "search/index.html"), "utf8"));
-    assert.equal($search("title").text(), "Search · GAMEHOT");
+    assert.equal($search("title").text(), "Search · GAMESNEWS");
     assert.equal($search('meta[name="robots"]').attr("content"), "noindex");
     assert.equal($search('link[rel="canonical"]').attr("href"), `${published}search/`);
-    assert.equal($search('meta[property="og:title"]').attr("content"), "Search · GAMEHOT");
+    assert.equal($search('meta[property="og:title"]').attr("content"), "Search · GAMESNEWS");
     assert.equal($search('meta[property="og:url"]').attr("content"), `${published}search/`);
-    assert.equal($search('meta[name="twitter:title"]').attr("content"), "Search · GAMEHOT");
+    assert.equal($search('meta[name="twitter:title"]').attr("content"), "Search · GAMESNEWS");
     assert.match($search('meta[name="description"]').attr("content") ?? "", /Search/);
     assert.equal($search('meta[property="og:description"]').attr("content"), $search('meta[name="description"]').attr("content"));
     assert.equal($search('meta[name="twitter:description"]').attr("content"), $search('meta[name="description"]').attr("content"));
-    assert.equal($search("#snapshot-lang-zh").attr("data-title"), "搜索 · GAMEHOT");
+    assert.equal($search("#snapshot-lang-zh").attr("data-title"), "搜索 · GAMESNEWS");
 
-    const clientFile = new URL($home("script[src*='assets/snapshot-'][src$='.js']").attr("src")!).pathname.replace("/gamehot/", "");
+    const clientFile = new URL($home("script[src*='assets/snapshot-'][src$='.js']").attr("src")!).pathname.replace("/gamesnews/", "");
     const clientCode = await readFile(path.join(fixture.output, clientFile), "utf8");
     assert.ok(!clientCode.includes("__SNAPSHOT_PLATFORMS__") && !clientCode.includes("__SNAPSHOT_PLATFORM_MODES__"));
 
-    const cssFile = new URL($home("link[href*='assets/snapshot-'][href$='.css']").attr("href")!).pathname.replace("/gamehot/", "");
+    const cssFile = new URL($home("link[href*='assets/snapshot-'][href$='.css']").attr("href")!).pathname.replace("/gamesnews/", "");
     const cssCode = await readFile(path.join(fixture.output, cssFile), "utf8");
     assert.match(cssCode, /@media \(max-width: 699px\) \{ \.snapshot-mobile-search/);
     assert.doesNotMatch(cssCode, /max-width: 1023px/);
 
     const $privacy = load(await readFile(path.join(fixture.output, "privacy/index.html"), "utf8"));
     assert.match($privacy("main .prose p").text(), /动态站点可通过反馈页提交/);
-    assert.equal($privacy('main .prose a[href="https://github.com/qwerwanghao/gamehot-pages/issues"]').length, 1);
+    assert.equal($privacy('main .prose a[href="https://github.com/qwerwanghao/gamesnews-pages/issues"]').length, 1);
     assert.equal($privacy("main footer a[href='/feedback']").length, 0);
   } finally { await fixture.cleanup(); }
 });
@@ -1412,7 +1412,7 @@ test("Pages degrades cleanly when search-feed.json fails, renders local starred 
     await page.goto(`${published}starred/`);
     await page.evaluate(() => {
       document.body.dataset.snapshotView = "starred";
-      localStorage.setItem("gamehot.saved.v1", JSON.stringify({
+      localStorage.setItem("gamesnews.saved.v1", JSON.stringify({
         local1: { id: "local1", title: "本地收藏标题", original: "https://news.example/local1" },
       }));
     });
@@ -1442,7 +1442,7 @@ test("Pages degrades cleanly when search-feed.json fails, renders local starred 
 });
 
 test("retain-assets.py fails non-zero when reading git HEAD fails and skips bootstrap only on root commit", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
-  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-retain-head-"));
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamesnews-retain-head-"));
   try {
     // 1) Broken/unborn git repo where HEAD tree cannot be read must fail non-zero.
     const brokenRepo = path.join(fixture, "broken-repo");
@@ -1476,7 +1476,7 @@ test("retain-assets.py fails non-zero when reading git HEAD fails and skips boot
 
 test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and supports live switching, reload persistence, and bilingual search", async () => {
   const sidebarAndShell = `
-    <aside><a href="/" aria-label="GAMEHOT Home">Logo</a><nav aria-label="Primary navigation"><div><div>Content</div><div><a href="/"><span>Featured</span></a><a href="/all"><span>All News</span></a><a href="/hot"><span>Hot</span></a><a href="/daily"><span>Daily</span></a></div></div></nav>
+    <aside><a href="/" aria-label="GAMESNEWS Home">Logo</a><nav aria-label="Primary navigation"><div><div>Content</div><div><a href="/"><span>Featured</span></a><a href="/all"><span>All News</span></a><a href="/hot"><span>Hot</span></a><a href="/daily"><span>Daily</span></a></div></div></nav>
       <div data-lang-switch="pill" role="radiogroup" aria-label="Language"><span aria-hidden="true"></span><button type="button" role="radio" data-lang-choice="en" aria-checked="true">EN</button><button type="button" role="radio" data-lang-choice="zh" aria-checked="false">中文</button></div>
       <div data-theme-switch="" role="radiogroup" aria-label="Appearance"><span aria-hidden="true"></span><button type="button" role="radio" data-theme-choice="dark" title="Dark"><span class="sr-only">Dark</span></button><button type="button" role="radio" data-theme-choice="system" title="Auto"><span class="sr-only">Auto</span></button><button type="button" role="radio" data-theme-choice="light" title="Light"><span class="sr-only">Light</span></button></div>
     </aside>`;
@@ -1488,7 +1488,7 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
     "feed.xml", "feed/all.xml", "feed/daily.xml", "feed/weekly.xml", "feed/monthly.xml",
     "feed/zh.xml", "feed/zh/all.xml", "feed/zh/daily.xml", "feed/zh/weekly.xml", "feed/zh/monthly.xml",
   ];
-  const makeFeed = (self: string) => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>GAMEHOT</title><link>http://127.0.0.1:3000/</link><atom:link href="http://127.0.0.1:3000/${self}" rel="self" type="application/rss+xml"/><item><title>Entry</title><link>http://127.0.0.1:3000/items/bi-1</link><guid>bi-1</guid><description>Summary</description></item></channel></rss>`;
+  const makeFeed = (self: string) => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>GAMESNEWS</title><link>http://127.0.0.1:3000/</link><atom:link href="http://127.0.0.1:3000/${self}" rel="self" type="application/rss+xml"/><item><title>Entry</title><link>http://127.0.0.1:3000/items/bi-1</link><guid>bi-1</guid><description>Summary</description></item></channel></rss>`;
   const date = "2026-12-08T10:00:00Z";
   const pool = [{
     id: "bi-1",
@@ -1508,7 +1508,7 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
     channel: "news",
   }];
 
-  const directory = await mkdtemp(path.join(tmpdir(), "gamehot-bilingual-pages-"));
+  const directory = await mkdtemp(path.join(tmpdir(), "gamesnews-bilingual-pages-"));
   const output = path.join(directory, "snapshot");
   const server = createServer((req, res) => {
     const u = new URL(req.url!, "http://127.0.0.1");
@@ -1536,13 +1536,13 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
       : u.pathname === "/items/bi-1" ? (lang === "zh" ? "<h1>《艾尔登法环：黑夜君临》多人合作更新上线</h1>" : "<h1>Elden Ring Nightreign Launches Co-op Update</h1>")
       : `<h1>${u.pathname} (${lang})</h1>`;
     res.writeHead(200, { "content-type": "text/html" }).end(
-      `<!DOCTYPE html><html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>${lang === "zh" ? "GAMEHOT 中文" : "GAMEHOT English"}</title><link rel="canonical" href="http://127.0.0.1:3000${u.pathname}"><link rel="stylesheet" href="/assets/site.css"><link rel="alternate" type="application/rss+xml" href="/feed.xml"><link rel="alternate" type="application/rss+xml" href="/feed/zh.xml"></head><body>${sidebarAndShell}<main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`,
+      `<!DOCTYPE html><html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>${lang === "zh" ? "GAMESNEWS 中文" : "GAMESNEWS English"}</title><link rel="canonical" href="http://127.0.0.1:3000${u.pathname}"><link rel="stylesheet" href="/assets/site.css"><link rel="alternate" type="application/rss+xml" href="/feed.xml"><link rel="alternate" type="application/rss+xml" href="/feed/zh.xml"></head><body>${sidebarAndShell}<main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`,
     );
   });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const pagesBase = "https://example.invalid/gamehot-pages/";
+  const pagesBase = "https://example.invalid/gamesnews-pages/";
   try {
     const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", pagesBase, "--output", output], {
       env: { ...process.env, MEDIA_BASE_URL: "" },
@@ -1562,14 +1562,14 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
     assert.ok(!allFiles.some((f) => f === "en" || f === "zh"), "0 extra /en or /zh HTML directory trees");
     for (const f of feedPaths) {
       const xml = await readFile(path.join(output, f), "utf8");
-      assert.ok(xml.includes(`${pagesBase}items/bi-1/`), `${f} rewrites links to /gamehot-pages/`);
+      assert.ok(xml.includes(`${pagesBase}items/bi-1/`), `${f} rewrites links to /gamesnews-pages/`);
     }
     const $home = load(await readFile(path.join(output, "index.html"), "utf8"));
     assert.equal($home("html").attr("lang"), "en");
     assert.equal($home("html").attr("data-lang"), "en");
     assert.equal($home('link[rel="canonical"]').attr("href"), pagesBase);
     assert.equal($home("main h1").text(), "Featured Gaming News");
-    assert.equal($home("#snapshot-lang-zh").attr("data-title"), "GAMEHOT 中文");
+    assert.equal($home("#snapshot-lang-zh").attr("data-title"), "GAMESNEWS 中文");
 
     const searchIndex = JSON.parse(await readFile(path.join(output, "search-index.json"), "utf8")) as Array<{ id: string; titleEn?: string; tagsEn?: string[] }>;
     assert.equal(searchIndex[0]?.titleEn, "Elden Ring Nightreign Launches Co-op Update");
@@ -1582,7 +1582,7 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
       const page = await context.newPage();
       await page.route(`${pagesBase}**`, async (route) => {
         const reqUrl = new URL(route.request().url());
-        const rel = reqUrl.pathname.slice("/gamehot-pages/".length);
+        const rel = reqUrl.pathname.slice("/gamesnews-pages/".length);
         const filePath = path.join(output, !rel || rel.endsWith("/") ? `${rel}index.html` : rel);
         const body = await readFile(filePath).catch(() => null);
         if (!body) { await route.fulfill({ status: 404 }); return; }
@@ -1596,13 +1596,13 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
       assert.equal(await page.locator("main h1").textContent(), "Featured Gaming News");
       assert.equal(await page.locator(`aside nav a[href="${pagesBase}all/"]`).first().textContent(), "All News");
 
-      // Switch to ZH via pill LanguageSwitch -> content & sidebar chrome update + saved to gamehot-lang.
+      // Switch to ZH via pill LanguageSwitch -> content & sidebar chrome update + saved to gamesnews-lang.
       await page.locator('[data-lang-choice="zh"]').click();
       await page.waitForFunction(() => document.documentElement.dataset.lang === "zh");
       assert.equal(await page.locator("main h1").textContent(), "精选游戏动态");
-      assert.equal(await page.evaluate(() => document.title), "GAMEHOT 中文");
+      assert.equal(await page.evaluate(() => document.title), "GAMESNEWS 中文");
       assert.equal(await page.locator(`aside nav a[href="${pagesBase}all/"]`).first().textContent(), "全部游戏动态");
-      assert.equal(await page.evaluate(() => localStorage.getItem("gamehot-lang")), "zh");
+      assert.equal(await page.evaluate(() => localStorage.getItem("gamesnews-lang")), "zh");
 
       // Reload persists ZH immediately via pre-paint boot + swap scripts.
       await page.reload();
@@ -1613,7 +1613,7 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
       await page.goto(`${pagesBase}?lang=en`);
       assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "en");
       assert.equal(await page.locator("main h1").textContent(), "Featured Gaming News");
-      assert.equal(await page.evaluate(() => localStorage.getItem("gamehot-lang")), "en");
+      assert.equal(await page.evaluate(() => localStorage.getItem("gamesnews-lang")), "en");
 
       // Bilingual static search: EN keyword finds the item in EN mode; ?lang=zh renders ZH card.
       await page.goto(`${pagesBase}search/?q=Nightreign`);
@@ -1635,7 +1635,7 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
 test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots.txt, sitemap.xml, 10 RSS feeds, and root-safe Playwright E2E", async () => {
   const customRoot = "https://gamesnews.top/";
   const sidebarAndShell = `
-    <aside><a href="/" aria-label="GAMEHOT Home">Logo</a><nav aria-label="Primary navigation"><div><div>Content</div><div><a href="/"><span>Featured</span></a><a href="/all"><span>All News</span></a><a href="/hot"><span>Hot</span></a><a href="/daily"><span>Daily</span></a><a href="https://github.com/qwerwanghao/GAMEHOT"><span>Source Repo</span></a><a href="https://example.org/"><span>External Home</span></a></div></div></nav>
+    <aside><a href="/" aria-label="GAMESNEWS Home">Logo</a><nav aria-label="Primary navigation"><div><div>Content</div><div><a href="/"><span>Featured</span></a><a href="/all"><span>All News</span></a><a href="/hot"><span>Hot</span></a><a href="/daily"><span>Daily</span></a><a href="https://github.com/qwerwanghao/GAMESNEWS"><span>Source Repo</span></a><a href="https://example.org/"><span>External Home</span></a></div></div></nav>
       <div data-lang-switch="pill" role="radiogroup" aria-label="Language"><span aria-hidden="true"></span><button type="button" role="radio" data-lang-choice="en" aria-checked="true">EN</button><button type="button" role="radio" data-lang-choice="zh" aria-checked="false">中文</button></div>
       <div data-theme-switch="" role="radiogroup" aria-label="Appearance"><span aria-hidden="true"></span><button type="button" role="radio" data-theme-choice="dark" title="Dark"><span class="sr-only">Dark</span></button><button type="button" role="radio" data-theme-choice="system" title="Auto"><span class="sr-only">Auto</span></button><button type="button" role="radio" data-theme-choice="light" title="Light"><span class="sr-only">Light</span></button></div>
     </aside>`;
@@ -1649,7 +1649,7 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
     "feed.xml", "feed/all.xml", "feed/daily.xml", "feed/weekly.xml", "feed/monthly.xml",
     "feed/zh.xml", "feed/zh/all.xml", "feed/zh/daily.xml", "feed/zh/weekly.xml", "feed/zh/monthly.xml",
   ];
-  const makeFeed = (self: string) => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>GAMEHOT</title><link>http://127.0.0.1:3000/</link><atom:link href="http://127.0.0.1:3000/${self}" rel="self" type="application/rss+xml"/><item><title>Entry</title><link>http://127.0.0.1:3000/items/bi-1</link><guid>bi-1</guid><description>Summary</description></item></channel></rss>`;
+  const makeFeed = (self: string) => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>GAMESNEWS</title><link>http://127.0.0.1:3000/</link><atom:link href="http://127.0.0.1:3000/${self}" rel="self" type="application/rss+xml"/><item><title>Entry</title><link>http://127.0.0.1:3000/items/bi-1</link><guid>bi-1</guid><description>Summary</description></item></channel></rss>`;
   const date = "2026-12-08T10:00:00Z";
   const pool = [{
     id: "bi-1",
@@ -1669,7 +1669,7 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
     channel: "news",
   }];
 
-  const directory = await mkdtemp(path.join(tmpdir(), "gamehot-root-domain-pages-"));
+  const directory = await mkdtemp(path.join(tmpdir(), "gamesnews-root-domain-pages-"));
   const output = path.join(directory, "snapshot");
   const server = createServer((req, res) => {
     const u = new URL(req.url!, "http://127.0.0.1");
@@ -1704,7 +1704,7 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
       : `<h1>${u.pathname} (${lang})</h1>`;
     const robotsMeta = u.pathname === "/topics/secret-noindex" ? '<meta name="robots" content="noindex, follow">' : "";
     res.writeHead(200, { "content-type": "text/html" }).end(
-      `<!DOCTYPE html><html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8">${robotsMeta}<title>${lang === "zh" ? "GAMEHOT 中文" : "GAMEHOT English"}</title><link rel="canonical" href="http://127.0.0.1:3000${u.pathname}"><meta property="og:url" content="http://127.0.0.1:3000${u.pathname}"><meta property="og:image" content="http://127.0.0.1:3000/og/site.png"><meta name="twitter:image" content="http://127.0.0.1:3000/og/site.png"><link rel="stylesheet" href="/assets/site.css"><link rel="alternate" type="application/rss+xml" href="/feed.xml"><link rel="alternate" type="application/rss+xml" href="/feed/zh.xml"></head><body>${sidebarAndShell}<main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`,
+      `<!DOCTYPE html><html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8">${robotsMeta}<title>${lang === "zh" ? "GAMESNEWS 中文" : "GAMESNEWS English"}</title><link rel="canonical" href="http://127.0.0.1:3000${u.pathname}"><meta property="og:url" content="http://127.0.0.1:3000${u.pathname}"><meta property="og:image" content="http://127.0.0.1:3000/og/site.png"><meta name="twitter:image" content="http://127.0.0.1:3000/og/site.png"><link rel="stylesheet" href="/assets/site.css"><link rel="alternate" type="application/rss+xml" href="/feed.xml"><link rel="alternate" type="application/rss+xml" href="/feed/zh.xml"></head><body>${sidebarAndShell}<main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`,
     );
   });
 
@@ -1741,7 +1741,7 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
     ].join("\n"));
 
     const sitemapRaw = await readFile(path.join(output, "sitemap.xml"), "utf8");
-    assert.doesNotMatch(sitemapRaw, /\/gamehot-pages\/|localhost|127\.0\.0\.1/);
+    assert.doesNotMatch(sitemapRaw, /\/gamesnews-pages\/|localhost|127\.0\.0\.1/);
     const $sitemap = load(sitemapRaw, { xml: true });
     const locs = $sitemap("urlset > url > loc").toArray().map((el) => $sitemap(el).text());
     assert.equal(locs[0], customRoot);
@@ -1774,7 +1774,7 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
       assert.ok(xml.includes(`<link>${customRoot}</link>`), `${f} channel link uses root`);
       assert.ok(xml.includes(`href="${customRoot}${f}"`), `${f} atom:link uses root`);
       assert.ok(xml.includes(`<link>${customRoot}items/bi-1/</link>`), `${f} item link uses root`);
-      assert.doesNotMatch(xml, /\/gamehot-pages\/|qwerwanghao\.github\.io|localhost|127\.0\.0\.1/);
+      assert.doesNotMatch(xml, /\/gamesnews-pages\/|qwerwanghao\.github\.io|localhost|127\.0\.0\.1/);
     }
 
     // 3) Playwright E2E at https://gamesnews.top/
@@ -1812,7 +1812,7 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
       assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "en");
       assert.equal(await page.locator("main h1").textContent(), "Featured Gaming News");
       assert.equal(await page.locator(`aside nav a[href="${customRoot}all/"]`).first().textContent(), "All News");
-      assert.equal(await page.locator('aside nav a[href="https://github.com/qwerwanghao/GAMEHOT"]').textContent(), "Source Repo");
+      assert.equal(await page.locator('aside nav a[href="https://github.com/qwerwanghao/GAMESNEWS"]').textContent(), "Source Repo");
       assert.equal(await page.locator('aside nav a[href="https://example.org/"]').textContent(), "External Home");
 
       await page.locator('[data-lang-choice="zh"]').click();
@@ -1820,9 +1820,9 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
       assert.equal(await page.locator("main h1").textContent(), "精选游戏动态");
       assert.equal(await page.locator(`aside nav a[href="${customRoot}all/"]`).first().textContent(), "全部游戏动态");
       // External links inside <aside><nav> must never be overwritten by relativeSnapshotRoute at root "/"
-      assert.equal(await page.locator('aside nav a[href="https://github.com/qwerwanghao/GAMEHOT"]').textContent(), "Source Repo");
+      assert.equal(await page.locator('aside nav a[href="https://github.com/qwerwanghao/GAMESNEWS"]').textContent(), "Source Repo");
       assert.equal(await page.locator('aside nav a[href="https://example.org/"]').textContent(), "External Home");
-      assert.equal(await page.evaluate(() => localStorage.getItem("gamehot-lang")), "zh");
+      assert.equal(await page.evaluate(() => localStorage.getItem("gamesnews-lang")), "zh");
 
       await page.reload();
       assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "zh");
@@ -1859,7 +1859,7 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
 });
 
 test("publish.sh preserves CNAME across publishes and retention, rejects invalid CNAME before git/docker, and omits CNAME on subpath rollback", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
-  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-publish-cname-"));
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamesnews-publish-cname-"));
   try {
     const remote = path.join(fixture, "remote.git");
     const seed = path.join(fixture, "seed");
@@ -1892,7 +1892,7 @@ test("publish.sh preserves CNAME across publishes and retention, rejects invalid
       "import os, subprocess, sys",
       `remote_url = "file://${remote}"`,
       `with open(${JSON.stringify(callLog)}, "a") as f: f.write("git " + " ".join(sys.argv[1:]) + "\\n")`,
-      "args = [remote_url if a == 'ssh://git@github.com/qwerwanghao/gamehot-pages.git' else a for a in sys.argv[1:]]",
+      "args = [remote_url if a == 'ssh://git@github.com/qwerwanghao/gamesnews-pages.git' else a for a in sys.argv[1:]]",
       `sys.exit(subprocess.call([${JSON.stringify(realGit)}, *args]))`,
     ].join("\n") + "\n";
     await writeFile(path.join(binDir, "git"), gitWrapper);
@@ -1933,22 +1933,22 @@ test("publish.sh preserves CNAME across publishes and retention, rejects invalid
       ...process.env,
       HOME: homeDir,
       PATH: `${binDir}:${process.env.PATH ?? ""}`,
-      GAMEHOT_PAGES_REPO: "qwerwanghao/gamehot-pages",
-      GAMEHOT_PAGES_KEY: keyFile,
-      GAMEHOT_PAGES_KNOWN_HOSTS: hostsFile,
-      GAMEHOT_PAGES_AUTHOR_EMAIL: "test@example.invalid",
+      GAMESNEWS_PAGES_REPO: "qwerwanghao/gamesnews-pages",
+      GAMESNEWS_PAGES_KEY: keyFile,
+      GAMESNEWS_PAGES_KNOWN_HOSTS: hostsFile,
+      GAMESNEWS_PAGES_AUTHOR_EMAIL: "test@example.invalid",
     };
 
-    // 1) Mismatched / invalid GAMEHOT_PAGES_CNAME must fail before calling git or docker
+    // 1) Mismatched / invalid GAMESNEWS_PAGES_CNAME must fail before calling git or docker
     for (const [badUrl, badCname] of [
       ["https://other.top/", "gamesnews.top"],
-      ["https://gamesnews.top/gamehot-pages/", "gamesnews.top"],
+      ["https://gamesnews.top/gamesnews-pages/", "gamesnews.top"],
       ["https://gamesnews.top/", "https://gamesnews.top"],
-      ["https://gamesnews.top/", "qwerwanghao.github.io"],
+      ["https://gamesnews.top/", "example.github.io"],
     ]) {
       await writeFile(callLog, "");
       const failRun = spawnSync("bash", ["deploy/pages/publish.sh"], {
-        env: { ...baseEnv, GAMEHOT_PAGES_URL: badUrl, GAMEHOT_PAGES_CNAME: badCname },
+        env: { ...baseEnv, GAMESNEWS_PAGES_URL: badUrl, GAMESNEWS_PAGES_CNAME: badCname },
         encoding: "utf8",
       });
       assert.notEqual(failRun.status, 0, `expected failure for url=${badUrl} cname=${badCname}`);
@@ -1957,7 +1957,7 @@ test("publish.sh preserves CNAME across publishes and retention, rejects invalid
 
     // 2) First custom-domain publish (with stub omitting CNAME to verify publish.sh fallback enforcement)
     const run1 = spawnSync("bash", ["deploy/pages/publish.sh"], {
-      env: { ...baseEnv, GAMEHOT_PAGES_URL: "https://gamesnews.top/", GAMEHOT_PAGES_CNAME: "gamesnews.top", TEST_SNAPSHOT_BODY: "v1", TEST_MEDIA_FILE: "new.webp", TEST_SKIP_CNAME: "1" },
+      env: { ...baseEnv, GAMESNEWS_PAGES_URL: "https://gamesnews.top/", GAMESNEWS_PAGES_CNAME: "gamesnews.top", TEST_SNAPSHOT_BODY: "v1", TEST_MEDIA_FILE: "new.webp", TEST_SKIP_CNAME: "1" },
       encoding: "utf8",
     });
     assert.equal(run1.status, 0, `${run1.stdout}\n${run1.stderr}`);
@@ -1967,7 +1967,7 @@ test("publish.sh preserves CNAME across publishes and retention, rejects invalid
 
     // 3) Identical no-op publish preserves CNAME and exits 0 cleanly
     const run2 = spawnSync("bash", ["deploy/pages/publish.sh"], {
-      env: { ...baseEnv, GAMEHOT_PAGES_URL: "https://gamesnews.top/", GAMEHOT_PAGES_CNAME: "gamesnews.top", TEST_SNAPSHOT_BODY: "v1", TEST_MEDIA_FILE: "new.webp" },
+      env: { ...baseEnv, GAMESNEWS_PAGES_URL: "https://gamesnews.top/", GAMESNEWS_PAGES_CNAME: "gamesnews.top", TEST_SNAPSHOT_BODY: "v1", TEST_MEDIA_FILE: "new.webp" },
       encoding: "utf8",
     });
     assert.equal(run2.status, 0, `${run2.stdout}\n${run2.stderr}`);
@@ -1977,7 +1977,7 @@ test("publish.sh preserves CNAME across publishes and retention, rejects invalid
 
     // 4) Updated publish with asset retention preserves CNAME and does not record CNAME in asset history
     const run3 = spawnSync("bash", ["deploy/pages/publish.sh"], {
-      env: { ...baseEnv, GAMEHOT_PAGES_URL: "https://gamesnews.top/", GAMEHOT_PAGES_CNAME: "gamesnews.top", TEST_SNAPSHOT_BODY: "v2", TEST_MEDIA_FILE: "v2.webp" },
+      env: { ...baseEnv, GAMESNEWS_PAGES_URL: "https://gamesnews.top/", GAMESNEWS_PAGES_CNAME: "gamesnews.top", TEST_SNAPSHOT_BODY: "v2", TEST_MEDIA_FILE: "v2.webp" },
       encoding: "utf8",
     });
     assert.equal(run3.status, 0, `${run3.stdout}\n${run3.stderr}`);
@@ -1988,7 +1988,7 @@ test("publish.sh preserves CNAME across publishes and retention, rejects invalid
 
     // 5) Rollback to *.github.io subpath cleanly removes CNAME and retain-assets.py does not resurrect it
     const rollback = spawnSync("bash", ["deploy/pages/publish.sh"], {
-      env: { ...baseEnv, GAMEHOT_PAGES_URL: "https://qwerwanghao.github.io/gamehot-pages/", GAMEHOT_PAGES_CNAME: "", TEST_SNAPSHOT_BODY: "rollback", TEST_MEDIA_FILE: "v2.webp" },
+      env: { ...baseEnv, GAMESNEWS_PAGES_URL: "https://example.github.io/gamesnews-pages/", GAMESNEWS_PAGES_CNAME: "", TEST_SNAPSHOT_BODY: "rollback", TEST_MEDIA_FILE: "v2.webp" },
       encoding: "utf8",
     });
     assert.equal(rollback.status, 0, `${rollback.stdout}\n${rollback.stderr}`);

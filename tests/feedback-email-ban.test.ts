@@ -2,9 +2,9 @@ import "./setup.ts";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { after, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
-import { FeedbackRejected, submitFeedback } from "@aihot/backend/operations/feedback";
-import { banFeedbackEmail, listFeedback, unbanSource } from "@aihot/backend/admin/feedback";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { FeedbackRejected, submitFeedback } from "@gamesnews/backend/operations/feedback";
+import { banFeedbackEmail, listFeedback, unbanSource } from "@gamesnews/backend/admin/feedback";
 
 process.env.FEISHU_INTERNAL_ENABLED = "false";
 after(closeDb);
@@ -57,9 +57,9 @@ test("email moderation does not block shared domains, anonymous security reports
 test("the authenticated moderation API enforces the pause on multipart submissions for both hosts", async () => {
   const { buildApp } = await import("../apps/api/src/app.ts");
   const { registerAdmin } = await import("../apps/api/src/routes/admin.ts");
-  const { ADMIN } = await import("@aihot/site");
-  const { config } = await import("@aihot/backend/config");
-  const { passwordLogin, SESSION_COOKIE } = await import("@aihot/backend/admin/auth");
+  const { ADMIN } = await import("@gamesnews/site");
+  const { config } = await import("@gamesnews/backend/config");
+  const { passwordLogin, SESSION_COOKIE } = await import("@gamesnews/backend/admin/auth");
   const app = await buildApp();
   // The engine's admin API, which a site without admin pages does not mount.
   if (!ADMIN) registerAdmin(app);
@@ -89,7 +89,7 @@ test("the authenticated moderation API enforces the pause on multipart submissio
       assert.equal(response.headers["cache-control"], "no-store");
     }
     assert.equal((await sql`SELECT 1 FROM feedback WHERE lower(email)=${input.email}`).length, 1);
-    const { feedbackEmailKey } = await import("@aihot/backend/operations/feedback");
+    const { feedbackEmailKey } = await import("@gamesnews/backend/operations/feedback");
     const released = await app.inject({ method: "DELETE", url: `/api/admin/feedback-bans/${encodeURIComponent(feedbackEmailKey(input.email))}`, headers: { ...headers, "content-type": "application/json" }, payload: {} });
     assert.equal(released.statusCode, 204, released.body);
     assert.ok((await submitFeedback({ ...input, ip: "203.0.113.240" })).id);

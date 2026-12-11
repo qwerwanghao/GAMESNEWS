@@ -1,7 +1,7 @@
 // Mount the original interactive heat chart using the public story snapshot.
 import { createRoot, type Root } from "react-dom/client";
-import type { SiteLang } from "@aihot/contracts/locale";
-import type { HeatPoint } from "@aihot/contracts/site";
+import type { SiteLang } from "@gamesnews/contracts/locale";
+import type { HeatPoint } from "@gamesnews/contracts/site";
 import { HeatChart } from "../../apps/web/app/features/story/HeatChart";
 import { LanguageProvider } from "../../apps/web/app/lib/i18n";
 
@@ -23,4 +23,4 @@ function mount() {
 }
 
 mount();
-window.addEventListener("gamehot:langchange", mount);
+window.addEventListener("gamesnews:langchange", mount);

@@ -19,7 +19,7 @@
 // already see (cards.ts). Runs serially (queue concurrency 1).
 import { modelFor, modelRoute } from "../editorial/models.ts";
 import type { FactFrame, StructureOutput } from "../editorial/analyze.ts";
-import { beijingDate, beijingMidnight } from "@aihot/contracts/time";
+import { beijingDate, beijingMidnight } from "@gamesnews/contracts/time";
 import { sql, type Db, type Tx } from "../db.ts";
 import { newShortId, newUuid } from "../lib/ids.ts";
 import { chatJson } from "../providers/llm.ts";

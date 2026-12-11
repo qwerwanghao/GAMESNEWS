@@ -5,12 +5,12 @@ import './setup.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, test } from 'node:test';
-import { sql, closeDb } from '@aihot/backend/db';
-import type { HotEntry } from '@aihot/backend/events/hot';
-import { loadHot, loadStoryDetail, v1Story, v1HotTopics } from '@aihot/backend/publication/stories';
-import { itemAvailability } from '@aihot/backend/publication/availability';
-import { hotSearchLinks, loadHotStrip } from '@aihot/backend/publication/hot';
-import { imageView } from '@aihot/backend/publication/images';
+import { sql, closeDb } from '@gamesnews/backend/db';
+import type { HotEntry } from '@gamesnews/backend/events/hot';
+import { loadHot, loadStoryDetail, v1Story, v1HotTopics } from '@gamesnews/backend/publication/stories';
+import { itemAvailability } from '@gamesnews/backend/publication/availability';
+import { hotSearchLinks, loadHotStrip } from '@gamesnews/backend/publication/hot';
+import { imageView } from '@gamesnews/backend/publication/images';
 
 after(closeDb);
 

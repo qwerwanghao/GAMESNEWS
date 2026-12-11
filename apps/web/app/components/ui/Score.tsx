@@ -1,4 +1,4 @@
-import { ITEM_COPY } from "@aihot/site";
+import { ITEM_COPY } from "@gamesnews/site";
 import { t, useLang } from "../../lib/i18n";
 
 /**

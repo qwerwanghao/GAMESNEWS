@@ -1,4 +1,4 @@
-import type { PagesExportModule } from "@aihot/contracts/modules";
+import type { PagesExportModule } from "@gamesnews/contracts/modules";
 import type { OffersResponse, RankingsResponse } from "./contracts.ts";
 import { gameDiscovery } from "./module.ts";
 import { OFFERS, steamLowPageCount } from "./offers.ts";

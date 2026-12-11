@@ -1,4 +1,4 @@
-// GAMEHOT 的类别、标签和主体词表。类别 key 同时用于网页、RSS、API 和 MCP。
+// GAMESNEWS 的类别、标签和主体词表。类别 key 同时用于网页、RSS、API 和 MCP。
 export const CATEGORIES = [
   { key: "game-releases", tagColor: "indigo", label: "新作", labelEn: "Releases", feedLabel: "新作与发售", feedLabelEn: "New Releases", section: "新作与发售", sectionEn: "New Releases", guide: "新游戏的正式公布、发售日期、公开试玩、发售、抢先体验或首次登陆重要平台。同一游戏的临时试玩与正式发售是不同阶段；游戏官方公布的最低/推荐 PC 配置要求或掌机兼容认证也按正文所处阶段归入新作或更新，不归游戏硬件；新作发售附带首发折扣时保留新作分类并加“优惠”标签。旧作新增内容归更新。" },
   { key: "game-updates", tagColor: "turquoise", label: "更新", labelEn: "Updates", feedLabel: "更新与 DLC", feedLabelEn: "Updates & DLC", section: "更新与 DLC", sectionEn: "Updates & DLC", guide: "已有游戏的扩展包、赛季、模式、大型补丁、跨平台联机、性能与无障碍改进、配合更新开启的免费周末/试玩或附带折扣、已有游戏新增掌机兼容认证与画质档位，以及游戏服务的重大变更。" },

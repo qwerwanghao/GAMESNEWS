@@ -1,12 +1,12 @@
 import { data, useLoaderData } from "react-router";
 import type { Route } from "./+types/report-detail";
-import { reportDateLabel, reportName, type ReportDetail, type ReportNavigationResponse, type ReportKind } from "@aihot/contracts/site";
-import { siteCopy, subjectAfter } from "@aihot/site";
+import { reportDateLabel, reportName, type ReportDetail, type ReportNavigationResponse, type ReportKind } from "@gamesnews/contracts/site";
+import { siteCopy, subjectAfter } from "@gamesnews/site";
 import { apiGet, cachedPage, loadOr404 } from "../lib/api.server";
 import { metaLang, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageReuse } from "../lib/page-reuse";
 import { pageMeta, reportDescription, reportLd, reportTitle, titled } from "../lib/seo";
-import { beijingDate } from "@aihot/contracts/time";
+import { beijingDate } from "@gamesnews/contracts/time";
 import { ReportLayout } from "../features/report/ReportLayout";
 import { ReportPaper, reportOutline } from "../features/report/ReportPaper";
 import { feedLink, kindFromPath } from "../features/report/format";

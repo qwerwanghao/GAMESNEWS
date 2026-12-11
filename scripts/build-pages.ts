@@ -47,7 +47,7 @@ function matchesCommitted(generatedPath: string, committedRelative: string): boo
   }
 }
 
-const scratch = values.check ? mkdtempSync(path.join(tmpdir(), "gamehot-pages-bundles-")) : null;
+const scratch = values.check ? mkdtempSync(path.join(tmpdir(), "gamesnews-pages-bundles-")) : null;
 try {
   const stale: string[] = [];
   for (const { entry, output, args, dts } of builds) {

@@ -36,7 +36,7 @@ deploy/aeonfree
 deploy/pages/*.md
 deploy/release.sh
 deploy/Caddyfile
-deploy/gamehot.news.env
+deploy/gamesnews.https.env.example
 industry/*.jsonl
 # Typecheck-only configuration; the web build's own tsconfig is the exception.
 **/tsconfig.json

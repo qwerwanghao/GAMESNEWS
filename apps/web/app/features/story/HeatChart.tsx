@@ -1,6 +1,6 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
-import type { SiteLang } from "@aihot/contracts/locale";
-import type { HeatPoint } from "@aihot/contracts/site";
+import type { SiteLang } from "@gamesnews/contracts/locale";
+import type { HeatPoint } from "@gamesnews/contracts/site";
 import { monthDayTime } from "../../lib/format";
 import { t, useLang } from "../../lib/i18n";
 import { useEntrance } from "../../lib/hydration";

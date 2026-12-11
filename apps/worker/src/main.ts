@@ -1,20 +1,20 @@
 // Worker process: queues and schedules for collection, processing, events, reports and ops, and the site's
 // modules (site/modules/server.ts).
-import { assertProductionSecrets } from "@aihot/backend/config";
-import { closeDb } from "@aihot/backend/db";
-import { logError } from "@aihot/backend/lib/log-error";
-import { getBoss, shutdownSignal, stopBoss, workModuleQueues } from "@aihot/backend/jobs/queue";
-import { installModules } from "@aihot/backend/modules";
-import { SERVER_MODULES } from "@aihot/site/modules/server";
-import { registerContentJobs } from "@aihot/backend/jobs/content";
-import { registerSourceJobs } from "@aihot/backend/jobs/sources";
-import { registerEventJobs } from "@aihot/backend/jobs/events";
-import { registerNotifyJobs } from "@aihot/backend/jobs/notify";
-import { registerPublicationJobs } from "@aihot/backend/jobs/publication";
+import { assertProductionSecrets } from "@gamesnews/backend/config";
+import { closeDb } from "@gamesnews/backend/db";
+import { logError } from "@gamesnews/backend/lib/log-error";
+import { getBoss, shutdownSignal, stopBoss, workModuleQueues } from "@gamesnews/backend/jobs/queue";
+import { installModules } from "@gamesnews/backend/modules";
+import { SERVER_MODULES } from "@gamesnews/site/modules/server";
+import { registerContentJobs } from "@gamesnews/backend/jobs/content";
+import { registerSourceJobs } from "@gamesnews/backend/jobs/sources";
+import { registerEventJobs } from "@gamesnews/backend/jobs/events";
+import { registerNotifyJobs } from "@gamesnews/backend/jobs/notify";
+import { registerPublicationJobs } from "@gamesnews/backend/jobs/publication";
 import { registerSchedules } from "./schedules.ts";
-import { ensureContentTargets } from "@aihot/backend/notify/deliver";
-import { startHeartbeat } from "@aihot/backend/operations/heartbeat";
-import { closeInterruptedRuns } from "@aihot/backend/jobs/runs";
+import { ensureContentTargets } from "@gamesnews/backend/notify/deliver";
+import { startHeartbeat } from "@gamesnews/backend/operations/heartbeat";
+import { closeInterruptedRuns } from "@gamesnews/backend/jobs/runs";
 
 installModules(SERVER_MODULES);
 assertProductionSecrets([["auth", "IMG_PROXY_SIGN_SECRET"]]);

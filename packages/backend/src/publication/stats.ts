@@ -2,7 +2,7 @@
 // per process (the page itself is cached for five), an older copy being served while they are read
 // again, so no reader waits for the full-table counts. The latest 精选 are read again for every answer:
 // a withdrawal has to leave the list at once, not when a cache written before it expires.
-import type { SiteStats } from "@aihot/contracts/site";
+import type { SiteStats } from "@gamesnews/contracts/site";
 import { sql } from "../db.ts";
 import { cached } from "../lib/cache.ts";
 import { publicSourceName } from "./rules.ts";

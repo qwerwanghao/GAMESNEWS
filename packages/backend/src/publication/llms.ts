@@ -1,8 +1,8 @@
 // /llms.txt — generated from the site's own configuration; only real, available resources are listed.
-import { PUBLIC_INTERFACE_VERSION } from "@aihot/contracts/http-policy";
-import { MCP_TOOL_NAMES as T, MCP_TOOLS, mcpToolName } from "@aihot/contracts/mcp";
-import { PUBLIC_API_CATEGORY_KEYS } from "@aihot/contracts/taxonomy";
-import { ACCESS, EDITION_WHEN, POLICY, REPORTS, SITE, subjectAfter, withSubject } from "@aihot/site";
+import { PUBLIC_INTERFACE_VERSION } from "@gamesnews/contracts/http-policy";
+import { MCP_TOOL_NAMES as T, MCP_TOOLS, mcpToolName } from "@gamesnews/contracts/mcp";
+import { PUBLIC_API_CATEGORY_KEYS } from "@gamesnews/contracts/taxonomy";
+import { ACCESS, EDITION_WHEN, POLICY, REPORTS, SITE, subjectAfter, withSubject } from "@gamesnews/site";
 import { siteUrl } from "./links.ts";
 import { sql } from "../db.ts";
 import { serverModules, type LlmsLines } from "../modules.ts";

@@ -61,7 +61,7 @@ flowchart LR
 
 ## 模块
 
-框架里没有、只有你这个站要的功能（比如一个专门的榜单或监控页），做成模块：一个功能一个文件夹 `modules/<名字>/`，是一个名为 `@aihot/<名字>` 的 npm 包，装着它自己的后端、接口、页面、样式、数据库迁移和测试。
+框架里没有、只有你这个站要的功能（比如一个专门的榜单或监控页），做成模块：一个功能一个文件夹 `modules/<名字>/`，是一个名为 `@gamesnews/<名字>` 的 npm 包，装着它自己的后端、接口、页面、样式、数据库迁移和测试。
 
 | 文件 | 内容 |
 |---|---|
@@ -77,7 +77,7 @@ flowchart LR
 
 公开路由经过发布读取层。模块读引擎的新闻、事件与报告时也使用 `packages/backend/src/publication/`；只用于该模块的公开数据用自身的 `backend/publication/` 提供读接口，可重用引擎的图片和链接处理。网页只通过 HTTP 读取发布数据，静态导出读取同样的页面与接口。
 
-GAMEHOT 的喜加一、排行榜与游戏推荐由 `modules/game-discovery/` 提供。移出地址清单后，这些页面、导航项、站点地图链接、快照导出和定时任务会一同停用；此前的 `settings` 快照、历史运行记录和凭据保留，重新启用时仍可读取。模块仍使用现有的 `COLLECT_ENABLED` 和 `ITAD_API_KEY` 设置。
+GAMESNEWS 的喜加一、排行榜与游戏推荐由 `modules/game-discovery/` 提供。移出地址清单后，这些页面、导航项、站点地图链接、快照导出和定时任务会一同停用；此前的 `settings` 快照、历史运行记录和凭据保留，重新启用时仍可读取。模块仍使用现有的 `COLLECT_ENABLED` 和 `ITAD_API_KEY` 设置。
 
 模块通过 `agent.abilities` 提供 MCP 工具。`scripts/mcp-check.ts` 始终检查完整工具集合；模块可在 `mcp.checkArgs` 中提供能在空数据库上成功的检查参数。未提供时，只有入参 schema 接受 `{}` 的工具会用 `{}` 实际调用；其余工具只检查发现，不猜参数。模块工具的业务行为由模块自己的测试验证。
 
@@ -109,7 +109,7 @@ GAMEHOT 的喜加一、排行榜与游戏推荐由 `modules/game-discovery/` 提
 ```bash
 npm run typecheck
 DATABASE_URL=postgres://127.0.0.1:5432/myhot_test npm test
-npm run build -w @aihot/web && npm run test:web
+npm run build -w @gamesnews/web && npm run test:web
 ```
 
 `DATABASE_URL` 指向的库名必须以 `_test` 或 `_ci` 结尾；没有会自动创建并迁移。每个测试文件在它的一份副本上并行运行，所以数据库账号要有建库权限（`CREATEDB`）。测试不访问任何外部服务：模型和付费接口都由本地假服务回答。

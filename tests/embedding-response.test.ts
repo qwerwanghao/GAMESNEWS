@@ -5,9 +5,9 @@
 import { stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
-import { EMBEDDING_DIMS, ensureEmbeddings } from "@aihot/backend/providers/embeddings";
-import { ModelOutputError } from "@aihot/backend/providers/receipts";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { EMBEDDING_DIMS, ensureEmbeddings } from "@gamesnews/backend/providers/embeddings";
+import { ModelOutputError } from "@gamesnews/backend/providers/receipts";
 
 let answer: unknown;
 const provider = await stub(() => answer);

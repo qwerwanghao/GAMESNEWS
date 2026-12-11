@@ -5,10 +5,10 @@ import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
-import { loadPool, publicMatchCondition, searchTerms } from "@aihot/backend/publication/pool";
-import { isHardwareReport } from "@aihot/industry/discovery";
-import { inSection, sectionOf } from "@aihot/industry/sections";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { loadPool, publicMatchCondition, searchTerms } from "@gamesnews/backend/publication/pool";
+import { isHardwareReport } from "@gamesnews/industry/discovery";
+import { inSection, sectionOf } from "@gamesnews/industry/sections";
 
 const T = `relevance-${tag()}`;
 const now = new Date("2026-01-01T12:00:00Z");

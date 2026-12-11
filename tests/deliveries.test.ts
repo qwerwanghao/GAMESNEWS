@@ -5,10 +5,10 @@ import { gate, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { config } from "@aihot/backend/config";
-import { closeDb, sql } from "@aihot/backend/db";
-import { deliverContent, resendDelivery } from "@aihot/backend/notify/deliver";
-import { pushSelected } from "@aihot/backend/notify/selected";
+import { config } from "@gamesnews/backend/config";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { deliverContent, resendDelivery } from "@gamesnews/backend/notify/deliver";
+import { pushSelected } from "@gamesnews/backend/notify/selected";
 
 const T = tag();
 const TARGET = `test-delivery-${T}`;

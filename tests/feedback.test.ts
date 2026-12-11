@@ -18,17 +18,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import sharp from "sharp";
-import { listFeedback, readFeedbackScreenshot, updateFeedback } from "@aihot/backend/admin/feedback";
-import { Conflict } from "@aihot/backend/audit";
-import { config } from "@aihot/backend/config";
-import { closeDb, sql } from "@aihot/backend/db";
-import { forwardFeedbackToFeishu } from "@aihot/backend/notify/feishu";
-import { defineServerModule, installModules } from "@aihot/backend/modules";
-import { forwardPendingFeedback, sniffImageType, submitFeedback } from "@aihot/backend/operations/feedback";
-import { dailyRetention } from "@aihot/backend/operations/retention";
+import { listFeedback, readFeedbackScreenshot, updateFeedback } from "@gamesnews/backend/admin/feedback";
+import { Conflict } from "@gamesnews/backend/audit";
+import { config } from "@gamesnews/backend/config";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { forwardFeedbackToFeishu } from "@gamesnews/backend/notify/feishu";
+import { defineServerModule, installModules } from "@gamesnews/backend/modules";
+import { forwardPendingFeedback, sniffImageType, submitFeedback } from "@gamesnews/backend/operations/feedback";
+import { dailyRetention } from "@gamesnews/backend/operations/retention";
 
 const T = tag();
-config.dataDir = mkdtempSync(path.join(tmpdir(), "aihot-feedback-"));
+config.dataDir = mkdtempSync(path.join(tmpdir(), "gamesnews-feedback-"));
 process.env.FEISHU_APP_ID = "test-app";
 process.env.FEISHU_APP_SECRET = "test-secret";
 process.env.FEISHU_INTERNAL_CHAT_ID = "oc_test";
@@ -383,8 +383,8 @@ test("an unknown kind, an idea outside a suggestion and a stale version are refu
 test("the admin page filters by kind and idea and edits both through the API", async () => {
   const { buildApp } = await import("../apps/api/src/app.ts");
   const { registerAdmin } = await import("../apps/api/src/routes/admin.ts");
-  const { ADMIN } = await import("@aihot/site");
-  const { passwordLogin, SESSION_COOKIE } = await import("@aihot/backend/admin/auth");
+  const { ADMIN } = await import("@gamesnews/site");
+  const { passwordLogin, SESSION_COOKIE } = await import("@gamesnews/backend/admin/auth");
   const app = await buildApp();
   // The engine's admin API, which a site without admin pages does not mount.
   if (!ADMIN) registerAdmin(app);

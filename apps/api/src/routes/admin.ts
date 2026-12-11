@@ -2,21 +2,21 @@
 // Every route goes through adminHandler (session + CSRF); manual changes are audited in the modules.
 import { readFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { AdminSourceUpdate } from "@aihot/contracts/admin";
-import { actorOf } from "@aihot/backend/admin/auth";
-import { navCounts } from "@aihot/backend/admin/navigation";
-import { listAudit } from "@aihot/backend/audit";
-import { importSelectBenchRun, listSelectBenchRuns, selectBenchRun } from "@aihot/backend/admin/selectbench";
-import { modelsOverview, switchModel } from "@aihot/backend/admin/models";
-import { contentChain, overrideFields, rerun, searchContent, setSeoIndexed, setVisibility } from "@aihot/backend/admin/content";
-import { detachFromFact, mergeStories } from "@aihot/backend/events/corrections";
-import { banFeedbackEmail, banSource, eraseFeedback, feedbackScreenshot, listFeedback, unbanSource, updateFeedback } from "@aihot/backend/admin/feedback";
-import { requeueFailedArticles, runsOverview } from "@aihot/backend/admin/runs";
-import { resolveDelivery } from "@aihot/backend/notify/deliver";
-import { releaseReceipt } from "@aihot/backend/operations/recover";
-import { replaceContactQr, setTargetEnabled, settingsOverview, updateBudget } from "@aihot/backend/admin/settings";
-import { createSource, fetchNow, listSources, previewSource, previewStoredSource, sourceDetail, updateSource } from "@aihot/backend/admin/sources";
-import { sendProblem } from "@aihot/backend/http/respond";
+import type { AdminSourceUpdate } from "@gamesnews/contracts/admin";
+import { actorOf } from "@gamesnews/backend/admin/auth";
+import { navCounts } from "@gamesnews/backend/admin/navigation";
+import { listAudit } from "@gamesnews/backend/audit";
+import { importSelectBenchRun, listSelectBenchRuns, selectBenchRun } from "@gamesnews/backend/admin/selectbench";
+import { modelsOverview, switchModel } from "@gamesnews/backend/admin/models";
+import { contentChain, overrideFields, rerun, searchContent, setSeoIndexed, setVisibility } from "@gamesnews/backend/admin/content";
+import { detachFromFact, mergeStories } from "@gamesnews/backend/events/corrections";
+import { banFeedbackEmail, banSource, eraseFeedback, feedbackScreenshot, listFeedback, unbanSource, updateFeedback } from "@gamesnews/backend/admin/feedback";
+import { requeueFailedArticles, runsOverview } from "@gamesnews/backend/admin/runs";
+import { resolveDelivery } from "@gamesnews/backend/notify/deliver";
+import { releaseReceipt } from "@gamesnews/backend/operations/recover";
+import { replaceContactQr, setTargetEnabled, settingsOverview, updateBudget } from "@gamesnews/backend/admin/settings";
+import { createSource, fetchNow, listSources, previewSource, previewStoredSource, sourceDetail, updateSource } from "@gamesnews/backend/admin/sources";
+import { sendProblem } from "@gamesnews/backend/http/respond";
 import { adminHandler } from "./admin-auth.ts";
 
 // What every admin route reads its request with (the modules' admin routes too).
@@ -57,7 +57,7 @@ export function registerAdmin(app: FastifyInstance) {
   app.post("/api/admin/content/:id/seo", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await setSeoIndexed(param(req, "id"), body(req) as never, actorOf(admin)))));
   app.post("/api/admin/content/:id/override", adminHandler(async (req, _reply, admin) => overrideFields(param(req, "id"), body(req) as never, actorOf(admin))));
   app.post("/api/admin/content/:id/rerun", adminHandler(async (req, reply, admin) => {
-    const b = body<import("@aihot/contracts/admin").AdminRerun>(req);
+    const b = body<import("@gamesnews/contracts/admin").AdminRerun>(req);
     const requestId = String(req.headers["idempotency-key"] ?? "");
     return orNotFound(req, reply, await rerun(param(req, "id"), b.step, requestId, actorOf(admin), { preview: b.preview, version: b.version }));
   }));

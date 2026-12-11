@@ -1,7 +1,7 @@
 // One-off removal of retired free-claim sources from the durable snapshot only.
 // Defaults to dry-run. Run after deploying the collector removal; back up first.
-import { closeDb, sql } from "@aihot/backend/db";
-import { verifiedSteamFreeOffer, withoutRetiredFreeSources, type OffersSnapshot } from "@aihot/game-discovery/backend/publication/offers";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { verifiedSteamFreeOffer, withoutRetiredFreeSources, type OffersSnapshot } from "@gamesnews/game-discovery/backend/publication/offers";
 
 const RETIRED = ["freetogame", "gamerpower", "playstation-plus"] as const;
 

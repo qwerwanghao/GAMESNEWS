@@ -1,4 +1,4 @@
-import type { SiteLang } from "@aihot/contracts/locale";
+import type { SiteLang } from "@gamesnews/contracts/locale";
 import { t, useLang, useSetLang } from "../../lib/i18n";
 import { reducedMotion } from "../../lib/motion";
 

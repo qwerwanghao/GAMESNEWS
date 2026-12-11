@@ -1,6 +1,6 @@
 // Public pool (/all) with numeric pages, and search in its two orderings.
-import type { GroupInfo, PoolResponse, TimelineFilters } from "@aihot/contracts/site";
-import { beijingDate, beijingMidnight } from "@aihot/contracts/time";
+import type { GroupInfo, PoolResponse, TimelineFilters } from "@gamesnews/contracts/site";
+import { beijingDate, beijingMidnight } from "@gamesnews/contracts/time";
 import { one, sql, withCustomPlans, type Db } from "../db.ts";
 import { cachedByKey, sharedSearch } from "../lib/cache.ts";
 import {

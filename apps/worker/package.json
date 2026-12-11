@@ -1,5 +1,5 @@
 {
-  "name": "@aihot/worker",
+  "name": "@gamesnews/worker",
   "private": true,
   "type": "module",
   "scripts": {
@@ -7,8 +7,8 @@
     "start": "node src/main.ts"
   },
   "dependencies": {
-    "@aihot/backend": "*",
-    "@aihot/site": "*",
+    "@gamesnews/backend": "*",
+    "@gamesnews/site": "*",
     "pg-boss": "12.34.0"
   }
 }

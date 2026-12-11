@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ImageView } from "@aihot/contracts/site";
+import type { ImageView } from "@gamesnews/contracts/site";
 import { t, useLang } from "../../lib/i18n";
 import { Picture } from "./Picture";
 

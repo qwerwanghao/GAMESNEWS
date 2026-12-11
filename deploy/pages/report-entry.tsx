@@ -2,8 +2,8 @@
 import { useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation } from "react-router";
-import type { SiteLang } from "@aihot/contracts/locale";
-import type { ReportKind, ReportNavigationEntry } from "@aihot/contracts/site";
+import type { SiteLang } from "@gamesnews/contracts/locale";
+import type { ReportKind, ReportNavigationEntry } from "@gamesnews/contracts/site";
 import { Halftone } from "../../apps/web/app/features/report/Halftone";
 import { IssueDots } from "../../apps/web/app/features/report/IssueDots";
 import { LanguageProvider } from "../../apps/web/app/lib/i18n";
@@ -57,4 +57,4 @@ function mount() {
 }
 
 mount();
-window.addEventListener("gamehot:langchange", mount);
+window.addEventListener("gamesnews:langchange", mount);

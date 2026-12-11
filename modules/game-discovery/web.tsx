@@ -1,5 +1,5 @@
-import { defineWebModule } from "@aihot/web/modules";
-import { IconChart, IconGamepad, IconGift } from "@aihot/web/components/icons.tsx";
+import { defineWebModule } from "@gamesnews/web/modules";
+import { IconChart, IconGamepad, IconGift } from "@gamesnews/web/components/icons.tsx";
 import { gameDiscovery } from "./module.ts";
 
 const rankings = { to: "/rankings", label: "排行榜", labelEn: "Rankings", icon: IconChart };

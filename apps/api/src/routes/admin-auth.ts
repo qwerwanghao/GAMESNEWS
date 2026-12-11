@@ -1,9 +1,9 @@
 // Admin sign-in and the /api/admin guard. Public routes never read the session.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { ZodError } from "zod";
-import { safeReturn, SIGN_IN_HOME, type AdminMe } from "@aihot/contracts/admin";
-import { SITE } from "@aihot/site";
-import { config } from "@aihot/backend/config";
+import { safeReturn, SIGN_IN_HOME, type AdminMe } from "@gamesnews/contracts/admin";
+import { SITE } from "@gamesnews/site";
+import { config } from "@gamesnews/backend/config";
 import {
   completeLogin,
   cookie,
@@ -18,8 +18,8 @@ import {
   sessionPrincipal,
   STATE_COOKIE,
   type AdminPrincipal,
-} from "@aihot/backend/admin/auth";
-import { sendProblem } from "@aihot/backend/http/respond";
+} from "@gamesnews/backend/admin/auth";
+import { sendProblem } from "@gamesnews/backend/http/respond";
 
 /**
  * A cookie is Secure when the request itself arrived over HTTPS: the browser judges it against the

@@ -42,7 +42,7 @@ export const OFFERS = {
   steamPauseMs: 350,
   /** Official API: country=CN/US, shop=61 (Steam); requires the backend's ITAD_API_KEY. */
   itadApi: "https://api.isthereanydeal.com",
-  userAgent: "GAMEHOTBot/1.0 (+free-games and price watch)",
+  userAgent: "GAMESNEWSBot/1.0 (+free-games and price watch)",
 } as const;
 
 export const OFFERS_REGIONS: Record<OffersRegionKey, OffersRegionConfig> = {

@@ -4,9 +4,9 @@ import { pointModels, stub, tag } from "./setup.ts";
 import { analysisStep, SELECTING_SCORE } from "./analysis-steps.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { closeDb } from "@aihot/backend/db";
-import { normalizeAnalysis, runAnalysis, type AnalyzeInputArticle } from "@aihot/backend/editorial/analyze";
-import { isPoolEligible } from "@aihot/backend/publication/rules";
+import { closeDb } from "@gamesnews/backend/db";
+import { normalizeAnalysis, runAnalysis, type AnalyzeInputArticle } from "@gamesnews/backend/editorial/analyze";
+import { isPoolEligible } from "@gamesnews/backend/publication/rules";
 
 let label = "PASS";
 const steps: string[] = [];

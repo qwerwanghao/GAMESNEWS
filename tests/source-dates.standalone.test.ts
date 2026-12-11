@@ -3,9 +3,9 @@
 // and TZ=Asia/Shanghai to see both).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeReport } from "@aihot/backend/events/relate";
-import { readable } from "@aihot/backend/content/extract";
-import { parseLooseDate, readPublicationDate, readRelativeDate, describePublicationTime } from "@aihot/backend/sources/dates";
+import { describeReport } from "@gamesnews/backend/events/relate";
+import { readable } from "@gamesnews/backend/content/extract";
+import { parseLooseDate, readPublicationDate, readRelativeDate, describePublicationTime } from "@gamesnews/backend/sources/dates";
 
 const iso = (v: string, offset?: string) => parseLooseDate(v, offset)?.toISOString() ?? null;
 

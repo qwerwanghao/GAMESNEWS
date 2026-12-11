@@ -2,14 +2,14 @@
 // union_ids / emails; opaque sessions stored hashed, and an audit trail for every manual change.
 // Development may impersonate an admin with DEV_AUTH_ROLE=admin; production refuses to start with it.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { safeReturn, SIGN_IN_HOME } from "@aihot/contracts/admin";
+import { safeReturn, SIGN_IN_HOME } from "@gamesnews/contracts/admin";
 import { audit } from "../audit.ts";
 import { config, credential, isProduction } from "../config.ts";
 import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 
-export const SESSION_COOKIE = "aihot_admin";
-export const STATE_COOKIE = "aihot_oauth_state";
+export const SESSION_COOKIE = "gamesnews_admin";
+export const STATE_COOKIE = "gamesnews_oauth_state";
 export const SESSION_DAYS = 30;
 /** Register this callback in the Feishu open platform when Feishu sign-in is used. */
 export const CALLBACK_URL = `${config.siteUrl}/api/auth/callback`;

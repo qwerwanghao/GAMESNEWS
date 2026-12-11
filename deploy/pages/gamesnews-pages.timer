@@ -1,10 +1,10 @@
 [Unit]
-Description=Publish GAMEHOT every 30 minutes
+Description=Publish GAMESNEWS every 30 minutes
 
 [Timer]
 OnCalendar=*-*-* *:00,30:00
 Persistent=true
-Unit=gamehot-pages.service
+Unit=gamesnews-pages.service
 
 [Install]
 WantedBy=timers.target

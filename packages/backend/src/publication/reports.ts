@@ -1,13 +1,13 @@
 // Reports through the public read layer: website DTOs and the v1 shapes. Only real reports are
 // listed; a missing date is a 404, never another day. Withdrawn citations are marked, not shown.
-import { detectSourceLanguage, isChineseSource } from "@aihot/contracts/locale";
+import { detectSourceLanguage, isChineseSource } from "@gamesnews/contracts/locale";
 import { FULL_BODY_CONDITION } from "./items.ts";
-import type { ReportCitation, ReportDetail, ReportIndexEntry, ReportNavigationEntry, ReportKind } from "@aihot/contracts/site";
-import { REPORTS, SITE, withSubject } from "@aihot/site";
+import type { ReportCitation, ReportDetail, ReportIndexEntry, ReportNavigationEntry, ReportKind } from "@gamesnews/contracts/site";
+import { REPORTS, SITE, withSubject } from "@gamesnews/site";
 import { sql } from "../db.ts";
 import { cached, type Cached } from "../lib/cache.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
-import { isoWeekRange, monthRange } from "@aihot/contracts/time";
+import { isoWeekRange, monthRange } from "@gamesnews/contracts/time";
 import { dailyUrl, itemUrl, periodUrl, siteUrl } from "./links.ts";
 import { publicSourceName } from "./rules.ts";
 import { listedCondition } from "./scope.ts";

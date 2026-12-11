@@ -19,7 +19,7 @@ fontsource-noto-sans-sc-*.tgz
 # Agent tooling dropped into the checkout (Hermes system skills); not part of the site
 /skills/
 
-# Split credential files (models.env, collectors.env, integrations.env, auth.env; AIHOT_CREDENTIALS_DIR in
+# Split credential files (models.env, collectors.env, integrations.env, auth.env; GAMESNEWS_CREDENTIALS_DIR in
 # .env.example) and the credentials/ directory that keeps them. A file-name rule has no slash, so it applies
 # at every depth; any other file name is not covered, so keep such a directory outside the checkout or in .data/.
 models.env

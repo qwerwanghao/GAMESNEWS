@@ -3,8 +3,8 @@
 import "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
-import { submitFeedback } from "@aihot/backend/operations/feedback";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { submitFeedback } from "@gamesnews/backend/operations/feedback";
 
 process.env.FEISHU_INTERNAL_ENABLED = "false";
 after(closeDb);
@@ -37,13 +37,13 @@ test("the page a report came from is kept only as a web address or a site path; 
 });
 
 test("persistent repeat abuse is paused once, survives a new process, and never extends its expiry", async () => {
-  const { feedbackSourceHash, FeedbackRejected } = await import("@aihot/backend/operations/feedback");
+  const { feedbackSourceHash, FeedbackRejected } = await import("@gamesnews/backend/operations/feedback");
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
   const input = { ip: "203.0.113.182", userAgent: "Firefox", content: "重复提交回归用例" };
   const first = await submitFeedback(input);
   for (let i = 1; i < 20; i++) assert.equal((await submitFeedback(input)).id, first.id);
-  const code = `const {submitFeedback}=await import('@aihot/backend/operations/feedback');const {closeDb}=await import('@aihot/backend/db');try{await submitFeedback(${JSON.stringify(input)});console.log('unexpected accepted')}catch(e){console.log(JSON.stringify({status:e.status,retryAfter:e.retryAfter}))}finally{await closeDb()}`;
+  const code = `const {submitFeedback}=await import('@gamesnews/backend/operations/feedback');const {closeDb}=await import('@gamesnews/backend/db');try{await submitFeedback(${JSON.stringify(input)});console.log('unexpected accepted')}catch(e){console.log(JSON.stringify({status:e.status,retryAfter:e.retryAfter}))}finally{await closeDb()}`;
   const child = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, FEISHU_INTERNAL_ENABLED: "false" } });
   assert.deepEqual(JSON.parse(child.stdout.trim()), { status: 429, retryAfter: 3600 });
   const source = feedbackSourceHash(input.ip, input.userAgent);
@@ -57,7 +57,7 @@ test("persistent repeat abuse is paused once, survives a new process, and never 
 });
 
 test("slow changing feedback is paused for an hour; expiry restores it and other browser sources stay open", async t => {
-  const { feedbackSourceHash, FeedbackRejected } = await import("@aihot/backend/operations/feedback");
+  const { feedbackSourceHash, FeedbackRejected } = await import("@gamesnews/backend/operations/feedback");
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const input = { ip: "203.0.113.183", userAgent: "Firefox", content: "" };
   const ids = [];
@@ -78,8 +78,8 @@ test("slow changing feedback is paused for an hour; expiry restores it and other
 });
 
 test("a rapid fourth report is not saved, repeated requests do not extend the pause, and a moderator can release immediately", async () => {
-  const { feedbackSourceHash, FeedbackRejected } = await import("@aihot/backend/operations/feedback");
-  const { unbanSource, listFeedback, banSource } = await import("@aihot/backend/admin/feedback");
+  const { feedbackSourceHash, FeedbackRejected } = await import("@gamesnews/backend/operations/feedback");
+  const { unbanSource, listFeedback, banSource } = await import("@gamesnews/backend/admin/feedback");
   const input = { ip: "203.0.113.184", userAgent: "Firefox", content: "" };
   for (let i = 0; i < 3; i++) await submitFeedback({ ...input, content: `不同报告 ${i}` });
   await assert.rejects(submitFeedback({ ...input, content: "第四条报告" }), e => e instanceof FeedbackRejected && e.status === 429 && e.retryAfter === 3600);
@@ -99,8 +99,8 @@ test("a rapid fourth report is not saved, repeated requests do not extend the pa
 });
 
 test("daily cleanup removes expired temporary state and bans, preserves manual bans, and the admin hides expired entries", async () => {
-  const { dailyRetention } = await import("@aihot/backend/operations/retention");
-  const { listFeedback } = await import("@aihot/backend/admin/feedback");
+  const { dailyRetention } = await import("@gamesnews/backend/operations/retention");
+  const { listFeedback } = await import("@gamesnews/backend/admin/feedback");
   await sql`INSERT INTO feedback_bans (source_hash, reason, created_by, expires_at) VALUES ('expired-test','temporary','feedback-auto',now()-interval '1 second'), ('manual-test','manual','test',null)`;
   await sql`INSERT INTO feedback_submission_state (source_hash, expires_at) VALUES ('expired-test',now()-interval '1 second')`;
   assert.ok(!(await listFeedback({})).bans.some(b => b.source_hash === "expired-test"));
@@ -111,7 +111,7 @@ test("daily cleanup removes expired temporary state and bans, preserves manual b
 });
 
 test("rotating UA families cannot multiply one network's hourly feedback allowance", async t => {
-  const { FeedbackRejected } = await import('@aihot/backend/operations/feedback');
+  const { FeedbackRejected } = await import('@gamesnews/backend/operations/feedback');
   t.mock.timers.enable({apis:['Date'],now:Date.now()});
   const families=['Chrome','Safari','Firefox','Edg','MicroMessenger','Mobile','Android','iPhone','iPad','Windows'];
   const ip='203.0.113.190';
@@ -124,7 +124,7 @@ test("rotating UA families cannot multiply one network's hourly feedback allowan
 });
 
 test("retries consume the shared network budget without saving duplicate feedback", async () => {
-  const {FeedbackRejected}=await import('@aihot/backend/operations/feedback');
+  const {FeedbackRejected}=await import('@gamesnews/backend/operations/feedback');
   const ip='203.0.113.192';
   const input={ip,userAgent:'Firefox',content:'相同请求重试不应重复保存'};
   const first=await submitFeedback(input);

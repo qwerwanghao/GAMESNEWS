@@ -2,8 +2,8 @@
 // 网页和后端都读它；改完重新构建（docker compose up --build）即可生效。
 // 域名不在这里：部署时用环境变量 SITE_URL 设置。
 
-import type { Founder } from "@aihot/contracts/site-config";
-import type { SiteLang } from "@aihot/contracts/locale";
+import type { Founder } from "@gamesnews/contracts/site-config";
+import type { SiteLang } from "@gamesnews/contracts/locale";
 
 /**
  * 日报、周报、月报什么时候出（北京时间，HH:mm）：日报收这个时间之前的 24 小时，周报在每个自然周之后的周一出，
@@ -31,14 +31,14 @@ export function editionWhen(lang: SiteLang = "zh") {
 
 export const SITE = {
   /** 站名：导航、页面标题、分享图、RSS、MCP、后台都用它。 */
-  name: "GAMEHOT",
+  name: "GAMESNEWS",
   /**
    * 行业词：拼进默认说法里，比如“AI 日报”“AI 动态”。
    * 改成“法律”“HR”“黄金”之类，页面上就会变成“法律日报”“法律动态”。
    */
   subject: "游戏",
   /** 首页的完整标题（浏览器标签、搜索结果）。 */
-  homeTitle: "GAMEHOT — 游戏新闻、热点与日报",
+  homeTitle: "GAMESNEWS — 游戏新闻、热点与日报",
   /** 主题目录页（/topics）的标题。 */
   topicsTitle: "游戏主题：平台、工作室与游戏类型的最新动态",
   /** 反馈表单输入框里的示例。 */
@@ -75,15 +75,15 @@ export const SITE = {
   /** 标准图标（favicon.ico、icon.png、icon-192.png、apple-icon.png、logo.svg）以外也放在网站根目录的图标，site/brand/ 里的文件名（选填）；manifest.webmanifest 或外站引用了它们时用。 */
   rootIcons: [] as string[],
   /**
-   * MCP 工具名的前缀（小写字母、数字、下划线），工具会叫 gamehot_get_latest、gamehot_search……
+   * MCP 工具名的前缀（小写字母、数字、下划线），工具会叫 gamesnews_get_latest、gamesnews_search……
    * 已经有人接入后就不要再改。
    */
-  mcpPrefix: "gamehot",
+  mcpPrefix: "gamesnews",
   /**
    * 公开接口（MCP、OpenAPI、llms.txt）的版本号，只升不降。
    * 改了接口里已有的字段或含义时升主版本，并在部署说明里写清。
    */
-  interfaceVersion: "4.0.0",
+  interfaceVersion: "5.0.0",
   /** 对外联系邮箱（选填）：llms.txt 和给 Agent 的使用说明里会写。 */
   contactEmail: null as string | null,
   /** 关于页底部的一行小字（选填）。 */
@@ -98,18 +98,18 @@ export const SITE = {
   poweredBy: null as { name: string; url: string } | null,
   /** 结构化数据里的网站运营者（搜索引擎用）。 */
   organization: {
-    name: "GAMEHOT",
+    name: "GAMESNEWS",
     /** 创始人（选填）。 */
     founder: null as Founder | null,
   },
   /** 抓取信源时报上的名字和版本（User-Agent 里用），不要冒用别的站。 */
-  crawlerName: "GAMEHOTBot/1.0",
+  crawlerName: "GAMESNEWSBot/1.0",
 } as const;
 
 export const SITE_EN = {
   name: SITE.name,
   subject: "Gaming",
-  homeTitle: "GAMEHOT — Gaming News, Trending Topics & Daily Briefings",
+  homeTitle: "GAMESNEWS — Gaming News, Trending Topics & Daily Briefings",
   topicsTitle: "Gaming Topics: Platforms, Studios & Genres",
   feedbackExample: "e.g., The release region or date on this announcement needs a correction…",
   moreFreeGames: { name: "GamerPower", url: "https://www.gamerpower.com/giveaways", note: "Third-party giveaway directory; eligibility and region terms apply on the source site" } as
@@ -166,14 +166,14 @@ export const POLICY = {
 export const POLICY_EN = {
   terms: {
     name: "Terms of Use",
-    description: "Terms of use for the GAMEHOT website, RSS feeds, public API, and MCP endpoint.",
+    description: "Terms of use for the GAMESNEWS website, RSS feeds, public API, and MCP endpoint.",
     covers: POLICY.terms.covers,
     notes: POLICY.terms.notes,
     license: POLICY.terms.license,
     headers: POLICY.terms.headers,
   },
   privacy: {
-    description: "How GAMEHOT handles browser local storage, feedback submissions, and access logs.",
+    description: "How GAMESNEWS handles browser local storage, feedback submissions, and access logs.",
     covers: POLICY.privacy.covers,
   },
   xPostIsFullText: POLICY.xPostIsFullText,
@@ -399,7 +399,7 @@ export const ACCESS = {
 
 /** 这个部署自己的几处安排（选填）。 */
 export const DEPLOYMENT = {
-  /** 凭据分组文件（models.env、collectors.env……）默认放在哪个目录，相对仓库根目录；环境变量 AIHOT_CREDENTIALS_DIR 优先，都没有就只读环境变量。 */
+  /** 凭据分组文件（models.env、collectors.env……）默认放在哪个目录，相对仓库根目录；环境变量 GAMESNEWS_CREDENTIALS_DIR 优先，都没有就只读环境变量。 */
   credentialsDir: null as string | null,
   /** 凭据分组的文件名（放在凭据目录下，选填）：没写的分组用“分组名.env”，比如 models.env。 */
   credentialFiles: {} as Partial<Record<string, string>>,

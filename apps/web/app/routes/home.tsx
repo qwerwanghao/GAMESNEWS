@@ -1,9 +1,9 @@
 import { Link, redirect, useLoaderData } from "react-router";
-import { localizeTag } from "@aihot/industry/taxonomy";
-import { sectionRule } from "@aihot/industry/sections";
-import { SITE, siteCopy } from "@aihot/site";
+import { localizeTag } from "@gamesnews/industry/taxonomy";
+import { sectionRule } from "@gamesnews/industry/sections";
+import { SITE, siteCopy } from "@gamesnews/site";
 import type { Route } from "./+types/home";
-import type { TimelineResponse } from "@aihot/contracts/site";
+import type { TimelineResponse } from "@gamesnews/contracts/site";
 import { cachedPage, loadOr404 } from "../lib/api.server";
 import { itemTitle, metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageReuse } from "../lib/page-reuse";

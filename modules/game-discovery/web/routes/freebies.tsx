@@ -1,27 +1,27 @@
 // 喜加一：Epic 免费领取、Steam 国区当前史低和本站热门游戏跟踪。
 // 数据由 worker 写入快照，页面只读；没有数据时说明正在建立，而不是显示空白表格。
 import { Link, useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "react-router";
-import type { SiteLang } from "@aihot/contracts/locale";
+import type { SiteLang } from "@gamesnews/contracts/locale";
 import type { FreeOffer, OffersResponse, RegionalOffersView, SteamHistoricalLowDeal, SteamPriceWatch } from "../../contracts.ts";
-import { siteCopy } from "@aihot/site";
+import { siteCopy } from "@gamesnews/site";
 import { OFFERS, steamLowPageCount } from "../../offers.ts";
-import { apiGet, cachedPage } from "@aihot/web/lib/api.server.ts";
-import { metaLang, t, useDocumentTitle, useLang } from "@aihot/web/lib/i18n.tsx";
+import { apiGet, cachedPage } from "@gamesnews/web/lib/api.server.ts";
+import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
 import { gameNewsHref } from "../game-links.ts";
-import { pageReuse } from "@aihot/web/lib/page-reuse.ts";
-import { pageMeta, titled } from "@aihot/web/lib/seo.ts";
-import { fullDateTime, monthDayTime } from "@aihot/web/lib/format.ts";
-import { beijingDate, beijingDay } from "@aihot/contracts/time";
-import { PhoneBar } from "@aihot/web/components/shell/PhoneBar.tsx";
-import { PillTabs } from "@aihot/web/components/ui/Tabs.tsx";
-import { EmptyState } from "@aihot/web/components/ui/Page.tsx";
-import { ContentImage } from "@aihot/web/components/ui/ContentImage.tsx";
-import { IconExternal, IconSearch } from "@aihot/web/components/icons.tsx";
-import { Pagination } from "@aihot/web/features/feed/DayList.tsx";
-import type { Screen } from "@aihot/web/components/shell/screens.ts";
+import { pageReuse } from "@gamesnews/web/lib/page-reuse.ts";
+import { pageMeta, titled } from "@gamesnews/web/lib/seo.ts";
+import { fullDateTime, monthDayTime } from "@gamesnews/web/lib/format.ts";
+import { beijingDate, beijingDay } from "@gamesnews/contracts/time";
+import { PhoneBar } from "@gamesnews/web/components/shell/PhoneBar.tsx";
+import { PillTabs } from "@gamesnews/web/components/ui/Tabs.tsx";
+import { EmptyState } from "@gamesnews/web/components/ui/Page.tsx";
+import { ContentImage } from "@gamesnews/web/components/ui/ContentImage.tsx";
+import { IconExternal, IconSearch } from "@gamesnews/web/components/icons.tsx";
+import { Pagination } from "@gamesnews/web/features/feed/DayList.tsx";
+import type { Screen } from "@gamesnews/web/components/shell/screens.ts";
 
 export const handle: Screen = { tab: "freebies", name: "喜加一", nameEn: "Freebies" };
-export { pageHeaders as headers } from "@aihot/web/lib/api.server.ts";
+export { pageHeaders as headers } from "@gamesnews/web/lib/api.server.ts";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 function sliceRegionLows(reg: RegionalOffersView, steam: boolean, page: number): RegionalOffersView {
@@ -252,7 +252,7 @@ function MoreFreeGames() {
         <div>
           <h2 className="text-[17px] font-semibold text-ink">{t(lang, "More Giveaways", "更多赠品")}</h2>
           <p className="mt-1 text-[12px] leading-relaxed text-ink-4">
-            {t(lang, `${more.note}. Not individually verified by GAMEHOT and excluded from the verified official freebies above.`, `${more.note}。本站不逐项核实，也不把它计入上方已核实的官方活动。`)}
+            {t(lang, `${more.note}. Not individually verified by GAMESNEWS and excluded from the verified official freebies above.`, `${more.note}。本站不逐项核实，也不把它计入上方已核实的官方活动。`)}
           </p>
         </div>
         <a href={more.url} target="_blank" rel="noopener noreferrer nofollow"
@@ -453,7 +453,7 @@ export default function FreebiesPage() {
           <p>
             {t(
               lang,
-              `"Price Tracker" reflects the lowest price observed by GAMEHOT since ${trackedView.priceSince ?? "tracking began"} (prior history is not included); store checkout governs final pricing.`,
+              `"Price Tracker" reflects the lowest price observed by GAMESNEWS since ${trackedView.priceSince ?? "tracking began"} (prior history is not included); store checkout governs final pricing.`,
               `“热门游戏跟踪”是本站从 ${trackedView.priceSince ?? "开始跟踪"} 起记录的 Steam 商店最低到手价，不包含此前历史；实际购买价以商店结算为准。`,
             )}
           </p>

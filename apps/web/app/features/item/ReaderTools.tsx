@@ -6,7 +6,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { IconBookmark, IconExternal, IconList, IconShare } from "../../components/icons";
 import { t, useLang } from "../../lib/i18n";
 import { useStar } from "../feed/parts";
-import type { FeedItemSummary } from "@aihot/contracts/site";
+import type { FeedItemSummary } from "@gamesnews/contracts/site";
 
 type Starrable = Pick<FeedItemSummary, "id" | "title" | "titleEn" | "originalTitle" | "summary" | "summaryEn" | "source" | "publishedAt" | "score" | "selected">;
 

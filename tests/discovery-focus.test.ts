@@ -9,8 +9,8 @@ import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { sql, closeDb } from "@aihot/backend/db";
-import { loadDiscoveryEntries } from "@aihot/backend/publication/sitemap";
+import { sql, closeDb } from "@gamesnews/backend/db";
+import { loadDiscoveryEntries } from "@gamesnews/backend/publication/sitemap";
 import { buildApp } from "../apps/api/src/app.ts";
 
 const app = await buildApp();

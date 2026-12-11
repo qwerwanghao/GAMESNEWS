@@ -5,10 +5,10 @@ import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { after, test } from "node:test";
-import { config } from "@aihot/backend/config";
-import { closeDb, sql } from "@aihot/backend/db";
-import { QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
-import { collectSource } from "@aihot/backend/sources/collect";
+import { config } from "@gamesnews/backend/config";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { QUEUES, stopBoss } from "@gamesnews/backend/jobs/queue";
+import { collectSource } from "@gamesnews/backend/sources/collect";
 
 type Kind = "rss" | "json_list" | "web_list";
 interface Item { url: string; title: string; date: string | null; summary: string; category?: string }

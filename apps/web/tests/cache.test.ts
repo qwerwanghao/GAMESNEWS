@@ -1,13 +1,13 @@
-// Run after `npm run build -w @aihot/web`. Real production server/router, synthetic HTTP API only; the admin's
+// Run after `npm run build -w @gamesnews/web`. Real production server/router, synthetic HTTP API only; the admin's
 // shared fields and dialogs are also rendered on their own.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium, expect, type Page } from "@playwright/test";
 import * as cheerio from "cheerio";
 import { createElement } from "react";
-import { ADMIN, SITE } from "@aihot/site";
-import { SIGN_IN_HOME, type AdminContentChain, type AdminContentRow, type Timestamp } from "@aihot/contracts/admin";
-import { CATEGORY_KEYS } from "@aihot/contracts/taxonomy";
+import { ADMIN, SITE } from "@gamesnews/site";
+import { SIGN_IN_HOME, type AdminContentChain, type AdminContentRow, type Timestamp } from "@gamesnews/contracts/admin";
+import { CATEGORY_KEYS } from "@gamesnews/contracts/taxonomy";
 import { UNSAFE_decodeViaTurboStream, type DataRouter } from "react-router";
 import { render } from "./render.ts";
 import { fakeApi, startWebServer, visit, type WebServer } from "./web-server.ts";
@@ -209,7 +209,7 @@ test("browser caching preserves noindex and private sign-in responses", async ()
 test("a signed-in admin is sent past the sign-in page", async () => {
   const api = fakeApi((url, res, req) => {
     if (url.pathname === "/api/admin/me") {
-      if (req.headers.cookie?.includes("aihot_admin=fixture")) return { name: "Fixture admin", csrf: "fixture", dev: false };
+      if (req.headers.cookie?.includes("gamesnews_admin=fixture")) return { name: "Fixture admin", csrf: "fixture", dev: false };
       res.statusCode = 401;
       return { code: "unauthorized" };
     }
@@ -217,12 +217,12 @@ test("a signed-in admin is sent past the sign-in page", async () => {
   });
   const signedIn = await startWebServer(api);
   try {
-    const res = await fetch(`${signedIn.origin}/admin/login?return=%2Fadmin%2Fcontent`, { headers: { cookie: "aihot_admin=fixture" }, redirect: "manual" });
+    const res = await fetch(`${signedIn.origin}/admin/login?return=%2Fadmin%2Fcontent`, { headers: { cookie: "gamesnews_admin=fixture" }, redirect: "manual" });
     assert.equal(res.status, 302);
     assert.equal(res.headers.get("location"), "/admin/content");
     await res.text();
     for (const [target, location] of [["javascript:alert(1)", SIGN_IN_HOME], ["//evil.example/admin", SIGN_IN_HOME], ["/x/..//evil.example", SIGN_IN_HOME], ["https://evil.example/admin", "/admin"], ["/free-preview", "/free-preview"]]) {
-      const away = await fetch(`${signedIn.origin}/admin/login?return=${encodeURIComponent(target!)}`, { headers: { cookie: "aihot_admin=fixture" }, redirect: "manual" });
+      const away = await fetch(`${signedIn.origin}/admin/login?return=${encodeURIComponent(target!)}`, { headers: { cookie: "gamesnews_admin=fixture" }, redirect: "manual" });
       assert.equal(away.headers.get("location"), location, target);
       await away.text();
     }

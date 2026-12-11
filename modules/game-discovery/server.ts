@@ -1,6 +1,6 @@
-import { defineServerModule } from "@aihot/backend/modules";
-import type { OgCard } from "@aihot/backend/media/og";
-import { withSubject } from "@aihot/site";
+import { defineServerModule } from "@gamesnews/backend/modules";
+import type { OgCard } from "@gamesnews/backend/media/og";
+import { withSubject } from "@gamesnews/site";
 import { registerGameDiscoveryRoutes } from "./api/routes.ts";
 import { primeGameDiscovery, schedules } from "./backend/jobs/schedules.ts";
 import { prepareOffersMedia, preparePicksMedia, prepareRankingsMedia } from "./backend/media.ts";

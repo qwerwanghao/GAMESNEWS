@@ -2,13 +2,13 @@
 set -euo pipefail
 umask 077
 
-: "${GAMEHOT_PAGES_REPO:?Set the Pages output repository as OWNER/NAME}"
-: "${GAMEHOT_PAGES_URL:?Set the project Pages URL}"
-: "${GAMEHOT_PAGES_KEY:?Set the path to the repository deploy key}"
-: "${GAMEHOT_PAGES_KNOWN_HOSTS:?Set the path to the verified GitHub SSH host key}"
-: "${GAMEHOT_PAGES_AUTHOR_EMAIL:?Set a verified GitHub commit email}"
+: "${GAMESNEWS_PAGES_REPO:?Set the Pages output repository as OWNER/NAME}"
+: "${GAMESNEWS_PAGES_URL:?Set the project Pages URL}"
+: "${GAMESNEWS_PAGES_KEY:?Set the path to the repository deploy key}"
+: "${GAMESNEWS_PAGES_KNOWN_HOSTS:?Set the path to the verified GitHub SSH host key}"
+: "${GAMESNEWS_PAGES_AUTHOR_EMAIL:?Set a verified GitHub commit email}"
 
-if [[ ! $GAMEHOT_PAGES_REPO =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]; then
+if [[ ! $GAMESNEWS_PAGES_REPO =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]; then
   printf '%s\n' 'Invalid Pages repository name' >&2
   exit 1
 fi
@@ -20,31 +20,31 @@ from urllib.parse import urlsplit
 
 raw_url, raw_cname = sys.argv[1], sys.argv[2]
 if any(c.isspace() for c in raw_url):
-    sys.exit("GAMEHOT_PAGES_URL must not contain whitespace")
+    sys.exit("GAMESNEWS_PAGES_URL must not contain whitespace")
 parsed = urlsplit(raw_url)
 if parsed.scheme != "https" or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment or "?" in raw_url or "#" in raw_url or not parsed.hostname:
-    sys.exit("GAMEHOT_PAGES_URL must be an HTTPS URL without credentials, query, or fragment")
+    sys.exit("GAMESNEWS_PAGES_URL must be an HTTPS URL without credentials, query, or fragment")
 is_root = parsed.path in ("", "/")
 url_host = parsed.hostname.lower()
 
 def normalize_domain(raw: str) -> str:
     if not raw or any(c.isspace() for c in raw):
-        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: whitespace and newlines are not allowed")
+        raise ValueError(f"Invalid GAMESNEWS_PAGES_CNAME {raw!r}: whitespace and newlines are not allowed")
     if "://" in raw or "/" in raw or ":" in raw or "@" in raw:
-        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: must be a bare hostname")
+        raise ValueError(f"Invalid GAMESNEWS_PAGES_CNAME {raw!r}: must be a bare hostname")
     host = raw.lower()
     if len(host) > 253 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", host):
-        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: invalid DNS hostname")
+        raise ValueError(f"Invalid GAMESNEWS_PAGES_CNAME {raw!r}: invalid DNS hostname")
     try:
         ipaddress.ip_address(host)
     except ValueError:
         pass
     else:
-        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: IP addresses are not allowed")
+        raise ValueError(f"Invalid GAMESNEWS_PAGES_CNAME {raw!r}: IP addresses are not allowed")
     if host == "localhost" or host.endswith(".localhost"):
-        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: localhost is not allowed")
+        raise ValueError(f"Invalid GAMESNEWS_PAGES_CNAME {raw!r}: localhost is not allowed")
     if host == "github.io" or host.endswith(".github.io"):
-        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: github.io hosts do not use CNAME")
+        raise ValueError(f"Invalid GAMESNEWS_PAGES_CNAME {raw!r}: github.io hosts do not use CNAME")
     return host
 
 if raw_cname:
@@ -53,9 +53,9 @@ if raw_cname:
     except ValueError as err:
         sys.exit(str(err))
     if not is_root:
-        sys.exit(f"GAMEHOT_PAGES_CNAME {cname!r} cannot be used with non-root path {parsed.path!r}")
+        sys.exit(f"GAMESNEWS_PAGES_CNAME {cname!r} cannot be used with non-root path {parsed.path!r}")
     if parsed.port is not None or url_host != cname:
-        sys.exit(f"GAMEHOT_PAGES_CNAME {cname!r} must match GAMEHOT_PAGES_URL host {url_host!r}")
+        sys.exit(f"GAMESNEWS_PAGES_CNAME {cname!r} must match GAMESNEWS_PAGES_URL host {url_host!r}")
     print(cname)
 elif is_root and parsed.port is None:
     try:
@@ -64,7 +64,7 @@ elif is_root and parsed.port is None:
         print("")
 else:
     print("")
-' "$GAMEHOT_PAGES_URL" "${GAMEHOT_PAGES_CNAME:-}")
+' "$GAMESNEWS_PAGES_URL" "${GAMESNEWS_PAGES_CNAME:-}")
 
 verify_cname_invariant() {
   local allow_create=${1:-0}
@@ -104,7 +104,7 @@ project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 # The timer and a manual run must never publish at the same time: both would clone, replace and push the
 # same branch. The second run leaves the work to the first one.
 command -v flock >/dev/null || { printf '%s\n' 'flock from util-linux is required to serialise Pages publishes' >&2; exit 1; }
-state_dir="$HOME/.local/state/gamehot"
+state_dir="$HOME/.local/state/gamesnews"
 install -d -m 700 "$state_dir"
 exec 9>"$state_dir/pages-publish.lock"
 if ! flock -n 9; then
@@ -116,7 +116,7 @@ if ! flock -n 9; then
   exit 0
 fi
 if [[ -e "$state_dir/pages-paused" ]]; then
-  printf '%s\n' 'Pages publication is paused until the GAMEHOT release or recovery is verified.' >&2
+  printf '%s\n' 'Pages publication is paused until the GAMESNEWS release or recovery is verified.' >&2
   exit 1
 fi
 expected_head=
@@ -129,7 +129,7 @@ if [[ -e "$state_dir/pages-expected-head" ]]; then
 fi
 
 # Use the publisher's filesystem by default so a large snapshot cannot exhaust the OS tmpfs.
-scratch=$(mktemp -d "${TMPDIR:-$state_dir}/gamehot-pages.XXXXXXXX")
+scratch=$(mktemp -d "${TMPDIR:-$state_dir}/gamesnews-pages.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/site"
 mib=1024
@@ -151,13 +151,13 @@ ssh_options=(
   ssh -F /dev/null -p 443 -o HostName=ssh.github.com -o HostKeyAlias=github.com
   -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=30
   -o ConnectionAttempts=3 -o ServerAliveInterval=30 -o ServerAliveCountMax=4
-  -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$GAMEHOT_PAGES_KNOWN_HOSTS"
-  -i "$GAMEHOT_PAGES_KEY"
+  -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$GAMESNEWS_PAGES_KNOWN_HOSTS"
+  -i "$GAMESNEWS_PAGES_KEY"
 )
 printf -v GIT_SSH_COMMAND '%q ' "${ssh_options[@]}"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_TEMPLATE_DIR
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_SSH_COMMAND GIT_TERMINAL_PROMPT=0
-remote="ssh://git@github.com/$GAMEHOT_PAGES_REPO.git"
+remote="ssh://git@github.com/$GAMESNEWS_PAGES_REPO.git"
 checkout="$scratch/checkout"
 git clone --quiet --template= --filter=blob:none --no-checkout --single-branch --branch main "$remote" "$checkout"
 old_head=$(git -C "$checkout" rev-parse HEAD)
@@ -176,15 +176,15 @@ require_space "$scratch" "$((site_limit + old_kib + 128 * mib))" before-export
 runtime_args=(
   --rm --read-only --cap-drop ALL --security-opt no-new-privileges
   --env MEDIA_BASE_URL
-  --network gamehot_default --user "$(id -u):$(id -g)" --workdir /app
+  --network gamesnews_default --user "$(id -u):$(id -g)" --workdir /app
   --mount "type=bind,source=$scratch/site,target=/snapshot"
   --mount "type=bind,source=$checkout,target=/previous,readonly"
 )
-export_args=(--source http://web:3000 --url "$GAMEHOT_PAGES_URL" --output /snapshot --previous /previous)
+export_args=(--source http://web:3000 --url "$GAMESNEWS_PAGES_URL" --output /snapshot --previous /previous)
 if [[ -n "$expected_cname" ]]; then
   export_args+=(--cname "$expected_cname")
 fi
-docker run "${runtime_args[@]}" gamehot-app node scripts/export-pages.ts "${export_args[@]}"
+docker run "${runtime_args[@]}" gamesnews-app node scripts/export-pages.ts "${export_args[@]}"
 test -s "$scratch/site/index.html"
 cp "$project/deploy/pages/output-README.md" "$scratch/site/README.md"
 verify_cname_invariant 1
@@ -213,10 +213,10 @@ fi
 # snapshot its only child, so the branch never carries more than two commits. That rewrite is why
 # the push below uses --force-with-lease against the exact commit this run read, never bare --force.
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-previous=$(git -C "$checkout" -c user.name='GAMEHOT Publisher' -c "user.email=$GAMEHOT_PAGES_AUTHOR_EMAIL" \
-  commit-tree "$old_tree" -m "GAMEHOT snapshot $stamp")
-next=$(git -C "$checkout" -c user.name='GAMEHOT Publisher' -c "user.email=$GAMEHOT_PAGES_AUTHOR_EMAIL" \
-  commit-tree "$new_tree" -p "$previous" -m 'Update GAMEHOT news')
+previous=$(git -C "$checkout" -c user.name='GAMESNEWS Publisher' -c "user.email=$GAMESNEWS_PAGES_AUTHOR_EMAIL" \
+  commit-tree "$old_tree" -m "GAMESNEWS snapshot $stamp")
+next=$(git -C "$checkout" -c user.name='GAMESNEWS Publisher' -c "user.email=$GAMESNEWS_PAGES_AUTHOR_EMAIL" \
+  commit-tree "$new_tree" -p "$previous" -m 'Update GAMESNEWS news')
 git -C "$checkout" update-ref refs/heads/main "$next" "$old_head"
 
 # Make a standalone copy of the previously published tree. Bundling the clone's refs
@@ -252,7 +252,7 @@ rm -f -- "$scratch/push.pack"
 require_space "$scratch" "$((pack_kib + 128 * mib))" before-push
 
 # An unavailable repository size is a closed gate. No push has occurred at this point.
-repo_kib=$(curl --disable -fsS --max-time 10 "https://api.github.com/repos/$GAMEHOT_PAGES_REPO" \
+repo_kib=$(curl --disable -fsS --max-time 10 "https://api.github.com/repos/$GAMESNEWS_PAGES_REPO" \
   | python3 -c 'import json, sys; n = json.load(sys.stdin)["size"]; assert type(n) is int and 0 <= n < 2**53; print(n)') || {
   printf '%s\n' 'Cannot verify the published repository size; refusing to push.' >&2
   exit 1

@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import type { Route } from "./+types/starred";
-import type { SiteLang } from "@aihot/contracts/locale";
-import type { ItemAvailability } from "@aihot/contracts/site";
-import { shortAddresses } from "@aihot/contracts/addresses";
-import { SITE, siteCopy } from "@aihot/site";
+import type { SiteLang } from "@gamesnews/contracts/locale";
+import type { ItemAvailability } from "@gamesnews/contracts/site";
+import { shortAddresses } from "@gamesnews/contracts/addresses";
+import { SITE, siteCopy } from "@gamesnews/site";
 import { Presence } from "../components/ui/Presence";
 import { ContentImage } from "../components/ui/ContentImage";
 import { edgeTtl } from "../lib/api.server";

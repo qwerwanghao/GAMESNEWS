@@ -1,4 +1,4 @@
-import { DEFAULT_LANG, type SiteLang } from "@aihot/contracts/locale";
+import { DEFAULT_LANG, type SiteLang } from "@gamesnews/contracts/locale";
 import { weekdayShort } from "../../lib/format";
 
 const MONTHS_EN = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

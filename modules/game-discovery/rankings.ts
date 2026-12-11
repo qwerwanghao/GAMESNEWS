@@ -27,7 +27,7 @@ export const RANKINGS_SOURCE = {
   topLimit: 10,
   queryCount: 45,
   pauseMs: 250,
-  userAgent: "GAMEHOTBot/1.0 (+genre-rankings)",
+  userAgent: "GAMESNEWSBot/1.0 (+genre-rankings)",
 } as const;
 
 export const STEAM_REVIEW_LABELS_ZH_TO_EN: Readonly<Record<string, string>> = {

@@ -133,7 +133,7 @@ test("saved bookmarks show current available images without losing older text-on
     web = await startWebServer(api);
     const page = await browser.newPage();
     await page.route("**/test-news.svg", (route) => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540"/>' }));
-    await page.addInitScript(() => localStorage.setItem("aihot-starred-items", JSON.stringify([
+    await page.addInitScript(() => localStorage.setItem("gamesnews-starred-items", JSON.stringify([
       { id: "pictured", title: "有图收藏", savedAt: "2026-10-04T08:00:00Z" },
       { id: "old", title: "旧收藏", savedAt: "2026-10-04T08:00:00Z" },
       { id: "removed", title: "下架收藏", savedAt: "2026-10-04T08:00:00Z" },
@@ -145,7 +145,7 @@ test("saved bookmarks show current available images without losing older text-on
     assert.equal(await pictured.locator(`a[href="${image.sourceUrl}"]`).count(), 1);
     assert.equal(await page.locator('[data-card-key="old"] img').count(), 0);
     assert.equal(await page.locator('[data-card-key="removed"]').getByText("下架收藏").count(), 1);
-    assert.equal(JSON.parse((await page.evaluate(() => localStorage.getItem("aihot-starred-items")))!).length, 3);
+    assert.equal(JSON.parse((await page.evaluate(() => localStorage.getItem("gamesnews-starred-items")))!).length, 3);
   } finally {
     await browser.close();
     await web?.stop();

@@ -3,11 +3,11 @@
 // (CopyTag) when it has one.
 import { Fragment, useState } from "react";
 import { Link } from "react-router";
-import type { SiteLang } from "@aihot/contracts/locale";
-import { PUBLIC_INTERFACE_VERSION } from "@aihot/contracts/http-policy";
-import { MCP_TOOL_NAMES as T, MCP_TOOLS } from "@aihot/contracts/mcp";
-import { feedCategoryLabel, PUBLIC_API_CATEGORY_KEYS } from "@aihot/contracts/taxonomy";
-import { ACCESS, agentCopy, editionWhen, policyCopy, reportsCopy, SITE, subjectAfter, withSubject } from "@aihot/site";
+import type { SiteLang } from "@gamesnews/contracts/locale";
+import { PUBLIC_INTERFACE_VERSION } from "@gamesnews/contracts/http-policy";
+import { MCP_TOOL_NAMES as T, MCP_TOOLS } from "@gamesnews/contracts/mcp";
+import { feedCategoryLabel, PUBLIC_API_CATEGORY_KEYS } from "@gamesnews/contracts/taxonomy";
+import { ACCESS, agentCopy, editionWhen, policyCopy, reportsCopy, SITE, subjectAfter, withSubject } from "@gamesnews/site";
 import { t, useLang } from "../../lib/i18n";
 import { CodeBlock, CopyButton } from "./CodeBlock";
 import { PillTabs } from "../../components/ui/Tabs";

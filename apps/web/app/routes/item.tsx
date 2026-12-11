@@ -1,12 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Await, isRouteErrorResponse, Link, useAsyncError, useLoaderData, useNavigate, useRevalidator, type ClientLoaderFunctionArgs } from "react-router";
 import type { Route } from "./+types/item";
-import { pickLocalized, type SiteLang } from "@aihot/contracts/locale";
-import { reportDateLabel, reportName, type FeedItemSummary, type SiteItemDetail, type StoryFollowupsResponse } from "@aihot/contracts/site";
-import { itemCopy, siteCopy, withSubject } from "@aihot/site";
-import { localizeTag } from "@aihot/industry/taxonomy";
-import { linkMentions } from "@aihot/contracts/mentions";
-import { addressRuns } from "@aihot/contracts/addresses";
+import { pickLocalized, type SiteLang } from "@gamesnews/contracts/locale";
+import { reportDateLabel, reportName, type FeedItemSummary, type SiteItemDetail, type StoryFollowupsResponse } from "@gamesnews/contracts/site";
+import { itemCopy, siteCopy, withSubject } from "@gamesnews/site";
+import { localizeTag } from "@gamesnews/industry/taxonomy";
+import { linkMentions } from "@gamesnews/contracts/mentions";
+import { addressRuns } from "@gamesnews/contracts/addresses";
 import { cachedPage, loadOr404 } from "../lib/api.server";
 import { loadFollowups } from "../features/item/followups.server";
 import { itemReason, itemSummary, itemTitle, metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";

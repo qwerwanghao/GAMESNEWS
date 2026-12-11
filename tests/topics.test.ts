@@ -14,11 +14,11 @@ import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
-import { upsertMaterial } from "@aihot/backend/content/materials";
-import { stopBoss } from "@aihot/backend/jobs/queue";
-import { publishArticle } from "@aihot/backend/publication/publish";
-import { TOPICS, loadTopicPage, listTopicSummaries, topicsOfStory } from "@aihot/backend/publication/topics";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { upsertMaterial } from "@gamesnews/backend/content/materials";
+import { stopBoss } from "@gamesnews/backend/jobs/queue";
+import { publishArticle } from "@gamesnews/backend/publication/publish";
+import { TOPICS, loadTopicPage, listTopicSummaries, topicsOfStory } from "@gamesnews/backend/publication/topics";
 import { buildApp } from "../apps/api/src/app.ts";
 
 const T = tag();

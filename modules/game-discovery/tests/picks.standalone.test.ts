@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import Fastify from "fastify";
-import { gameDiscoveryServer } from "@aihot/game-discovery/server";
-import type { ImageView } from "@aihot/contracts/site";
-import type { PickCollectionView } from "@aihot/game-discovery/contracts";
+import { gameDiscoveryServer } from "@gamesnews/game-discovery/server";
+import type { ImageView } from "@gamesnews/contracts/site";
+import type { PickCollectionView } from "@gamesnews/game-discovery/contracts";
 import { readFileSync } from "node:fs";
 
 const candidates = JSON.parse(readFileSync(new URL("../game-images.json", import.meta.url), "utf8")) as {
@@ -37,7 +37,7 @@ test("picks are available through the site HTTP API", async () => {
     for (const file of ["site/pages/terms.md", "site/pages/privacy.md"]) {
       const content = readFileSync(new URL(`../../../${file}`, import.meta.url), "utf8");
       assert.ok(!content.includes("请填写") && !content.includes("草稿") && !content.includes("请写明") && !content.includes("请在这里写明"), `${file} still contains placeholder copy`);
-      assert.ok(content.includes("GAMEHOT 项目维护者"), `${file} includes site maintainer`);
+      assert.ok(content.includes("GAMESNEWS 项目维护者"), `${file} includes site maintainer`);
     }
   } finally {
     await app.close();

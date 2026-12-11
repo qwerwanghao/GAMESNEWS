@@ -1,18 +1,18 @@
 // Share images (1200×630 PNG) for pages, items, reports, topics and events. Only public content
 // gets a card; anything else is a real 404.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { reportDateLabel } from "@aihot/contracts/site";
-import { CATEGORY_LABELS } from "@aihot/contracts/taxonomy";
-import { beijingDate } from "@aihot/contracts/time";
-import { loadItemOgCard, loadItemShare } from "@aihot/backend/publication/og";
-import { loadReport, type ReportKind } from "@aihot/backend/publication/reports";
-import { findTopic, TOPIC_GROUPS, TOPICS } from "@aihot/backend/publication/topics";
-import { loadStoryDetail, resolveStory } from "@aihot/backend/publication/stories";
-import { ogEtag, renderOg, type OgCard } from "@aihot/backend/media/og";
-import { posterEtag, renderPoster, type Poster } from "@aihot/backend/media/poster";
-import { CARDS, ITEM_COPY, REPORTS, subjectAfter, withSubject } from "@aihot/site";
-import { config } from "@aihot/backend/config";
-import { serverModules } from "@aihot/backend/modules";
+import { reportDateLabel } from "@gamesnews/contracts/site";
+import { CATEGORY_LABELS } from "@gamesnews/contracts/taxonomy";
+import { beijingDate } from "@gamesnews/contracts/time";
+import { loadItemOgCard, loadItemShare } from "@gamesnews/backend/publication/og";
+import { loadReport, type ReportKind } from "@gamesnews/backend/publication/reports";
+import { findTopic, TOPIC_GROUPS, TOPICS } from "@gamesnews/backend/publication/topics";
+import { loadStoryDetail, resolveStory } from "@gamesnews/backend/publication/stories";
+import { ogEtag, renderOg, type OgCard } from "@gamesnews/backend/media/og";
+import { posterEtag, renderPoster, type Poster } from "@gamesnews/backend/media/poster";
+import { CARDS, ITEM_COPY, REPORTS, subjectAfter, withSubject } from "@gamesnews/site";
+import { config } from "@gamesnews/backend/config";
+import { serverModules } from "@gamesnews/backend/modules";
 
 /** The pages' share cards: the site's texts, and the topic count of the topic list. */
 const PAGES: Record<string, OgCard> = {

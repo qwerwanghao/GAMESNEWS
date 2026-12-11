@@ -2,9 +2,9 @@
 // (全部动态, topics, search results).
 import { IntentLink } from "../../components/ui/IntentLink";
 import { useMemo } from "react";
-import type { FeedItemSummary, TimelineFilters } from "@aihot/contracts/site";
+import type { FeedItemSummary, TimelineFilters } from "@gamesnews/contracts/site";
 import { IconChevronRight } from "../../components/icons";
-import { beijingDate } from "@aihot/contracts/time";
+import { beijingDate } from "@gamesnews/contracts/time";
 import { byBeijingDay } from "../../lib/format";
 import { t, useLang } from "../../lib/i18n";
 import { markRead, useReadSet } from "../../lib/local-state";

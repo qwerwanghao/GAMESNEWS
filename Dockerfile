@@ -20,7 +20,7 @@ COPY site/package.json site/
 COPY modules/game-discovery/package.json modules/game-discovery/
 RUN npm ci --no-audit --no-fund ${NPM_REGISTRY:+--registry=$NPM_REGISTRY}
 COPY . .
-RUN npm run build -w @aihot/web
+RUN npm run build -w @gamesnews/web
 
 FROM build AS prune
 RUN npm prune --omit=dev --no-audit --no-fund
@@ -29,8 +29,8 @@ FROM base
 ENV NODE_ENV=production
 COPY --from=prune --chown=node:node /app /app
 RUN mkdir -p /data && chown node:node /data
-ARG AIHOT_RELEASE=dev
-ENV AIHOT_RELEASE=$AIHOT_RELEASE
+ARG GAMESNEWS_RELEASE=dev
+ENV GAMESNEWS_RELEASE=$GAMESNEWS_RELEASE
 USER node
 EXPOSE 3000
 CMD ["node", "apps/web/server.ts"]

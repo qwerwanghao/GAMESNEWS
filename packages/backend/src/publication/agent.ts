@@ -2,11 +2,11 @@
 // ability. Agents only fetch these addresses and relay what comes back, so which data answers a
 // question, how it reads and what to tell the user are decided here, on the server. Programs keep
 // reading the v1 JSON, whose fields do not change.
-import { ACCESS, EDITION_WHEN, ITEM_COPY, POLICY, SITE, subjectAfter } from "@aihot/site";
-import { CATEGORIES } from "@aihot/industry/taxonomy";
-import { MCP_TOOL_NAMES as T } from "@aihot/contracts/mcp";
-import { CATEGORY_LABELS, isCategoryKey, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
-import { beijingDate, beijingTime, beijingWeekday } from "@aihot/contracts/time";
+import { ACCESS, EDITION_WHEN, ITEM_COPY, POLICY, SITE, subjectAfter } from "@gamesnews/site";
+import { CATEGORIES } from "@gamesnews/industry/taxonomy";
+import { MCP_TOOL_NAMES as T } from "@gamesnews/contracts/mcp";
+import { CATEGORY_LABELS, isCategoryKey, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@gamesnews/contracts/taxonomy";
+import { beijingDate, beijingTime, beijingWeekday } from "@gamesnews/contracts/time";
 import { serverModules } from "../modules.ts";
 import { siteUrl } from "./links.ts";
 import type { V1ItemPayload } from "./publish.ts";

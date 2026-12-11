@@ -4,21 +4,21 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { after, before, test } from "node:test";
-import { config } from "@aihot/backend/config";
-import { upsertMaterial } from "@aihot/backend/content/materials";
-import { closeDb, sql } from "@aihot/backend/db";
-import { analyzeArticle } from "@aihot/backend/editorial/analyze";
-import { composeStoryDigest } from "@aihot/backend/events/digest";
-import { groupArticle } from "@aihot/backend/events/group";
-import { computeHotRanking } from "@aihot/backend/events/hot";
-import { stopBoss } from "@aihot/backend/jobs/queue";
-import { loadHotStrip } from "@aihot/backend/publication/hot";
-import { loadPool } from "@aihot/backend/publication/pool";
-import { publishArticle } from "@aihot/backend/publication/publish";
-import { loadReport } from "@aihot/backend/publication/reports";
-import { loadHot, loadStoryDetail } from "@aihot/backend/publication/stories";
-import { composeDaily, composeWeekly } from "@aihot/backend/reports/compose";
-import { beijingDate, isoWeekLabel } from "@aihot/contracts/time";
+import { config } from "@gamesnews/backend/config";
+import { upsertMaterial } from "@gamesnews/backend/content/materials";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { analyzeArticle } from "@gamesnews/backend/editorial/analyze";
+import { composeStoryDigest } from "@gamesnews/backend/events/digest";
+import { groupArticle } from "@gamesnews/backend/events/group";
+import { computeHotRanking } from "@gamesnews/backend/events/hot";
+import { stopBoss } from "@gamesnews/backend/jobs/queue";
+import { loadHotStrip } from "@gamesnews/backend/publication/hot";
+import { loadPool } from "@gamesnews/backend/publication/pool";
+import { publishArticle } from "@gamesnews/backend/publication/publish";
+import { loadReport } from "@gamesnews/backend/publication/reports";
+import { loadHot, loadStoryDetail } from "@gamesnews/backend/publication/stories";
+import { composeDaily, composeWeekly } from "@gamesnews/backend/reports/compose";
+import { beijingDate, isoWeekLabel } from "@gamesnews/contracts/time";
 import { buildApp } from "../apps/api/src/app.ts";
 
 const execFileAsync = promisify(execFile);
@@ -381,7 +381,7 @@ test("backfill-bilingual CLI: dry-run estimates cleanly without LLM calls, apply
     INSERT INTO reports (kind, key, window_start, window_end, generated_at, content)
     VALUES (
       'weekly', ${oldWeek}, '2098-01-01T00:00:00Z', '2098-01-08T00:00:00Z', now(),
-      ${sql.json({ kind: "weekly", title: `GAMEHOT 周报 · ${oldWeek}`, overview: `旧周报概述-${T}`, themes: [{ heading: "行业要闻", summary: `旧章节简介-${T}`, storyRefs: [{ itemId: legacySelId, title: `旧闻精选标题-${T}` }] }], storyOrder: [legacySelId] } as never)}
+      ${sql.json({ kind: "weekly", title: `GAMESNEWS 周报 · ${oldWeek}`, overview: `旧周报概述-${T}`, themes: [{ heading: "行业要闻", summary: `旧章节简介-${T}`, storyRefs: [{ itemId: legacySelId, title: `旧闻精选标题-${T}` }] }], storyOrder: [legacySelId] } as never)}
     )
   `;
 

@@ -1,9 +1,9 @@
 // Opens the site's main pages and machine exits and checks each answers: the whole-site check after a
 // deploy, and CI's check of the built site on an empty database.
 //   node scripts/smoke.ts [--base http://localhost:3000]
-import { SITE } from "@aihot/site";
-import { MODULES } from "@aihot/site/modules";
-import { SERVER_MODULES } from "@aihot/site/modules/server";
+import { SITE } from "@gamesnews/site";
+import { MODULES } from "@gamesnews/site/modules";
+import { SERVER_MODULES } from "@gamesnews/site/modules/server";
 
 const at = process.argv.indexOf("--base");
 const base = (at > 0 ? process.argv[at + 1] : process.env.SITE_URL) ?? "http://localhost:3000";

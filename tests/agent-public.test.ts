@@ -4,11 +4,11 @@
 import './setup.ts';
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { SITE } from '@aihot/site';
-import { PUBLIC_API_CATEGORY_KEYS } from '@aihot/contracts/taxonomy';
-import { config } from '@aihot/backend/config';
-import { closeDb } from '@aihot/backend/db';
-import { agentGuide, dailyAnswer, latestAnswer } from '@aihot/backend/publication/agent';
+import { SITE } from '@gamesnews/site';
+import { PUBLIC_API_CATEGORY_KEYS } from '@gamesnews/contracts/taxonomy';
+import { config } from '@gamesnews/backend/config';
+import { closeDb } from '@gamesnews/backend/db';
+import { agentGuide, dailyAnswer, latestAnswer } from '@gamesnews/backend/publication/agent';
 import { buildApp } from '../apps/api/src/app.ts';
 const app = await buildApp();
 after(async () => { await app.close(); await closeDb(); });

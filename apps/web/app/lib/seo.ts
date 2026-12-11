@@ -2,10 +2,10 @@
 // with the feed filters they carry. The site's name and wording come from site/site.ts;
 //; its address from SITE_URL.
 import type { MetaDescriptor } from "react-router";
-import { DEFAULT_LANG, pickLocalized, type SiteLang } from "@aihot/contracts/locale";
-import { reportDateLabel, reportName, type ReportDetail, type StoryDetail, type TimelineFilters } from "@aihot/contracts/site";
-import { isCategoryKey, isChannelKey, isSectionKey } from "@aihot/contracts/taxonomy";
-import { SITE, SITE_EN, siteCopy, subjectAfter, withSubject } from "@aihot/site";
+import { DEFAULT_LANG, pickLocalized, type SiteLang } from "@gamesnews/contracts/locale";
+import { reportDateLabel, reportName, type ReportDetail, type StoryDetail, type TimelineFilters } from "@gamesnews/contracts/site";
+import { isCategoryKey, isChannelKey, isSectionKey } from "@gamesnews/contracts/taxonomy";
+import { SITE, SITE_EN, siteCopy, subjectAfter, withSubject } from "@gamesnews/site";
 
 /**
  * The site's address: SITE_URL while rendering on the server (what crawlers and share previews read),

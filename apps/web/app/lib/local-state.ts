@@ -1,21 +1,21 @@
 // Reader state kept only in this browser, and the site's one guarded way to browser storage. Keep the
 // keys and formats once readers have data under them: existing readers' data must stay readable as-is.
-// The `aihot-` prefix is part of those keys and stays for that reason; it is not the site's name here.
+// The `gamesnews-` prefix is part of those keys and stays for that reason; it is not the site's name here.
 // Storage failures degrade silently.
 import { useEffect, useSyncExternalStore } from "react";
-import { DEFAULT_LANG, normalizeLang, type SiteLang } from "@aihot/contracts/locale";
-import { beijingDate } from "@aihot/contracts/time";
+import { DEFAULT_LANG, normalizeLang, type SiteLang } from "@gamesnews/contracts/locale";
+import { beijingDate } from "@gamesnews/contracts/time";
 
 export const KEYS = {
-  starred: "aihot-starred-items",
-  read: "aihot-read-items",
-  unreadOnly: "aihot-unread-only",
-  theme: "aihot-theme",
-  font: "aihot-font",
-  lang: "gamehot-lang",
-  changelogSeen: "aihot-changelog-seen-version",
-  feedbackDraft: "aihot-feedback-draft-v1",
-  recentSearches: "aihot-recent-searches",
+  starred: "gamesnews-starred-items",
+  read: "gamesnews-read-items",
+  unreadOnly: "gamesnews-unread-only",
+  theme: "gamesnews-theme",
+  font: "gamesnews-font",
+  lang: "gamesnews-lang",
+  changelogSeen: "gamesnews-changelog-seen-version",
+  feedbackDraft: "gamesnews-feedback-draft-v1",
+  recentSearches: "gamesnews-recent-searches",
 } as const;
 
 const STARRED_LIMIT = 500;
@@ -405,7 +405,7 @@ export function clearRecentSearches() {
 }
 
 // the page the reader was on (feedback records where a problem was seen)
-const LAST_PAGE_KEY = "aihot:last-page";
+const LAST_PAGE_KEY = "gamesnews:last-page";
 const NOT_A_PLACE = /^\/(feedback|more)(\/|$)|^\/admin(\/|$)/;
 
 /** Called on every in-site navigation: remembers the latest real page, never feedback, "更多" or the admin. */

@@ -74,7 +74,7 @@ after(async () => {
 async function readerWith(read: string[]) {
   const context = await chrome.newContext();
   await context.addInitScript((ids) => {
-    try { window.localStorage.setItem("aihot-read-items", JSON.stringify(ids)); } catch { /* storage unavailable */ }
+    try { window.localStorage.setItem("gamesnews-read-items", JSON.stringify(ids)); } catch { /* storage unavailable */ }
   }, read);
   return context;
 }
@@ -197,7 +197,7 @@ test("all-read pages stop at the automatic bound and can continue manually witho
   const page = await context.newPage();
   try {
     await page.goto(`${origin}/?tag=boundary`);
-    const raw = await page.evaluate(() => localStorage.getItem("aihot-read-items"));
+    const raw = await page.evaluate(() => localStorage.getItem("gamesnews-read-items"));
     await page.getByRole("button", { name: "Unread only" }).click();
     const more = page.getByRole("button", { name: "Load more", exact: true });
     await expect(more).toBeVisible();
@@ -206,6 +206,6 @@ test("all-read pages stop at the automatic bound and can continue manually witho
     await expect(page.getByText("All loaded items read", { exact: true })).toBeVisible();
     await more.click();
     await expect(page.getByRole("link", { name: "批次 5", exact: true })).toBeVisible();
-    assert.equal(await page.evaluate(() => localStorage.getItem("aihot-read-items")), raw);
+    assert.equal(await page.evaluate(() => localStorage.getItem("gamesnews-read-items")), raw);
   } finally { await context.close(); }
 });

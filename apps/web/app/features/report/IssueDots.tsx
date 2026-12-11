@@ -5,7 +5,7 @@
 // to the same issues.
 import { useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router";
-import type { ReportNavigationEntry, ReportKind } from "@aihot/contracts/site";
+import type { ReportNavigationEntry, ReportKind } from "@gamesnews/contracts/site";
 import { useLang } from "../../lib/i18n";
 import { watchAppearance } from "../../lib/local-state";
 import { reducedMotion } from "../../lib/motion";

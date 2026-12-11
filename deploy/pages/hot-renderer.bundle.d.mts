@@ -1,3 +1,3 @@
-import type { SiteLang } from "@aihot/contracts/locale";
-import type { HotStripEntry } from "@aihot/contracts/site";
+import type { SiteLang } from "@gamesnews/contracts/locale";
+import type { HotStripEntry } from "@gamesnews/contracts/site";
 export declare function renderHotStrip(entries: HotStripEntry[], lang?: SiteLang): string;

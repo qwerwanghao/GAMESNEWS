@@ -1,8 +1,8 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { IntentLink } from "../components/ui/IntentLink";
-import { pickLocalized, type SiteLang } from "@aihot/contracts/locale";
-import type { ChangelogRelease, ChangelogResponse } from "@aihot/contracts/site";
-import { siteCopy } from "@aihot/site";
+import { pickLocalized, type SiteLang } from "@gamesnews/contracts/locale";
+import type { ChangelogRelease, ChangelogResponse } from "@gamesnews/contracts/site";
+import { siteCopy } from "@gamesnews/site";
 import { useLoaderData } from "react-router";
 import type { Route } from "./+types/changelog";
 import { apiGet, cachedPage } from "../lib/api.server";

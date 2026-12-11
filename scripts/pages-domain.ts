@@ -45,7 +45,7 @@ export function resolvePagesCname(site: URL, explicitCname?: string): string | n
       throw new Error(`Custom domain CNAME "${normalized}" cannot be used with non-root path "${pathname}"`);
     }
     if (host !== normalized) {
-      throw new Error(`--cname / GAMEHOT_PAGES_CNAME "${normalized}" must match URL host "${host}"`);
+      throw new Error(`--cname / GAMESNEWS_PAGES_CNAME "${normalized}" must match URL host "${host}"`);
     }
     return normalized;
   }

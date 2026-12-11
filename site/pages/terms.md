@@ -4,12 +4,12 @@
 |---|---|
 | 版本 | v1.0 |
 | 生效日期 | 2026-11-18 |
-| 运营主体 | GAMEHOT 项目维护者 |
-| 联系方式 | 站内反馈页（动态站点）或 GitHub Issues（https://github.com/qwerwanghao/gamehot-pages/issues） |
+| 运营主体 | GAMESNEWS 项目维护者 |
+| 联系方式 | 站内反馈页（动态站点）或 GitHub Issues（https://github.com/qwerwanghao/gamesnews-pages/issues） |
 
 页首说明：
 
-> GAMEHOT 聚合全球 PC、主机、手游、掌机与 VR 的公开游戏资讯，提供中文摘要及来源链接，原文版权归各来源所有。动态站点提供网页、RSS、公开 API 与 MCP 匿名只读访问；公开静态快照版（GitHub Pages）提供静态网页与公开 RSS 订阅。
+> GAMESNEWS 聚合全球 PC、主机、手游、掌机与 VR 的公开游戏资讯，提供中文摘要及来源链接，原文版权归各来源所有。动态站点提供网页、RSS、公开 API 与 MCP 匿名只读访问；公开静态快照版（GitHub Pages）提供静态网页与公开 RSS 订阅。
 
 ## 1. 内容与版权
 
@@ -17,7 +17,7 @@
 
 ## 2. 来源方的更正与下架
 
-如果你是资讯或评测的原始发布方，希望更正译名、调整展示范围或申请下架相关条目，动态站点可通过站内[反馈页](/feedback)提交，公开静态快照版或任意访问方式均可直接通过 [GitHub Issues](https://github.com/qwerwanghao/gamehot-pages/issues) 联系我们，我们会在核实后尽快处理。
+如果你是资讯或评测的原始发布方，希望更正译名、调整展示范围或申请下架相关条目，动态站点可通过站内[反馈页](/feedback)提交，公开静态快照版或任意访问方式均可直接通过 [GitHub Issues](https://github.com/qwerwanghao/gamesnews-pages/issues) 联系我们，我们会在核实后尽快处理。
 
 ## 3. 使用本站的数据
 

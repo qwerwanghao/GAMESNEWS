@@ -1,9 +1,9 @@
 // RSS routes. Unknown query parameters are accepted and never change content, except ?lang=en|zh.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { DEFAULT_LANG, normalizeLang, type SiteLang } from "@aihot/contracts/locale";
-import { feedCacheControl, isFeedCategory, itemFeed, reportFeed, type ItemFeedKind } from "@aihot/backend/publication/feeds";
-import { serverModules } from "@aihot/backend/modules";
-import { applyPublicHeaders, sendTextWithEtag } from "@aihot/backend/http/respond";
+import { DEFAULT_LANG, normalizeLang, type SiteLang } from "@gamesnews/contracts/locale";
+import { feedCacheControl, isFeedCategory, itemFeed, reportFeed, type ItemFeedKind } from "@gamesnews/backend/publication/feeds";
+import { serverModules } from "@gamesnews/backend/modules";
+import { applyPublicHeaders, sendTextWithEtag } from "@gamesnews/backend/http/respond";
 
 async function sendFeed(req: FastifyRequest, reply: FastifyReply, xml: string, cacheControl: string) {
   applyPublicHeaders(reply, { cors: false });

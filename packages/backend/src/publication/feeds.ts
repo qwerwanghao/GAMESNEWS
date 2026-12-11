@@ -2,9 +2,9 @@
 // publication time (none when it is unknown). Summary feeds never carry content:encoded; full feeds
 // inline bodies only for sources that explicitly allow redistribution. Titles come from the site's
 // name and categories.
-import { DEFAULT_LANG, isChineseSource, pickLocalized, type SiteLang } from "@aihot/contracts/locale";
-import { feedCategoryLabel, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
-import { EDITION_TIMES, EDITION_WHEN, FEED_COPY, REPORTS, SITE, subjectAfter } from "@aihot/site";
+import { DEFAULT_LANG, isChineseSource, pickLocalized, type SiteLang } from "@gamesnews/contracts/locale";
+import { feedCategoryLabel, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@gamesnews/contracts/taxonomy";
+import { EDITION_TIMES, EDITION_WHEN, FEED_COPY, REPORTS, SITE, subjectAfter } from "@gamesnews/site";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
 import { escapeXml } from "../lib/text.ts";
@@ -15,7 +15,7 @@ import { textToHtml } from "../content/sanitize.ts";
 import { xArticleBody } from "../content/posts.ts";
 import { publicCategoryCondition, exportTranslation, FULL_BODY_CONDITION, xView, type ItemRow } from "./items.ts";
 import { publicSourceName } from "./rules.ts";
-import { SELECTION } from "@aihot/industry/selection";
+import { SELECTION } from "@gamesnews/industry/selection";
 import { browsedCondition, seatedCondition } from "./scope.ts";
 import { dailyUrl, itemUrl, periodUrl, siteUrl } from "./links.ts";
 
@@ -106,7 +106,7 @@ const FEED_IMAGE_SECONDS = 7 * 86400;
  * The body a full feed carries: in Chinese for `"zh"` (translation when available), or the original
  * article/post text for `"en"` (falling back to available body/translation). Ends with an attribution line.
  */
-function fullContent(r: FeedRow, aihot: string, lang: SiteLang): string | null {
+function fullContent(r: FeedRow, readerUrl: string, lang: SiteLang): string | null {
   let html: string | null = null;
   const x = r.channel === "x" ? xView({ x_post: r.x_post ?? null, x_article: r.x_article ?? null, zh_text: r.zh_text ?? null, quoted_zh: r.quoted_zh ?? null }) : null;
   if (x) {
@@ -137,31 +137,31 @@ function fullContent(r: FeedRow, aihot: string, lang: SiteLang): string | null {
   }
   if (!html) return null;
   const footer = lang === "en"
-    ? `<p>— Curated by ${escapeXml(SITE.name)}. Full coverage at <a href="${aihot}">${aihot}</a></p>`
-    : `<p>—— 本文由 ${escapeXml(SITE.name)} 聚合整理，完整版与${escapeXml(subjectAfter("更多", "动态"))}见 <a href="${aihot}">${aihot}</a></p>`;
+    ? `<p>— Curated by ${escapeXml(SITE.name)}. Full coverage at <a href="${readerUrl}">${readerUrl}</a></p>`
+    : `<p>—— 本文由 ${escapeXml(SITE.name)} 聚合整理，完整版与${escapeXml(subjectAfter("更多", "动态"))}见 <a href="${readerUrl}">${readerUrl}</a></p>`;
   return `${proxyBodyImages(html, true, FEED_IMAGE_SECONDS)}${footer}`;
 }
 
 function itemXml(r: FeedRow, includeContent: boolean, lang: SiteLang): string {
-  const aihot = itemUrl(r.id);
+  const readerUrl = itemUrl(r.id);
   const enTitleFallback = !isChineseSource({ language: r.language, title: r.original_title ?? r.title, url: r.url })
     ? r.original_title
     : null;
   const title = pickLocalized(lang, r.title_en ?? enTitleFallback, r.title);
   const summary = pickLocalized(lang, r.summary_en, r.summary);
   const readOriginalLabel = lang === "en" ? "Read original" : "阅读原文";
-  const description = `<p>${escapeXml(summary)}</p>\n<p>🔗 <a href="${escapeXml(r.url)}">${readOriginalLabel}</a></p>\n<p>via ${escapeXml(SITE.name)} · <a href="${aihot}">${aihot}</a></p>`;
+  const description = `<p>${escapeXml(summary)}</p>\n<p>🔗 <a href="${escapeXml(r.url)}">${readOriginalLabel}</a></p>\n<p>via ${escapeXml(SITE.name)} · <a href="${readerUrl}">${readerUrl}</a></p>`;
   const publicCategory = toPublicApiCategory(r.category);
   const category = publicCategory ? `\n      <category>${escapeXml(feedCategoryLabel(publicCategory, lang))}</category>` : "";
   let content = "";
   if (includeContent && r.syndicate) {
-    const html = fullContent(r, aihot, lang);
+    const html = fullContent(r, readerUrl, lang);
     if (html) content = `\n      <content:encoded>${cdata(html)}</content:encoded>`;
   }
   const pubDate = r.published_at ? `\n      <pubDate>${rfc822(r.published_at)}</pubDate>` : "";
   return `    <item>
       <title>${cdata(title)}</title>
-      <link>${aihot}</link>
+      <link>${readerUrl}</link>
       <description>${cdata(description)}</description>${content}${category}${pubDate}
       <guid isPermaLink="false">${escapeXml(r.id)}</guid>
       <author>${escapeXml(AUTHOR)} (${escapeXml(publicSourceName(r.source_name))})</author>

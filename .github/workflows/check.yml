@@ -30,12 +30,12 @@ jobs:
         image: postgres:17-alpine
         env:
           POSTGRES_PASSWORD: ci
-          POSTGRES_DB: aihot_ci
+          POSTGRES_DB: gamesnews_ci
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
     env:
-      DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/aihot_ci
+      DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/gamesnews_ci
       SITE_URL: http://127.0.0.1:3000
       API_BASE_URL: http://127.0.0.1:3001
       SESSION_SECRET: ci-session-secret-0123456789abcdef
@@ -84,7 +84,7 @@ jobs:
       - name: Pages bundles match their sources
         run: npm run check:pages
       - name: Build web
-        run: npm run build -w @aihot/web
+        run: npm run build -w @gamesnews/web
       - name: Browser test engines
         run: npx playwright install --with-deps chromium webkit
       # The standalone suite needs no database and has to pass on its own, not only inside npm test.
@@ -95,7 +95,7 @@ jobs:
         run: npm run test:web
 
       # Each test file runs on its own isolated per-run template/copy database (tests/databases.ts) and
-      # cleans up after itself, leaving aihot_ci untouched; the smoke check then migrates aihot_ci.
+      # cleans up after itself, leaving gamesnews_ci untouched; the smoke check then migrates gamesnews_ci.
       - name: Backend tests
         run: npm test
       - name: Smoke check of the built site
@@ -137,7 +137,7 @@ jobs:
           for i in $(seq 1 90); do curl -fsS -o /dev/null http://127.0.0.1:3000/api/health 2>/dev/null && break; sleep 2; done
           docker compose ps
           docker compose run --rm --no-deps --entrypoint node setup scripts/smoke.ts --base http://web:3000
-          docker compose exec -T db psql -U aihot -d aihot -Atc "select count(*) from sources" | grep -qx "$(node -p "require('./industry/sources.json').sources.length")"
+          docker compose exec -T db psql -U gamesnews -d gamesnews -Atc "select count(*) from sources" | grep -qx "$(node -p "require('./industry/sources.json').sources.length")"
       - name: Logs
         if: failure()
         run: docker compose logs --tail 80

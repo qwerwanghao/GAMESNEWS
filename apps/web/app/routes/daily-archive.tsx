@@ -1,13 +1,13 @@
 import { useLoaderData } from "react-router";
 import { IntentLink } from "../components/ui/IntentLink";
-import { pickLocalized } from "@aihot/contracts/locale";
-import { reportDateLabel, type ReportIndexEntry, type ReportIndexResponse } from "@aihot/contracts/site";
-import { siteCopy, withSubject } from "@aihot/site";
+import { pickLocalized } from "@gamesnews/contracts/locale";
+import { reportDateLabel, type ReportIndexEntry, type ReportIndexResponse } from "@gamesnews/contracts/site";
+import { siteCopy, withSubject } from "@gamesnews/site";
 import { apiGet, cachedPage } from "../lib/api.server";
 import { metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageReuse } from "../lib/page-reuse";
 import { archiveLd, pageMeta, titled } from "../lib/seo";
-import { beijingDate } from "@aihot/contracts/time";
+import { beijingDate } from "@gamesnews/contracts/time";
 import { weekdayShort } from "../lib/format";
 import { ReportLayout } from "../features/report/ReportLayout";
 import { archiveGroups, entriesUnit } from "../features/report/format";

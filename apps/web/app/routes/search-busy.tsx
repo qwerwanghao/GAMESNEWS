@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
 import type { Route } from "./+types/search-busy";
-import { RingMark } from "@aihot/site/brand/Logo.tsx";
+import { RingMark } from "@gamesnews/site/brand/Logo.tsx";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";
 import { metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";

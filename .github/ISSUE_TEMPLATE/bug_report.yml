@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        GAMEHOT 本站的问题（站点配置、行业配置、模块和部署）在这里反馈；框架本身的问题可以先到上游的 [问答区](https://github.com/KKKKhazix/AIHOT/discussions/categories/q-a) 交流。
-        安全漏洞不要发 Issue。属于 GAMEHOT 本站的，走 [本站私密漏洞报告](https://github.com/qwerwanghao/GAMEHOT/security/advisories/new) 或邮件 qwerwanghao@gmail.com；属于上游 AIHOT 框架的，走 [上游私密漏洞报告](https://github.com/KKKKhazix/AIHOT/security/advisories/new)。两类的划分见仓库的 SECURITY.md。
+        GAMESNEWS 本站的问题（站点配置、行业配置、模块和部署）在这里反馈；框架本身的问题可以先到上游的 [问答区](https://github.com/KKKKhazix/AIHOT/discussions/categories/q-a) 交流。
+        安全漏洞不要发 Issue。属于 GAMESNEWS 本站的，走 [本站私密漏洞报告](https://github.com/qwerwanghao/GAMESNEWS/security/advisories/new) 或邮件 qwerwanghao@gmail.com；属于上游 AIHOT 框架的，走 [上游私密漏洞报告](https://github.com/KKKKhazix/AIHOT/security/advisories/new)。两类的划分见仓库的 SECURITY.md。
         请勿上传完整 .env、API Key、管理员密码、Cookie 或生产数据库。
   - type: input
     id: revision

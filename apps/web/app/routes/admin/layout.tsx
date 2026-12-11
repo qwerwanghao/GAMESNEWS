@@ -1,6 +1,6 @@
 import { motion } from "motion/react";
 import { Suspense, type ReactNode } from "react";
-import { ADMIN, SITE } from "@aihot/site";
+import { ADMIN, SITE } from "@gamesnews/site";
 import {
   Await,
   data,
@@ -13,9 +13,9 @@ import {
   type ShouldRevalidateFunction,
 } from "react-router";
 import type { Route } from "./+types/layout";
-import { RingMark } from "@aihot/site/brand/Logo.tsx";
+import { RingMark } from "@gamesnews/site/brand/Logo.tsx";
 import { NavigationProgress } from "../../components/shell/Chrome";
-import type { AdminMe, AdminNavCounts } from "@aihot/contracts/admin";
+import type { AdminMe, AdminNavCounts } from "@gamesnews/contracts/admin";
 import { ButtonLink } from "../../features/admin/ui";
 import { Toaster } from "../../features/admin/toast";
 import { adminGet } from "../../lib/admin.server";

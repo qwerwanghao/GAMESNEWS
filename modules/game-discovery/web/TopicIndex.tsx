@@ -1,6 +1,6 @@
 import { Link } from "react-router";
-import { t, useLang } from "@aihot/web/lib/i18n.tsx";
-import { IntentLink } from "@aihot/web/components/ui/IntentLink.tsx";
+import { t, useLang } from "@gamesnews/web/lib/i18n.tsx";
+import { IntentLink } from "@gamesnews/web/components/ui/IntentLink.tsx";
 import { GENRE_RANKINGS } from "../rankings.ts";
 import type { PickCollectionView } from "../contracts.ts";
 
