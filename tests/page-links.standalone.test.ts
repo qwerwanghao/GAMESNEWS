@@ -14,13 +14,14 @@ import { beijingDate } from "@gamesnews/contracts/time";
 import { ITEM_COPY_EN, withSubject } from "@gamesnews/site";
 import { fakeApi, FIXTURE_AT, itemDetail, startWebServer, type WebServer } from "../apps/web/tests/web-server.ts";
 
-const agent = { slug: "agent", name: "Agent 智能体" };
+const agent = { slug: "agent", name: "Agent 智能体", group: "field" as const };
+const reviewsTopic = { slug: "reviews", name: "评测与深度", group: "genre" as const };
 const items: SiteItemDetail[] = [
-  itemDetail({ id: "links-lead", title: "日报头条", topics: [agent], daily: { key: "2026-11-07", lead: true } }),
+  itemDetail({ id: "links-lead", title: "日报头条", category: "releases", topics: [agent, reviewsTopic], daily: { key: "2026-11-07", lead: true } }),
   itemDetail({ id: "links-entry", title: "日报里的一条", daily: { key: "2026-11-07", lead: false } }),
   itemDetail({ id: "links-none", title: "没进日报" }),
-  // Tagged with a company its title does not name: that company's topic is the tag's, not the article's.
-  itemDetail({ id: "links-tags", title: "带标签", topics: [agent], tags: ["Agent", "OpenAI", "框架"], tagTopics: { Agent: "agent", OpenAI: "openai" } }),
+  // Tagged with a company and a topic: detail page shows category + all visible tags while routing topic-backed tags to topic pages, and omits genre topics from Topics.
+  itemDetail({ id: "links-tags", title: "带标签", category: "reviews", topics: [agent, reviewsTopic], tags: ["评测实测", "Agent", "OpenAI", "框架"], tagTopics: { 评测实测: "reviews", Agent: "agent", OpenAI: "openai" } }),
 ];
 // A minute ago: this year's, unless the test runs in the first minute of one.
 const recent = new Date(Date.now() - 60_000).toISOString();
@@ -65,8 +66,8 @@ test("an article a daily carries links to that issue, in the rail and first amon
     assert.ok(chip.closest("article").length && chip.is(chip.parent().children().first()), id);
     assert.equal(links.eq(1).closest("section").find("h2").text(), "Featured In");
   }
-  // Between the reason and the topics.
-  assert.deepEqual(railOf(await page("/items/links-lead"), "Featured In"), [ITEM_COPY_EN.reasonLabel, "Featured In", "Topics"]);
+  // Between the reason and the category & tags / topics.
+  assert.deepEqual(railOf(await page("/items/links-lead"), "Featured In"), [ITEM_COPY_EN.reasonLabel, "Featured In", "Category & Tags", "Topics"]);
   const dailyZh = withSubject("日报", "zh");
   const $zh = await page("/items/links-lead?lang=zh");
   assert.deepEqual(
@@ -78,12 +79,16 @@ test("an article a daily carries links to that issue, in the rail and first amon
   assert.equal($("h2").filter((_, el) => $(el).text() === "Featured In").length, 0);
 });
 
-test("a tag that is a topic's own leads to the topic page, and not beside that topic's chip", async () => {
+test("detail page shows unified category and tags matching feed cards while routing topic-backed tags and filtering genre topics", async () => {
   const $ = await page("/items/links-tags");
   const hrefs = (text: string) => $("a").filter((_, el) => $(el).text() === text).toArray().map((el) => $(el).attr("href"));
-  // The rail and the phone chips alike.
+  // Category chip renders in both rail and phone chips; genre topic ("评测与深度") stays out of Topics section.
+  assert.deepEqual(hrefs("Reviews"), ["/all?category=reviews", "/all?category=reviews"]);
+  assert.deepEqual(hrefs("评测与深度"), []);
   assert.deepEqual(hrefs("Agent 智能体"), ["/topics/agent", "/topics/agent"]);
-  assert.deepEqual(hrefs("#Agent"), []);
+  // Subtype and field tags remain visible beside Topics while linking directly to topic pages when covered.
+  assert.deepEqual(hrefs("#Review"), ["/topics/reviews", "/topics/reviews"]);
+  assert.deepEqual(hrefs("#Agent"), ["/topics/agent", "/topics/agent"]);
   assert.deepEqual(hrefs("#OpenAI"), ["/topics/openai", "/topics/openai"]);
   assert.deepEqual(hrefs("#框架"), [`/all?tag=${encodeURIComponent("框架")}`, `/all?tag=${encodeURIComponent("框架")}`]);
   assert.equal($("a[href^='/all?tag=Agent']").length, 0);

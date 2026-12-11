@@ -81,7 +81,7 @@ export function findTopic(slug: string): Topic | null {
 const position = (slug: string) => BY_SLUG.get(slug)?.position ?? Number.MAX_SAFE_INTEGER;
 
 export function topicLinks(slugs: string[]): TopicLink[] {
-  return slugs.map((s) => findTopic(s)).filter((t): t is Topic => !!t).map((t) => ({ slug: t.slug, name: t.name, nameEn: t.nameEn }));
+  return slugs.map((s) => findTopic(s)).filter((t): t is Topic => !!t).map((t) => ({ slug: t.slug, name: t.name, nameEn: t.nameEn, group: t.group }));
 }
 
 /** The tags readers see that are a topic's own: a direction's or a form's, and the tag cards show for a company (never its subject tag). */

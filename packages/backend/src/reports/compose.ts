@@ -382,12 +382,17 @@ export async function composeDueReports(now = new Date(), limit = 8): Promise<{ 
   ];
   // Weeklies and monthlies sum up dailies: a period that ended before the site's first daily has nothing to sum
   // up and is not due (a site started mid-month would otherwise fail that month's issue on every run).
+  // Likewise on cold start before any daily exists, an earlier daily cutoff before the first judged report is skipped.
   const [{ first: firstDaily }] = await sql<{ first: string | null }[]>`SELECT min(key) AS first FROM reports WHERE kind = 'daily'`;
+  const [{ earliest: earliestJudged }] = await sql<{ earliest: Date | null }[]>`
+    SELECT min(p.timeline_at) AS earliest FROM publications p
+    WHERE p.visibility = 'public' AND p.eligible AND p.score IS NOT NULL AND NOT p.backfill`;
   kinds: for (const k of kinds) {
     const have = new Set((await sql<{ key: string }[]>`SELECT key FROM reports WHERE kind = ${k.kind}`).map((r) => r.key));
     const first = [...have].sort()[0] ?? k.due;
     for (let key = first; key <= k.due; key = k.next(key)) {
       if (have.has(key)) continue;
+      if (k.kind === "daily" && have.size === 0 && (!earliestJudged || earliestJudged >= beijingAt(key, EDITION_TIMES.daily))) continue;
       if (k.kind !== "daily" && (!firstDaily || k.end(key) < firstDaily)) continue;
       if (shutdownSignal.signal.aborted || generated.length >= limit) break kinds;
       try {

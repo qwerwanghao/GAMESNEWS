@@ -45,7 +45,7 @@ test("the installed module publishes directory links and adds its pages to the u
     assert.ok(topics.modules["game-discovery"].some(({ slug }: { slug: string }) => slug === "tga-game-of-the-year"));
     const sitemap = await app.inject("/sitemaps/pages.xml");
     assert.equal(sitemap.statusCode, 200);
-    for (const url of ["/freebies/steam", "/rankings/action", "/picks/tga-game-of-the-year", "/picks/tga-game-of-the-year/2025", "/picks/tga-game-of-the-year/2014"]) assert.ok(sitemap.body.includes(url), url);
+    for (const url of ["/freebies/steam", "/rankings/action", "/picks/tga-game-of-the-year", "/picks/tga-game-of-the-year/2026", "/picks/tga-game-of-the-year/2025", "/picks/tga-game-of-the-year/2014"]) assert.ok(sitemap.body.includes(url), url);
   } finally {
     await app.close();
     installModules([]);

@@ -9,7 +9,7 @@ import { upsertMaterial } from "@gamesnews/backend/content/materials";
 import { stopBoss } from "@gamesnews/backend/jobs/queue";
 import { publishArticle } from "@gamesnews/backend/publication/publish";
 import { loadReport } from "@gamesnews/backend/publication/reports";
-import { composeDaily, dueDaily, dueMonthly, dueWeekly } from "@gamesnews/backend/reports/compose";
+import { composeDaily, composeDueReports, dueDaily, dueMonthly, dueWeekly } from "@gamesnews/backend/reports/compose";
 import { SITE } from "@gamesnews/site";
 
 const T = tag();
@@ -36,6 +36,13 @@ test("a daily with nothing judged in its window is refused, not published as a q
   await assert.rejects(composeDaily(date), /nothing judged/);
   const [row] = await sql`SELECT 1 FROM reports WHERE kind = 'daily' AND key = ${date}`;
   assert.equal(row, undefined);
+});
+
+test("composeDueReports skips earlier daily cutoffs on a cold-started site before any judged publication", async () => {
+  await sql`DELETE FROM reports`;
+  await sql`DELETE FROM publications`;
+  const res = await composeDueReports(editionAt("daily", "2026-12-11", 30));
+  assert.deepEqual(res, { generated: [], failed: [] });
 });
 
 test("a weekly that froze no summaries shows the articles' public summaries", async () => {

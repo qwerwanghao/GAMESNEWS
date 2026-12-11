@@ -355,18 +355,18 @@ test('a press on a selected link preserves visited data and the next revisit sta
   page.on('request',request=>{if(request.url().includes('.data'))requests.push(request.url());});
   try{
     await visit(page,origin+'/');
-    await page.getByRole('link',{name:'Releases',exact:true}).click();
+    await page.locator('a[data-tab-key="releases"]').click();
     await expect(page.getByRole('link',{name:'分类 releases',exact:true})).toBeVisible();
-    await page.getByRole('link',{name:'Releases',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
+    await page.locator('a[data-tab-key="releases"]').dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
     await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     await expect(page.locator('link[rel="prefetch"]')).toHaveCount(0);
-    await page.getByRole('link',{name:'Updates',exact:true}).click();
+    await page.locator('a[data-tab-key="updates"]').click();
     await expect(page.getByRole('link',{name:'分类 updates',exact:true})).toBeVisible();
-    await page.getByRole('link',{name:'Updates',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
+    await page.locator('a[data-tab-key="updates"]').dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
     await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     await expect(page.locator('link[rel="prefetch"]')).toHaveCount(0);
     const before=requests.length;
-    await page.getByRole('link',{name:'Releases',exact:true}).click();
+    await page.locator('a[data-tab-key="releases"]').click();
     await expect(page.getByRole('link',{name:'分类 releases',exact:true})).toBeVisible();
     assert.deepEqual(requests.slice(before),[],'neither prefetch nor navigation may evict and reload a still-valid visited page');
   }finally{await context.close();}

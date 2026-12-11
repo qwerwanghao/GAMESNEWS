@@ -352,28 +352,34 @@ export function stripEcho(text: string): string {
   return lines.join("\n").trim();
 }
 
-const TRANSLATE_LABEL = /^(title_zh|summary_zh|body_zh|title_en|summary_en|body_en)\s*[:：]\s*(.*)$/;
+const TRANSLATE_LABEL = /^(title_zh|summary_zh|body_zh|reason_zh|title_en|summary_en|body_en|reason_en)\s*[:：]\s*(.*)$/;
 
-/** `title_zh:` / `summary_zh:` / `body_zh:` (and optional `*_en:`) lines, with fallbacks for answers that drop the labels. */
+/** `title_zh:` / `summary_zh:` / `body_zh:` / `reason_zh:` (and optional `*_en:`) lines, with fallbacks for answers that drop the labels. */
 export function parseTranslateOutput(text: string): {
   titleZh: string;
   summaryZh: string;
   bodyZh: string;
+  reasonZh?: string;
   titleEn?: string;
   summaryEn?: string;
   bodyEn?: string;
+  reasonEn?: string;
 } {
   let titleZh = "";
   let summaryZh = "";
   let bodyZh = "";
+  let reasonZh = "";
   let titleEn = "";
   let summaryEn = "";
   let bodyEn = "";
+  let reasonEn = "";
   let titleLine = -1;
   let summaryLine = -1;
   let bodyLine = -1;
+  let reasonLine = -1;
   let summaryEnLine = -1;
   let bodyEnLine = -1;
+  let reasonEnLine = -1;
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     const t = lines[i]!.trim();
@@ -384,9 +390,11 @@ export function parseTranslateOutput(text: string): {
     if (key === "title_zh") { titleZh = val; titleLine = i; }
     else if (key === "summary_zh") { summaryZh = val; summaryLine = i; }
     else if (key === "body_zh") { bodyZh = val; bodyLine = i; }
+    else if (key === "reason_zh") { reasonZh = val; reasonLine = i; }
     else if (key === "title_en") { titleEn = val; }
     else if (key === "summary_en") { summaryEn = val; summaryEnLine = i; }
     else if (key === "body_en") { bodyEn = val; bodyEnLine = i; }
+    else if (key === "reason_en") { reasonEn = val; reasonEnLine = i; }
   }
   const collectUntilNextLabel = (startLine: number, initial: string, keepBlanks: boolean) => {
     const more: string[] = [];
@@ -413,8 +421,10 @@ export function parseTranslateOutput(text: string): {
   }
   if (summaryLine >= 0) summaryZh = collectUntilNextLabel(summaryLine, summaryZh, false);
   if (bodyLine >= 0) bodyZh = collectUntilNextLabel(bodyLine, bodyZh, true);
+  if (reasonLine >= 0) reasonZh = collectUntilNextLabel(reasonLine, reasonZh, false);
   if (summaryEnLine >= 0) summaryEn = collectUntilNextLabel(summaryEnLine, summaryEn, false);
   if (bodyEnLine >= 0) bodyEn = collectUntilNextLabel(bodyEnLine, bodyEn, true);
+  if (reasonEnLine >= 0) reasonEn = collectUntilNextLabel(reasonEnLine, reasonEn, false);
   if (!titleZh && !summaryZh && !bodyZh) {
     const rest = text.trim().split(/\r?\n/).filter(Boolean);
     if (rest.length >= 2) {
@@ -424,15 +434,19 @@ export function parseTranslateOutput(text: string): {
       titleZh = rest[0]!.trim();
     }
   }
+  const cleanReasonZh = stripEcho(reasonZh);
   const cleanTitleEn = stripEcho(titleEn);
   const cleanSummaryEn = stripEcho(summaryEn);
   const cleanBodyEn = stripEcho(bodyEn);
+  const cleanReasonEn = stripEcho(reasonEn);
   return {
     titleZh,
     summaryZh: stripEcho(summaryZh),
     bodyZh: stripEcho(bodyZh),
+    ...(cleanReasonZh ? { reasonZh: cleanReasonZh } : {}),
     ...(cleanTitleEn ? { titleEn: cleanTitleEn } : {}),
     ...(cleanSummaryEn ? { summaryEn: cleanSummaryEn } : {}),
     ...(cleanBodyEn ? { bodyEn: cleanBodyEn } : {}),
+    ...(cleanReasonEn ? { reasonEn: cleanReasonEn } : {}),
   };
 }

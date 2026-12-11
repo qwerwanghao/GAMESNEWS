@@ -103,6 +103,7 @@ function validFreeOffer(value: unknown): value is FreeOffer {
   if (!(value.startsAt === null || value.startsAt === undefined || isDateTime(value.startsAt))) return false;
   if (!(value.endsAt === null || value.endsAt === undefined || isDateTime(value.endsAt))) return false;
   if (value.sourceId !== undefined && value.sourceId !== store) return false;
+  if (value.mystery !== undefined && typeof value.mystery !== "boolean") return false;
   return validImage(value.image);
 }
 
@@ -195,6 +196,7 @@ function publicFreeOffer(offer: FreeOffer): FreeOffer {
     startsAt: offer.startsAt,
     endsAt: offer.endsAt,
     sourceId: offer.sourceId,
+    ...(offer.mystery ? { mystery: true } : {}),
     image: imageView(offer.image, offer.url),
   };
 }
@@ -286,6 +288,7 @@ export function withoutRetiredFreeSources(
         startsAt: offer.startsAt ?? null,
         endsAt: offer.endsAt ?? null,
         sourceId: "epic",
+        ...(offer.mystery ? { mystery: true } : {}),
         ...(offer.image ? { image: offer.image } : {}),
       }];
     }

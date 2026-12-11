@@ -681,3 +681,35 @@ test("browsing 全部动态 on every exit leaves out items below the floor, whic
   const searched = await v1Items({ mode: "all", window: "24h", by: "timeline", category: null, q: id("low"), limit: 100, cursor: null }, now);
   assert.deepEqual(ours(searched.items.map((i) => i.id)), [id("low")], "v1 search");
 });
+
+test("non-selected articles expose editorial reason in publications, pool, and item detail while same-event duplicates stay null", async () => {
+  const { articleId } = await upsertMaterial({
+    sourceId: SOURCE,
+    url: `https://example.com/${T}-unselected-reason`,
+    title: `Unselected Reason ${T}`,
+    bodyText: BODY,
+    bodyHtml: `<p>${BODY}</p>`,
+    bodyStatus: "ok",
+    via: "fetch",
+    publishedAt: new Date(Date.now() - 60_000),
+    discoveredAt: new Date(Date.now() - 60_000),
+  });
+  await sql`
+    INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, reason_zh, reason_en, score, selected)
+    VALUES (${articleId}, 1, 'rule', 'pass', 'reviews', ${`非精选标题-${T}`}, ${`非精选摘要-${T}`}, ${`非精选看点-${T}`}, ${`Unselected rationale ${T}`}, 72, false)`;
+  await publishArticle(articleId, released());
+
+  const detail = JSON.parse((await get(`/api/site/items/${articleId}`)).body);
+  assert.equal(detail.selected, false);
+  assert.equal(detail.reason, `非精选看点-${T}`);
+  assert.equal(detail.reasonEn, `Unselected rationale ${T}`);
+
+  const pool = await loadPool({ channel: "all", category: null, tag: null, q: `非精选标题-${T}`, now: new Date() });
+  const poolItem = pool.items.find((i) => i.id === articleId);
+  assert.equal(poolItem?.reason, `非精选看点-${T}`);
+  assert.equal(poolItem?.reasonEn, `Unselected rationale ${T}`);
+
+  const md = await get(`/items/${articleId}/markdown`);
+  assert.equal(md.status, 200);
+  assert.ok(md.body.includes(`非精选看点-${T}`));
+});

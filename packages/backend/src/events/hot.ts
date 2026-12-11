@@ -60,6 +60,7 @@ export const HOT_RULE_VERSION = "heat-v1-48h-halflife24h";
 export const HEAT_WINDOW_HOURS = 48;
 const HALF_LIFE_HOURS = 24;
 const MIN_PARTICIPANTS = 2;
+const MENTION_WEIGHT = 0.5;
 
 interface HeatRow {
   story_id: number;
@@ -79,6 +80,7 @@ interface HeatRow {
   /** Participants left out of the comparison (behind, or a source added after the earlier window began). */
   uncomparable: number;
   recent6h: number;
+  direct_editorial_participants: number;
   editorial_participants: number;
   signal_participants: number;
 }
@@ -105,30 +107,47 @@ export function behindSources(clocks: SourceClock[], at: number, grace: boolean)
   return clocks.filter((c) => c.lastOk === null || c.lastOk < at - (grace ? c.graceMs : 0)).map((c) => c.id);
 }
 
+const participantKeySql = () => sql`
+  CASE
+    WHEN s.id = ANY(${COMMUNITY_FEEDS.dev}::text[]) THEN coalesce('dev:account:' || lower(substring(a.url from '^https://dev\.to/([A-Za-z0-9_-]{1,64})/[^/?#]+/?$')), 'unresolved:' || s.id)
+    WHEN s.id = ANY(${COMMUNITY_FEEDS.hn}::text[]) THEN coalesce('hn:account:' || substring(a.author from '^[A-Za-z0-9_-]{1,64}$'), 'unresolved:' || s.id)
+    WHEN s.signal_group_id IS NOT NULL THEN 'group:' || s.signal_group_id
+    WHEN s.owner_entity_id IS NOT NULL THEN 'owner:' || s.owner_entity_id
+    ELSE 'source:' || s.id
+  END`;
+
 /**
- * The heat evidence as it stands now, for every reader of story_signals: a report withdrawn since no
- * longer counts, a source counts in its current role (editorial or signal) and an isolated one not at
- * all, and a participant is the independent actor behind a post: a DEV or Hacker News author for the
- * community feeds the pack names (posts by many independent people), an operator's media matrix (signal
- * group), a company's own channels (owner), else the source itself. Admin changes to roles, groups and
- * owners therefore reach the heat at once, without rewriting stored signals.
+ * The heat evidence as it stands now, for every reader of story_signals and roundup mentions: a
+ * report withdrawn since no longer counts, a source counts in its current role (editorial or signal)
+ * and an isolated one not at all, and a participant is the independent actor behind a post. Direct
+ * reports and signal-only posts carry full weight (1.0); editorial roundup mentions (`fact_articles`
+ * role='mention', written by grouping without a `story_signals` row) carry 0.5× weight when paired
+ * with at least one direct editorial report on the same story and never double-count a participant
+ * that also directly reported the story.
  */
 export const currentSignals = () => sql`(
   SELECT ss.story_id, ss.article_id, s.id AS source_id, ss.observed_at, s.created_at AS source_since,
     CASE WHEN s.participation_mode = 'editorial' THEN 'editorial' ELSE 'signal' END AS kind,
-    CASE
-      WHEN s.id = ANY(${COMMUNITY_FEEDS.dev}::text[]) THEN coalesce('dev:account:' || lower(substring(a.url from '^https://dev\.to/([A-Za-z0-9_-]{1,64})/[^/?#]+/?$')), 'unresolved:' || s.id)
-      WHEN s.id = ANY(${COMMUNITY_FEEDS.hn}::text[]) THEN coalesce('hn:account:' || substring(a.author from '^[A-Za-z0-9_-]{1,64}$'), 'unresolved:' || s.id)
-      WHEN s.signal_group_id IS NOT NULL THEN 'group:' || s.signal_group_id
-      WHEN s.owner_entity_id IS NOT NULL THEN 'owner:' || s.owner_entity_id
-      ELSE 'source:' || s.id
-    END AS participant_key
+    ${participantKeySql()} AS participant_key,
+    1.0::double precision AS weight
   FROM story_signals ss JOIN articles a ON a.id = ss.article_id JOIN sources s ON s.id = a.source_id
   LEFT JOIN publications p ON p.article_id = ss.article_id
   WHERE s.participation_mode <> 'isolated' AND coalesce(p.visibility, 'public') <> 'withdrawn'
     AND NOT EXISTS (SELECT 1 FROM grouping_overrides go WHERE go.article_id = ss.article_id AND go.mode = 'standalone')
     AND (s.participation_mode <> 'editorial' OR EXISTS (SELECT 1 FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id
       WHERE fa.article_id = ss.article_id AND f.story_id = ss.story_id AND ${evidenceCondition()}))
+  UNION ALL
+  SELECT f.story_id, fa.article_id, s.id AS source_id, coalesce(a.published_at, a.discovered_at) AS observed_at, s.created_at AS source_since,
+    'editorial'::text AS kind,
+    ${participantKeySql()} AS participant_key,
+    ${MENTION_WEIGHT}::double precision AS weight
+  FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id
+  JOIN articles a ON a.id = fa.article_id JOIN sources s ON s.id = a.source_id
+  LEFT JOIN publications p ON p.article_id = fa.article_id
+  WHERE fa.role = 'mention'
+    AND s.participation_mode = 'editorial'
+    AND coalesce(p.visibility, 'public') <> 'withdrawn'
+    AND NOT EXISTS (SELECT 1 FROM grouping_overrides go WHERE go.article_id = fa.article_id AND go.mode = 'standalone')
 )`;
 
 /**
@@ -136,45 +155,63 @@ export const currentSignals = () => sql`(
  * fully observed. The change compares with six hours before over that time's own 48-hour window, and
  * only over participants observed throughout both: none of their sources behind, and every source
  * already collecting when the earlier window began (a source added since widens what is seen; it
- * adds to the heat, not to its growth).
+ * adds to the heat, not to its growth). Mention-only observations never create or sustain a story
+ * without direct editorial coverage in the same window.
  */
 export async function heatRows(at: Date, behind: string[] = [], storyIds?: number[]): Promise<HeatRow[]> {
   const prev = new Date(at.getTime() - 6 * 3600 * 1000);
   const nowFrom = sql`${at}::timestamptz - make_interval(hours => ${HEAT_WINDOW_HOURS})`;
   const prevFrom = sql`${prev}::timestamptz - make_interval(hours => ${HEAT_WINDOW_HOURS})`;
-  const decayNow = sql`power(0.5, extract(epoch FROM (${at}::timestamptz - last_at)) / 3600.0 / ${HALF_LIFE_HOURS})`;
-  const decayPrev = sql`power(0.5, extract(epoch FROM (${prev}::timestamptz - last_prev)) / 3600.0 / ${HALF_LIFE_HOURS})`;
+  const effNow = sql`CASE WHEN last_full_at IS NOT NULL THEN last_full_at WHEN has_direct_now THEN last_mention_at ELSE NULL END`;
+  const effPrev = sql`CASE WHEN last_full_prev IS NOT NULL THEN last_full_prev WHEN has_direct_prev THEN last_mention_prev ELSE NULL END`;
+  const weightNow = sql`CASE WHEN last_full_at IS NOT NULL THEN 1.0 ELSE ${MENTION_WEIGHT} END`;
+  const weightPrev = sql`CASE WHEN last_full_prev IS NOT NULL THEN 1.0 ELSE ${MENTION_WEIGHT} END`;
+  const decayNow = sql`(${weightNow}) * power(0.5, extract(epoch FROM (${at}::timestamptz - (${effNow}))) / 3600.0 / ${HALF_LIFE_HOURS})`;
+  const decayPrev = sql`(${weightPrev}) * power(0.5, extract(epoch FROM (${prev}::timestamptz - (${effPrev}))) / 3600.0 / ${HALF_LIFE_HOURS})`;
+  const firstNow = sql`CASE WHEN has_direct_now THEN coalesce(least(first_full_at, first_mention_at), first_full_at, first_mention_at) ELSE first_full_at END`;
   const comparable = sql`(NOT behind AND NOT late)`;
   return sql<HeatRow[]>`
-    WITH obs AS (
+    WITH raw_obs AS (
       SELECT story_id, participant_key,
-             max(observed_at) FILTER (WHERE observed_at > ${nowFrom}) AS last_at,
-             min(observed_at) FILTER (WHERE observed_at > ${nowFrom}) AS first_at,
-             coalesce(bool_or(kind = 'editorial') FILTER (WHERE observed_at > ${nowFrom}), false) AS editorial,
-             max(observed_at) FILTER (WHERE observed_at <= ${prev}) AS last_prev,
+             max(observed_at) FILTER (WHERE observed_at > ${nowFrom} AND weight >= 1.0) AS last_full_at,
+             max(observed_at) FILTER (WHERE observed_at > ${nowFrom} AND weight < 1.0) AS last_mention_at,
+             min(observed_at) FILTER (WHERE observed_at > ${nowFrom} AND weight >= 1.0) AS first_full_at,
+             min(observed_at) FILTER (WHERE observed_at > ${nowFrom} AND weight < 1.0) AS first_mention_at,
+             coalesce(bool_or(kind = 'editorial' AND weight >= 1.0) FILTER (WHERE observed_at > ${nowFrom}), false) AS direct_editorial_now,
+             coalesce(bool_or(kind = 'editorial') FILTER (WHERE observed_at > ${nowFrom} AND weight >= 1.0), false) AS full_editorial_now,
+             max(observed_at) FILTER (WHERE observed_at <= ${prev} AND weight >= 1.0) AS last_full_prev,
+             max(observed_at) FILTER (WHERE observed_at <= ${prev} AND weight < 1.0) AS last_mention_prev,
+             coalesce(bool_or(kind = 'editorial' AND weight >= 1.0) FILTER (WHERE observed_at <= ${prev}), false) AS direct_editorial_prev,
              bool_or(source_id = ANY(${behind}::text[])) AS behind,
              bool_or(source_since > ${prevFrom}) AS late
       FROM ${currentSignals()} cs
       WHERE observed_at > ${prevFrom} AND observed_at <= ${at}
         ${storyIds ? sql`AND story_id = ANY(${storyIds}::bigint[])` : sql``}
       GROUP BY story_id, participant_key
+    ), gated AS (
+      SELECT *,
+             bool_or(direct_editorial_now) OVER (PARTITION BY story_id) AS has_direct_now,
+             bool_or(direct_editorial_prev) OVER (PARTITION BY story_id) AS has_direct_prev
+      FROM raw_obs
     ), agg AS (
       SELECT story_id,
-        count(*) FILTER (WHERE last_at IS NOT NULL) AS participants,
-        coalesce(sum(${decayNow}) FILTER (WHERE last_at IS NOT NULL), 0) AS heat,
-        coalesce(sum(${decayPrev}) FILTER (WHERE last_prev IS NOT NULL), 0) AS heat_prev,
-        coalesce(sum(${decayNow}) FILTER (WHERE last_at IS NOT NULL AND ${comparable}), 0) AS heat_obs,
-        coalesce(sum(${decayPrev}) FILTER (WHERE last_prev IS NOT NULL AND ${comparable}), 0) AS heat_prev_obs,
-        count(*) FILTER (WHERE last_at IS NOT NULL AND behind) AS behind_participants,
-        count(*) FILTER (WHERE (last_at IS NOT NULL OR last_prev IS NOT NULL) AND NOT ${comparable}) AS uncomparable,
-        count(*) FILTER (WHERE first_at > ${prev}) AS recent6h,
-        count(*) FILTER (WHERE last_at IS NOT NULL AND editorial) AS editorial_participants,
-        count(*) FILTER (WHERE last_at IS NOT NULL AND NOT editorial) AS signal_participants
-      FROM obs GROUP BY story_id
-      HAVING count(*) FILTER (WHERE last_at IS NOT NULL) > 0
+        count(*) FILTER (WHERE (${effNow}) IS NOT NULL) AS participants,
+        coalesce(sum(${decayNow}) FILTER (WHERE (${effNow}) IS NOT NULL), 0) AS heat,
+        coalesce(sum(${decayPrev}) FILTER (WHERE (${effPrev}) IS NOT NULL), 0) AS heat_prev,
+        coalesce(sum(${decayNow}) FILTER (WHERE (${effNow}) IS NOT NULL AND ${comparable}), 0) AS heat_obs,
+        coalesce(sum(${decayPrev}) FILTER (WHERE (${effPrev}) IS NOT NULL AND ${comparable}), 0) AS heat_prev_obs,
+        count(*) FILTER (WHERE (${effNow}) IS NOT NULL AND behind) AS behind_participants,
+        count(*) FILTER (WHERE ((${effNow}) IS NOT NULL OR (${effPrev}) IS NOT NULL) AND NOT ${comparable}) AS uncomparable,
+        count(*) FILTER (WHERE (${firstNow}) > ${prev}) AS recent6h,
+        count(*) FILTER (WHERE (${effNow}) IS NOT NULL AND direct_editorial_now) AS direct_editorial_participants,
+        count(*) FILTER (WHERE (${effNow}) IS NOT NULL AND (full_editorial_now OR (last_full_at IS NULL AND has_direct_now AND last_mention_at IS NOT NULL))) AS editorial_participants,
+        count(*) FILTER (WHERE last_full_at IS NOT NULL AND NOT full_editorial_now) AS signal_participants
+      FROM gated GROUP BY story_id
+      HAVING count(*) FILTER (WHERE (${effNow}) IS NOT NULL) > 0
     )
     SELECT a.story_id, st.public_id::text AS public_id, st.title, st.title_en, st.first_report_at, st.latest_at,
-           a.participants, a.heat, a.heat_prev, a.heat_obs, a.heat_prev_obs, a.behind_participants, a.uncomparable, a.recent6h, a.editorial_participants, a.signal_participants
+           a.participants, a.heat, a.heat_prev, a.heat_obs, a.heat_prev_obs, a.behind_participants, a.uncomparable, a.recent6h,
+           a.direct_editorial_participants, a.editorial_participants, a.signal_participants
     FROM agg a JOIN stories st ON st.id = a.story_id
     WHERE st.merged_into IS NULL`;
 }
@@ -185,7 +222,7 @@ export function heatIndex(heat: number): number {
 
 export async function computeHotRanking(at = new Date()): Promise<{ id: number; entries: number }> {
   const behind = behindSources(await sourceClocks(), at.getTime(), true);
-  const rows = (await heatRows(at, behind)).filter((r) => Number(r.participants) >= MIN_PARTICIPANTS && Number(r.editorial_participants) >= 1);
+  const rows = (await heatRows(at, behind)).filter((r) => Number(r.participants) >= MIN_PARTICIPANTS && Number(r.direct_editorial_participants) >= 1);
   rows.sort((a, b) => Number(b.heat) - Number(a.heat) || (b.latest_at?.getTime() ?? 0) - (a.latest_at?.getTime() ?? 0));
 
   const entries: HotEntry[] = [];
@@ -214,7 +251,7 @@ export async function computeHotRanking(at = new Date()): Promise<{ id: number; 
       SELECT DISTINCT ON (cs.participant_key) s.name, cs.kind, s.tier, cs.observed_at AS at
       FROM ${currentSignals()} cs JOIN sources s ON s.id = cs.source_id
       WHERE cs.story_id = ${r.story_id} AND cs.observed_at > ${at}::timestamptz - make_interval(hours => ${HEAT_WINDOW_HOURS}) AND cs.observed_at <= ${at}
-      ORDER BY cs.participant_key, (cs.kind = 'editorial') DESC, cs.observed_at DESC`;
+      ORDER BY cs.participant_key, (cs.kind = 'editorial') DESC, cs.weight DESC, cs.observed_at DESC`;
     // The reporting sources of the window, latest first (signal participants are counted separately).
     const reporting = participants.filter((p) => p.kind === "editorial").sort((x, y) => y.at.getTime() - x.at.getTime());
     const heat = heatIndex(Number(r.heat));
@@ -317,20 +354,42 @@ export async function heatSeries(storyId: number, now = new Date(), days = 7): P
     ORDER BY hour`).map((h) => h.hour.getTime());
   if (!hours.length) return [];
   const since = hours[0]! - HEAT_WINDOW_HOURS * 3600_000;
-  const rows = await sql<{ participant_key: string; observed_at: Date; source_since: Date }[]>`
-    SELECT participant_key, observed_at, source_since FROM ${currentSignals()} cs
+  const rows = await sql<{ participant_key: string; observed_at: Date; source_since: Date; kind: "editorial" | "signal"; weight: number }[]>`
+    SELECT participant_key, observed_at, source_since, kind, weight FROM ${currentSignals()} cs
     WHERE story_id = ${storyId} AND observed_at > ${new Date(since)} AND observed_at <= ${now}`;
   const late = new Set(rows.filter((r) => r.source_since.getTime() > since).map((r) => r.participant_key));
-  const times = new Map<string, number[]>();
-  for (const r of rows) if (!late.has(r.participant_key)) times.set(r.participant_key, [...(times.get(r.participant_key) ?? []), r.observed_at.getTime()]);
+  const times = new Map<string, Array<{ at: number; kind: "editorial" | "signal"; weight: number }>>();
+  for (const r of rows) {
+    if (late.has(r.participant_key)) continue;
+    const list = times.get(r.participant_key) ?? [];
+    list.push({ at: r.observed_at.getTime(), kind: r.kind, weight: Number(r.weight) });
+    times.set(r.participant_key, list);
+  }
   const series = hours.map((hour) => {
+    const windowStart = hour - HEAT_WINDOW_HOURS * 3600_000;
+    const active: Array<{ at: number; weight: number; directEditorial: boolean }> = [];
+    for (const list of times.values()) {
+      let lastFull = -Infinity;
+      let lastMention = -Infinity;
+      let directEditorial = false;
+      for (const obs of list) {
+        if (obs.at <= windowStart || obs.at > hour) continue;
+        if (obs.weight >= 1.0) {
+          if (obs.at > lastFull) lastFull = obs.at;
+          if (obs.kind === "editorial") directEditorial = true;
+        } else if (obs.at > lastMention) {
+          lastMention = obs.at;
+        }
+      }
+      if (lastFull !== -Infinity) active.push({ at: lastFull, weight: 1.0, directEditorial });
+      else if (lastMention !== -Infinity) active.push({ at: lastMention, weight: MENTION_WEIGHT, directEditorial: false });
+    }
+    const hasDirectEditorial = active.some((entry) => entry.directEditorial);
     let heat = 0;
     let participants = 0;
-    for (const list of times.values()) {
-      let last = -Infinity;
-      for (const t of list) if (t <= hour && t > hour - HEAT_WINDOW_HOURS * 3600_000 && t > last) last = t;
-      if (last === -Infinity) continue;
-      heat += 0.5 ** ((hour - last) / 3600_000 / HALF_LIFE_HOURS);
+    for (const entry of active) {
+      if (entry.weight < 1.0 && !hasDirectEditorial) continue;
+      heat += entry.weight * 0.5 ** ((hour - entry.at) / 3600_000 / HALF_LIFE_HOURS);
       participants += 1;
     }
     return { hour: new Date(hour), heat: heatIndex(heat), participants };

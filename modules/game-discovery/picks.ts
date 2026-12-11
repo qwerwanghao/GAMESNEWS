@@ -846,6 +846,15 @@ const REVIEWS = {
     summary: "游民星空给出 8.0 分好评，调侃这款非对称信息协同拆弹佳作是检验情侣与铁哥们沟通默契的终极试金石。一人看着滴答走秒的复杂炸弹模块只能口头描述细节，另一人则不能看屏幕、只能翻看纸质或电子版拆弹说明书核查线路剪线；在倒计时蜂鸣与鸡同鸭讲的极限高压下，成功拆弹后的欢呼与爆炸时的爆笑一样强烈。",
     summaryEn: "Gamersky scored it 8.0/10 as the ultimate asymmetric party test: one player sees the ticking bomb while everyone else flips through the defusal manual, turning frantic verbal communication into unforgettable tension and laughs.",
   },
+  "Grand Theft Auto VI": {
+    title: "Grand Theft Auto VI Review",
+    titleEn: "Grand Theft Auto VI Review",
+    source: "IGN",
+    sourceEn: "IGN",
+    url: "https://www.ign.com/articles/grand-theft-auto-vi-review",
+    summary: "IGN 给出 10 分满分神作评价，盛赞 Rockstar 在雷奥奈达与罪恶都市构建出电子游戏史上规模与密度最惊人的开放世界，实时光照、交通人流生态与逾千座可进入建筑将沉浸感推至新高度；杰森与露西娅双主角叙事紧凑鲜活，射击与驾驶手感全面进化，并横扫 2026 TGA 年度游戏等八项大奖。",
+    summaryEn: "IGN awarded Grand Theft Auto VI a 10/10 Masterpiece, praising Rockstar's uncompromisingly engineered open world across Leonida for its real-time lighting, dense street-level detail, over 1,500 enterable buildings, sharpest gunplay and driving in series history, and fresh Jason-and-Lucia campaign—sweeping eight awards including GOTY at The Game Awards 2026.",
+  },
 } satisfies Record<string, PickReview>;
 
 const COUPLES: PickCollection = {
@@ -1219,12 +1228,12 @@ const TGA_GAME_OF_THE_YEAR: PickCollection = {
   kind: "tga",
   label: "TGA 年度",
   labelEn: "TGA GOTY",
-  title: "历年 TGA 年度游戏必玩推荐（2014–2025）",
-  titleEn: "The Game Awards GOTY Winners (2014–2025)",
+  title: "历年 TGA 年度游戏必玩推荐（2014–2026）",
+  titleEn: "The Game Awards GOTY Winners (2014–2026)",
     description: "整理 The Game Awards 自 2014 年创办以来的历届年度游戏获奖作与其余提名，为每届年度桂冠配上权威深度评测简述与原文入口，方便按年份补课必玩经典。",
   descriptionEn: "Every Game of the Year winner and nominee from The Game Awards since 2014, paired with concise review summaries and source links for catching up by year.",
     sourceUrl: "https://en.wikipedia.org/wiki/The_Game_Award_for_Game_of_the_Year",
-    updatedAt: "2026-11-18",
+    updatedAt: "2026-12-12",
     years: [
       {
         year: 2014,
@@ -1389,6 +1398,20 @@ const TGA_GAME_OF_THE_YEAR: PickCollection = {
           { name: "Kingdom Come: Deliverance II", zh: "天国：拯救2" },
         ],
         sourceUrl: "https://en.wikipedia.org/wiki/The_Game_Awards_2025",
+      },
+      {
+        year: 2026,
+        winner: "Grand Theft Auto VI",
+        winnerZh: "侠盗猎车手6",
+        review: REVIEWS["Grand Theft Auto VI"],
+        nominees: [
+          { name: "007 First Light", zh: "007 初露锋芒" },
+          { name: "Control Resonant", zh: "控制：共鸣" },
+          { name: "Phantom Blade Zero", zh: "影之刃零" },
+          { name: "Resident Evil Requiem", zh: "生化危机：安魂曲" },
+          { name: "The Legend of Zelda: Ocarina of Time", zh: "塞尔达传说：时之笛" },
+        ],
+        sourceUrl: "https://en.wikipedia.org/wiki/The_Game_Awards_2026",
       },
     ],
 };

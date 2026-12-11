@@ -709,3 +709,37 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
     await web.stop();
   }
 });
+
+test("freebies mystery card renders unlock countdown attribute, Mystery badge, and View on Epic CTA", async () => {
+  const { default: Page, formatUnlockCountdown } = await import("../../../modules/game-discovery/web/routes/freebies.tsx");
+  const target = new Date(Date.now() + 2 * 86_400_000 + 3 * 3_600_000 + 4 * 60_000 + 5_000).toISOString();
+  const data = {
+    freeFetchedAt: "2026-12-11T16:00:00.000Z",
+    pricesFetchedAt: null,
+    priceSince: null,
+    free: [
+      {
+        store: "epic" as const,
+        storeName: "Epic Games Store",
+        title: "Mystery Game 2 - Holiday Sale 2026",
+        url: "https://store.epicgames.com/zh-CN/free-games",
+        originalPrice: null,
+        currency: "CNY",
+        startsAt: target,
+        endsAt: new Date(Date.parse(target) + 86_400_000).toISOString(),
+        sourceId: "epic" as const,
+        mystery: true,
+      },
+    ],
+    steam: [],
+  };
+  const htmlZh = await renderPage(Page, { data, steam: false, page: 1, pageCount: 1, displayedCount: 0 }, "zh");
+  assert.ok(htmlZh.includes("神秘游戏"));
+  assert.ok(htmlZh.includes("等待解锁"));
+  assert.ok(htmlZh.includes(`data-countdown-to="${target}"`));
+  assert.ok(htmlZh.includes("距解锁还有"));
+  assert.ok(htmlZh.includes("前往 Epic 查看"));
+  assert.ok(!htmlZh.includes("站内动态"));
+  assert.equal(formatUnlockCountdown(target, Date.parse(target) - (2 * 86_400 + 3 * 3600 + 4 * 60 + 5) * 1000, "zh"), "距解锁还有 2 天 03 小时 04 分 05 秒");
+  assert.equal(formatUnlockCountdown(target, Date.parse(target) - (2 * 86_400 + 3 * 3600 + 4 * 60 + 5) * 1000, "en"), "Unlocks in 2d 03h 04m 05s");
+});

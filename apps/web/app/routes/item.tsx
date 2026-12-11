@@ -4,7 +4,7 @@ import type { Route } from "./+types/item";
 import { pickLocalized, type SiteLang } from "@gamesnews/contracts/locale";
 import { reportDateLabel, reportName, type FeedItemSummary, type SiteItemDetail, type StoryFollowupsResponse } from "@gamesnews/contracts/site";
 import { itemCopy, siteCopy, withSubject } from "@gamesnews/site";
-import { localizeTag } from "@gamesnews/industry/taxonomy";
+import { categoryLabel, isRedundantCardTag, localizeTag } from "@gamesnews/contracts/taxonomy";
 import { linkMentions } from "@gamesnews/contracts/mentions";
 import { addressRuns } from "@gamesnews/contracts/addresses";
 import { cachedPage, loadOr404 } from "../lib/api.server";
@@ -212,17 +212,17 @@ function dailyName(daily: NonNullable<SiteItemDetail["daily"]>, lang: SiteLang):
 }
 
 /**
- * The tag chips that go beside the article's topic chips (every place showing tags shows all its topics): a
- * tag that is a topic's own leads to the topic's page, not to a filtered list search engines are kept from,
- * and beside that topic's chip it is not repeated.
+ * The visible tag chips beside the item's category: matches feed-card deduplication (dropping only an
+ * index-0 subtype that literally repeats the category label) while routing topic-backed tags directly
+ * to their topic pages for readers and search engines.
  */
-function tagChips(item: SiteItemDetail): Array<{ tag: string; to: string }> {
-  const shown = new Set(item.topics.map((t) => t.slug));
-  return item.tags.flatMap((tag) => {
-    const topic = item.tagTopics[tag];
-    if (topic && shown.has(topic)) return [];
-    return [{ tag, to: topic ? `/topics/${topic}` : `/all?tag=${encodeURIComponent(tag)}` }];
-  });
+function detailTagChips(item: SiteItemDetail, lang: SiteLang): Array<{ tag: string; to: string }> {
+  return item.tags
+    .filter((tag, index) => !(index === 0 && isRedundantCardTag(item.category, tag, lang)))
+    .map((tag) => {
+      const topic = item.tagTopics[tag];
+      return { tag, to: topic ? `/topics/${topic}` : `/all?tag=${encodeURIComponent(tag)}` };
+    });
 }
 
 async function shareOrCopy(id: string, title: string): Promise<"shared" | "copied" | null> {
@@ -427,7 +427,8 @@ function ItemView({ item, followups }: Loaded) {
   const related = item.relatedStories.filter((s) => s.publicId !== item.story?.publicId);
   const [summaryRuns] = useMemo(() => linkMentions([summary], item.mentions), [summary, item.mentions]);
   const daily = item.daily && { to: `/daily/${item.daily.key}`, name: dailyName(item.daily, lang) };
-  const tags = tagChips(item);
+  const tags = detailTagChips(item, lang);
+  const relatedTopics = item.topics.filter((tItem) => tItem.group !== "genre");
 
   const back = () => {
     if (window.history.state?.idx > 0) navigate(-1);
@@ -534,23 +535,28 @@ function ItemView({ item, followups }: Loaded) {
           </div>
         </RailSection>
       )}
-      {item.topics.length > 0 && (
-        <RailSection title={t(lang, "Topics", "主题")}>
+      {(item.category || tags.length > 0) && (
+        <RailSection title={t(lang, "Category & Tags", "分类与标签")}>
           <div className="flex flex-wrap gap-1.5">
-            {item.topics.map((tItem) => (
-              <Link viewTransition key={tItem.slug} to={`/topics/${tItem.slug}`} className="chip">
-                {pickLocalized(lang, tItem.nameEn, tItem.name) ?? tItem.name}
+            {item.category && (
+              <Link to={`/all?category=${item.category}`} className="chip font-medium text-ink">
+                {categoryLabel(item.category, lang)}
+              </Link>
+            )}
+            {tags.slice(0, 8).map(({ tag, to }) => (
+              <Link key={tag} to={to} className="chip">
+                #{localizeTag(tag, lang)}
               </Link>
             ))}
           </div>
         </RailSection>
       )}
-      {tags.length > 0 && (
-        <RailSection title={t(lang, "Tags", "标签")}>
+      {relatedTopics.length > 0 && (
+        <RailSection title={t(lang, "Topics", "相关主题")}>
           <div className="flex flex-wrap gap-1.5">
-            {tags.slice(0, 8).map(({ tag, to }) => (
-              <Link key={tag} to={to} className="chip">
-                #{localizeTag(tag, lang)}
+            {relatedTopics.map((tItem) => (
+              <Link viewTransition key={tItem.slug} to={`/topics/${tItem.slug}`} className="chip">
+                {pickLocalized(lang, tItem.nameEn, tItem.name) ?? tItem.name}
               </Link>
             ))}
           </div>
@@ -716,21 +722,26 @@ function ItemView({ item, followups }: Loaded) {
             <span>· {hostOf(item.links.original)}</span>
           </p>
 
-          {(daily || item.topics.length > 0 || tags.length > 0) && (
+          {(daily || item.category || relatedTopics.length > 0 || tags.length > 0) && (
             <div className="mt-4 flex flex-wrap gap-1.5 side:hidden">
               {daily && (
                 <Link viewTransition to={daily.to} className="chip">
                   {t(lang, `In ${daily.name}`, `收录于 ${daily.name}`)}
                 </Link>
               )}
-              {item.topics.map((tItem) => (
-                <Link viewTransition key={tItem.slug} to={`/topics/${tItem.slug}`} className="chip">
-                  {pickLocalized(lang, tItem.nameEn, tItem.name) ?? tItem.name}
+              {item.category && (
+                <Link to={`/all?category=${item.category}`} className="chip font-medium text-ink">
+                  {categoryLabel(item.category, lang)}
                 </Link>
-              ))}
+              )}
               {tags.slice(0, 6).map(({ tag, to }) => (
                 <Link key={tag} to={to} className="chip">
                   #{localizeTag(tag, lang)}
+                </Link>
+              ))}
+              {relatedTopics.map((tItem) => (
+                <Link viewTransition key={tItem.slug} to={`/topics/${tItem.slug}`} className="chip">
+                  {pickLocalized(lang, tItem.nameEn, tItem.name) ?? tItem.name}
                 </Link>
               ))}
             </div>

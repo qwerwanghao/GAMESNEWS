@@ -124,8 +124,11 @@ export function resolveTaxonomy(input: ResolveTaxonomyInput): ResolvedTaxonomy {
   const topics: string[] = [];
   for (const raw of topicInputs) {
     const mapped = canonicalize(raw);
-    const topic = mapped === "折扣促销" && category !== "deals" ? "附带优惠" : mapped;
+    let topic = mapped;
+    if (mapped === "折扣促销" && category !== "deals") topic = "附带优惠";
+    if (mapped === "硬件新品" && category !== "hardware") topic = "硬件外设";
     if (topic === "附带优惠" && category === "deals") continue;
+    if (topic === "硬件外设" && category === "hardware") continue;
     if (TOPIC_SET.has(topic) && !topics.includes(topic)) topics.push(topic);
     if (topics.length >= 2) break;
   }
@@ -176,9 +179,15 @@ export function normalizeTags(v: unknown, category?: string | null): string[] {
   for (const t of list) {
     if (ENTITY_TAG_SET.has(t) && !entities.includes(t) && entities.length < 2) {
       entities.push(t);
-    } else if ((TOPIC_SET.has(t) || (t === "折扣促销" && effectiveCategory !== "deals")) && topics.length < 2) {
-      const topic = t === "折扣促销" && effectiveCategory !== "deals" ? "附带优惠" : t;
+    } else if (
+      (TOPIC_SET.has(t) || (t === "折扣促销" && effectiveCategory !== "deals") || (t === "硬件新品" && effectiveCategory !== "hardware"))
+      && topics.length < 2
+    ) {
+      let topic = t;
+      if (t === "折扣促销" && effectiveCategory !== "deals") topic = "附带优惠";
+      if (t === "硬件新品" && effectiveCategory !== "hardware") topic = "硬件外设";
       if (topic === "附带优惠" && effectiveCategory === "deals") continue;
+      if (topic === "硬件外设" && effectiveCategory === "hardware") continue;
       if (!topics.includes(topic)) topics.push(topic);
     } else if (PLATFORM_SET.has(t) && !platforms.includes(t) && platforms.length < 2) {
       platforms.push(t);

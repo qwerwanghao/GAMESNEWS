@@ -477,11 +477,31 @@ test("industry/sources.json uses only supported configs and platform rules cover
   );
   assert.deepEqual(
     migrateLegacyClassification({ category: "platform-offers", tags: ["评测", "游戏硬件", "PC"], subjects: [], title: "RTX 5090 评测" }),
-    { category: "reviews", tags: ["评测实测", "PC"], subjects: [] },
+    { category: "reviews", tags: ["评测实测", "硬件外设", "PC"], subjects: [] },
+  );
+  assert.deepEqual(
+    migrateLegacyClassification({ category: "reviews", tags: ["评测实测", "PC"], subjects: [], title: "KTC H27E6S 显示器评测" }),
+    { category: "reviews", tags: ["评测实测", "硬件外设", "PC"], subjects: [] },
   );
   assert.deepEqual(
     migrateLegacyClassification({ category: "platform-offers", tags: ["平台动态", "评测", "游戏硬件"], subjects: [], title: "Steam Deck OLED 深度体验" }),
-    { category: "reviews", tags: ["评测实测"], subjects: [] },
+    { category: "reviews", tags: ["评测实测", "硬件外设"], subjects: [] },
+  );
+  assert.deepEqual(
+    resolveTaxonomy({ category: "reviews", subtype: "评测实测", platforms: ["PC"], topics: ["硬件新品"], subjects: [], scope: "single" }),
+    { category: "reviews", tags: ["评测实测", "硬件外设", "PC"], subjects: [] },
+  );
+  assert.deepEqual(
+    resolveTaxonomy({ category: "hardware", subtype: "硬件新品", platforms: ["PC"], topics: ["硬件外设"], subjects: [], scope: "single" }),
+    { category: "hardware", tags: ["硬件新品", "PC"], subjects: [] },
+  );
+  assert.deepEqual(
+    normalizeTags(["评测实测", "硬件新品", "PC"], "reviews"),
+    ["评测实测", "硬件外设", "PC"],
+  );
+  assert.deepEqual(
+    normalizeTags(["硬件新品", "硬件外设", "PC"], "hardware"),
+    ["硬件新品", "PC"],
   );
   assert.deepEqual(
     migrateOverrideFields({ title: "人工标题", selected: true, category: "tip", tags: ["攻略", "Switch", "entity:hoyoverse", "entity:invalid"] }),
@@ -489,10 +509,10 @@ test("industry/sources.json uses only supported configs and platform rules cover
   );
   assert.deepEqual(
     migrateOverrideFields({ title: "RTX 5090 实测精修", category: "platform-offers", tags: ["评测", "游戏硬件", "PC"] }),
-    { next: { title: "RTX 5090 实测精修", category: "reviews", tags: ["评测实测", "PC"] }, changed: true },
+    { next: { title: "RTX 5090 实测精修", category: "reviews", tags: ["评测实测", "硬件外设", "PC"] }, changed: true },
   );
   const tagOnlyHwReview = migrateOverrideFields({ tags: ["评测", "游戏硬件", "PC"] }, "hardware");
-  assert.deepEqual(tagOnlyHwReview, { next: { category: "reviews", tags: ["评测实测", "PC"] }, changed: true });
+  assert.deepEqual(tagOnlyHwReview, { next: { category: "reviews", tags: ["评测实测", "硬件外设", "PC"] }, changed: true });
   assert.equal(migrateOverrideFields(tagOnlyHwReview.next, "reviews").changed, false);
   assert.equal(migrateOverrideFields({ title: "人工标题", category: "reviews", tags: ["实用攻略", "entity:hoyoverse"] }).changed, false);
   assert.deepEqual(

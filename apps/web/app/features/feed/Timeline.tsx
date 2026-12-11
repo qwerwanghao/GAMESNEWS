@@ -348,7 +348,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
                     if (isPictured) pictured++;
                     return (
                       <TimelineSlot key={c.key} dataKey={c.key} at={c.anchorAt} fresh={fresh} delay={delay}>
-                        <FeedItem item={c.item} group={c.group} filters={filters} read={readSet.has(c.item.id) && !(unreadOnly && unreadVisible(c))} onOpen={markRead} at={c.anchorAt} imagePriority={imagePriority} />
+                        <FeedItem item={c.item} group={c.group} filters={filters} showTags read={readSet.has(c.item.id) && !(unreadOnly && unreadVisible(c))} onOpen={markRead} at={c.anchorAt} imagePriority={imagePriority} />
                       </TimelineSlot>
                     );
                   })}

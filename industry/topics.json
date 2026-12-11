@@ -289,14 +289,14 @@
     },
     {
       "slug": "pc",
-      "name": "PC 游戏",
-      "nameEn": "PC Gaming",
+      "name": "PC",
+      "nameEn": "PC",
       "group": "field",
       "tags": [
         "PC"
       ],
-      "definition": "PC 平台的新作、重大补丁、性能变化与商店动态。",
-      "definitionEn": "PC game launches, major patches, performance updates, and digital storefronts."
+      "definition": "PC 平台的新作、重大补丁、性能变化、硬件外设与商店动态。",
+      "definitionEn": "PC game launches, major patches, performance updates, PC gaming hardware, and digital storefronts."
     },
     {
       "slug": "consoles",
@@ -435,7 +435,8 @@
       "tags": [
         "硬件新品",
         "系统与驱动",
-        "平台功能"
+        "平台功能",
+        "硬件外设"
       ],
       "definition": "游戏主机、掌机、VR 头显、PC 游戏硬件外设、系统固件与显卡驱动及平台客户端功能更新。",
       "definitionEn": "Gaming consoles, handhelds, VR headsets, PC gaming hardware, OS/driver updates, and platform features."

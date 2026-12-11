@@ -12,6 +12,8 @@ export interface FreeOffer {
   endsAt: string | null;
   /** Collection identity, separate from the store; old Epic snapshots may omit it. */
   sourceId?: "epic" | "steam";
+  /** True when the store hides the upcoming free title behind an Epic Vault / mystery entry. */
+  mystery?: boolean;
   image?: ImageView | null;
 }
 

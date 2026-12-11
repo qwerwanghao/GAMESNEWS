@@ -1204,3 +1204,90 @@ test("a transient price failure keeps the tracked game and records a partial rea
     if (originalKey === undefined) delete process.env.ITAD_API_KEY; else process.env.ITAD_API_KEY = originalKey;
   }
 });
+
+test("Epic Vault mystery giveaways and active $0 Vault titles are captured while non-Vault F2P games stay excluded", async () => {
+  const originalFetch = globalThis.fetch;
+  const now = Date.now();
+  const futureStart = new Date(now + 3 * 86_400_000).toISOString();
+  const futureEnd = new Date(now + 4 * 86_400_000).toISOString();
+  const activeStart = new Date(now - 86_400_000).toISOString();
+  const activeEnd = new Date(now + 6 * 86_400_000).toISOString();
+  globalThis.fetch = async (input) => {
+    const isUs = String(input).includes("country=US");
+    return Response.json({
+      data: {
+        Catalog: {
+          searchStore: {
+            elements: [
+              {
+                title: "Mystery Game 2 - Holiday Sale 2026",
+                productSlug: "[]",
+                urlSlug: "holidaysale-mysterygame2-2026",
+                customAttributes: [
+                  { key: "com.epicgames.app.freegames.vault.close", value: "true" },
+                  { key: "com.epicgames.app.freegames.vault.slug", value: "free-games" },
+                ],
+                keyImages: [
+                  { type: "VaultClosed", url: "https://cdn1.epicgames.com/vault-closed.jpg", width: 1200, height: 675 },
+                ],
+                price: { totalPrice: { originalPrice: 0, discountPrice: 0, currencyCode: isUs ? "USD" : "CNY" } },
+                promotions: {
+                  upcomingPromotionalOffers: [{
+                    promotionalOffers: [{
+                      startDate: futureStart,
+                      endDate: futureEnd,
+                      discountSetting: { discountType: "PERCENTAGE", discountPercentage: 0 },
+                    }],
+                  }],
+                },
+              },
+              ...(isUs ? [{
+                title: "Skull and Bones Deluxe Edition",
+                productSlug: "skull-and-bones--deluxe-edition",
+                urlSlug: "holidaysale-mysterygame1-2026",
+                customAttributes: [{ key: "com.epicgames.app.freegames.vault.slug", value: "skull-and-bones" }],
+                keyImages: [{ type: "OfferImageWide", url: "https://cdn1.epicgames.com/snb.jpg", width: 2560, height: 1440 }],
+                price: { totalPrice: { originalPrice: 0, discountPrice: 0, currencyCode: "USD" } },
+                promotions: {
+                  promotionalOffers: [{
+                    promotionalOffers: [{
+                      startDate: activeStart,
+                      endDate: activeEnd,
+                      discountSetting: { discountType: "PERCENTAGE", discountPercentage: 0 },
+                    }],
+                  }],
+                },
+              }] : []),
+              {
+                title: "Always Free MMO",
+                productSlug: "always-free-mmo",
+                price: { totalPrice: { originalPrice: 0, discountPrice: 0, currencyCode: isUs ? "USD" : "CNY" } },
+                promotions: { promotionalOffers: [{ promotionalOffers: [{ startDate: activeStart, endDate: activeEnd }] }] },
+              },
+            ],
+          },
+        },
+      },
+    });
+  };
+  try {
+    await refreshFreeOffers();
+    const publicOffers = await loadOffers();
+    const zhMystery = publicOffers.regions?.zh.free.find((o) => o.title === "Mystery Game 2 - Holiday Sale 2026");
+    assert.ok(zhMystery);
+    assert.equal(zhMystery.mystery, true);
+    assert.equal(zhMystery.originalPrice, null);
+    assert.equal(zhMystery.url, "https://store.epicgames.com/zh-CN/free-games");
+    assert.equal(zhMystery.startsAt, futureStart);
+    assert.equal(publicOffers.regions?.zh.free.some((o) => o.title === "Always Free MMO"), false);
+
+    const enFree = publicOffers.regions?.en.free ?? [];
+    assert.deepEqual(enFree.map((o) => o.title), ["Skull and Bones Deluxe Edition", "Mystery Game 2 - Holiday Sale 2026"]);
+    assert.equal(enFree[0]!.url, "https://store.epicgames.com/en-US/p/skull-and-bones--deluxe-edition");
+    assert.equal(enFree[0]!.originalPrice, null);
+    assert.equal(enFree[0]!.mystery, undefined);
+    assert.equal(enFree[1]!.mystery, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

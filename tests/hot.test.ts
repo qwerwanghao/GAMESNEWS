@@ -53,7 +53,6 @@ const rowOf = async (id: number, at = AT) => (await heatRows(at)).find((r) => Nu
 test("editorial heat follows factual membership; signal-only evidence survives without a fact", async () => {
   const s = await story();
   const report = await signal(s, await source('member'), 1);
-  await signal(s, await source('mention'), 1, {role:'mention'});
   await signal(s, await source('orphan'), 1, {role:null});
   await signal(s, await source('composite'), 1, {composite:true});
   await signal(s, await source('signal-only', {mode:'hot_signal'}), 1, {role:null,kind:'signal'});
@@ -61,11 +60,52 @@ test("editorial heat follows factual membership; signal-only evidence survives w
   await signal(s, await source('independent-report'), 1, {standalone:true});
   const before = await rowOf(s);
   assert.deepEqual([Number(before?.participants),Number(before?.editorial_participants),Number(before?.signal_participants)],[2,1,1]);
+
+  // Adding a composite roundup mention contributes 0.5x heat while the story has a direct report,
+  // and does not double-count a participant that already filed a direct report.
+  const memberSrc = `${T}-member`;
+  const mentionOnlySrc = await source('mention-only');
+  const mAt = new Date(AT.getTime() - H);
+  const insertMention = async (src: string, idx: number, standalone = false) => {
+    const id = `${T}-m${idx}`;
+    await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at, published_at)
+              VALUES (${id}, ${src}, ${id}, ${`https://example.org/${id}`}, ${id}, ${mAt}, ${mAt}, ${mAt})`;
+    const [f] = await sql`INSERT INTO facts (public_id, story_id, title) VALUES (${id}, ${s}, ${id}) RETURNING id`;
+    await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${f!.id}, ${id}, 'mention')`;
+    if (standalone) await sql`INSERT INTO grouping_overrides (article_id, mode, reason) VALUES (${id}, 'standalone', 'standalone mention')`;
+    return id;
+  };
+  await insertMention(memberSrc, 1);
+  await insertMention(mentionOnlySrc, 2);
+  await insertMention(await source('mention-standalone'), 3, true);
+  const withMention = await rowOf(s);
+  assert.deepEqual(
+    [Number(withMention?.participants), Number(withMention?.editorial_participants), Number(withMention?.direct_editorial_participants), Number(withMention?.signal_participants)],
+    [3, 2, 1, 1],
+  );
+  assert.ok(Number(withMention!.heat) > Number(before!.heat) && Number(withMention!.heat) < Number(before!.heat) + 0.6,
+    `mention adds 0.5x heat without double-counting same participant: ${before!.heat} -> ${withMention!.heat}`);
+
   const moved = await story();
   await sql`UPDATE facts SET story_id=${moved} WHERE id IN (SELECT fact_id FROM fact_articles WHERE article_id=${report})`;
   const after = await rowOf(s);
-  assert.deepEqual([Number(after?.participants),Number(after?.editorial_participants),Number(after?.signal_participants)],[1,0,1]);
-  assert.equal((await sql`SELECT 1 FROM story_signals WHERE story_id=${s}`).length,7,'stale evidence is retained for audit');
+  assert.deepEqual([Number(after?.participants),Number(after?.editorial_participants),Number(after?.signal_participants)],[1,0,1],
+    "removing the direct report drops mention-only participants back to 0");
+  assert.equal((await sql`SELECT 1 FROM story_signals WHERE story_id=${s}`).length,6,'stale evidence is retained for audit');
+});
+
+test("mention-only stories without direct editorial reports produce zero heat rows", async () => {
+  const s = await story();
+  const srcA = await source("m-only-a");
+  const srcB = await source("m-only-b");
+  for (const [i, src] of [[1, srcA], [2, srcB]] as const) {
+    const id = `${T}-mo-${i}`;
+    await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at, published_at)
+              VALUES (${id}, ${src}, ${id}, ${`https://example.org/${id}`}, ${id}, ${AT}, ${AT}, ${AT})`;
+    const [f] = await sql`INSERT INTO facts (public_id, story_id, title) VALUES (${id}, ${s}, ${id}) RETURNING id`;
+    await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${f!.id}, ${id}, 'mention')`;
+  }
+  assert.equal(await rowOf(s), undefined);
 });
 
 test("withdrawn reports and changed roles are counted as they stand now", async () => {

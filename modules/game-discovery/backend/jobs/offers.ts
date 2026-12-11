@@ -91,6 +91,7 @@ interface EpicElement {
   title?: string;
   productSlug?: string | null;
   urlSlug?: string | null;
+  customAttributes?: Array<{ key?: string; value?: string }>;
   catalogNs?: { mappings?: Array<{ pageSlug?: string; pageType?: string }> };
   keyImages?: Array<{ type?: string; url?: string; width?: number; height?: number }>;
   price?: { totalPrice?: { originalPrice?: number; discountPrice?: number; currencyCode?: string } | null } | null;
@@ -98,6 +99,16 @@ interface EpicElement {
     promotionalOffers?: Array<{ promotionalOffers?: EpicWindow[] }>;
     upcomingPromotionalOffers?: Array<{ promotionalOffers?: EpicWindow[] }>;
   } | null;
+}
+
+const MYSTERY_TITLE_RE = /^(?:mystery game\b|神秘游戏)/i;
+
+function isEpicVaultElement(element: EpicElement, title: string): boolean {
+  if (element.customAttributes?.some((attr) => typeof attr.key === "string" && attr.key.startsWith("com.epicgames.app.freegames.vault."))) {
+    return true;
+  }
+  if (element.keyImages?.some((img) => img.type === "VaultClosed")) return true;
+  return MYSTERY_TITLE_RE.test(title);
 }
 
 /** Active offers first by deadline, then upcoming by start time — one order for every refresh. */
@@ -119,7 +130,10 @@ async function collectEpicFreeOffers(cfg: OffersRegionConfig, signal?: AbortSign
   for (const element of elements) {
     const title = element.title?.trim();
     const price = element.price?.totalPrice;
-    if (!title || !price || !price.originalPrice || price.originalPrice <= 0) continue;
+    if (!title || !price) continue;
+    const vault = isEpicVaultElement(element, title);
+    const hasPositiveOriginal = typeof price.originalPrice === "number" && price.originalPrice > 0;
+    if (!hasPositiveOriginal && !(vault && price.discountPrice === 0)) continue;
     const windows = [
       ...(element.promotions?.promotionalOffers ?? []).flatMap((p) => p.promotionalOffers ?? [])
         .filter((w) => price.discountPrice === 0 && (!w.discountSetting || isFreeWindow(w))),
@@ -134,23 +148,32 @@ async function collectEpicFreeOffers(cfg: OffersRegionConfig, signal?: AbortSign
     const startsAt = window.startDate && Number.isFinite(Date.parse(window.startDate)) ? window.startDate : null;
     // Ignore promotions listed but starting far in the future (the store lists the next batch early).
     if (startsLater(startsAt, now)) continue;
-    const slug = (element.catalogNs?.mappings?.find((mapping) => mapping.pageType === "productHome")?.pageSlug
-      ?? element.productSlug ?? element.urlSlug ?? "").replace(/\/home$/, "");
-    if (!/^[a-zA-Z0-9_-]+$/.test(slug)) continue;
-    const url = `${cfg.epicProductBase}${slug}`;
-    const cover = ["OfferImageWide", "DieselStoreFrontWide", "OfferImageTall", "DieselStoreFrontTall"]
+    const rawProductSlug = (element.catalogNs?.mappings?.find((mapping) => mapping.pageType === "productHome")?.pageSlug
+      ?? element.productSlug ?? "").replace(/\/home$/, "");
+    const validProductSlug = /^[a-zA-Z0-9_-]+$/.test(rawProductSlug) ? rawProductSlug : null;
+    const rawUrlSlug = !vault ? (element.urlSlug ?? "").replace(/\/home$/, "") : "";
+    const slug = validProductSlug ?? (/^[a-zA-Z0-9_-]+$/.test(rawUrlSlug) ? rawUrlSlug : null);
+    const upcoming = !!startsAt && Date.parse(startsAt) > now;
+    const vaultClosed = element.customAttributes?.some((attr) => attr.key === "com.epicgames.app.freegames.vault.close" && attr.value === "true")
+      || element.keyImages?.some((img) => img.type === "VaultClosed")
+      || false;
+    const mystery = vault && upcoming && (vaultClosed || !validProductSlug || MYSTERY_TITLE_RE.test(title));
+    if (!mystery && !slug) continue;
+    const url = mystery ? cfg.epicFreeGamesPage : `${cfg.epicProductBase}${slug}`;
+    const cover = ["OfferImageWide", "DieselStoreFrontWide", "VaultClosed", "OfferImageTall", "DieselStoreFrontTall"]
       .flatMap((type) => (element.keyImages ?? []).filter((image) => image.type === type))
       .find((image) => validImageUrl(image.url) && !isNonArticleImage(image.url, image.width == null ? undefined : String(image.width), image.height == null ? undefined : String(image.height)));
     offers.push({
       store: "epic", storeName: "Epic Games Store", title, sourceId: "epic",
       url,
+      ...(mystery ? { mystery: true } : {}),
       image: cover ? { url: cover.url!, width: cover.width ?? null, height: cover.height ?? null, alt: title, sourceUrl: url, type: "game-cover" } : null,
-      originalPrice: typeof price.originalPrice === "number" ? price.originalPrice : null,
+      originalPrice: hasPositiveOriginal ? price.originalPrice! : null,
       currency: price.currencyCode ?? cfg.currency,
       startsAt, endsAt: window.endDate ?? null,
     });
   }
-  const unique = new Map(offers.map((offer) => [`${offer.url}:${offer.startsAt}`, offer]));
+  const unique = new Map(offers.map((offer) => [`${offer.url}:${offer.startsAt ?? ""}:${offer.title}`, offer]));
   return [...unique.values()];
 }
 

@@ -548,6 +548,7 @@ export interface TopicLink {
   slug: string;
   name: string;
   nameEn?: string;
+  group?: TopicGroupKey;
 }
 
 /** A mark drawn beside a name: its logo, or a monogram when there is none. */

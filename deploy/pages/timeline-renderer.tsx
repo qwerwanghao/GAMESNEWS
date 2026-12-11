@@ -12,7 +12,7 @@ export function renderTimelineSlot(card: TimelineCard, filters: TimelineFilters,
   return renderToStaticMarkup(
     <LanguageProvider initialLang={lang}>
       <MemoryRouter><TimelineSlot dataKey={card.key} at={card.anchorAt}>
-        <FeedItem item={card.item} group={card.group} filters={filters} at={card.anchorAt} imagePriority={imagePriority} />
+        <FeedItem item={card.item} group={card.group} filters={filters} showTags at={card.anchorAt} imagePriority={imagePriority} />
       </TimelineSlot></MemoryRouter>
     </LanguageProvider>,
   );

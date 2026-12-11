@@ -169,9 +169,11 @@ const SummarizeSchema = z.object({
   titleZh: z.string(),
   summaryZh: z.string(),
   bodyZh: z.string(),
+  reasonZh: z.string().optional().catch(""),
   titleEn: z.string().optional().catch(""),
   summaryEn: z.string().optional().catch(""),
   bodyEn: z.string().optional().catch(""),
+  reasonEn: z.string().optional().catch(""),
 });
 
 const ZH_COUNT = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"];
@@ -506,10 +508,10 @@ async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
     model: res.model,
     titleZh: copy.titleZh,
     summaryZh: copy.summaryZh,
-    reasonZh: null,
+    reasonZh: p.reasonZh?.trim() || null,
     titleEn: copy.titleEn?.trim() || null,
     summaryEn: copy.summaryEn?.trim() || null,
-    reasonEn: null,
+    reasonEn: p.reasonEn?.trim() || null,
     identityGuard: copy.identityGuard,
     receiptIds: [res.receiptId],
     reused: res.reused,

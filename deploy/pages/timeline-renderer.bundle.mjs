@@ -425,6 +425,7 @@ const TAG_LABELS_EN = {
 	跨平台: "Cross-Platform",
 	无障碍: "Accessibility",
 	附带优惠: "Launch Deal",
+	硬件外设: "Hardware & Peripherals",
 	Steam: "Steam",
 	PlayStation: "PlayStation",
 	Xbox: "Xbox",
@@ -3003,6 +3004,7 @@ function renderTimelineSlot(card, filters, imagePriority, lang = "en") {
 				item: card.item,
 				group: card.group,
 				filters,
+				showTags: true,
 				at: card.anchorAt,
 				imagePriority
 			})

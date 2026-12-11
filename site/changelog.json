@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-12T01:17",
+  "latestVersion": "2026-12-12T07:00",
   "releases": [
+    {
+      "date": "2026-12-12",
+      "time": "07:00",
+      "kind": "优化",
+      "title": "统一文章分类标签与详情展示、新增硬件外设标签与 TGA 2026 推荐，并优化热榜与喜加一神秘游戏倒计时",
+      "titleEn": "Unified Feed & Detail Taxonomy Display, Hardware Topic Tag, TGA 2026 Picks, Hot Ranking Mentions & Mystery Freebie Countdown",
+      "body": [
+        "统一信息流卡片与详情页的分类、标签及推荐理由展示（首页精选与全部动态卡片均展示主分类与核心标签，全量公开资讯均展示看点理由；详情页展示「分类与标签」及非同义「相关主题」）。新增跨分类题材标签「硬件外设」并将「PC 游戏」主题规范为「PC」，支持显卡、显示器等硬件评测与促销精准归类。",
+        "「游戏推荐」已更新 2026 TGA 年度游戏《侠盗猎车手6》及全部提名作与权威评测；「喜加一」支持 Epic 假日神秘游戏解锁倒计时与已解锁 Vault 限免展示；热榜计入多新闻汇总报道的 0.5 倍减权热度信号，并修复新站点首个日报窗口冷启动跳过逻辑。"
+      ],
+      "bodyEn": [
+        "Unified category, tag, and editorial rationale display across feed cards and article detail pages (showing Category & Tags alongside non-redundant Related Topics, plus why-it-matters notes for all public articles), added the cross-cutting \"Hardware & Peripherals\" topic tag for hardware reviews and deals, and renamed the PC topic from \"PC Gaming\" to \"PC\".",
+        "Updated Game Picks with TGA 2026 Game of the Year winner Grand Theft Auto VI and its nominees, added live unlock countdowns and active $0 Vault freebie detection for Epic mystery games on Freebies, weighted roundup mentions at 0.5x in Hot Rankings, and added a cold-start guard for daily reports."
+      ]
+    },
     {
       "date": "2026-12-12",
       "time": "01:17",

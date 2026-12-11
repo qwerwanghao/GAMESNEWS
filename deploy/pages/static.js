@@ -1470,6 +1470,7 @@
       setupStory();
       setupTablists();
       setupBackToTop();
+      setupCountdowns();
       if (document.body.dataset.snapshotView === "search") void searchCollection();
       else if (document.body.dataset.snapshotView === "starred") void collection("starred");
       window.dispatchEvent(new CustomEvent("gamesnews:langchange", { detail: { lang: nextLang } }));
@@ -1607,6 +1608,59 @@
     }
   });
 
+  /**
+   * @param {string} targetIso
+   * @param {number} nowMs
+   * @param {SiteLang} lang
+   * @returns {string | null}
+   */
+  function formatCountdown(targetIso, nowMs, lang) {
+    const target = Date.parse(targetIso);
+    if (!Number.isFinite(target)) return null;
+    const diffSec = Math.floor((target - nowMs) / 1000);
+    if (diffSec <= 0) {
+      return lang === "zh" ? "已到解锁时间，请前往商店查看" : "Unlock time reached — check the store";
+    }
+    /** @param {number} n */
+    const pad = (n) => String(n).padStart(2, "0");
+    const days = Math.floor(diffSec / 86400);
+    const hours = Math.floor((diffSec % 86400) / 3600);
+    const minutes = Math.floor((diffSec % 3600) / 60);
+    const seconds = diffSec % 60;
+    if (lang === "zh") {
+      if (days > 0) return `距解锁还有 ${days} 天 ${pad(hours)} 小时 ${pad(minutes)} 分 ${pad(seconds)} 秒`;
+      if (hours > 0) return `距解锁还有 ${hours} 小时 ${pad(minutes)} 分 ${pad(seconds)} 秒`;
+      return `距解锁还有 ${minutes} 分 ${pad(seconds)} 秒`;
+    }
+    if (days > 0) return `Unlocks in ${days}d ${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`;
+    if (hours > 0) return `Unlocks in ${hours}h ${pad(minutes)}m ${pad(seconds)}s`;
+    return `Unlocks in ${minutes}m ${pad(seconds)}s`;
+  }
+
+  /** @type {number} */
+  let countdownTimer = 0;
+
+  function updateCountdowns() {
+    const lang = getLang();
+    const nowMs = Date.now();
+    const nodes = document.querySelectorAll("[data-countdown-to]");
+    for (const el of nodes) {
+      if (!(el instanceof HTMLElement)) continue;
+      const targetIso = el.dataset.countdownTo || "";
+      const text = formatCountdown(targetIso, nowMs, lang);
+      if (text !== null) el.textContent = text;
+    }
+  }
+
+  function setupCountdowns() {
+    const nodes = document.querySelectorAll("[data-countdown-to]");
+    if (!nodes.length) return;
+    updateCountdowns();
+    if (!countdownTimer) {
+      countdownTimer = window.setInterval(updateCountdowns, 1000);
+    }
+  }
+
   translateChrome(getLang());
   syncStars();
   setupTimeline();
@@ -1614,6 +1668,7 @@
   setupStory();
   setupTablists();
   setupBackToTop();
+  setupCountdowns();
   if (document.body.dataset.snapshotView === "search") void searchCollection();
   else if (document.body.dataset.snapshotView === "starred") void collection("starred");
 

@@ -161,6 +161,7 @@ export const TOPIC_TAGS = [
   "跨平台",
   "无障碍",
   "附带优惠",
+  "硬件外设",
 ] as const;
 
 export const TAG_LABELS_EN: Readonly<Record<string, string>> = {
@@ -193,7 +194,7 @@ export const TAG_LABELS_EN: Readonly<Record<string, string>> = {
   掌机: "Handheld",
   手游: "Mobile",
   VR: "VR",
-  // 8 个题材与特性标签
+  // 9 个题材与特性标签
   独立游戏: "Indie",
   RPG: "RPG",
   动作游戏: "Action",
@@ -202,6 +203,7 @@ export const TAG_LABELS_EN: Readonly<Record<string, string>> = {
   跨平台: "Cross-Platform",
   无障碍: "Accessibility",
   附带优惠: "Launch Deal",
+  硬件外设: "Hardware & Peripherals",
   // 26 个核心厂商主体标签
   Steam: "Steam",
   PlayStation: "PlayStation",

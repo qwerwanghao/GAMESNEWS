@@ -104,7 +104,9 @@ test("every pick entry keeps exact cover attribution and a complete authoritativ
     }
     const tga = picks.find((pick) => pick.slug === "tga-game-of-the-year")!;
     const names = tga.years!.flatMap((year) => [year.winner, ...year.nominees.map((nominee) => nominee.name)]);
+    assert.ok(tga.years!.some((y) => y.year === 2026 && y.winner === "Grand Theft Auto VI"));
     for (const name of [
+      "Grand Theft Auto VI",
       "Death Stranding",
       "Marvel's Spider-Man",
       "The Witcher 3: Wild Hunt",

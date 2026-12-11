@@ -1232,5 +1232,57 @@
     "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1330470/header.jpg",
     "width": 460,
     "height": 215
+  },
+  {
+    "name": "Grand Theft Auto VI",
+    "aliases": ["侠盗猎车手6", "GTA 6", "GTA VI"],
+    "sourceUrl": "https://www.rockstargames.com/VI",
+    "url": "https://www.rockstargames.com/VI/_next/static/media/meta.0t8ty~nlmxq2s.jpg?PD0E_5SRjK4DS4UvjILQT",
+    "width": 1200,
+    "height": 630
+  },
+  {
+    "name": "007 First Light",
+    "aliases": ["007 初露锋芒"],
+    "storeId": 3768760,
+    "sourceUrl": "https://store.steampowered.com/app/3768760/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3768760/02b4d5a10e71ab41ed0258064800f9414852e90d/header_alt_assets_6.jpg?t=1796919836",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Control Resonant",
+    "aliases": ["控制：共鸣"],
+    "storeId": 3669870,
+    "sourceUrl": "https://store.steampowered.com/app/3669870/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3669870/dea88cff595dbbf2bf6eb2a306dca9b80c6871ee/header_alt_assets_0.jpg?t=1796909401",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Phantom Blade Zero",
+    "aliases": ["影之刃零"],
+    "storeId": 4115450,
+    "sourceUrl": "https://store.steampowered.com/app/4115450/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4115450/7f882f889630270d3d3fb93825ac6f55b55e7a6c/header.jpg?t=1793261976",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "Resident Evil Requiem",
+    "aliases": ["生化危机：安魂曲"],
+    "storeId": 3764200,
+    "sourceUrl": "https://store.steampowered.com/app/3764200/?l=english&cc=us",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3764200/ce5437442768e38eb575f205ab9397d0264017b0/header.jpg?t=1779840172",
+    "width": 460,
+    "height": 215
+  },
+  {
+    "name": "The Legend of Zelda: Ocarina of Time",
+    "aliases": ["塞尔达传说：时之笛"],
+    "sourceUrl": "https://www.nintendo.com/en-gb/Games/Nintendo-Switch-2-games/The-Legend-of-Zelda-Ocarina-of-Time-3115664.html",
+    "url": "https://www.nintendo.com/eu/media/images/assets/nintendo_switch_2_games/thelegendofzeldaocarinaoftime/banners/16x9_PDP_NSwitch2_TloZOcarinaOfTime_AnniLogo_image1280w.jpg",
+    "width": 1280,
+    "height": 720
   }
 ]

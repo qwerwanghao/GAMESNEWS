@@ -26,7 +26,7 @@ const CLASSED_SOURCE = `test-analyze-classed-${T}`;
 
 interface Req { step: AnalysisStep; marker: string; user: string }
 const requests: Req[] = [];
-const MARKERS = ["CLEAR", "RESCUE", "LOW", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS"];
+const MARKERS = ["CLEAR", "RESCUE", "LOW", "WITH_REASON", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS"];
 // The scores sit a few points around the pack's T1 threshold and understand floor, so each case means
 // the same after a site recalibrates them: selected when the two add up to 2 × T1, written like a
 // selected item when they add up to more than 2 × FLOOR, translated otherwise.
@@ -36,7 +36,7 @@ const FLOOR = UNDERSTAND_FLOOR;
 // A pack class whose floor lies between the official and the media threshold: it raises the first, not the second.
 const [CLASS, CLASS_FLOOR] = Object.entries(SELECTION.classes).map(([key, c]) => [key, c.threshold] as const).find(([, t]) => t > T1 && t < T2) ?? [undefined, NaN];
 const scoreAnswers: Record<string, number[]> = {
-  CLEAR: [T1 + 3, T1 - 1], RESCUE: [FLOOR + 1, FLOOR], LOW: [FLOOR, FLOOR - 1], THIN: [T1, T1], SENSITIVE: [T1, T1], 推文: [FLOOR, FLOOR],
+  CLEAR: [T1 + 3, T1 - 1], RESCUE: [FLOOR + 1, FLOOR], LOW: [FLOOR, FLOOR - 1], WITH_REASON: [FLOOR, FLOOR - 1], THIN: [T1, T1], SENSITIVE: [T1, T1], 推文: [FLOOR, FLOOR],
   BARE: [FLOOR - 2, FLOOR - 4], VAGUE: [T1, T1 + 2], WORDY: [T1, T1], REFUSAL: [T1, T1], RENUMBER: [T1, T1], UNMENDED: [T1, T1],
   ECOSYS: [CLASS_FLOOR, CLASS_FLOOR - 1],
 };
@@ -68,7 +68,7 @@ const provider = await stub((_hit, req) => {
     return answer({ itemType: "game_release", authorRole: "principal", editorialJudgment: `理由 ${marker}`, titleZh: `理解标题 ${marker}`, summaryZh: `理解摘要 ${marker}。第二句补充一个关键数字。` });
   }
   if (step === "structure") return answer({ category: "releases", subtype: "游戏发售", platforms: [], topics: ["跨平台"], subjects: ["playstation", "unknown-co"], scope: "single", fact: { title: `事实 ${marker}`, subject: "某公司", action: "发布", object: "游戏", occurredAt: null, evidence: "a studio released a game", conditions: [] } });
-  return answer(`title_zh: 翻译标题 ${marker}\nsummary_zh: 翻译摘要 ${marker}。第二句补充影响。`);
+  return answer(`title_zh: 翻译标题 ${marker}\nsummary_zh: 翻译摘要 ${marker}。第二句补充影响。${marker === "WITH_REASON" ? `\nreason_zh: 翻译看点 ${marker}\nreason_en: Translated rationale ${marker}` : ""}`);
 });
 pointModels(provider.url);
 
@@ -196,6 +196,8 @@ test("a near-selected item is written like a selected one; below the floor it is
   assert.deepEqual([low!.output!.selected, low!.output!.titleZh, low!.output!.reasonZh], [false, "翻译标题 LOW", null]);
   assert.deepEqual(calls("LOW").sort(), ["prefilter", "score", "score", "structure", "summarize"]);
   assert.deepEqual((await row(lowId)).tags, ["游戏发售", "PlayStation", "跨平台"], "structure tags");
+  const withReason = await analyzeArticle(await article("WITH_REASON"));
+  assert.deepEqual([withReason!.output!.selected, withReason!.output!.reasonZh, withReason!.output!.reasonEn], [false, "翻译看点 WITH_REASON", "Translated rationale WITH_REASON"]);
 });
 
 test("the prefilter's BLOCK stops everything; UNKNOWN with material goes on like PASS", async () => {
@@ -271,6 +273,18 @@ test("guards: a company the input does not name is not written in; long summarie
   const head = compactAnswerFirstSummary(runOn).slice(0, -1);
   assert.ok(runOn.startsWith(head) && "，；".includes(runOn[head.length]!), head);
   assert.deepEqual(parseTranslateOutput("title_zh: 标题\nsummary_zh: 第一句。\n第二句。"), { titleZh: "标题", summaryZh: "第一句。\n第二句。", bodyZh: "" });
+  assert.deepEqual(
+    parseTranslateOutput("title_zh: 新显示器评测\nsummary_zh: 实测亮度 450 尼特。\nreason_zh: 高刷显示器性价比出色，适合 PC 玩家升级。\ntitle_en: Monitor Review\nsummary_en: Measured 450 nits.\nreason_en: Strong value high-refresh display for PC gamers."),
+    {
+      titleZh: "新显示器评测",
+      summaryZh: "实测亮度 450 尼特。",
+      bodyZh: "",
+      reasonZh: "高刷显示器性价比出色，适合 PC 玩家升级。",
+      titleEn: "Monitor Review",
+      summaryEn: "Measured 450 nits.",
+      reasonEn: "Strong value high-refresh display for PC gamers.",
+    },
+  );
   assert.equal(parseTranslateOutput("title_zh: 标题\nbody_zh: 我们懂你。\n\n来源：X：PixVerse (@PixVerse)").bodyZh, "我们懂你。", "a repeated prompt line is dropped");
 });
 

@@ -1,5 +1,6 @@
 // 喜加一：Epic 免费领取、Steam 国区当前史低和本站热门游戏跟踪。
 // 数据由 worker 写入快照，页面只读；没有数据时说明正在建立，而不是显示空白表格。
+import { useEffect, useState } from "react";
 import { Link, useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "react-router";
 import type { SiteLang } from "@gamesnews/contracts/locale";
 import type { FreeOffer, OffersResponse, RegionalOffersView, SteamHistoricalLowDeal, SteamPriceWatch } from "../../contracts.ts";
@@ -109,21 +110,67 @@ function deadline(offer: FreeOffer, lang: SiteLang): string | null {
   return monthDayTime(offer.endsAt, lang);
 }
 
+/** Formats remaining time until an upcoming giveaway unlocks (`targetIso`). */
+export function formatUnlockCountdown(targetIso: string, nowMs: number, lang: SiteLang): string | null {
+  const target = Date.parse(targetIso);
+  if (!Number.isFinite(target)) return null;
+  const diffSec = Math.floor((target - nowMs) / 1000);
+  if (diffSec <= 0) {
+    return lang === "zh" ? "已到解锁时间，请前往商店查看" : "Unlock time reached — check the store";
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const days = Math.floor(diffSec / 86_400);
+  const hours = Math.floor((diffSec % 86_400) / 3_600);
+  const minutes = Math.floor((diffSec % 3_600) / 60);
+  const seconds = diffSec % 60;
+  if (lang === "zh") {
+    if (days > 0) return `距解锁还有 ${days} 天 ${pad(hours)} 小时 ${pad(minutes)} 分 ${pad(seconds)} 秒`;
+    if (hours > 0) return `距解锁还有 ${hours} 小时 ${pad(minutes)} 分 ${pad(seconds)} 秒`;
+    return `距解锁还有 ${minutes} 分 ${pad(seconds)} 秒`;
+  }
+  if (days > 0) return `Unlocks in ${days}d ${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`;
+  if (hours > 0) return `Unlocks in ${hours}h ${pad(minutes)}m ${pad(seconds)}s`;
+  return `Unlocks in ${minutes}m ${pad(seconds)}s`;
+}
+
+function UnlockCountdown({ target, lang, nowMs }: { target: string; lang: SiteLang; nowMs: number }) {
+  const text = formatUnlockCountdown(target, nowMs, lang);
+  if (!text) return null;
+  return (
+    <p className="mt-0.5 num font-medium text-accent" data-countdown-to={target} suppressHydrationWarning>
+      {text}
+    </p>
+  );
+}
+
 function FreeCard({ offer, index, fallbackZh }: { offer: FreeOffer; index: number; fallbackZh: boolean }) {
   const lang = useLang();
-  const upcoming = !!offer.startsAt && Date.parse(offer.startsAt) > Date.now();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const upcoming = !!offer.startsAt && Date.parse(offer.startsAt) > nowMs;
+  useEffect(() => {
+    if (!offer.startsAt || Date.parse(offer.startsAt) <= Date.now()) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [offer.startsAt]);
   const from = upcoming ? monthDayTime(offer.startsAt!, lang) : null;
   const until = deadline(offer, lang);
   const storeLabel = formatStoreName(offer.storeName, offer.store, fallbackZh || offer.currency === "CNY", lang);
+  const mystery = offer.mystery === true;
   return (
     <article className="card flex flex-col gap-3 p-4 lg:p-5">
       <ContentImage image={offer.image} alt={offer.title} priority={index === 0} eager={index === 1} maxWidth={1200} className="w-full" sizes="(min-width: 1280px) 560px, (min-width: 640px) calc(50vw - 44px), calc(100vw - 64px)" />
       <div className="flex flex-wrap items-center gap-2 text-[12px]">
         <span className="rounded-full bg-accent-soft px-2 py-0.5 font-semibold text-accent">{storeLabel}</span>
+        {mystery && (
+          <span className="rounded-full bg-well px-2 py-0.5 font-medium text-ink-2">{t(lang, "Mystery Game", "神秘游戏")}</span>
+        )}
         {lang === "en" && (fallbackZh || offer.currency === "CNY") && (
           <span className="rounded-full border border-line bg-bg-sunk px-2 py-0.5 text-[11px] font-medium text-ink-3">CNY ¥ · China Store</span>
         )}
-        {upcoming ? <span className="text-ink-4">{t(lang, "Starting soon", "即将开始")}</span> : <span className="text-ok">{t(lang, "Claim now", "现在可领")}</span>}
+        {upcoming
+          ? <span className="text-ink-4">{mystery ? t(lang, "Unlocking soon", "等待解锁") : t(lang, "Starting soon", "即将开始")}</span>
+          : <span className="text-ok">{t(lang, "Claim now", "现在可领")}</span>}
       </div>
       <h2 className="text-[17px] font-semibold leading-snug text-ink">{offer.title}</h2>
       <div className="mt-auto flex flex-wrap items-end justify-between gap-3">
@@ -134,18 +181,21 @@ function FreeCard({ offer, index, fallbackZh }: { offer: FreeOffer; index: numbe
               <span className="font-semibold text-accent">{t(lang, "Free", "免费")}</span>
             </p>
           )}
+          {upcoming && offer.startsAt && <UnlockCountdown target={offer.startsAt} lang={lang} nowMs={nowMs} />}
           {from && <p className="mt-0.5 text-ink-4">{t(lang, `Starts ${from}`, `开始 ${from}`)}</p>}
           {until && <p className="mt-0.5 text-ink-4">{t(lang, `Ends ${until}`, `截至 ${until}`)}</p>}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <Link to={gameNewsHref(offer.title)}
-            className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full border border-line px-3 text-[12.5px] font-medium text-ink-2 hover:border-accent hover:text-accent">
-            <IconSearch size={13} />
-            {t(lang, "Site news", "站内动态")}
-          </Link>
+          {!mystery && (
+            <Link to={gameNewsHref(offer.title)}
+              className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full border border-line px-3 text-[12.5px] font-medium text-ink-2 hover:border-accent hover:text-accent">
+              <IconSearch size={13} />
+              {t(lang, "Site news", "站内动态")}
+            </Link>
+          )}
           <a href={offer.url} target="_blank" rel="noopener noreferrer nofollow"
             className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full bg-accent px-3.5 text-[13px] font-semibold text-white">
-            {t(lang, "Claim", "去领取")}
+            {mystery ? t(lang, "View on Epic", "前往 Epic 查看") : t(lang, "Claim", "去领取")}
             <IconExternal size={14} />
           </a>
         </div>
@@ -355,8 +405,8 @@ export default function FreebiesPage() {
         <p className="mt-4 text-[12px] leading-relaxed text-ink-4">
           {t(
             lang,
-            "Only verified Epic Games Store weekly giveaways and official Steam -100% free-to-keep promotions (original price > 0, current price = 0, excluding free weekends and F2P titles, with an explicit deadline) are listed above. Eligibility, region, and dates follow the store page.",
-            "上方只收录已核实的 Epic Games Store 周免与 Steam 官方限时 -100% 永久入库活动（确认原价 > 0、现价 = 0、非免费周末试玩与长期 F2P、带明确截止时间）；领取条件、地区与期限以商店页面为准。其他平台不定期赠送，未取得可靠来源的活动不展示。",
+            "Only verified Epic Games Store weekly/vault giveaways and official Steam -100% free-to-keep promotions (excluding free weekends and permanent F2P titles, with an explicit schedule window; Epic mystery games omit price before unlock) are listed above. Eligibility, region, and dates follow the store page.",
+            "上方只收录已核实的 Epic Games Store 周免/假日神秘游戏与 Steam 官方限时 -100% 永久入库活动（排除免费周末试玩与长期免费 F2P 游戏，均带明确时间窗口；Epic 神秘游戏解锁前暂不展示原价）；领取条件、地区与期限以商店页面为准。其他平台不定期赠送，未取得可靠来源的活动不展示。",
           )}
         </p>
       </>}

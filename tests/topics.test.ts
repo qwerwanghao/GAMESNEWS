@@ -148,7 +148,7 @@ test("renaming a company topic keeps its old full name usable for search", async
 test("a story page names the topics of its reports", async () => {
   const launch = await story(`跨平台联机游戏 V2 发布 ${T}`);
   await report({ source: OFFICIAL, at: hoursAgo(26), title: `跨平台联机游戏 V2 发布 ${T}`, tags: ["跨平台"], fact: await fact(launch.id, "发布 V2") });
-  assert.deepEqual(await topicsOfStory(launch.id), [{ slug: "multiplayer", name: "多人联机", nameEn: "Multiplayer" }, { slug: "releases", name: "新作发售", nameEn: "Releases" }]);
+  assert.deepEqual(await topicsOfStory(launch.id), [{ slug: "multiplayer", name: "多人联机", nameEn: "Multiplayer", group: "field" }, { slug: "releases", name: "新作发售", nameEn: "Releases", group: "genre" }]);
 });
 
 test("withdrawn articles stay out of lists and counts", async () => {

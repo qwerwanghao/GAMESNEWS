@@ -6,6 +6,7 @@
 //   node --env-file=.env scripts/backfill-taxonomy.ts --dry-run
 //   node --env-file=.env scripts/backfill-taxonomy.ts --apply
 import { parseArgs } from "node:util";
+import { originalPostCopy } from "@gamesnews/backend/content/posts";
 import { closeDb, sql } from "@gamesnews/backend/db";
 import { normalizeTags, resolveTaxonomy } from "@gamesnews/backend/editorial/vocabulary";
 import { publishArticleTx } from "@gamesnews/backend/publication/publish";
@@ -44,12 +45,14 @@ const TOPIC_PASSTHROUGH = new Set([
   "跨平台",
   "无障碍",
   "附带优惠",
+  "硬件外设",
 ]);
 
 const DRIVER_OR_OS_RE = /驱动|Driver|WHQL|固件|Firmware|SteamOS|SteamVR|Reflex|DLSS|FSR|NDSR|RTX Remix|升频|路径追踪/i;
 const PLATFORM_FEATURE_RE = /Steam Beta|客户端|云游戏|Dynamic Backgrounds|Windows 应用|Windows PC 游戏规划|成就|社区市场|精彩回顾|年度回顾|应用登陆/i;
 const INTERVIEW_RE = /专访|访谈|深谈|interview/i;
 const ANALYSIS_RE = /解析|拆解|特稿|观察|前瞻|夜话|分析|deep dive|retrospective|talks/i;
+const HARDWARE_TOPIC_RE = /(?:显示器|显卡|处理器|主板|散热器?|机箱|电源|游戏本|台式整机|整机|机械键盘|游戏鼠标|游戏耳机|电竞椅|采集卡|扩展坞|RTX\s?\d{4}|RX\s?\d{4}|Core\s+Ultra\s+\d|Ryzen\s+\d|KTC\s+[A-Z0-9]|ASUS\s+ROG|MSI\s+MPG|LG\s+UltraGear|Alienware\s+AW|iBUYPOWER|DualSense|Xbox\s+Elite)/i;
 
 function inferHardwareSubtype(title: string): string {
   if (DRIVER_OR_OS_RE.test(title)) return "系统与驱动";
@@ -92,12 +95,17 @@ export function migrateLegacyClassification(input: LegacyClassificationInput): M
   };
   const platforms: string[] = [];
   const topics: string[] = [];
+  let hadLegacyHardware = false;
 
   const cleanedTags = input.tags.map((raw) => raw.trim().replace(/^#/, "")).filter(Boolean);
   const hasTag = (name: string) => cleanedTags.includes(name);
 
   for (const t of cleanedTags) {
-    if (t === "其他" || t === "游戏推荐" || t === "游戏硬件" || t.startsWith("entity:")) continue;
+    if (t === "游戏硬件" || t === "硬件外设") {
+      hadLegacyHardware = true;
+      continue;
+    }
+    if (t === "其他" || t === "游戏推荐" || t.startsWith("entity:")) continue;
 
     if (PLATFORM_MAP[t]) {
       const p = PLATFORM_MAP[t]!;
@@ -219,6 +227,14 @@ export function migrateLegacyClassification(input: LegacyClassificationInput): M
   if (mappedCategory === "reviews" && !subtype) {
     subtype = input.category === "tip" ? "实用攻略" : inferReviewSubtype(title);
   }
+  if (
+    mappedCategory !== null
+    && mappedCategory !== "hardware"
+    && (hadLegacyHardware || ((mappedCategory === "reviews" || mappedCategory === "deals") && HARDWARE_TOPIC_RE.test(title)))
+    && !topics.includes("硬件外设")
+  ) {
+    topics.push("硬件外设");
+  }
 
   const resolved = resolveTaxonomy({
     category: mappedCategory,
@@ -303,7 +319,7 @@ export function migrateOverrideFields(
           const canonical = `entity:${entityId}`;
           if (!entityMarkers.includes(canonical)) entityMarkers.push(canonical);
         }
-      } else if (value && value !== "游戏硬件" && value !== "其他" && value !== "游戏推荐") {
+      } else if (value && value !== "其他" && value !== "游戏推荐") {
         visibleRaw.push(value === "Switch" ? "主机" : value);
       }
     }
@@ -330,7 +346,8 @@ export function migrateOverrideFields(
         changed = true;
       }
     }
-    const normalized = normalizeTags(visibleRaw, mappedCategory);
+    const resolvedRaw = visibleRaw.map((v) => (v === "游戏硬件" ? (mappedCategory !== "hardware" ? "硬件外设" : "") : v)).filter(Boolean);
+    const normalized = normalizeTags(resolvedRaw, mappedCategory);
     const combined = [...normalized, ...entityMarkers.filter((m) => !normalized.includes(m))];
     if (!sameList(fields.tags.map(String), combined)) {
       next.tags = combined;
@@ -467,6 +484,26 @@ async function main() {
     const reportRows = await sql<ReportMigrationRow[]>`
       SELECT id, kind, key, content FROM reports ORDER BY id`;
 
+    const missingReasonRows = await sql<{
+      article_id: string;
+      url: string;
+      x_post: { text?: unknown } | null;
+      x_article: { text?: string } | null;
+    }[]>`
+      SELECT p.article_id, a.url, a.x_post, a.x_article
+      FROM publications p
+      JOIN articles a ON a.id = p.article_id
+      LEFT JOIN editorial_overrides eo ON eo.article_id = p.article_id
+      LEFT JOIN analyses an ON an.id = p.analysis_id
+      WHERE NOT p.selected
+        AND p.reason IS NULL
+        AND coalesce(nullif(btrim(eo.fields->>'reason'), ''), nullif(btrim(an.reason_zh), '')) IS NOT NULL`;
+    const reasonRepublishIds = new Set(
+      missingReasonRows
+        .filter((row) => !originalPostCopy(row.x_post, row.url, row.x_article))
+        .map((row) => row.article_id),
+    );
+
     const analysisUpdates: Array<{ id: number; articleId: string; title: string; before: { category: string | null; tags: string[] }; after: MigratedClassification }> = [];
     const categoryCounts = new Map<string, number>();
     const migratedCatByArticle = new Map<string, string | null>();
@@ -512,6 +549,7 @@ async function main() {
     const affectedArticles = [...new Set([
       ...analysisUpdates.map((u) => u.articleId),
       ...overrideUpdates.map((u) => u.articleId),
+      ...reasonRepublishIds,
     ])];
 
     console.log(JSON.stringify({
@@ -520,6 +558,7 @@ async function main() {
       analysesToUpdate: analysisUpdates.length,
       overridesToUpdate: overrideUpdates.length,
       reportsToUpdate: reportUpdates.length,
+      reasonRepublishCount: reasonRepublishIds.size,
       articlesToRepublish: affectedArticles.length,
       categoryDistribution: Object.fromEntries([...categoryCounts].sort()),
       sampleDiffs: analysisUpdates.slice(0, 10).map((u) => ({
@@ -587,7 +626,7 @@ async function main() {
           }
         }
 
-        if (changed) {
+        if (changed || reasonRepublishIds.has(articleId)) {
           await publishArticleTx(tx, articleId);
           republished++;
         }
