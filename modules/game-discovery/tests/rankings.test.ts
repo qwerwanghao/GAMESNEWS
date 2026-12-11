@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import Fastify from "fastify";
-import { closeDb, sql } from "@aihot/backend/db";
+import { closeDb, sql } from "@gamesnews/backend/db";
 import { GENRE_RANKINGS, RANKING_GROUPS } from "../rankings.ts";
-import { refreshGenreRankings } from "@aihot/game-discovery/backend/jobs/rankings";
-import { loadRanking, loadRankings, loadRankingsSnapshot } from "@aihot/game-discovery/backend/publication/rankings";
-import { gameDiscoveryServer } from "@aihot/game-discovery/server";
-import { SERVER_MODULES } from "@aihot/site/modules/server";
-import { installModules } from "@aihot/backend/modules";
-import { prepareSurfaceMedia } from "@aihot/backend/media/prepare";
+import { refreshGenreRankings } from "@gamesnews/game-discovery/backend/jobs/rankings";
+import { loadRanking, loadRankings, loadRankingsSnapshot } from "@gamesnews/game-discovery/backend/publication/rankings";
+import { gameDiscoveryServer } from "@gamesnews/game-discovery/server";
+import { SERVER_MODULES } from "@gamesnews/site/modules/server";
+import { installModules } from "@gamesnews/backend/modules";
+import { prepareSurfaceMedia } from "@gamesnews/backend/media/prepare";
 import { buildApp } from "../../../apps/api/src/app.ts";
-import { loadDiscoveryEntries } from "@aihot/backend/publication/sitemap";
+import { loadDiscoveryEntries } from "@gamesnews/backend/publication/sitemap";
 
 process.env.IMG_PROXY_SIGN_SECRET = "test-img-secret-0123456789";
 

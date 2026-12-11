@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useRouteLoaderData } from "react-router";
 import type { Route } from "./+types/more";
-import type { SiteLang } from "@aihot/contracts/locale";
-import { policyCopy, SITE, siteCopy } from "@aihot/site";
+import type { SiteLang } from "@gamesnews/contracts/locale";
+import { policyCopy, SITE, siteCopy } from "@gamesnews/site";
 import type { loader as rootLoader } from "../root";
 import { useChangelogDot } from "../components/shell/Sidebar";
 import { PhoneBar } from "../components/shell/PhoneBar";

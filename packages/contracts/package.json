@@ -1,12 +1,12 @@
 {
-  "name": "@aihot/contracts",
+  "name": "@gamesnews/contracts",
   "private": true,
   "type": "module",
   "exports": {
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@aihot/industry": "*",
-    "@aihot/site": "*"
+    "@gamesnews/industry": "*",
+    "@gamesnews/site": "*"
   }
 }

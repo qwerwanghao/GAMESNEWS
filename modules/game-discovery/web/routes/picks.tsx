@@ -1,22 +1,22 @@
 // 游戏推荐：直接展示当前推荐专题，顶部通过统一的胶囊切换不同专题，历年 TGA 按年份各自成页查看。
 import { data as routeData, Link, useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "react-router";
-import { isChineseSource, type SiteLang } from "@aihot/contracts/locale";
+import { isChineseSource, type SiteLang } from "@gamesnews/contracts/locale";
 import type { PickCollectionView, PickItemView, PickResponse, PickReviewView, PicksResponse, PickYearView } from "../../contracts.ts";
-import { SITE } from "@aihot/site";
-import { apiGet, cachedPage, loadOr404 } from "@aihot/web/lib/api.server.ts";
-import { metaLang, t, useDocumentTitle, useLang } from "@aihot/web/lib/i18n.tsx";
+import { SITE } from "@gamesnews/site";
+import { apiGet, cachedPage, loadOr404 } from "@gamesnews/web/lib/api.server.ts";
+import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
 import { gameNewsHref } from "../game-links.ts";
-import { pageReuse } from "@aihot/web/lib/page-reuse.ts";
-import { pageMeta, titled } from "@aihot/web/lib/seo.ts";
-import { PhoneBar } from "@aihot/web/components/shell/PhoneBar.tsx";
-import { IntentLink } from "@aihot/web/components/ui/IntentLink.tsx";
-import { PillTabs } from "@aihot/web/components/ui/Tabs.tsx";
-import { ContentImage } from "@aihot/web/components/ui/ContentImage.tsx";
-import { IconChart, IconChevronLeft, IconChevronRight, IconExternal, IconSearch } from "@aihot/web/components/icons.tsx";
-import type { Screen } from "@aihot/web/components/shell/screens.ts";
+import { pageReuse } from "@gamesnews/web/lib/page-reuse.ts";
+import { pageMeta, titled } from "@gamesnews/web/lib/seo.ts";
+import { PhoneBar } from "@gamesnews/web/components/shell/PhoneBar.tsx";
+import { IntentLink } from "@gamesnews/web/components/ui/IntentLink.tsx";
+import { PillTabs } from "@gamesnews/web/components/ui/Tabs.tsx";
+import { ContentImage } from "@gamesnews/web/components/ui/ContentImage.tsx";
+import { IconChart, IconChevronLeft, IconChevronRight, IconExternal, IconSearch } from "@gamesnews/web/components/icons.tsx";
+import type { Screen } from "@gamesnews/web/components/shell/screens.ts";
 
 export const handle: Screen = { home: "me", name: "游戏推荐", nameEn: "Game Picks" };
-export { pageHeaders as headers } from "@aihot/web/lib/api.server.ts";
+export { pageHeaders as headers } from "@gamesnews/web/lib/api.server.ts";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 function toTabSummary(pick: PickCollectionView): PickCollectionView {

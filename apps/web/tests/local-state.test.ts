@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { beijingDate, beijingTime } from "@aihot/contracts/time";
+import { beijingDate, beijingTime } from "@gamesnews/contracts/time";
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 after(() => {
@@ -10,7 +10,7 @@ after(() => {
 
 let instance = 0;
 async function reader(starred: unknown[] = []) {
-  const values = new Map([["aihot-starred-items", JSON.stringify(starred)]]);
+  const values = new Map([["gamesnews-starred-items", JSON.stringify(starred)]]);
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: { localStorage: {
@@ -96,8 +96,8 @@ test("failed bookmark writes and damaged existing data do not report a successfu
 test("the storage keys readers already have data under keep their names", async () => {
   const { state } = await reader();
   const kept = {
-    starred: "aihot-starred-items", read: "aihot-read-items", unreadOnly: "aihot-unread-only", theme: "aihot-theme", font: "aihot-font",
-    changelogSeen: "aihot-changelog-seen-version", feedbackDraft: "aihot-feedback-draft-v1", recentSearches: "aihot-recent-searches",
+    starred: "gamesnews-starred-items", read: "gamesnews-read-items", unreadOnly: "gamesnews-unread-only", theme: "gamesnews-theme", font: "gamesnews-font",
+    changelogSeen: "gamesnews-changelog-seen-version", feedbackDraft: "gamesnews-feedback-draft-v1", recentSearches: "gamesnews-recent-searches",
   } as const;
   for (const [role, key] of Object.entries(kept)) {
     assert.equal(state.KEYS[role as keyof typeof kept], key, `readers' ${role} data is stored under ${key}; renaming the key loses it`);

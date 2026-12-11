@@ -5,12 +5,12 @@ import { gate, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { z } from "zod";
-import { config } from "@aihot/backend/config";
-import { closeDb, sql } from "@aihot/backend/db";
-import { chatJson } from "@aihot/backend/providers/llm";
-import { embeddingsAvailable } from "@aihot/backend/providers/embeddings";
-import { assertAccepted, failureKind, ProviderRejectedError, BudgetExceededError, BudgetNotConfiguredError, logicalKeyFor, markStalePendingReceipts, ModelOutputError, paidRequest, providerStopKey, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
-import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
+import { config } from "@gamesnews/backend/config";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { chatJson } from "@gamesnews/backend/providers/llm";
+import { embeddingsAvailable } from "@gamesnews/backend/providers/embeddings";
+import { assertAccepted, failureKind, ProviderRejectedError, BudgetExceededError, BudgetNotConfiguredError, logicalKeyFor, markStalePendingReceipts, ModelOutputError, paidRequest, providerStopKey, ReceiptUnknownError } from "@gamesnews/backend/providers/receipts";
+import { autoReleaseUnknownReceipts } from "@gamesnews/backend/operations/recover";
 
 const usage = { prompt_tokens: 80, completion_tokens: 20, total_tokens: 100 };
 let answer: (hit: number) => string = () => '{"ok":true}';

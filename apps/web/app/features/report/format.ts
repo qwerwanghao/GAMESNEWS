@@ -1,9 +1,9 @@
 // Names, dates and grouping for daily, weekly and monthly reports.
-import { DEFAULT_LANG, type SiteLang } from "@aihot/contracts/locale";
-import { reportName, type ReportNavigationEntry, type ReportKind } from "@aihot/contracts/site";
-import { beijingDate, beijingWeekday, isoWeekLabel, isoWeekRange, monthDay as engineMonthDay } from "@aihot/contracts/time";
-import { editionWhen, reportsCopy, siteCopy, subjectAfter } from "@aihot/site";
-import { RELEASE } from "@aihot/industry/taxonomy";
+import { DEFAULT_LANG, type SiteLang } from "@gamesnews/contracts/locale";
+import { reportName, type ReportNavigationEntry, type ReportKind } from "@gamesnews/contracts/site";
+import { beijingDate, beijingWeekday, isoWeekLabel, isoWeekRange, monthDay as engineMonthDay } from "@gamesnews/contracts/time";
+import { editionWhen, reportsCopy, siteCopy, subjectAfter } from "@gamesnews/site";
+import { RELEASE } from "@gamesnews/industry/taxonomy";
 import { monthDay, weekdayShort } from "../../lib/format.ts";
 
 export const KINDS: ReportKind[] = ["daily", "weekly", "monthly"];

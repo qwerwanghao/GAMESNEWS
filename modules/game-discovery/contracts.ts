@@ -1,4 +1,4 @@
-import type { ImageView } from "@aihot/contracts/site";
+import type { ImageView } from "@gamesnews/contracts/site";
 
 /** 喜加一 · 免费领取：one store promotion, prices in the store's minor unit (cents). */
 export interface FreeOffer {

@@ -1,11 +1,11 @@
 import { useLoaderData } from "react-router";
 import type { Route } from "./+types/hot";
 import { IntentLink } from "../components/ui/IntentLink";
-import { pickLocalized, type SiteLang } from "@aihot/contracts/locale";
-import type { HotEntryView, HotResponse } from "@aihot/contracts/site";
-import { beijingDate } from "@aihot/contracts/time";
-import { shortAddresses } from "@aihot/contracts/addresses";
-import { seoTitles, subjectAfter, withSubject } from "@aihot/site";
+import { pickLocalized, type SiteLang } from "@gamesnews/contracts/locale";
+import type { HotEntryView, HotResponse } from "@gamesnews/contracts/site";
+import { beijingDate } from "@gamesnews/contracts/time";
+import { shortAddresses } from "@gamesnews/contracts/addresses";
+import { seoTitles, subjectAfter, withSubject } from "@gamesnews/site";
 import { cachedPage, loadOr404 } from "../lib/api.server";
 import { metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageReuse } from "../lib/page-reuse";

@@ -1,8 +1,8 @@
 // Shared HTTP helpers: Problem JSON, public API headers, ETag / 304, strict query parsing.
 import { createHash } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { POLICY } from "@aihot/site";
-import { NO_STORE, PUBLIC_API_CORS } from "@aihot/contracts/http-policy";
+import { POLICY } from "@gamesnews/site";
+import { NO_STORE, PUBLIC_API_CORS } from "@gamesnews/contracts/http-policy";
 import { siteUrl } from "../publication/links.ts";
 import type { JsonNotice } from "../modules.ts";
 

@@ -4,12 +4,12 @@ import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { after, test } from "node:test";
-import { config } from "@aihot/backend/config";
-import { sql, closeDb } from "@aihot/backend/db";
-import { upsertMaterial } from "@aihot/backend/content/materials";
-import { collectSource } from "@aihot/backend/sources/collect";
-import { collectFindings } from "@aihot/backend/operations/alerts";
-import { stopBoss } from "@aihot/backend/jobs/queue";
+import { config } from "@gamesnews/backend/config";
+import { sql, closeDb } from "@gamesnews/backend/db";
+import { upsertMaterial } from "@gamesnews/backend/content/materials";
+import { collectSource } from "@gamesnews/backend/sources/collect";
+import { collectFindings } from "@gamesnews/backend/operations/alerts";
+import { stopBoss } from "@gamesnews/backend/jobs/queue";
 
 const T = tag();
 const original = "The publisher already supplied this confirmed body, which must remain unchanged. ".repeat(6).trim();

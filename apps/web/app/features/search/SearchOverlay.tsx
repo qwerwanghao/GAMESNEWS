@@ -3,8 +3,8 @@
 // (/all?q=…). Below the field: this browser's recent searches, topics to browse and what is hot now.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Form, Link, useLocation, useNavigation } from "react-router";
-import { pickLocalized } from "@aihot/contracts/locale";
-import type { SearchSuggestions } from "@aihot/contracts/site";
+import { pickLocalized } from "@gamesnews/contracts/locale";
+import type { SearchSuggestions } from "@gamesnews/contracts/site";
 import { IconClose, IconSearch } from "../../components/icons";
 import { inNav } from "../../components/shell/nav";
 import { t, useLang } from "../../lib/i18n";

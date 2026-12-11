@@ -3,16 +3,16 @@
 // behind one button that opens a sheet. One markup, two presentations. The card is a link as a whole, so
 // addresses in its text read short as plain words.
 import { memo } from "react";
-import { shortAddresses } from "@aihot/contracts/addresses";
-import { pickLocalized } from "@aihot/contracts/locale";
+import { shortAddresses } from "@gamesnews/contracts/addresses";
+import { pickLocalized } from "@gamesnews/contracts/locale";
 import { Link } from "react-router";
 import { IntentLink } from "../../components/ui/IntentLink";
-import type { GroupInfo, FeedItemSummary, TimelineFilters } from "@aihot/contracts/site";
-import { categoryLabel, localizeTag } from "@aihot/contracts/taxonomy";
-import { itemCopy } from "@aihot/site";
+import type { GroupInfo, FeedItemSummary, TimelineFilters } from "@gamesnews/contracts/site";
+import { categoryLabel, localizeTag } from "@gamesnews/contracts/taxonomy";
+import { itemCopy } from "@gamesnews/site";
 import { CnSourceBadge, SameEventBadge, SelectedBadge } from "../../components/ui/Badge";
 import { ScoreLabel } from "../../components/ui/Score";
-import { beijingTime } from "@aihot/contracts/time";
+import { beijingTime } from "@gamesnews/contracts/time";
 import { itemReason, itemSummary, itemTitle, t, useLang } from "../../lib/i18n";
 import { MediaThumbs, SourceLine, StarButton, readTone } from "./parts";
 import { GroupButton, GroupSources } from "./ReadingGroup";

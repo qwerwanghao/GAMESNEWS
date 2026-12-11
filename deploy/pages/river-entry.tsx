@@ -2,7 +2,7 @@
 // server-rendered page stays in place, including its links and accessible description.
 import { useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { SiteLang } from "@aihot/contracts/locale";
+import type { SiteLang } from "@gamesnews/contracts/locale";
 import { SignalRiver, type RiverSource } from "../../apps/web/app/features/about/SignalRiver";
 import { LanguageProvider } from "../../apps/web/app/lib/i18n";
 import { SITE_ROOT_SELECTOR } from "./site-root";
@@ -84,4 +84,4 @@ function mount() {
 }
 
 mount();
-window.addEventListener("gamehot:langchange", mount);
+window.addEventListener("gamesnews:langchange", mount);

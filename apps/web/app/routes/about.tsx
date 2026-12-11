@@ -2,9 +2,9 @@ import { Fragment, useCallback, useMemo, useRef, useState, type ReactNode } from
 import { IntentLink } from "../components/ui/IntentLink";
 import { Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/about";
-import { pickLocalized, type SiteLang } from "@aihot/contracts/locale";
-import type { SiteContact, SiteStats } from "@aihot/contracts/site";
-import { aboutCopy, policyCopy, reportsCopy, seoTitles, siteCopy, subjectAfter } from "@aihot/site";
+import { pickLocalized, type SiteLang } from "@gamesnews/contracts/locale";
+import type { SiteContact, SiteStats } from "@gamesnews/contracts/site";
+import { aboutCopy, policyCopy, reportsCopy, seoTitles, siteCopy, subjectAfter } from "@gamesnews/site";
 import { apiGet, cachedPage } from "../lib/api.server";
 import { metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageReuse } from "../lib/page-reuse";

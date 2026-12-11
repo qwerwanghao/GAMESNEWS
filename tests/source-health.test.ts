@@ -11,14 +11,14 @@
 import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
-import { fillScheduledPublications, upsertMaterial } from "@aihot/backend/content/materials";
-import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
-import { collectFindings, dismissedFollowUps, dismissFollowUp, restoreFollowUp, sendDigest } from "@aihot/backend/operations/alerts";
-import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
-import { sourceHealth, RHYTHM_WINDOW_DAYS } from "@aihot/backend/sources/health";
-import { defineServerModule, installModules } from "@aihot/backend/modules";
-import { ALERTS } from "@aihot/site";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { fillScheduledPublications, upsertMaterial } from "@gamesnews/backend/content/materials";
+import { getBoss, stopBoss } from "@gamesnews/backend/jobs/queue";
+import { collectFindings, dismissedFollowUps, dismissFollowUp, restoreFollowUp, sendDigest } from "@gamesnews/backend/operations/alerts";
+import { sourceHealthWeekly } from "@gamesnews/backend/operations/reports";
+import { sourceHealth, RHYTHM_WINDOW_DAYS } from "@gamesnews/backend/sources/health";
+import { defineServerModule, installModules } from "@gamesnews/backend/modules";
+import { ALERTS } from "@gamesnews/site";
 
 installModules([defineServerModule({ name: "watcher", sourceUses: { watch: { label: "盯梢" } } })]);
 

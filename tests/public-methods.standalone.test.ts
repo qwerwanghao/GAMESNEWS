@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { after, test } from "node:test";
 import type { InjectOptions } from "fastify";
-import { config } from "@aihot/backend/config";
+import { config } from "@gamesnews/backend/config";
 import { buildApp } from "../apps/api/src/app.ts";
-import { clientIp } from "@aihot/backend/http/respond";
+import { clientIp } from "@gamesnews/backend/http/respond";
 
 const app = await buildApp();
 app.get("/test/headers", async (_req, reply) => reply
@@ -107,11 +107,11 @@ test("blocked password attempts neither consume global slots nor extend the wind
 });
 
 test("either production indicator enforces the secret floor, configured login and no development bypass", () => {
-  for (const [NODE_ENV, AIHOT_ENVIRONMENT] of [["production", "staging"], ["development", "production"]]) {
+  for (const [NODE_ENV, GAMESNEWS_ENVIRONMENT] of [["production", "staging"], ["development", "production"]]) {
     execFileSync(process.execPath, ["--input-type=module", "--eval", `
       import assert from "node:assert/strict";
-      import { assertProductionSecrets } from "@aihot/backend/config";
-      import { sessionPrincipal } from "@aihot/backend/admin/auth";
+      import { assertProductionSecrets } from "@gamesnews/backend/config";
+      import { sessionPrincipal } from "@gamesnews/backend/admin/auth";
       const secrets = [["auth", "TEST_STARTUP_SECRET"]];
       assert.throws(() => assertProductionSecrets(secrets), /TEST_STARTUP_SECRET.*DEV_AUTH_ROLE/);
       assert.equal(await sessionPrincipal(undefined), null);
@@ -120,8 +120,8 @@ test("either production indicator enforces the secret floor, configured login an
       assert.throws(() => assertProductionSecrets(secrets), /TEST_STARTUP_SECRET/);
       process.env.TEST_STARTUP_SECRET += "b";
       assert.doesNotThrow(() => assertProductionSecrets(secrets));
-    `], { env: { ...process.env, NODE_ENV, AIHOT_ENVIRONMENT, ALLOW_PRIVATE_NETWORK_FETCH: "false", DEV_AUTH_ROLE: "admin", TEST_STARTUP_SECRET: "" } });
-    const env = { ...process.env, NODE_ENV, AIHOT_ENVIRONMENT,
+    `], { env: { ...process.env, NODE_ENV, GAMESNEWS_ENVIRONMENT, ALLOW_PRIVATE_NETWORK_FETCH: "false", DEV_AUTH_ROLE: "admin", TEST_STARTUP_SECRET: "" } });
+    const env = { ...process.env, NODE_ENV, GAMESNEWS_ENVIRONMENT,
       SESSION_SECRET: "synthetic-session-secret-for-test",
       IMG_PROXY_SIGN_SECRET: "synthetic-image-secret-for-test",
       ALLOW_PRIVATE_NETWORK_FETCH: "false", ADMIN_PASSWORD: "", FEISHU_LOGIN_APP_ID: "", API_PORT: "0" };

@@ -10,11 +10,11 @@ import './setup.ts';
 import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { sql, closeDb } from '@aihot/backend/db';
-import { config } from '@aihot/backend/config';
-import { installModules, type SitemapEntry } from '@aihot/backend/modules';
-import { loadDiscoveryEntries } from '@aihot/backend/publication/sitemap';
-import { submitIndexNow } from '@aihot/backend/operations/indexnow';
+import { sql, closeDb } from '@gamesnews/backend/db';
+import { config } from '@gamesnews/backend/config';
+import { installModules, type SitemapEntry } from '@gamesnews/backend/modules';
+import { loadDiscoveryEntries } from '@gamesnews/backend/publication/sitemap';
+import { submitIndexNow } from '@gamesnews/backend/operations/indexnow';
 
 const originalFetch = globalThis.fetch;
 const originalEnabled = config.indexNowSubmitEnabled;

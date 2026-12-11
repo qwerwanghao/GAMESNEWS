@@ -7,7 +7,7 @@
 // Theme-aware, paused off screen; reduced motion draws it still. The canvas only illustrates: what it
 // says is also written in the page.
 import { useEffect, useRef, type ReactNode } from "react";
-import { withSubject } from "@aihot/site";
+import { withSubject } from "@gamesnews/site";
 import { t, useLang } from "../../lib/i18n";
 import { editionText } from "../report/format";
 import { watchAppearance } from "../../lib/local-state";

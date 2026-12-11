@@ -1,10 +1,10 @@
 // 全类型热度榜采集：从 Steam 官方 IStoreQueryService 双语双区（US/USD/EN + CN/CNY/ZH）拉取 20 个游戏类型当前热销前 10，写入 settings 快照。
 import { setTimeout as sleep } from "node:timers/promises";
-import { beijingDate } from "@aihot/contracts/time";
+import { beijingDate } from "@gamesnews/contracts/time";
 import { GENRE_RANKINGS, RANKINGS_SOURCE, translateSteamReviewLabel, type GenreRankingConfig } from "../../rankings.ts";
-import { logError } from "@aihot/backend/lib/log-error";
-import { shutdownSignal } from "@aihot/backend/lib/shutdown";
-import { isNonArticleImage } from "@aihot/backend/lib/image-url";
+import { logError } from "@gamesnews/backend/lib/log-error";
+import { shutdownSignal } from "@gamesnews/backend/lib/shutdown";
+import { isNonArticleImage } from "@gamesnews/backend/lib/image-url";
 import {
   loadRankingsSnapshot,
   updateRankings,

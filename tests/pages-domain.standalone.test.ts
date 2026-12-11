@@ -5,7 +5,7 @@ import { isGitHubPagesDefaultHost, normalizeCustomDomain, resolvePagesCname } fr
 test("isGitHubPagesDefaultHost identifies github.io and *.github.io case-insensitively", () => {
   assert.equal(isGitHubPagesDefaultHost("github.io"), true);
   assert.equal(isGitHubPagesDefaultHost("GITHUB.IO"), true);
-  assert.equal(isGitHubPagesDefaultHost("qwerwanghao.github.io"), true);
+  assert.equal(isGitHubPagesDefaultHost("example.github.io"), true);
   assert.equal(isGitHubPagesDefaultHost("Sub.GitHub.IO"), true);
 
   assert.equal(isGitHubPagesDefaultHost("gamesnews.top"), false);
@@ -41,8 +41,8 @@ test("normalizeCustomDomain rejects whitespace, URLs, ports, IPs, localhost, git
     "localhost",
     "gamesnews.localhost",
     "github.io",
-    "qwerwanghao.github.io",
-    "QWERWANGHAO.GITHUB.IO",
+    "example.github.io",
+    "EXAMPLE.GITHUB.IO",
     "singlelabel",
     "-bad.top",
     "bad-.top",
@@ -63,11 +63,11 @@ test("resolvePagesCname handles auto-derivation, subpath/default omission, expli
   assert.equal(resolvePagesCname(new URL("https://gamesnews.top/"), ""), "gamesnews.top");
 
   // Null for *.github.io, subpaths, IP, and localhost
-  assert.equal(resolvePagesCname(new URL("https://qwerwanghao.github.io/")), null);
-  assert.equal(resolvePagesCname(new URL("https://qwerwanghao.github.io/gamehot-pages/")), null);
-  assert.equal(resolvePagesCname(new URL("https://qwerwanghao.github.io/gamehot-pages/"), ""), null);
+  assert.equal(resolvePagesCname(new URL("https://example.github.io/")), null);
+  assert.equal(resolvePagesCname(new URL("https://example.github.io/gamesnews-pages/")), null);
+  assert.equal(resolvePagesCname(new URL("https://example.github.io/gamesnews-pages/"), ""), null);
   assert.equal(resolvePagesCname(new URL("https://gamesnews.top/sub/")), null);
-  assert.equal(resolvePagesCname(new URL("https://example.invalid/gamehot/")), null);
+  assert.equal(resolvePagesCname(new URL("https://example.invalid/gamesnews/")), null);
   assert.equal(resolvePagesCname(new URL("https://127.0.0.1/")), null);
   assert.equal(resolvePagesCname(new URL("https://localhost/")), null);
   assert.equal(resolvePagesCname(new URL("https://sub.localhost/")), null);
@@ -78,8 +78,8 @@ test("resolvePagesCname handles auto-derivation, subpath/default omission, expli
 
   // Reject mismatches, non-root paths, and invalid explicit values
   assert.throws(() => resolvePagesCname(new URL("https://other.top/"), "gamesnews.top"), /must match/);
-  assert.throws(() => resolvePagesCname(new URL("https://gamesnews.top/gamehot-pages/"), "gamesnews.top"), /non-root path/);
-  assert.throws(() => resolvePagesCname(new URL("https://qwerwanghao.github.io/"), "qwerwanghao.github.io"), /github\.io/);
+  assert.throws(() => resolvePagesCname(new URL("https://gamesnews.top/gamesnews-pages/"), "gamesnews.top"), /non-root path/);
+  assert.throws(() => resolvePagesCname(new URL("https://example.github.io/"), "example.github.io"), /github\.io/);
   assert.throws(() => resolvePagesCname(new URL("https://gamesnews.top/"), "https://gamesnews.top"), /bare hostname/);
   assert.throws(() => resolvePagesCname(new URL("https://gamesnews.top/"), "gamesnews.top/"), /bare hostname/);
   assert.throws(() => resolvePagesCname(new URL("https://gamesnews.top/"), "   "), /whitespace/);

@@ -2,8 +2,8 @@
 // (ReportLayout) and recent-issue chips under it, which narrower desktops show above the paper.
 import { IntentLink } from "../../components/ui/IntentLink";
 import { useEffect, useState } from "react";
-import { pickLocalized } from "@aihot/contracts/locale";
-import { reportName, type ReportNavigationEntry, type ReportNavigationResponse, type ReportKind } from "@aihot/contracts/site";
+import { pickLocalized } from "@gamesnews/contracts/locale";
+import { reportName, type ReportNavigationEntry, type ReportNavigationResponse, type ReportKind } from "@gamesnews/contracts/site";
 import { PillTabs } from "../../components/ui/Tabs";
 import { IconChevronRight } from "../../components/icons";
 import { t, useLang } from "../../lib/i18n";

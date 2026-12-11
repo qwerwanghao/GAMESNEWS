@@ -7,11 +7,11 @@
 // failure fails the run, an article without a usable picture is reported as missing, not as done.
 //   node scripts/backfill-images.ts [--apply] [--limit 200] [--batch 50] [--after <articleId>]
 import { parseArgs } from "node:util";
-import { closeDb, sql } from "@aihot/backend/db";
-import { cardCandidates, ensureCardImage, type EnsureCardImageResult } from "@aihot/backend/content/card-image";
-import type { Cover } from "@aihot/backend/content/cover";
-import type { MediaItem } from "@aihot/backend/content/materials";
-import { storyReportCondition } from "@aihot/backend/publication/scope";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { cardCandidates, ensureCardImage, type EnsureCardImageResult } from "@gamesnews/backend/content/card-image";
+import type { Cover } from "@gamesnews/backend/content/cover";
+import type { MediaItem } from "@gamesnews/backend/content/materials";
+import { storyReportCondition } from "@gamesnews/backend/publication/scope";
 
 export interface BackfillManifestEntry {
   id: string;

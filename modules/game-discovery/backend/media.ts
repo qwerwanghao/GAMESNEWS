@@ -1,4 +1,4 @@
-import { prepareRenditions, proxiedRenditions, type PrepareMediaResult } from "@aihot/backend/media/prepare";
+import { prepareRenditions, proxiedRenditions, type PrepareMediaResult } from "@gamesnews/backend/media/prepare";
 import { loadOffers } from "./publication/offers.ts";
 import { loadPicks } from "./publication/picks.ts";
 import { loadRankings } from "./publication/rankings.ts";

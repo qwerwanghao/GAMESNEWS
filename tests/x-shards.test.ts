@@ -4,13 +4,13 @@
 import { Reply, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { config } from "@aihot/backend/config";
-import { closeDb, sql, type Tx } from "@aihot/backend/db";
-import { shutdownSignal, stopBoss } from "@aihot/backend/jobs/queue";
-import { upsertMaterial } from "@aihot/backend/content/materials";
-import { collectSource, collectXShard, scheduleDueSources } from "@aihot/backend/sources/collect";
-import { refreshSourceIcons } from "@aihot/backend/sources/icons";
-import { planXShards, shardQuery, selfThreadHandle, fetchXSearch } from "@aihot/backend/sources/x";
+import { config } from "@gamesnews/backend/config";
+import { closeDb, sql, type Tx } from "@gamesnews/backend/db";
+import { shutdownSignal, stopBoss } from "@gamesnews/backend/jobs/queue";
+import { upsertMaterial } from "@gamesnews/backend/content/materials";
+import { collectSource, collectXShard, scheduleDueSources } from "@gamesnews/backend/sources/collect";
+import { refreshSourceIcons } from "@gamesnews/backend/sources/icons";
+import { planXShards, shardQuery, selfThreadHandle, fetchXSearch } from "@gamesnews/backend/sources/x";
 
 const T = tag();
 const HANDLES = [`sa${T}`, `sb${T}`, `sc${T}`];

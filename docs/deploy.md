@@ -1,10 +1,10 @@
 # 部署
 
-本仓库是 GAMEHOT（私有源码仓库 `qwerwanghao/GAMEHOT`），下面的说明沿用上游 [AIHOT](https://github.com/KKKKhazix/AIHOT) 框架的部署文档，再加上本站的发布方式。两种更新方式不要混用：
+本仓库是 GAMESNEWS（私有源码仓库 `qwerwanghao/GAMESNEWS`），下面的说明沿用上游 [AIHOT](https://github.com/KKKKhazix/AIHOT) 框架的部署文档，再加上本站的发布方式。两种更新方式不要混用：
 
 | 场景 | 做法 |
 | --- | --- |
-| GAMEHOT 生产发布 | 只用 [`deploy/release.sh`](../deploy/release.sh)，见「更新」一节。生产目录 `~/apps/gamehot` 是分离头（detached HEAD）检出，版本由脚本切换，不要在里面 `git pull` 或手动改文件。 |
+| GAMESNEWS 生产发布 | 只用 [`deploy/release.sh`](../deploy/release.sh)，见「更新」一节。生产目录 `~/apps/gamesnews` 是分离头（detached HEAD）检出，版本由脚本切换，不要在里面 `git pull` 或手动改文件。 |
 | 新机器从零搭建、演练环境，或上游通用试用的手动切换 | 按本文「用 Docker」的步骤克隆、生成 `.env`、启动；手动更新时才用 `git pull`，并且只对普通分支的检出使用。 |
 
 向源码仓库推送不会自动部署：合入 `main`、等 `check` 和 `docker` 两项 CI 通过以后再发布。
@@ -14,8 +14,8 @@
 需要一台装了 Docker（带 Compose）和 Node.js `>=24.22.1`（只用来生成 `.env`）的机器。云服务器建议至少 2 核、4 GB 内存，构建镜像时要用到。
 
 ```bash
-git clone git@github.com:qwerwanghao/GAMEHOT.git gamehot
-cd gamehot
+git clone git@github.com:qwerwanghao/GAMESNEWS.git gamesnews
+cd gamesnews
 node scripts/init-env.ts --llm-key <你的模型 API Key>
 ```
 
@@ -101,13 +101,13 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 Pages 容量阈值、保留资源及采用已确认健康 bundle 恢复的步骤见 [Pages 运行手册](../deploy/pages/RUNBOOK.md)。恢复 Pages 可独立于动态站和数据库进行。
 
-**GAMEHOT 生产发布**只用单命令发布脚本 [`deploy/release.sh`](../deploy/release.sh)，不是可选项：在生产主机上、从一个位于目标提交的检出里运行，默认发布 `origin/main`。它把发布收敛为可追溯的流程（校验 `check`/`docker` CI 状态 → 从干净 worktree 构建并注入 `AIHOT_RELEASE` → 暂停 Pages 定时任务与排空服务 → 打标回滚镜像 `gamehot-app:rollback-pre-<sha>` 并验证数据库/附件备份 → 切换分离头检出与 `.env` 的 `AIHOT_RELEASE` → 执行 `setup` 迁移种子与镜像切换 → 校验 `/api/health` 的 `release`、三容器镜像 ID、`smoke.ts` 与 `mcp-check.ts` → 发布 Pages 并恢复定时任务）：
+**GAMESNEWS 生产发布**只用单命令发布脚本 [`deploy/release.sh`](../deploy/release.sh)，不是可选项：在生产主机上、从一个位于目标提交的检出里运行，默认发布 `origin/main`。它把发布收敛为可追溯的流程（校验 `check`/`docker` CI 状态 → 从干净 worktree 构建并注入 `GAMESNEWS_RELEASE` → 暂停 Pages 定时任务与排空服务 → 打标回滚镜像 `gamesnews-app:rollback-pre-<sha>` 并验证数据库/附件备份 → 切换分离头检出与 `.env` 的 `GAMESNEWS_RELEASE` → 执行 `setup` 迁移种子与镜像切换 → 校验 `/api/health` 的 `release`、三容器镜像 ID、`smoke.ts` 与 `mcp-check.ts` → 发布 Pages 并恢复定时任务）：
 
 ```bash
 bash deploy/release.sh [commit-sha-or-ref]
 ```
 
-生产目录是分离头检出，由脚本切换版本，**不要在里面 `git pull` 或切到分支拉取**：检出、`.env` 的 `AIHOT_RELEASE` 和实际运行的镜像会互相对不上，运行中的镜像也不会因为拉取而更新。
+生产目录是分离头检出，由脚本切换版本，**不要在里面 `git pull` 或切到分支拉取**：检出、`.env` 的 `GAMESNEWS_RELEASE` 和实际运行的镜像会互相对不上，运行中的镜像也不会因为拉取而更新。
 
 **上游通用试用的手动更新**（仓库是普通分支检出、没有用发布脚本时）才直接拉取。先按下方 [备份](#备份) 一节备份，构建完成后停止旧服务，再运行迁移和新版服务：
 
@@ -118,9 +118,9 @@ docker compose stop api worker web
 docker compose run --rm setup && docker compose up -d
 ```
 
-如需回滚，先停止 `api`/`worker`/`web`，将备份目录中的 `database.dump` 与 `files.tar.gz`（若有）按需恢复并恢复对应 `AIHOT_RELEASE` 与 `gamehot-app:rollback-pre-<sha>` 标签后再 `docker compose up -d`。
+如需回滚，先停止 `api`/`worker`/`web`，将备份目录中的 `database.dump` 与 `files.tar.gz`（若有）按需恢复并恢复对应 `GAMESNEWS_RELEASE` 与 `gamesnews-app:rollback-pre-<sha>` 标签后再 `docker compose up -d`。
 
-切换开始后，如果站点检查未通过，Pages 定时器保持停用。修复后重新发布会在验证通过时恢复定时器。手动回滚时，先验证恢复的站点，再运行 `systemctl --user enable --now gamehot-pages.timer`。
+切换开始后，如果站点检查未通过，Pages 定时器保持停用。修复后重新发布会在验证通过时恢复定时器。手动回滚时，先验证恢复的站点，再运行 `systemctl --user enable --now gamesnews-pages.timer`。
 
 迁移检查会比较整个 PR 或这次推送前后的提交。手动运行 Check 时，`migration_base` 填本次变更前的祖先提交 SHA。
 
@@ -130,6 +130,12 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### GAMESNEWS 切名（2026 年 12 月 11 日）
+
+这次切名采用独立的新 PostgreSQL 和数据卷冷启动。上线前备份并保留旧数据库、附件、部署环境和健康的 Pages 快照供回退；新站只执行迁移并导入初始信源，不导入旧库、附件、管理设置或后台任务。新站核验和回退窗口结束后，再按经审批的清单处理旧资产。
+
+发布环境使用 `GAMESNEWS_*` 配置，Compose 默认项目、数据库和角色都叫 `gamesnews`。Pages 使用 `~/.config/gamesnews-pages/publisher.env` 和 `gamesnews-pages.timer`。保留 `https://gamesnews.top/` 和现有网页、HTTP API、订阅路径。公开接口版本升为 5.0.0，MCP 客户端重新发现工具后使用 `gamesnews_` 前缀，现有 JSON 响应中的 `links.aihot` 字段继续表示站内链接。后台使用新的会话 Cookie 名，管理员需重新登录；收藏、阅读和偏好使用新的浏览器存储键。
+
 #### 读者反馈由 worker 转发
 
 API 保存反馈和附件后返回反馈编号。启用内部飞书推送时，worker 每分钟扫描待处理反馈，先筛选再转发。发送或上传失败后至少等十分钟再试，重试持续到提交满七天。setup 通过 `0129_feedback_forward_failed_at.sql` 添加可空的失败时间列。升级前已等待转发的反馈会在 worker 恢复后继续处理。
@@ -138,7 +144,7 @@ API 保存反馈和附件后返回反馈编号。启用内部飞书推送时，w
 
 - 精选门槛与词表：`industry/selection.ts` 将分级门槛校准为 `T1 60`、`T1_5 62`、`T2 64`，并新增 `live_service`（`63`）信源类别；`scripts/seed.ts` 已支持读取 `industry/sources.json` 中的 `selection_class` 写入新库。已有生产部署升级后，请在后台“信源”为单品长线运营官方号手动选择「单品长线运营官号」，并在后台暂停已移除的失效源 `rss-rocket-league`（404）和长期停更的 `json-epic-store-news`；同步启用 `industry/wording.ts` 去营销腔词表，并补齐米哈游、Rockstar、NVIDIA、Atlus/世嘉、`amd` 主题与核心厂商词表。
 - Steam 官方限时 `-100%` 永久入库：`apps/worker/src/schedules.ts` 新增每 3 小时运行的 `offers.steam-free` 定时任务（`primeOffers` 启动预热同步补齐）；仅收录经 `IStoreBrowseService` 二次核验原价 &gt; 0、现价 = 0、CNY、非周末试玩与非 F2P 且具备明确未来截止时间的游戏，与 Epic 周免各自独立记录 `freeSources` 状态。无需数据库结构迁移。
-- 分享图、内链与镜像发布标识：`site/site.ts` 新增 `freebies`、`rankings`、`picks` 专属 OG 卡片，排行榜/游戏推荐（含 TGA 冠军与其余提名）/喜加一/Steam 史低卡片接入站内搜索内链；`assets/og-fonts/noto-sans-cjk-{400,700}.ttf` 保留同名并裁剪为面向繁日韩缺字的轻量补字子集以降低服务端常驻内存，重启 `api` 后会按文件名/版本自动换新 OG 缓存；`docker-compose.yml` 不再在 `.env` 未设 `AIHOT_RELEASE` 时覆盖镜像内烘入的发布版本。部署新镜像并重启后，建议触发一次 GitHub Pages 发布。
+- 分享图、内链与镜像发布标识：`site/site.ts` 新增 `freebies`、`rankings`、`picks` 专属 OG 卡片，排行榜/游戏推荐（含 TGA 冠军与其余提名）/喜加一/Steam 史低卡片接入站内搜索内链；`assets/og-fonts/noto-sans-cjk-{400,700}.ttf` 保留同名并裁剪为面向繁日韩缺字的轻量补字子集以降低服务端常驻内存，重启 `api` 后会按文件名/版本自动换新 OG 缓存；`docker-compose.yml` 不再在 `.env` 未设 `GAMESNEWS_RELEASE` 时覆盖镜像内烘入的发布版本。部署新镜像并重启后，建议触发一次 GitHub Pages 发布。
 
 #### 全站（非日报界面）图片加载提速与静态站不可变缓存（2026 年 11 月 20 日）
 
@@ -147,7 +153,7 @@ API 保存反馈和附件后返回反馈编号。启用内部飞书推送时，w
 - 静态快照与 Service Worker：更新 `deploy/pages/timeline-renderer.bundle.*`、`scripts/export-pages.ts`（首页首屏 15 张分块、按表面裁剪 JSON 宽度候选、剥离冗余 `<source type="image/avif">`、注入 `<link rel="preload" as="image">`）、新增 `deploy/pages/sw.js` 并在 `deploy/pages/static.js` 注册（只缓带哈希 `media/*` 与 `assets/*`，绝不缓存 HTML/JSON）。
 - 无需数据库迁移或新增环境变量。部署新镜像并重启后，可执行一次全板块新档位（`card-480` + AVIF）预热：
   ```bash
-  docker compose exec -T worker node --input-type=module -e 'const { prepareSurfaceMedia, prepareReportMedia, prepareArticleMedia } = await import("@aihot/backend/media/prepare"); const { listReports } = await import("@aihot/backend/publication/reports"); const { installModules } = await import("@aihot/backend/modules"); const { SERVER_MODULES } = await import("@aihot/site/modules/server"); installModules(SERVER_MODULES); const { loadTimeline } = await import("@aihot/backend/publication/timeline"); const { loadPool } = await import("@aihot/backend/publication/pool"); const { sql } = await import("@aihot/backend/db"); try { for (const s of ["offers", "rankings", "picks", "hot"]) console.log(s, await prepareSurfaceMedia(s)); for (const r of await listReports("daily", 7)) console.log("daily", r.key, await prepareReportMedia("daily", r.key)); const f = { channel: "all", category: null, tag: null, section: null }; const tl = await loadTimeline({ ...f, limit: 20 }); const pool = await loadPool({ ...f, page: 1 }); const ids = [...new Set([...tl.cards.slice(0, 20).map(c => c.item.id), ...pool.items.slice(0, 20).map(i => i.id)])]; for (const id of ids) console.log("item", id, await prepareArticleMedia(id)); } finally { await sql.end(); }'
+  docker compose exec -T worker node --input-type=module -e 'const { prepareSurfaceMedia, prepareReportMedia, prepareArticleMedia } = await import("@gamesnews/backend/media/prepare"); const { listReports } = await import("@gamesnews/backend/publication/reports"); const { installModules } = await import("@gamesnews/backend/modules"); const { SERVER_MODULES } = await import("@gamesnews/site/modules/server"); installModules(SERVER_MODULES); const { loadTimeline } = await import("@gamesnews/backend/publication/timeline"); const { loadPool } = await import("@gamesnews/backend/publication/pool"); const { sql } = await import("@gamesnews/backend/db"); try { for (const s of ["offers", "rankings", "picks", "hot"]) console.log(s, await prepareSurfaceMedia(s)); for (const r of await listReports("daily", 7)) console.log("daily", r.key, await prepareReportMedia("daily", r.key)); const f = { channel: "all", category: null, tag: null, section: null }; const tl = await loadTimeline({ ...f, limit: 20 }); const pool = await loadPool({ ...f, page: 1 }); const ids = [...new Set([...tl.cards.slice(0, 20).map(c => c.item.id), ...pool.items.slice(0, 20).map(i => i.id)])]; for (const id of ids) console.log("item", id, await prepareArticleMedia(id)); } finally { await sql.end(); }'
   ```
   随后触发一次 GitHub Pages 发布。
 
@@ -158,7 +164,7 @@ API 保存反馈和附件后返回反馈编号。启用内部飞书推送时，w
 - 反向代理与静态导出：`deploy/Caddyfile` 将 `/api/img-proxy` 直接转发给 `api:3001`（`docker-compose.yml` 的 `caddy` 服务同步依赖 `api`）；GitHub Pages 导出 `report-data/*.json` 仅保留前端实际读取的导航元数据，不再重复写入和抓取未渲染的 `report` 配图。`deploy/pages/publish.sh` 与 `deploy/pages/retain-assets.py` 改为 `--filter=blob:none --no-checkout` 局部克隆并按需签出近期退役资源，避免仓库图片增长后每次发布重复下载全量历史媒体导致超时。
 - 无需数据库迁移或新增环境变量。部署新镜像并重启 Caddy 后，若需立即预热存量近期日报图片（需在 `COLLECT_ENABLED=true` 的容器内运行，例如预热最近 7 期日报），可执行：
   ```bash
-  docker compose exec -T worker node --input-type=module -e 'const { listReports } = await import("@aihot/backend/publication/reports"); const { prepareReportMedia } = await import("@aihot/backend/media/prepare"); for (const r of await listReports("daily", 7)) console.log(r.key, await prepareReportMedia("daily", r.key));'
+  docker compose exec -T worker node --input-type=module -e 'const { listReports } = await import("@gamesnews/backend/publication/reports"); const { prepareReportMedia } = await import("@gamesnews/backend/media/prepare"); for (const r of await listReports("daily", 7)) console.log(r.key, await prepareReportMedia("daily", r.key));'
   ```
   随后重新触发一次 GitHub Pages 发布，让静态快照同步生效。
 
@@ -172,7 +178,7 @@ API 保存反馈和附件后返回反馈编号。启用内部飞书推送时，w
 
 采集器改用 Steam 国区热销折扣结果（`filter=topsellers`），保持商店排序，并沿用同 App、同商店、同地区及人民币价格核对。动态站和 Pages 只展示前 100 个符合条件的游戏，每页 20 款，最多 5 页，不生成空白页；更多优惠跳转 IsThereAnyDeal。旧折扣排序快照保留到首次成功的热销采集，但不会被标成热销。部署 worker、API 和 Web 后，确认 `refreshSteamStoreLows()` 已成功并且公开接口返回热销列表，再重新发布 Pages。无需数据库迁移或新环境变量。
 
-已部署 `dc438b9`：候选镜像按提交校验了 12 个改动文件；恢复库演练（`publications` 805、`settings` 11，`offers.snapshot` 与导出逐字节一致）与隔离站点上的真实采集（100 款热销史低）先通过，随后切换镜像、执行 setup、读取 `/api/health` 的 release、调用 `refreshSteamStoreLows()` 并由公开接口确认 100 行。Pages 输出 `f5bae9f` 已部署：`freebies/steam/` 与 `page/2`–`page/5` 各 20 款、共 100 个不同 App，`page/6` 为 404，更新日志含本次条目。回滚镜像 `gamehot-app:rollback-pre-dc438b9dd69fa72ee0fb977c16141f6dfb55f068`，备份在 `~/apps/gamehot-backups/2026-11-18-dc438b9-final`。
+已部署 `dc438b9`：候选镜像按提交校验了 12 个改动文件；恢复库演练（`publications` 805、`settings` 11，`offers.snapshot` 与导出逐字节一致）与隔离站点上的真实采集（100 款热销史低）先通过，随后切换镜像、执行 setup、读取 `/api/health` 的 release、调用 `refreshSteamStoreLows()` 并由公开接口确认 100 行。Pages 输出 `f5bae9f` 已部署：`freebies/steam/` 与 `page/2`–`page/5` 各 20 款、共 100 个不同 App，`page/6` 为 404，更新日志含本次条目。回滚镜像 `gamesnews-app:rollback-pre-dc438b9dd69fa72ee0fb977c16141f6dfb55f068`，备份在 `~/apps/gamesnews-backups/2026-11-18-dc438b9-final`。
 
 #### 免费领取收敛为 Epic 与 Steam 当前史低（2026 年 11 月 18 日）
 
@@ -194,7 +200,7 @@ Steam 史低新增“正在史低”：采集 Steam 中国区当前游戏折扣�
 
 存量图片维护使用 `node scripts/upgrade-card-images.ts --limit 1000` 离线盘点；加 `--verify` 联网验证但不写入，加 `--apply` 验证后只更新图片。联网模式需显式设置 `COLLECT_ENABLED=true`，同时保持 `MODEL_CALLS_ENABLED=false`；沿用正式容器的安全 DNS，不放宽私网访问限制。先在恢复副本核对前后解码尺寸及正文、时间、revision、公开记录不变，再备份后执行生产操作。预算停止时按输出 cursor 用 `--after <id>` 续跑；没有可靠更大图的记录保留原图并单列，不能计为高清升级成功。
 
-本次上线验收：功能提交 `be65b7693c88fd915bfbffbc74f6102b19a0e9bc`，源码 CI `44137574937` 成功；Node 24 精确归档复验为后端 1249 通过、1 跳过，standalone 295/295、Web 100/100，类型检查与构建通过。三服务镜像一致，切换前最终备份已隔离恢复并核对优惠快照一致。生产清理 354 条目录和 1 条来源状态，其他活动及 Steam 价格历史不变；65 张配图升级，文章非图片字段、公开记录和署名逐项未变，仍有 14 张受原生分辨率限制小于 720 像素，不插值冒充高清。Pages 输出提交 `8ae7cb4cbed8b6c3ebb16591db789f0ea1b62140`，部署 `44142449629` 成功；公开页桌面和手机无 FreeToGame，卡片比例一致，原 200 像素机核题图在公开详情实际取得 1600×900 图片。worker 与发布定时器已恢复，生产 smoke 全通过；回滚镜像保留为 `gamehot-app:rollback-pre-be65b7693c88fd915bfbffbc74f6102b19a0e9bc`。
+本次上线验收：功能提交 `be65b7693c88fd915bfbffbc74f6102b19a0e9bc`，源码 CI `44137574937` 成功；Node 24 精确归档复验为后端 1249 通过、1 跳过，standalone 295/295、Web 100/100，类型检查与构建通过。三服务镜像一致，切换前最终备份已隔离恢复并核对优惠快照一致。生产清理 354 条目录和 1 条来源状态，其他活动及 Steam 价格历史不变；65 张配图升级，文章非图片字段、公开记录和署名逐项未变，仍有 14 张受原生分辨率限制小于 720 像素，不插值冒充高清。Pages 输出提交 `8ae7cb4cbed8b6c3ebb16591db789f0ea1b62140`，部署 `44142449629` 成功；公开页桌面和手机无 FreeToGame，卡片比例一致，原 200 像素机核题图在公开详情实际取得 1600×900 图片。worker 与发布定时器已恢复，生产 smoke 全通过；回滚镜像保留为 `gamesnews-app:rollback-pre-be65b7693c88fd915bfbffbc74f6102b19a0e9bc`。
 
 #### 免费活动独立来源与类型（2026 年 11 月 17 日）
 
@@ -208,7 +214,7 @@ Steam 史低新增“正在史低”：采集 Steam 中国区当前游戏折扣�
 
 每日 Steam 价格任务在更新当前 CNY 价格后，用精确 Steam AppID 映射查询 `/games/storelow/v2?country=CN&shops=61`，并用游戏详情核对 AppID 和原始来源链接；不使用跨店历史最低或货币换算。历史价单独保存来源、币种、低价发生时间及核验时间；发生时间不是历史覆盖起点。页面标为“ITAD记录史低”，只代表提供方收录记录中的最低，不保证发售以来全部历史，豪华版、升级包和捆绑包不由基础 App 的记录推定。
 
-历史接口故障保留之前已核实的历史记录及原核验时间；Steam 本次成功取得的价格仍保存，任务报告来源失败。升级后重新创建 worker 使新环境生效，执行一次 `docker compose run --rm worker node --input-type=module -e 'const { refreshSteamPrices } = await import("@aihot/game-discovery/backend/jobs/offers"); await refreshSteamPrices();'`，然后触发 Pages 发布。网页和 Pages 只读已有快照，读者访问不消耗 API 配额；Pages 保存署名、来源链接和数据，不包含密钥。升级前仍须备份、恢复验证并保留回滚镜像；生产环境不要执行 `docker compose down -v`。
+历史接口故障保留之前已核实的历史记录及原核验时间；Steam 本次成功取得的价格仍保存，任务报告来源失败。升级后重新创建 worker 使新环境生效，执行一次 `docker compose run --rm worker node --input-type=module -e 'const { refreshSteamPrices } = await import("@gamesnews/game-discovery/backend/jobs/offers"); await refreshSteamPrices();'`，然后触发 Pages 发布。网页和 Pages 只读已有快照，读者访问不消耗 API 配额；Pages 保存署名、来源链接和数据，不包含密钥。升级前仍须备份、恢复验证并保留回滚镜像；生产环境不要执行 `docker compose down -v`。
 
 #### Steam 国区价格口径修正（2026 年 11 月 17 日）
 
@@ -222,7 +228,7 @@ Steam 史低新增“正在史低”：采集 Steam 中国区当前游戏折扣�
 
 - 普通公开新闻在发布时自动排队准备代表图（沿用现有的媒体下载安全边界和请求预算）；历史文章用 `scripts/backfill-images.ts` 补：默认只读清单，`--apply` 才写入，`NODE_ENV=production` 时拒绝 `--apply`。先在备份恢复的隔离库核对结果，再到生产显式执行 `docker compose run --rm -e NODE_ENV=development worker node scripts/backfill-images.ts --apply --limit 1000 --batch 50`。逐条输出处理结果：没有可用图片的文章如实记为 missing 保留无图，不算成功也不算失败；补图不改标题、正文、时间和 revision。
 - 游戏条目（喜加一、Steam 折扣、TGA 榜单、编辑推荐）的封面来自 `modules/game-discovery/game-images.json` 的官方图，重名歧义时留空，不用相似图顶替。
-- Pages 导出从“只存前 40 张图”改为保存快照实际引用的全部媒体（本站目前一次约 1500 张、20 MB，仍受 800 MB 预算约束），一次发布要几分钟：`deploy/pages/gamehot-pages.service` 的 `TimeoutStartSec` 从 5 分钟放宽到 15 分钟。已部署的站点升级后要把新的 service 文件安装到 `~/.config/systemd/user/` 并 `systemctl --user daemon-reload`，否则发布会在导出中途超时。
+- Pages 导出从“只存前 40 张图”改为保存快照实际引用的全部媒体（本站目前一次约 1500 张、20 MB，仍受 800 MB 预算约束），一次发布要几分钟：`deploy/pages/gamesnews-pages.service` 的 `TimeoutStartSec` 从 5 分钟放宽到 15 分钟。已部署的站点升级后要把新的 service 文件安装到 `~/.config/systemd/user/` 并 `systemctl --user daemon-reload`，否则发布会在导出中途超时。
 - Steam “史低”按本站开始跟踪以来的最低价计算，页面标注跟踪起点；游戏恢复原价或跌出热门榜不再丢掉已记录的最低价。
 
 #### 百度主动推送（2026 年 11 月 8 日）
@@ -253,7 +259,7 @@ Steam 史低新增“正在史低”：采集 Steam 中国区当前游戏折扣�
 
 #### 导航里可以不放某些入口
 
-没有迁移，没有新环境变量。`site/site.ts` 多了 `NAV.hidden`（目前只支持热点榜 `"/hot"` 和主题 `"/topics"`，见 [把它改成你的行业](customize.md)）；框架从 `@aihot/site` 读它，**自己维护 `site/site.ts` 的站，合并时照模板加上 `NAV`**，不加通不过类型检查。模板里是空的，导航和原来一样；隐藏入口不会关闭页面或公开接口。
+没有迁移，没有新环境变量。`site/site.ts` 多了 `NAV.hidden`（目前只支持热点榜 `"/hot"` 和主题 `"/topics"`，见 [把它改成你的行业](customize.md)）；框架从 `@gamesnews/site` 读它，**自己维护 `site/site.ts` 的站，合并时照模板加上 `NAV`**，不加通不过类型检查。模板里是空的，导航和原来一样；隐藏入口不会关闭页面或公开接口。
 
 #### 原帖展示与引擎同步（2026 年 10 月 6 日）
 
@@ -263,7 +269,7 @@ Steam 史低新增“正在史低”：采集 Steam 中国区当前游戏折扣�
 
 MCP 的 `subscriptions/listen` 现在立即返回 HTTP 404 和 JSON-RPC `-32601 Method not found`。服务从不推送变更，普通工具调用照常使用；客户端收到这个回答后不应重试建立常驻订阅。
 
-无需数据库的测试是 `*.standalone.test.ts`：`npm run test:standalone` 单独运行这些文件，不需要 PostgreSQL，CI 里也是一道单独的门禁；页面类测试会启动构建后的站点，所以要先 `npm run build -w @aihot/web`。`npm test` 运行全部后端测试（同样包含这些文件），需要 PostgreSQL，只给需要数据库的文件建副本。
+无需数据库的测试是 `*.standalone.test.ts`：`npm run test:standalone` 单独运行这些文件，不需要 PostgreSQL，CI 里也是一道单独的门禁；页面类测试会启动构建后的站点，所以要先 `npm run build -w @gamesnews/web`。`npm test` 运行全部后端测试（同样包含这些文件），需要 PostgreSQL，只给需要数据库的文件建副本。
 
 #### 社区修复、时间规则与读取优化（2026 年 10 月 4 日）
 
@@ -291,7 +297,7 @@ MCP 的 `subscriptions/listen` 现在立即返回 HTTP 404 和 JSON-RPC `-32601 
   - `SITE.psb`：可选的公安备案号，未办理或不适用时填 `null`。
   - `ABOUT.lead` 里 `{sources}` 两边不再写空格，页面会自动加。
 - `site/models.ts`：评分调用参数现在由具名预设的 `scoreCall` 配置；保留 `glm-5.3-flash-selection` 时同步示例中的温度、输出额度和超时。已有自定义模型没写这一项时沿用引擎默认值。
-- `site/models.ts` 的 `ModelPreset` 和 `site/site.ts` 的 `Founder` 类型统一从 `@aihot/contracts/site-config` 导入，原有站点配置值保留；自定义过这两个文件时同步类型导入，避免漏掉引擎新增的可选字段。
+- `site/models.ts` 的 `ModelPreset` 和 `site/site.ts` 的 `Founder` 类型统一从 `@gamesnews/contracts/site-config` 导入，原有站点配置值保留；自定义过这两个文件时同步类型导入，避免漏掉引擎新增的可选字段。
 - 数据库迁移遇到正在导出的 `pg_dump` 会先等待，最长与 worker 排空时间相同；超时后在执行这条迁移前退出，等导出结束后重跑更新命令。其他占锁仍快速报错。
 - 迁移会删除已停用的 `translation_attempts.request_tag` 列；翻译正文、尝试记录和付费回执保留。来源发布时间的原始精度另行保存，旧资料无法确定的精度保持未知，不把零点自动当作来源只写了日期。
 - `site/models.ts`：推理模型的额度改成明确配置。默认模型设 `LLM_REASONING_TOKENS`，具名模型写 `reasoningTokens`。原来只有名字以 `-think` 结尾的具名模型会多给 4000，这个做法去掉了；自己加过这类模型的，补上 `reasoningTokens: 4000` 才保持原来的额度。推理模型把额度用光时，报错会写明 `finish_reason=length` 和该改哪一项。
@@ -374,16 +380,16 @@ MCP 的 `subscriptions/listen` 现在立即返回 HTTP 404 和 JSON-RPC `-32601 
 
 配置分权角色时，先为同一个数据库创建角色并授予所需权限。Compose 用 `RUNTIME_DATABASE_URL` 运行 API 和 worker，用 `MIGRATION_DATABASE_URL` 执行迁移和种子导入。Docker 和非 Docker 的 worker 都可用 `BACKUP_DATABASE_URL` 为定时备份指定有完整导出权限的角色，留空时沿用 worker 的 `DATABASE_URL`。Compose 的发布前备份也使用 `BACKUP_DATABASE_URL`，留空时沿用 Compose 的主库账号。不用 Docker 时，运行和迁移各自通过进程的 `DATABASE_URL` 选择账号。
 
-一次完整备份包含同一时间戳的数据库 `.dump` 和文件包 `.tar.gz`，文件名取自数据库名：Docker 里数据库叫 `aihot`，所以是 `aihot-<时间>.dump` 和 `aihot-files-<时间>.tar.gz`。文件包保留 `uploads/` 以及仍存本地的 `feedback-screenshots/`，不包含图片缓存或本地备份目录；这些目录里没有文件时只有 `.dump`。已经转发到飞书的图片只保留数据库中的外部引用，文件包不保存飞书上的图片。
+一次完整备份包含同一时间戳的数据库 `.dump` 和文件包 `.tar.gz`，文件名取自数据库名：Docker 里数据库叫 `gamesnews`，所以是 `gamesnews-<时间>.dump` 和 `gamesnews-files-<时间>.tar.gz`。文件包保留 `uploads/` 以及仍存本地的 `feedback-screenshots/`，不包含图片缓存或本地备份目录；这些目录里没有文件时只有 `.dump`。已经转发到飞书的图片只保留数据库中的外部引用，文件包不保存飞书上的图片。
 
 每个文件只上传一次，放在一个前缀下：每月 1 日放 `monthly/`，周日放 `weekly/`，其他日子放 `daily/`。可以在对象存储里按前缀设不同的过期时间。
 
-恢复时同时取回这一对文件（只有 `.dump` 的就只恢复数据库）：使用与数据库版本兼容的 `pg_restore` 将 `.dump` 恢复到空数据库，再把文件包解压到数据目录根目录（Docker 中为 `/data`，非 Docker 使用 `AIHOT_DATA_DIR`，默认 `.data`），保留包内的子目录结构，并确保运行进程可读取这些文件。只恢复数据库不能找回仍由 `local:` 引用的反馈截图；旧备份中没有包含的文件也无法凭数据库引用恢复。
+恢复时同时取回这一对文件（只有 `.dump` 的就只恢复数据库）：使用与数据库版本兼容的 `pg_restore` 将 `.dump` 恢复到空数据库，再把文件包解压到数据目录根目录（Docker 中为 `/data`，非 Docker 使用 `GAMESNEWS_DATA_DIR`，默认 `.data`），保留包内的子目录结构，并确保运行进程可读取这些文件。只恢复数据库不能找回仍由 `local:` 引用的反馈截图；旧备份中没有包含的文件也无法凭数据库引用恢复。
 
 下面的手动导出只包含数据库，不包含上述附件目录：
 
 ```bash
-docker compose exec -T db pg_dump -U aihot aihot | gzip > gamehot-$(date +%F).sql.gz
+docker compose exec -T db pg_dump -U gamesnews gamesnews | gzip > gamesnews-$(date +%F).sql.gz
 ```
 
 数据都在三个 Docker 卷里：`db`（数据库）、`data`（上传的图片、图片缓存、本地备份）、`caddy`（证书）。`docker compose down` 不会删除它们；`docker compose down -v` 会。
@@ -424,13 +430,13 @@ docker compose logs -f --tail 100 api worker web
 ```bash
 npm ci
 node scripts/init-env.ts --llm-key <你的模型 API Key>
-createdb gamehot
+createdb gamesnews
 ```
 
 在 `.env` 里加上：
 
 ```bash
-DATABASE_URL=postgres://你的用户名@127.0.0.1:5432/gamehot
+DATABASE_URL=postgres://你的用户名@127.0.0.1:5432/gamesnews
 API_BASE_URL=http://127.0.0.1:3001
 ```
 
@@ -439,7 +445,7 @@ API_BASE_URL=http://127.0.0.1:3001
 ```bash
 node --env-file=.env scripts/migrate.ts
 node --env-file=.env scripts/seed.ts
-npm run build -w @aihot/web
+npm run build -w @gamesnews/web
 
 NODE_ENV=production node --env-file=.env apps/api/src/main.ts          # 接口，3001 端口
 NODE_ENV=production node --env-file=.env apps/worker/src/main.ts       # 后台任务

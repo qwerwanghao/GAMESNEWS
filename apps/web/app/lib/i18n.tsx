@@ -5,7 +5,7 @@ import {
   normalizeLang,
   pickLocalized,
   type SiteLang,
-} from "@aihot/contracts/locale";
+} from "@gamesnews/contracts/locale";
 import { getLangPreference, setLangPreference, useLangPreference } from "./local-state";
 
 const LanguageContext = createContext<SiteLang>(DEFAULT_LANG);

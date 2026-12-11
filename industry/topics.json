@@ -22,7 +22,7 @@
       "blurbEn": "Releases, updates, deals, industry news, and reviews"
     }
   ],
-  "$comment": "GAMEHOT 主题目录。主题 slug 用于公开链接。",
+  "$comment": "GAMESNEWS 主题目录。主题 slug 用于公开链接。",
   "topics": [
     {
       "slug": "valve",

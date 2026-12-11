@@ -90,7 +90,7 @@ export async function runMigrations(sql: postgres.Sql, root: string, { backupWai
     // queue the later one here, with no statement timeout, so both never read the ledger before the other
     // has written it. The wait is bounded by the holder's own migration timeouts.
     await session`SELECT set_config('statement_timeout', '0', false)`;
-    await session`SELECT pg_advisory_lock(hashtext('gamehot.migrations'))`;
+    await session`SELECT pg_advisory_lock(hashtext('gamesnews.migrations'))`;
     locked = true;
     await session`SET lock_timeout = '1s'`;
     await session`SET statement_timeout = '10s'`;
@@ -141,7 +141,7 @@ export async function runMigrations(sql: postgres.Sql, root: string, { backupWai
     return count;
   } finally {
     try {
-      if (locked) await session`SELECT pg_advisory_unlock(hashtext('gamehot.migrations'))`;
+      if (locked) await session`SELECT pg_advisory_unlock(hashtext('gamesnews.migrations'))`;
       await session`RESET lock_timeout`; await session`RESET statement_timeout`;
     }
     finally { session.release(); }
@@ -149,10 +149,10 @@ export async function runMigrations(sql: postgres.Sql, root: string, { backupWai
 }
 
 if (import.meta.main) {
-  const { REPO_ROOT } = await import("@aihot/backend/config");
-  const { closeDb, sql } = await import("@aihot/backend/db");
+  const { REPO_ROOT } = await import("@gamesnews/backend/config");
+  const { closeDb, sql } = await import("@gamesnews/backend/db");
   // As long as the worker waits for a whole backup on stop: the dump is the first part of it.
-  const { STOP_TIMEOUT_MS } = await import("@aihot/backend/jobs/queue");
+  const { STOP_TIMEOUT_MS } = await import("@gamesnews/backend/jobs/queue");
   try { await runMigrations(sql, REPO_ROOT, { backupWaitMs: STOP_TIMEOUT_MS }); }
   finally { await closeDb(); }
 }

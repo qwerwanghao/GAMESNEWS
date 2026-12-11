@@ -1,4 +1,4 @@
-import { defineModule } from "@aihot/contracts/modules";
+import { defineModule } from "@gamesnews/contracts/modules";
 
 export const gameDiscovery = defineModule({
   name: "game-discovery",

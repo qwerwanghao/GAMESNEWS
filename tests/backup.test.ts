@@ -13,10 +13,10 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { promisify } from "node:util";
 import sharp from "sharp";
-import { config } from "@aihot/backend/config";
-import { closeDb, sql } from "@aihot/backend/db";
-import { runBackup } from "@aihot/backend/operations/backup";
-import { submitFeedback } from "@aihot/backend/operations/feedback";
+import { config } from "@gamesnews/backend/config";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { runBackup } from "@gamesnews/backend/operations/backup";
+import { submitFeedback } from "@gamesnews/backend/operations/feedback";
 
 const run = promisify(execFile);
 const T = tag();
@@ -47,7 +47,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch;
 
 beforeEach(async () => {
-  config.dataDir = await mkdtemp(path.join(tmpdir(), "aihot-backup-files-"));
+  config.dataDir = await mkdtemp(path.join(tmpdir(), "gamesnews-backup-files-"));
   roots.push(config.dataDir);
   objects.clear();
 });
@@ -63,7 +63,7 @@ after(async () => {
 });
 
 async function extractSavedFiles() {
-  const destination = await mkdtemp(path.join(tmpdir(), "aihot-backup-restored-"));
+  const destination = await mkdtemp(path.join(tmpdir(), "gamesnews-backup-restored-"));
   roots.push(destination);
   const archive = objects.get(`monthly/${stem}-files-202611010400.tar.gz`);
   assert.ok(archive, "backup must supply the real file archive");
@@ -103,8 +103,8 @@ test("a real paired restore opens a feedback screenshot when forwarding is disab
     import assert from "node:assert/strict";
     import { existsSync } from "node:fs";
     import { readFile } from "node:fs/promises";
-    import { feedbackScreenshot } from "@aihot/backend/admin/feedback";
-    import { closeDb, sql } from "@aihot/backend/db";
+    import { feedbackScreenshot } from "@gamesnews/backend/admin/feedback";
+    import { closeDb, sql } from "@gamesnews/backend/db";
     try {
       const [row] = await sql\`SELECT content, screenshot_key FROM feedback WHERE id = \${Number(process.env.RESTORED_ID)}\`;
       assert.equal(row.content, process.env.RESTORED_CONTENT);
@@ -116,7 +116,7 @@ test("a real paired restore opens a feedback screenshot when forwarding is disab
       assert.ok(file && existsSync(file), "restored local feedback screenshot must exist");
       assert.deepEqual(await readFile(file), Buffer.from(process.env.RESTORED_BYTES, "base64"));
     } finally { await closeDb(); }
-  `], { cwd: path.resolve(import.meta.dirname, ".."), env: { ...process.env, DATABASE_URL: restoredUrl.href, AIHOT_DATA_DIR: data, RESTORED_ID: String(id), RESTORED_CONTENT: content, RESTORED_KEY: before!.screenshot_key, RESTORED_BYTES: PNG.toString("base64"), RESTORED_EXTERNAL_ID: String(external!.id), RESTORED_EXTERNAL_KEY: externalKey } });
+  `], { cwd: path.resolve(import.meta.dirname, ".."), env: { ...process.env, DATABASE_URL: restoredUrl.href, GAMESNEWS_DATA_DIR: data, RESTORED_ID: String(id), RESTORED_CONTENT: content, RESTORED_KEY: before!.screenshot_key, RESTORED_BYTES: PNG.toString("base64"), RESTORED_EXTERNAL_ID: String(external!.id), RESTORED_EXTERNAL_KEY: externalKey } });
 });
 
 
@@ -252,19 +252,19 @@ exit 2
   process.env.PATH = `${bin}:${process.env.PATH}`;
   process.env.PGUSER = "stale-user";
   process.env.PGPASSWORD = "stale-password";
-  config.databaseUrl = "postgres://fallback-user:fallback-p%40ss%3Aword@runtime.invalid/gamehot";
+  config.databaseUrl = "postgres://fallback-user:fallback-p%40ss%3Aword@runtime.invalid/gamesnews";
   const cases = [
     { name: "runtime backup URL overrides configured backup URL", override:
       "postgres://userinfo-user:userinfo-password@backup.invalid:6432/backup?sslmode=require&flag&%75ser=query-user&password=query+p%40ss%3Aword%26%3D&options=-c%20search_path%3Dpublic",
-      configured: "postgres://configured-user@configured.invalid/gamehot",
+      configured: "postgres://configured-user@configured.invalid/gamesnews",
       expected: { url: "postgres://backup.invalid:6432/backup?sslmode=require&flag&options=-c%20search_path%3Dpublic",
         user: "query-user", password: "query+p@ss:word&=" } },
-    { name: "loaded backup configuration", configured: "postgres://configured-user:configured-p%40ss%3Aword@configured.invalid/gamehot",
-      expected: { url: "postgres://configured.invalid/gamehot", user: "configured-user", password: "configured-p@ss:word" } },
+    { name: "loaded backup configuration", configured: "postgres://configured-user:configured-p%40ss%3Aword@configured.invalid/gamesnews",
+      expected: { url: "postgres://configured.invalid/gamesnews", user: "configured-user", password: "configured-p@ss:word" } },
     { name: "fallback to DATABASE_URL", configured: null,
-      expected: { url: "postgres://runtime.invalid/gamehot", user: "fallback-user", password: "fallback-p@ss:word" } },
+      expected: { url: "postgres://runtime.invalid/gamesnews", user: "fallback-user", password: "fallback-p@ss:word" } },
     { name: "stale credentials are cleared for a URL without credentials", configured: null,
-      override: "postgres://backup.invalid/gamehot", expected: { url: "postgres://backup.invalid/gamehot" } },
+      override: "postgres://backup.invalid/gamesnews", expected: { url: "postgres://backup.invalid/gamesnews" } },
   ];
   try {
     for (const { name, override, configured, expected } of cases) {
@@ -314,9 +314,9 @@ for (const phase of ["pg_dump", "tar"] as const) {
         return child;
       };
       syncBuiltinESMExports();
-      const { runBackup } = await import("@aihot/backend/operations/backup");
-      const { getBoss, stopBoss } = await import("@aihot/backend/jobs/queue");
-      const { closeDb } = await import("@aihot/backend/db");
+      const { runBackup } = await import("@gamesnews/backend/operations/backup");
+      const { getBoss, stopBoss } = await import("@gamesnews/backend/jobs/queue");
+      const { closeDb } = await import("@gamesnews/backend/db");
       globalThis.fetch = async (input, init) => {
         assert.equal(new URL(input).origin, "https://backup.invalid");
         for await (const chunk of init.body) {} // consume the real dump/archive, never send it outside
@@ -331,7 +331,7 @@ for (const phase of ["pg_dump", "tar"] as const) {
       });
       process.once("SIGTERM", async () => { await stopBoss(); await closeDb(); process.exit(0); });
       await boss.send(name, {});
-    `], { cwd: path.resolve(import.meta.dirname, ".."), env: { ...process.env, AIHOT_DATA_DIR: config.dataDir }, detached: true, stdio: ["ignore", "ignore", "pipe", "ipc"] });
+    `], { cwd: path.resolve(import.meta.dirname, ".."), env: { ...process.env, GAMESNEWS_DATA_DIR: config.dataDir }, detached: true, stdio: ["ignore", "ignore", "pipe", "ipc"] });
     let stderr = "";
     child.stderr!.on("data", chunk => { stderr += String(chunk); });
     child.on("message", message => messages.push(message as typeof messages[number]));

@@ -8,17 +8,17 @@
 import { stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { config } from "@aihot/backend/config";
-import { closeDb, sql } from "@aihot/backend/db";
-import { extractArticleBody } from "@aihot/backend/content/article-body";
-import { upsertMaterial } from "@aihot/backend/content/materials";
-import { loadAnalyzeInput } from "@aihot/backend/editorial/input";
-import { renderContext } from "@aihot/backend/editorial/writing";
-import { queueProcessing } from "@aihot/backend/jobs/content";
-import { QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
-import { collectXShard } from "@aihot/backend/sources/collect";
-import { tweetToCandidate, xArticleHtml } from "@aihot/backend/sources/x";
-import type { SdArticle, SdTweet } from "@aihot/backend/providers/socialdata";
+import { config } from "@gamesnews/backend/config";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { extractArticleBody } from "@gamesnews/backend/content/article-body";
+import { upsertMaterial } from "@gamesnews/backend/content/materials";
+import { loadAnalyzeInput } from "@gamesnews/backend/editorial/input";
+import { renderContext } from "@gamesnews/backend/editorial/writing";
+import { queueProcessing } from "@gamesnews/backend/jobs/content";
+import { QUEUES, stopBoss } from "@gamesnews/backend/jobs/queue";
+import { collectXShard } from "@gamesnews/backend/sources/collect";
+import { tweetToCandidate, xArticleHtml } from "@gamesnews/backend/sources/x";
+import type { SdArticle, SdTweet } from "@gamesnews/backend/providers/socialdata";
 
 const T = tag();
 const HANDLE = `xa${T}`;

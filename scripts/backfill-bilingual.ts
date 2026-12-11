@@ -1,20 +1,20 @@
 // Backfill English titles, summaries, editorial reasons, story digests, and report translations for
-// existing GAMEHOT content without bypassing receipts or duplicating projection logic.
+// existing GAMESNEWS content without bypassing receipts or duplicating projection logic.
 // Usage:
 //   node --env-file=.env scripts/backfill-bilingual.ts --stage 1 --dry-run
 //   node --env-file=.env scripts/backfill-bilingual.ts --stage 1 --apply --concurrency 3 --rpm 60
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { closeDb, sql } from "@aihot/backend/db";
-import { config } from "@aihot/backend/config";
-import { modelFor } from "@aihot/backend/editorial/models";
-import { publishArticle } from "@aihot/backend/publication/publish";
-import { chatJson, MODELS } from "@aihot/backend/providers/llm";
-import { completeReceipt } from "@aihot/backend/providers/receipts";
-import { sectionEnOf, type RelatedReport, type StoredCitation, type StoredContent } from "@aihot/backend/reports/edition";
-import { isChineseSource } from "@aihot/contracts/locale";
-import { beijingDate, beijingTime } from "@aihot/contracts/time";
-import { REPORTS, SITE } from "@aihot/site";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { config } from "@gamesnews/backend/config";
+import { modelFor } from "@gamesnews/backend/editorial/models";
+import { publishArticle } from "@gamesnews/backend/publication/publish";
+import { chatJson, MODELS } from "@gamesnews/backend/providers/llm";
+import { completeReceipt } from "@gamesnews/backend/providers/receipts";
+import { sectionEnOf, type RelatedReport, type StoredCitation, type StoredContent } from "@gamesnews/backend/reports/edition";
+import { isChineseSource } from "@gamesnews/contracts/locale";
+import { beijingDate, beijingTime } from "@gamesnews/contracts/time";
+import { REPORTS, SITE } from "@gamesnews/site";
 
 export const BACKFILL_PROMPT_VERSION = "bilingual-backfill-v1";
 

@@ -8,9 +8,9 @@ import dns from "node:dns";
 import http from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
-import { beijingAt } from "@aihot/contracts/time";
-import { EDITION_TIMES } from "@aihot/site";
-import { DEFAULTS, PRESETS } from "@aihot/site/models";
+import { beijingAt } from "@gamesnews/contracts/time";
+import { EDITION_TIMES } from "@gamesnews/site";
+import { DEFAULTS, PRESETS } from "@gamesnews/site/models";
 
 const database = new URL(process.env.DATABASE_URL ?? "postgres://unset/unset").pathname.slice(1);
 if (!/_(test|ci)$/.test(database)) {
@@ -18,7 +18,7 @@ if (!/_(test|ci)$/.test(database)) {
 }
 // Sanitize before config.ts or a model provider can cache the host's configuration. The preload
 // also runs in Node subprocesses, which may inherit explicitly configured local stubs from a test.
-if (process.env.AIHOT_TEST_NETWORK_PRELOAD !== import.meta.url) {
+if (process.env.GAMESNEWS_TEST_NETWORK_PRELOAD !== import.meta.url) {
   for (const key of Object.keys(process.env)) {
     if (/(?:^|_)proxy(?:_url)?$|^NODE_USE_ENV_PROXY$|^(?:LLM|EMBEDDING|FEISHU|DINGTALK|INDEXNOW|BAIDU|WEBHOOK_HUB|DB_BACKUP_STORE|SOCIALDATA|DAJIALA|JINA|ITAD)_|_(?:API_KEY|BASE_URL|MODEL)$|^GITHUB_TOKEN$/i.test(key)) {
       delete process.env[key];
@@ -28,7 +28,7 @@ if (process.env.AIHOT_TEST_NETWORK_PRELOAD !== import.meta.url) {
     delete process.env[apiKeyEnv];
     delete process.env[baseUrlEnv];
   }
-  process.env.AIHOT_TEST_NETWORK_PRELOAD = import.meta.url;
+  process.env.GAMESNEWS_TEST_NETWORK_PRELOAD = import.meta.url;
   process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, `--import=${import.meta.url}`].filter(Boolean).join(" ");
 }
 
@@ -88,7 +88,7 @@ net.Socket.prototype.connect = function (this: net.Socket, ...args: unknown[]) {
   return Reflect.apply(connect, this, args);
 };
 
-process.env.AIHOT_CREDENTIALS_DIR = "/nonexistent-test-credentials";
+process.env.GAMESNEWS_CREDENTIALS_DIR = "/nonexistent-test-credentials";
 process.env.SESSION_SECRET ??= "test-session-secret-0123456789";
 process.env.IMG_PROXY_SIGN_SECRET ??= "test-img-secret-0123456789";
 process.env.FEISHU_CONTENT_PUSH_ENABLED = "false";

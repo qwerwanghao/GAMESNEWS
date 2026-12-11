@@ -11,7 +11,7 @@
 
 从通过 CI 的候选源码运行 `bash deploy/release.sh <源码 SHA> --expect-pages-head=<已验证健康 bundle 的源提交 SHA>`。发布链使用 GitHub 的 `ssh.github.com:443`，仍以 `github.com` 校验既有主机密钥。记录 timer 原本的启用和运行状态。发布脚本暂停 timer，排空既有服务并取得发布锁，在动态站健康后启动一次发布。远端 `main` 必须与指定 SHA 一致，推送仍以该 SHA 为租约。比对或租约失败时暂停并复核当前远端。
 
-首次发布返回后 timer 保持暂停。比对公开部署的 SHA 与本机发布记录，核对根目录 `CNAME`（自定义域名切流时应为 `gamesnews.top`）、`robots.txt`、`sitemap.xml`，并确认公开路由（`https://gamesnews.top/`）和 10 份中英双语 RSS 健康。失败时按下述步骤恢复健康快照。确认公开站和动态站健康后，取得 `release.lock` 和 `pages-publish.lock`，核对并移除状态目录中的 `pages-expected-head`。按原状态恢复 `gamehot-pages.timer`，检查下一次半小时自动发布的服务结果和公开部署；若快照内容一致，核对本轮成功退出和公开健康。
+首次发布返回后 timer 保持暂停。比对公开部署的 SHA 与本机发布记录，核对根目录 `CNAME`（自定义域名切流时应为 `gamesnews.top`）、`robots.txt`、`sitemap.xml`，并确认公开路由（`https://gamesnews.top/`）和 10 份中英双语 RSS 健康。失败时按下述步骤恢复健康快照。确认公开站和动态站健康后，取得 `release.lock` 和 `pages-publish.lock`，核对并移除状态目录中的 `pages-expected-head`。按原状态恢复 `gamesnews-pages.timer`，检查下一次半小时自动发布的服务结果和公开部署；若快照内容一致，核对本轮成功退出和公开健康。
 
 ## 每轮预算
 
@@ -39,7 +39,7 @@
 
 1. 暂停 timer 和发布入口。取得同一把 `pages-publish.lock`，确认没有在途的 Pages 发布。
 2. 从隔离保存处取回已确认健康的 bundle 和 SHA-256 清单。先校验摘要，使用 `git bundle verify` 和 `git bundle list-heads` 核对 bundle 的完整性和分支。自动轮转目录中的 bundle 只是恢复候选，须有单独的健康验收记录。
-3. 在空目录中导入健康 bundle。用本机静态服务器按当前公开根路径（如 `https://gamesnews.top/`，或回退到 `*.github.io/gamehot-pages/` 时按对应子路径）核对主要路由、10 份中英双语 RSS、根目录 `CNAME`（自定义域名必需，子路径回退时不应存在）、`robots.txt`、`sitemap.xml` 和缓存依赖，检查当前树大小符合托管上限。
+3. 在空目录中导入健康 bundle。用本机静态服务器按当前公开根路径（如 `https://gamesnews.top/`，或回退到 `*.github.io/gamesnews-pages/` 时按对应子路径）核对主要路由、10 份中英双语 RSS、根目录 `CNAME`（自定义域名必需，子路径回退时不应存在）、`robots.txt`、`sitemap.xml` 和缓存依赖，检查当前树大小符合托管上限。
 4. 核对目标为独立 Pages 输出仓。在该目标读取当前 `refs/heads/main`，确认它是事故版本的精确 SHA。用 `--force-with-lease=refs/heads/main:<事故版本 SHA>` 将验证过的 bundle 提交恢复到该分支。若租约不再匹配，停下来核对已有变动。
 5. 等待部署成功，再用公开 URL 验证首页、最近详情、旧时间线和 RSS。记录已恢复的树和部署 SHA。健康版本确认后才恢复定时器。
 

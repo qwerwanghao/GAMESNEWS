@@ -7,11 +7,11 @@
 import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
-import { upsertMaterial } from "@aihot/backend/content/materials";
-import { readPublicationDate } from "@aihot/backend/sources/dates";
-import { loadAnalyzeInput, buildMaterial } from "@aihot/backend/editorial/input";
-import { identityKeyForUrl } from "@aihot/backend/lib/url";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { upsertMaterial } from "@gamesnews/backend/content/materials";
+import { readPublicationDate } from "@gamesnews/backend/sources/dates";
+import { loadAnalyzeInput, buildMaterial } from "@gamesnews/backend/editorial/input";
+import { identityKeyForUrl } from "@gamesnews/backend/lib/url";
 
 const SOURCE = `test-materials-${tag()}`;
 const OTHER = `test-materials-other-${tag()}`;

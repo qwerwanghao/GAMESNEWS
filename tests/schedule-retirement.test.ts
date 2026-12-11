@@ -4,11 +4,11 @@
 import "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
-import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
-import { installModules } from "@aihot/backend/modules";
-import { SERVER_MODULES } from "@aihot/site/modules/server";
-import { runsOverview } from "@aihot/backend/admin/runs";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { getBoss, stopBoss } from "@gamesnews/backend/jobs/queue";
+import { installModules } from "@gamesnews/backend/modules";
+import { SERVER_MODULES } from "@gamesnews/site/modules/server";
+import { runsOverview } from "@gamesnews/backend/admin/runs";
 import { registerSchedules } from "../apps/worker/src/schedules.ts";
 
 after(async () => { await stopBoss(); await closeDb(); });

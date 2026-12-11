@@ -4,8 +4,8 @@
 |---|---|
 | 版本 | v1.0 |
 | 生效日期 | 2026-11-18 |
-| 运营主体 | GAMEHOT 项目维护者 |
-| 联系方式 | 站内反馈页（动态站点）或 GitHub Issues（https://github.com/qwerwanghao/gamehot-pages/issues） |
+| 运营主体 | GAMESNEWS 项目维护者 |
+| 联系方式 | 站内反馈页（动态站点）或 GitHub Issues（https://github.com/qwerwanghao/gamesnews-pages/issues） |
 
 页首说明：
 
@@ -20,11 +20,11 @@
 
 ## 2. 反馈提交
 
-当你在动态站点使用反馈功能时，你主动填写的反馈内容、选填联系邮箱、提交时所在页面地址及可选截图会被保存用于问题核实与回复。为防止刷屏与接口滥用，服务会在短周期内通过网络地址与请求特征计算不可逆摘要以实施限流与封禁拦截，不用于个人画像或跨站追踪。公开静态快照版（GitHub Pages）不提供在线反馈表单，请通过 [GitHub Issues](https://github.com/qwerwanghao/gamehot-pages/issues) 联系我们。
+当你在动态站点使用反馈功能时，你主动填写的反馈内容、选填联系邮箱、提交时所在页面地址及可选截图会被保存用于问题核实与回复。为防止刷屏与接口滥用，服务会在短周期内通过网络地址与请求特征计算不可逆摘要以实施限流与封禁拦截，不用于个人画像或跨站追踪。公开静态快照版（GitHub Pages）不提供在线反馈表单，请通过 [GitHub Issues](https://github.com/qwerwanghao/gamesnews-pages/issues) 联系我们。
 
 ## 3. 服务器与静态托管日志
 
-GAMEHOT 不接入任何第三方访客统计脚本，不采集广告追踪标识。
+GAMESNEWS 不接入任何第三方访客统计脚本，不采集广告追踪标识。
 
 - **源站服务**：仅出于安全防护、故障排查与限流需要记录短期基础 HTTP 访问日志（请求路径、响应码、时间与脱敏/临时源地址），过期自动轮转清理。
 - **GitHub Pages 静态站点**：公开静态快照托管于 GitHub Pages 基础设施，其边缘节点与访问日志遵循 GitHub 官方隐私声明的约束与留存策略。
@@ -35,4 +35,4 @@ GAMEHOT 不接入任何第三方访客统计脚本，不采集广告追踪标识
 
 ## 5. 联系与权利行使
 
-如对本说明有疑问，或希望查询、更正、删除你此前通过站内提交的反馈记录，动态站点可通过[反馈页](/feedback)提交，任何情况下均可直接通过 [GitHub Issues](https://github.com/qwerwanghao/gamehot-pages/issues) 与我们联系，我们将在核实后及时处理。
+如对本说明有疑问，或希望查询、更正、删除你此前通过站内提交的反馈记录，动态站点可通过[反馈页](/feedback)提交，任何情况下均可直接通过 [GitHub Issues](https://github.com/qwerwanghao/gamesnews-pages/issues) 与我们联系，我们将在核实后及时处理。

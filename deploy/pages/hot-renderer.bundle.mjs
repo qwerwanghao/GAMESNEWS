@@ -103,15 +103,15 @@ function SourceAvatar({ name, iconUrl, avatarUrl, iconSrcSet, avatarSrcSet, size
 //#endregion
 //#region apps/web/app/lib/local-state.ts
 const KEYS = {
-	starred: "aihot-starred-items",
-	read: "aihot-read-items",
-	unreadOnly: "aihot-unread-only",
-	theme: "aihot-theme",
-	font: "aihot-font",
-	lang: "gamehot-lang",
-	changelogSeen: "aihot-changelog-seen-version",
-	feedbackDraft: "aihot-feedback-draft-v1",
-	recentSearches: "aihot-recent-searches"
+	starred: "gamesnews-starred-items",
+	read: "gamesnews-read-items",
+	unreadOnly: "gamesnews-unread-only",
+	theme: "gamesnews-theme",
+	font: "gamesnews-font",
+	lang: "gamesnews-lang",
+	changelogSeen: "gamesnews-changelog-seen-version",
+	feedbackDraft: "gamesnews-feedback-draft-v1",
+	recentSearches: "gamesnews-recent-searches"
 };
 function storage(kind) {
 	try {

@@ -2,18 +2,18 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { IntentLink } from "../components/ui/IntentLink";
 import { Link, useLoaderData, useLocation } from "react-router";
 import type { Route } from "./+types/story";
-import { pickLocalized, type SiteLang } from "@aihot/contracts/locale";
-import { STORY_INDEX_MIN_REPORTS, type StoryDetail, type StoryReportView } from "@aihot/contracts/site";
-import { siteCopy } from "@aihot/site";
-import { linkMentions } from "@aihot/contracts/mentions";
-import { addressRuns } from "@aihot/contracts/addresses";
+import { pickLocalized, type SiteLang } from "@gamesnews/contracts/locale";
+import { STORY_INDEX_MIN_REPORTS, type StoryDetail, type StoryReportView } from "@gamesnews/contracts/site";
+import { siteCopy } from "@gamesnews/site";
+import { linkMentions } from "@gamesnews/contracts/mentions";
+import { addressRuns } from "@gamesnews/contracts/addresses";
 import { MentionText } from "../components/ui/MentionText";
 import { ContentImage } from "../components/ui/ContentImage";
 import { cachedPage, loadOr404 } from "../lib/api.server";
 import { itemSummary, itemTitle, metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageReuse } from "../lib/page-reuse";
 import { breadcrumbLd, pageMeta, storyLd, titled } from "../lib/seo";
-import { beijingDate, beijingTime } from "@aihot/contracts/time";
+import { beijingDate, beijingTime } from "@gamesnews/contracts/time";
 import { byBeijingDay, formatCount, monthDay, monthDayTime, relativeTime } from "../lib/format";
 import { useCurrentSection } from "../lib/motion";
 import { HeatChart } from "../features/story/HeatChart";
@@ -156,7 +156,7 @@ type Filter = "all" | "official" | "selected";
 type Order = "desc" | "asc";
 
 // The report filter and shared reading order, per history entry: back from a report restores the view.
-const viewCache = sessionCache<{ savedAt: number; filter: Filter; order: Order }>("aihot:story-view:", 30 * 60 * 1000);
+const viewCache = sessionCache<{ savedAt: number; filter: Filter; order: Order }>("gamesnews:story-view:", 30 * 60 * 1000);
 
 export default function StoryPage() {
   const lang = useLang();

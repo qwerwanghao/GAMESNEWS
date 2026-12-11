@@ -1,7 +1,7 @@
-import { enqueue, QUEUES } from "@aihot/backend/jobs/queue";
-import { logError } from "@aihot/backend/lib/log-error";
-import { shutdownSignal } from "@aihot/backend/lib/shutdown";
-import type { Scheduled } from "@aihot/backend/modules";
+import { enqueue, QUEUES } from "@gamesnews/backend/jobs/queue";
+import { logError } from "@gamesnews/backend/lib/log-error";
+import { shutdownSignal } from "@gamesnews/backend/lib/shutdown";
+import type { Scheduled } from "@gamesnews/backend/modules";
 import { importLegacyOffers } from "../publication/offers.ts";
 import { primeOffers, refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "./offers.ts";
 import { primeRankings, refreshGenreRankings } from "./rankings.ts";

@@ -2,7 +2,7 @@
 // hydration: code blocks get a head with the language and a copy button and are coloured on demand,
 // and pictures that are not links open in the viewer, stepping through the body's pictures.
 import { useEffect, useRef, useState } from "react";
-import type { SiteLang } from "@aihot/contracts/locale";
+import type { SiteLang } from "@gamesnews/contracts/locale";
 import { Lightbox, type LightboxImage } from "../../components/ui/Lightbox";
 import { copyText } from "../../lib/clipboard";
 import { t, useLang } from "../../lib/i18n";

@@ -3,14 +3,14 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import { sql, closeDb } from "@aihot/backend/db";
+import { sql, closeDb } from "@gamesnews/backend/db";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { after, beforeEach, test } from "node:test";
-import { config } from "@aihot/backend/config";
-import { refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@aihot/game-discovery/backend/jobs/offers";
-import { importLegacyOffers, loadOffers, loadOffersSnapshot, saveOffers } from "@aihot/game-discovery/backend/publication/offers";
+import { config } from "@gamesnews/backend/config";
+import { refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "@gamesnews/game-discovery/backend/jobs/offers";
+import { importLegacyOffers, loadOffers, loadOffersSnapshot, saveOffers } from "@gamesnews/game-discovery/backend/publication/offers";
 
 after(closeDb);
 beforeEach(async () => { await sql`DELETE FROM settings WHERE key = 'offers.snapshot'`; });
@@ -346,15 +346,15 @@ test("committed snapshot remains readable when the legacy file disappears", asyn
 
 // Store calls are replaced by deterministic responses; no real service is contacted.
 for (const failure of ["none", "process", "connection"] as const) test(`cross-process snapshot writers ${failure === "none" ? "serialize without lost updates" : `recover after ${failure} loss`}`, async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-lock-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-lock-"));
   const originalDir = config.dataDir;
   config.dataDir = dir;
   const release = path.join(dir, "release");
   const code = `
     import { existsSync } from 'node:fs';
-    import { config } from '@aihot/backend/config';
-    import { closeDb } from '@aihot/backend/db';
-    import { updateOffers } from '@aihot/game-discovery/backend/publication/offers';
+    import { config } from '@gamesnews/backend/config';
+    import { closeDb } from '@gamesnews/backend/db';
+    import { updateOffers } from '@gamesnews/game-discovery/backend/publication/offers';
     config.dataDir = process.env.OFFERS_TEST_DIR;
     process.stdout.write('started\\n');
     await updateOffers(current => {
@@ -422,7 +422,7 @@ for (const failure of ["none", "process", "connection"] as const) test(`cross-pr
 
 
 test("Steam price watch rejects mismatched region currencies and non-CNY/USD responses", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-"));
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   config.dataDir = dir;
@@ -446,7 +446,7 @@ test("Steam price watch rejects mismatched region currencies and non-CNY/USD res
 });
 
 test("invalid Epic feed does not erase the previous snapshot or mark success", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-"));
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   config.dataDir = dir;
@@ -462,7 +462,7 @@ test("invalid Epic feed does not erase the previous snapshot or mark success", a
 });
 
 test("a stale lock file from a crashed writer does not prevent refresh", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-"));
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   config.dataDir = dir;
@@ -476,7 +476,7 @@ test("a stale lock file from a crashed writer does not prevent refresh", async (
 });
 
 test("official game images are stored raw and projected only on public reads", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-"));
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   const originalSecret = process.env.IMG_PROXY_SIGN_SECRET;
@@ -521,7 +521,7 @@ test("official game images are stored raw and projected only on public reads", a
   }
 });
 test("invalid or irrelevant store images are not published and valid candidates remain eligible", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-"));
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   const originalSecret = process.env.IMG_PROXY_SIGN_SECRET;
@@ -561,7 +561,7 @@ test("invalid or irrelevant store images are not published and valid candidates 
 });
 
 test("Steam retains its observed low through full price, an Epic refresh and a later discount", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-"));
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   config.dataDir = dir;
@@ -592,7 +592,7 @@ test("Steam retains its observed low through full price, an Epic refresh and a l
 });
 
 test("Epic uses official product mappings and includes a future free window while the game is still paid", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-"));
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   config.dataDir = dir;
@@ -624,7 +624,7 @@ test("Epic uses official product mappings and includes a future free window whil
 });
 
 test("a game leaving and returning to the top list keeps its previous low without showing a stale deal", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-"));
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   config.dataDir = dir;
@@ -655,7 +655,7 @@ test("a game leaving and returning to the top list keeps its previous low withou
 });
 
 test("legacy USD lows are removed on snapshot read and write, including history", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-"));
   const originalDir = config.dataDir;
   config.dataDir = dir;
   const game = { appid: 1, title: "Game", url: "https://store.steampowered.com/app/1/", currency: "CNY", normalPrice: 100, finalPrice: 50, discountPercent: 50, trackedLow: 50, trackedLowAt: "2020-01-01", usdAllTimeLow: { price: 5, at: null } };
@@ -675,7 +675,7 @@ test("legacy USD lows are removed on snapshot read and write, including history"
 });
 
 test("old snapshots without images remain readable without store requests", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-"));
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   config.dataDir = dir;
@@ -696,7 +696,7 @@ test("old snapshots without images remain readable without store requests", asyn
 });
 
 test("public offers omit expired activities from an old snapshot without contacting stores", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gamehot-offers-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gamesnews-offers-"));
   const originalDir = config.dataDir;
   const originalFetch = globalThis.fetch;
   config.dataDir = dir;

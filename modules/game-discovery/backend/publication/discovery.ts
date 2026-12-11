@@ -1,6 +1,6 @@
-import { sql } from "@aihot/backend/db";
-import { sha256, stableJson } from "@aihot/backend/lib/ids";
-import type { SitemapEntry } from "@aihot/backend/modules";
+import { sql } from "@gamesnews/backend/db";
+import { sha256, stableJson } from "@gamesnews/backend/lib/ids";
+import type { SitemapEntry } from "@gamesnews/backend/modules";
 import { GENRE_RANKINGS } from "../../rankings.ts";
 import { PICKS } from "../../picks.ts";
 

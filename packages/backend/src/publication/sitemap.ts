@@ -5,8 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { STORY_INDEX_MIN_REPORTS } from "@aihot/contracts/site";
-import { ABOUT, ACCESS, AGENT, POLICY, SITE } from "@aihot/site";
+import { STORY_INDEX_MIN_REPORTS } from "@gamesnews/contracts/site";
+import { ABOUT, ACCESS, AGENT, POLICY, SITE } from "@gamesnews/site";
 import { config, REPO_ROOT } from "../config.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { loadChangelog } from "../site/meta.ts";

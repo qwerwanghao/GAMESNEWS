@@ -172,7 +172,7 @@ test("free page keeps the GamerPower entry separate from verified Epic offers", 
   const html = await renderPage(Page, { data, steam: false });
   assert.ok(html.includes("More giveaways"));
   assert.ok(html.includes('href="https://www.gamerpower.com/giveaways"'));
-  assert.ok(html.includes("Not individually verified by GAMEHOT"));
+  assert.ok(html.includes("Not individually verified by GAMESNEWS"));
   assert.ok(!html.includes("已收录 0 项"));
 });
 

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import { FeedbackRejected, submitFeedback, type FeedbackInput } from "@aihot/backend/operations/feedback";
-import { clientIp, sendProblem } from "@aihot/backend/http/respond";
+import { FeedbackRejected, submitFeedback, type FeedbackInput } from "@gamesnews/backend/operations/feedback";
+import { clientIp, sendProblem } from "@gamesnews/backend/http/respond";
 
 type FeedbackBody = Pick<FeedbackInput, "content" | "email" | "pageUrl" | "screenshot">;
 

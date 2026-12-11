@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 # Verifiable single-command release pipeline:
-#   CI check -> worktree candidate build (baked AIHOT_RELEASE) -> drain & backup ->
+#   CI check -> worktree candidate build (baked GAMESNEWS_RELEASE) -> drain & backup ->
 #   detach checkout & .env release stamp -> migrate/seed -> image cutover ->
 #   health/image/smoke/MCP verification -> Pages publish & timer restore.
 
@@ -15,9 +15,9 @@ Usage: deploy/release.sh [commit-sha-or-ref] [--skip-ci-check] [--skip-pages] [-
                            and leave the timer paused for public verification.
 
 Environment overrides:
-  LIVE_DIR       Live git checkout directory (default: $HOME/apps/gamehot)
-  BACKUP_ROOT    Release backup directory (default: $HOME/apps/gamehot-backups)
-  GITHUB_REPO    GitHub repository for CI check-runs (default: qwerwanghao/GAMEHOT)
+  LIVE_DIR       Live git checkout directory (default: $HOME/apps/gamesnews)
+  BACKUP_ROOT    Release backup directory (default: $HOME/apps/gamesnews-backups)
+  GITHUB_REPO    GitHub repository for CI check-runs (default: qwerwanghao/GAMESNEWS)
   HEALTH_URL     Health endpoint to verify (default: http://127.0.0.1:3000/api/health)
   SITE_BASE_URL  Base URL for smoke and MCP checks (default: http://127.0.0.1:3000)
   NPM_REGISTRY   npm registry for the candidate image build (default: npm's own; a mirror in mainland China)
@@ -72,9 +72,9 @@ if [[ -n "$EXPECTED_PAGES_HEAD" ]] && (( SKIP_PAGES == 1 )); then
 fi
 
 TARGET_REF="${TARGET_REF:-origin/main}"
-LIVE_DIR="${LIVE_DIR:-$HOME/apps/gamehot}"
-BACKUP_ROOT="${BACKUP_ROOT:-$HOME/apps/gamehot-backups}"
-GITHUB_REPO="${GITHUB_REPO:-qwerwanghao/GAMEHOT}"
+LIVE_DIR="${LIVE_DIR:-$HOME/apps/gamesnews}"
+BACKUP_ROOT="${BACKUP_ROOT:-$HOME/apps/gamesnews-backups}"
+GITHUB_REPO="${GITHUB_REPO:-qwerwanghao/GAMESNEWS}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3000/api/health}"
 SITE_BASE_URL="${SITE_BASE_URL:-http://127.0.0.1:3000}"
 RELEASE_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -91,12 +91,12 @@ git -C "$LIVE_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
   exit 1
 }
 LIVE_DIR=$(cd -- "$LIVE_DIR" && pwd -P)
-# The script, Compose project, image tags and Pages unit target the same GAMEHOT instance
+# The script, Compose project, image tags and Pages unit target the same GAMESNEWS instance
 # even when an operator invokes it with a different checkout path.
-STATE_DIR="$HOME/.local/state/gamehot"
+STATE_DIR="$HOME/.local/state/gamesnews"
 install -d -m 700 "$STATE_DIR"
 exec 8>"$STATE_DIR/release.lock"
-flock -n 8 || { printf 'Another GAMEHOT release is in progress\n' >&2; exit 1; }
+flock -n 8 || { printf 'Another GAMESNEWS release is in progress\n' >&2; exit 1; }
 EXPECTED_HEAD_FILE="$STATE_DIR/pages-expected-head"
 if [[ -e "$EXPECTED_HEAD_FILE" ]]; then
   printf '%s\n' 'A controlled Pages release is awaiting public verification or recovery.' >&2
@@ -116,7 +116,7 @@ fi
 
 printf '==> [1/8] Fetching origin and resolving %s\n' "$TARGET_REF"
 case "$(git -C "$LIVE_DIR" remote get-url origin)" in
-  git@github.com:qwerwanghao/GAMEHOT.git|ssh://git@github.com/qwerwanghao/GAMEHOT.git)
+  git@github.com:qwerwanghao/GAMESNEWS.git|ssh://git@github.com/qwerwanghao/GAMESNEWS.git)
     GIT_SSH_COMMAND='ssh -p 443 -o HostName=ssh.github.com -o HostKeyAlias=github.com -o StrictHostKeyChecking=yes -o BatchMode=yes' \
       git -C "$LIVE_DIR" fetch --prune origin
     ;;
@@ -181,9 +181,9 @@ else
 fi
 
 WT_DIR=$(mktemp -d)
-BUILDER_TAG="gamehot-builder:$SHA"
-CANDIDATE_TAG="gamehot-candidate:$SHA"
-ROLLBACK_TAG="gamehot-app:rollback-pre-$SHA"
+BUILDER_TAG="gamesnews-builder:$SHA"
+CANDIDATE_TAG="gamesnews-candidate:$SHA"
+ROLLBACK_TAG="gamesnews-app:rollback-pre-$SHA"
 PAGES_TIMER_PAUSED=0
 PUBLISH_LOCK_HELD=0
 PAGES_TIMER_WAS_ENABLED=0
@@ -201,10 +201,10 @@ BACKUP_DIR=""
 compose_profile_args=()
 compose_services=(api worker web)
 
-compose() { docker compose -p gamehot "$@"; }
+compose() { docker compose -p gamesnews "$@"; }
 
 backup_client() {
-  GAMEHOT_BACKUP_IMAGE="$CANDIDATE_TAG" docker compose -p gamehot --project-directory "$LIVE_DIR" \
+  GAMESNEWS_BACKUP_IMAGE="$CANDIDATE_TAG" docker compose -p gamesnews --project-directory "$LIVE_DIR" \
     --env-file "$LIVE_DIR/.env" -f "$BACKUP_DIR/release-compose.yml" run --rm --no-deps -T "$@"
 }
 
@@ -230,7 +230,7 @@ sha, health_json, image = sys.argv[1:]
 health = json.loads(health_json)
 if health.get("ok") is not True or health.get("db") != "ok" or health.get("release") != sha:
     raise SystemExit(f"Health does not match {sha}: {health}")
-containers = ("gamehot-api-1", "gamehot-worker-1", "gamehot-web-1")
+containers = ("gamesnews-api-1", "gamesnews-worker-1", "gamesnews-web-1")
 states = json.loads(subprocess.check_output(["docker", "inspect", *containers], text=True))
 for container in states:
     state = container["State"]
@@ -267,7 +267,7 @@ report_manual_restore() {
     '2. Restore database.dump into an isolated empty database with pg_restore and check the data and schema.' \
     '3. If restoring to production, repoint the configured database roles to the verified restore (or restore the original database during maintenance); restore files.tar.gz to the data volume if needed.' \
     "4. Restore the checkout at $PREV_HEAD, the saved .env/override and the $ROLLBACK_TAG image. Start the prior services and verify /api/health release and smoke." \
-    "5. After verifying the recovered site, remove $PAUSED_MARKER and restore gamehot-pages.timer (docs/deploy.md)." >&2
+    "5. After verifying the recovered site, remove $PAUSED_MARKER and restore gamesnews-pages.timer (docs/deploy.md)." >&2
 }
 
 rollback_release() {
@@ -300,7 +300,7 @@ rollback_release() {
     cp -p "$BACKUP_DIR/docker-compose.override.yml" "$LIVE_DIR/docker-compose.override.yml" || return
   fi
   if [[ -n "$PREV_IMAGE" ]] &&
-    docker tag "$ROLLBACK_TAG" gamehot-app:latest &&
+    docker tag "$ROLLBACK_TAG" gamesnews-app:latest &&
     compose "${compose_profile_args[@]}" up -d --no-deps --no-build "${compose_services[@]}" &&
     [[ "$(git -C "$LIVE_DIR" rev-parse HEAD)" == "$PREV_HEAD" ]] &&
     verify_services "$PREV_HEAD" "$PREV_IMAGE"; then
@@ -328,13 +328,13 @@ cleanup() {
     if [[ -n "$EXPECTED_PAGES_HEAD" ]] && (( CUTOVER_STARTED == 1 )); then
       printf '%s\n' 'Pages timer remains paused for public verification or recovery.'
     elif (( RELEASE_VERIFIED == 1 )); then
-      systemctl --user enable --now gamehot-pages.timer >/dev/null 2>&1 || true
+      systemctl --user enable --now gamesnews-pages.timer >/dev/null 2>&1 || true
     elif (( PAGES_PREVIOUSLY_PAUSED == 0 && (CUTOVER_STARTED == 0 || ROLLBACK_OK == 1) )); then
       if (( PAGES_TIMER_WAS_ENABLED == 1 )); then
-        systemctl --user enable gamehot-pages.timer >/dev/null 2>&1 || true
+        systemctl --user enable gamesnews-pages.timer >/dev/null 2>&1 || true
       fi
       if (( PAGES_TIMER_WAS_ACTIVE == 1 )); then
-        systemctl --user start gamehot-pages.timer >/dev/null 2>&1 || true
+        systemctl --user start gamesnews-pages.timer >/dev/null 2>&1 || true
       fi
     fi
   fi
@@ -355,14 +355,14 @@ registry_args=()
 if [[ -n "${NPM_REGISTRY:-}" ]]; then
   registry_args=(--build-arg "NPM_REGISTRY=$NPM_REGISTRY")
 fi
-docker build --target build --build-arg "AIHOT_RELEASE=$SHA" "${registry_args[@]}" -t "$BUILDER_TAG" "$WT_DIR"
-docker build --build-arg "AIHOT_RELEASE=$SHA" "${registry_args[@]}" -t "$CANDIDATE_TAG" "$WT_DIR"
+docker build --target build --build-arg "GAMESNEWS_RELEASE=$SHA" "${registry_args[@]}" -t "$BUILDER_TAG" "$WT_DIR"
+docker build --build-arg "GAMESNEWS_RELEASE=$SHA" "${registry_args[@]}" -t "$CANDIDATE_TAG" "$WT_DIR"
 CANDIDATE_ID=$(docker image inspect "$CANDIDATE_TAG" --format '{{.Id}}')
 printf 'Candidate image ID: %s\n' "$CANDIDATE_ID"
 
 PAGES_TIMER_INSTALLED=0
-if [[ -f "$HOME/.config/systemd/user/gamehot-pages.timer" ]] ||
-  systemctl --user list-unit-files gamehot-pages.timer --no-legend 2>/dev/null | grep -q "gamehot-pages.timer"; then
+if [[ -f "$HOME/.config/systemd/user/gamesnews-pages.timer" ]] ||
+  systemctl --user list-unit-files gamesnews-pages.timer --no-legend 2>/dev/null | grep -q "gamesnews-pages.timer"; then
   PAGES_TIMER_INSTALLED=1
 fi
 if [[ -n "$EXPECTED_PAGES_HEAD" ]] && (( PAGES_TIMER_INSTALLED == 0 )); then
@@ -372,18 +372,18 @@ fi
 
 printf '==> [4/8] Pausing Pages timer and draining active publish job\n'
 if (( PAGES_TIMER_INSTALLED == 1 )); then
-  if systemctl --user is-enabled --quiet gamehot-pages.timer; then PAGES_TIMER_WAS_ENABLED=1; fi
-  if systemctl --user is-active --quiet gamehot-pages.timer; then PAGES_TIMER_WAS_ACTIVE=1; fi
+  if systemctl --user is-enabled --quiet gamesnews-pages.timer; then PAGES_TIMER_WAS_ENABLED=1; fi
+  if systemctl --user is-active --quiet gamesnews-pages.timer; then PAGES_TIMER_WAS_ACTIVE=1; fi
   PAGES_TIMER_PAUSED=1
   # A reboot must not resume scheduled publication while the replacement is unverified.
-  systemctl --user disable --now gamehot-pages.timer
+  systemctl --user disable --now gamesnews-pages.timer
   for i in $(seq 1 90); do
-    state=$(systemctl --user show gamehot-pages.service -p ActiveState --value)
+    state=$(systemctl --user show gamesnews-pages.service -p ActiveState --value)
     if [[ "$state" == "inactive" || "$state" == "failed" ]]; then
       break
     fi
     if (( i == 90 )); then
-      printf 'Timed out waiting for gamehot-pages.service to finish (state=%s)\n' "$state" >&2
+      printf 'Timed out waiting for gamesnews-pages.service to finish (state=%s)\n' "$state" >&2
       exit 1
     fi
     sleep 10
@@ -393,7 +393,7 @@ fi
 printf '==> [5/8] Tagging rollback image, draining services, and checking backup archive readability\n'
 cd "$LIVE_DIR"
 PREV_HEAD=$(git -C "$LIVE_DIR" rev-parse HEAD)
-PREV_IMAGE=$(docker inspect gamehot-api-1 --format '{{.Image}}' 2>/dev/null || true)
+PREV_IMAGE=$(docker inspect gamesnews-api-1 --format '{{.Image}}' 2>/dev/null || true)
 if [[ -n "$PREV_IMAGE" ]]; then
   docker tag "$PREV_IMAGE" "$ROLLBACK_TAG"
 fi
@@ -402,7 +402,7 @@ install -d -m 700 "$BACKUP_ROOT"
 BACKUP_ROOT=$(cd -- "$BACKUP_ROOT" && pwd -P)
 BACKUP_DIR=$(mktemp -d "$BACKUP_ROOT/$(date -u +%Y-%m-%d)-${SHA:0:7}-$(date -u +%H%M%SZ)-XXXXXX")
 printf '%s\n' "$PREV_HEAD" > "$BACKUP_DIR/previous-head.txt"
-docker inspect gamehot-api-1 gamehot-worker-1 gamehot-web-1 --format '{{.Name}} {{.Image}}' > "$BACKUP_DIR/previous-images.txt" 2>/dev/null || true
+docker inspect gamesnews-api-1 gamesnews-worker-1 gamesnews-web-1 --format '{{.Name}} {{.Image}}' > "$BACKUP_DIR/previous-images.txt" 2>/dev/null || true
 cp -p "$LIVE_DIR/.env" "$BACKUP_DIR/.env"
 cp "$RELEASE_ROOT/docker-compose.yml" "$BACKUP_DIR/release-compose.yml"
 cp "$RELEASE_ROOT/scripts/migration-safety.ts" "$BACKUP_DIR/migration-safety.ts"
@@ -412,7 +412,7 @@ fi
 
 compose up -d --no-recreate db
 for i in $(seq 1 30); do
-  if compose exec -T db pg_isready -U aihot -d aihot >/dev/null 2>&1; then
+  if compose exec -T db pg_isready -U gamesnews -d gamesnews >/dev/null 2>&1; then
     break
   fi
   (( i < 30 )) || { printf 'Database did not become ready\n' >&2; exit 1; }
@@ -420,7 +420,7 @@ for i in $(seq 1 30); do
 done
 
 # Retain HTTPS when the operator enabled the profile or the proxy is already running.
-if docker inspect gamehot-caddy-1 --format '{{.State.Running}}' 2>/dev/null | grep -qx true ||
+if docker inspect gamesnews-caddy-1 --format '{{.State.Running}}' 2>/dev/null | grep -qx true ||
   [[ ",${COMPOSE_PROFILES:-}," == *",https,"* ]]; then
   compose_profile_args=(--profile https)
   compose_services+=(caddy)
@@ -477,7 +477,7 @@ else
 fi
 printf 'Backup archives passed readability checks at %s. An isolated restore is a separate exercise.\n' "$BACKUP_DIR"
 
-printf '==> [6/8] Checking out %s, stamping AIHOT_RELEASE, running setup and cutting over\n' "$SHA"
+printf '==> [6/8] Checking out %s, stamping GAMESNEWS_RELEASE, running setup and cutting over\n' "$SHA"
 git -C "$LIVE_DIR" checkout --detach --force --quiet "$SHA"
 [[ "$(git -C "$LIVE_DIR" rev-parse HEAD)" == "$SHA" ]]
 [[ -z "$(git -C "$LIVE_DIR" status --porcelain)" ]]
@@ -492,24 +492,24 @@ lines = text.splitlines(keepends=True)
 replaced = False
 out = []
 for line in lines:
-    if re.match(r"^\s*#?\s*(?:export\s+)?AIHOT_RELEASE\s*=", line):
+    if re.match(r"^\s*#?\s*(?:export\s+)?GAMESNEWS_RELEASE\s*=", line):
         if not replaced:
             newline = "\n" if line.endswith("\n") else ""
-            out.append(f"AIHOT_RELEASE={sha}{newline}")
+            out.append(f"GAMESNEWS_RELEASE={sha}{newline}")
             replaced = True
     else:
         out.append(line)
 if not replaced:
     if out and not out[-1].endswith("\n"):
         out[-1] += "\n"
-    out.append(f"AIHOT_RELEASE={sha}\n")
+    out.append(f"GAMESNEWS_RELEASE={sha}\n")
 tmp_path.write_text("".join(out), encoding="utf-8")
 tmp_path.chmod(stat.S_IMODE(env_path.stat().st_mode))
 PY
 mv -fT -- "$ENV_TMP" "$LIVE_DIR/.env"
 ENV_TMP=""
 
-docker tag "$CANDIDATE_TAG" gamehot-app:latest
+docker tag "$CANDIDATE_TAG" gamesnews-app:latest
 database_snapshot setup_client setup 1 > "$BACKUP_DIR/migrations.setup-target"
 if ! cmp -s "$BACKUP_DIR/migrations.before" "$BACKUP_DIR/migrations.setup-target"; then
   printf 'Migration connection does not see the backed-up database and migration ledger\n' >&2
@@ -547,7 +547,7 @@ if [[ -d "$HOME/.config/systemd/user" || "$PAGES_TIMER_INSTALLED" -eq 1 ]]; then
   python3 - "$LIVE_DIR" "$HOME/.config/systemd/user" <<'PY'
 import pathlib, re, sys
 live, units = map(pathlib.Path, sys.argv[1:])
-unit = "gamehot-pages.service"
+unit = "gamesnews-pages.service"
 runner = str(live / "deploy/pages/publish.sh")
 runner = (runner.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
           .replace("\r", "\\r").replace("\t", "\\t").replace("%", "%%").replace("$", "$$"))
@@ -558,12 +558,12 @@ if count != 1:
 (units / unit).write_text(rendered)
 (units / unit).chmod(0o644)
 PY
-  install -m 644 "$LIVE_DIR/deploy/pages/gamehot-pages.timer" "$HOME/.config/systemd/user/"
+  install -m 644 "$LIVE_DIR/deploy/pages/gamesnews-pages.timer" "$HOME/.config/systemd/user/"
   systemctl --user daemon-reload
 fi
 
 # Keep the disk bounded: the three newest candidate and rollback images cover a retry and a rollback.
-for pattern in 'gamehot-candidate:*' 'gamehot-app:rollback-pre-*'; do
+for pattern in 'gamesnews-candidate:*' 'gamesnews-app:rollback-pre-*'; do
   docker images --filter "reference=$pattern" --format '{{.CreatedAt}} {{.Repository}}:{{.Tag}}' 2>/dev/null |
     sort -r | tail -n +4 | awk '{print $NF}' |
     while read -r image; do
@@ -579,20 +579,20 @@ rm -f -- "$PAUSED_MARKER"
 flock -u 9
 PUBLISH_LOCK_HELD=0
 if (( SKIP_PAGES == 0 )); then
-  if systemctl --user list-unit-files gamehot-pages.service --no-legend 2>/dev/null | grep -q "gamehot-pages.service"; then
-    systemctl --user start gamehot-pages.service
+  if systemctl --user list-unit-files gamesnews-pages.service --no-legend 2>/dev/null | grep -q "gamesnews-pages.service"; then
+    systemctl --user start gamesnews-pages.service
   elif [[ -n "$EXPECTED_PAGES_HEAD" ]]; then
     printf '%s\n' 'The Pages service is missing during the controlled release.' >&2
     exit 1
   else
-    printf 'gamehot-pages.service is not installed; skipping Pages publish\n'
+    printf 'gamesnews-pages.service is not installed; skipping Pages publish\n'
   fi
 else
   printf 'Skipping Pages publish (--skip-pages)\n'
 fi
 
 if [[ -z "$EXPECTED_PAGES_HEAD" ]] && (( PAGES_TIMER_INSTALLED == 1 )); then
-  systemctl --user enable --now gamehot-pages.timer
+  systemctl --user enable --now gamesnews-pages.timer
   PAGES_TIMER_PAUSED=0
 fi
 

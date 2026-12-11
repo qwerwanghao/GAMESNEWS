@@ -1,9 +1,9 @@
 // 游戏推荐只读发布层：静态挂载权威媒体评测与精确匹配的官方封面图。
 import { readFileSync } from "node:fs";
-import type { ImageView } from "@aihot/contracts/site";
+import type { ImageView } from "@gamesnews/contracts/site";
 import type { PickCollectionView, PicksResponse } from "../../contracts.ts";
 import { PICKS, type PickCollection } from "../../picks.ts";
-import { imageView, type ImageSource } from "@aihot/backend/publication/images";
+import { imageView, type ImageSource } from "@gamesnews/backend/publication/images";
 
 type Candidate = Omit<ImageSource, "alt"> & { name: string };
 const candidates = JSON.parse(readFileSync(new URL("../../game-images.json", import.meta.url), "utf8")) as Candidate[];

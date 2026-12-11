@@ -1,7 +1,7 @@
 // What a page tells the phone shell about itself, as its route `handle` (a Screen): the tab it sits under, the short
 // name a back button shows when it leads there, and whether it brings its own bottom toolbar. Also the
 // names of the pages in this tab's history, so a back button can say where it goes ("‹ 精选").
-import { DEFAULT_LANG, type SiteLang } from "@aihot/contracts/locale";
+import { DEFAULT_LANG, type SiteLang } from "@gamesnews/contracts/locale";
 import { useMatches } from "react-router";
 import { readJson, writeRaw } from "../../lib/local-state";
 import type { TabKey } from "./nav";
@@ -39,7 +39,7 @@ export function historyIndex(): number {
 }
 
 // Session storage, so a page the browser reloads still knows what lies behind it. Not a contract.
-const SCREENS_KEY = "aihot:screens";
+const SCREENS_KEY = "gamesnews:screens";
 const MAX_SCREENS = 60;
 
 interface HistoryScreen { key: string; name: string; nameEn?: string; tab?: TabKey }

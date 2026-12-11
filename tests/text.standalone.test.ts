@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { looksZh } from "@aihot/backend/editorial/writing";
-import { isChineseBody, exportTranslation } from "@aihot/backend/publication/items";
-import { stripTags } from "@aihot/backend/lib/text";
+import { looksZh } from "@gamesnews/backend/editorial/writing";
+import { isChineseBody, exportTranslation } from "@gamesnews/backend/publication/items";
+import { stripTags } from "@gamesnews/backend/lib/text";
 
 // Regression coverage for HTML attributes that contain `>` in real source pages.
 test("stripTags ignores > inside quoted HTML attributes", () => {

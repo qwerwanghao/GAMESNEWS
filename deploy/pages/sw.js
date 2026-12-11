@@ -18,7 +18,7 @@
 const sw = /** @type {SWScope} */ (/** @type {unknown} */ (self));
 const SCOPE_PATH = new URL(sw.registration.scope).pathname;
 const CACHE_SCOPE = encodeURIComponent(SCOPE_PATH);
-const CACHE_PREFIX = `gamehot-immutable-${CACHE_SCOPE}-`;
+const CACHE_PREFIX = `gamesnews-immutable-${CACHE_SCOPE}-`;
 const CACHE_NAME = `${CACHE_PREFIX}v1`;
 const MAX_ENTRIES = 600;
 const MEDIA_PREFIX = `${SCOPE_PATH}media/`;

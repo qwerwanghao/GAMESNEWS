@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import { siteHandler } from "@aihot/backend/http/site";
-import { sendJsonWithEtag, sendProblem } from "@aihot/backend/http/respond";
+import { siteHandler } from "@gamesnews/backend/http/site";
+import { sendJsonWithEtag, sendProblem } from "@gamesnews/backend/http/respond";
 import { loadOffers } from "../backend/publication/offers.ts";
 import { loadPick, loadPicks } from "../backend/publication/picks.ts";
 import { loadRanking, loadRankings } from "../backend/publication/rankings.ts";

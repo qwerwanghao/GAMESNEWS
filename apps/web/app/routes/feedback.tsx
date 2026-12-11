@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import type { Route } from "./+types/feedback";
-import type { SiteLang } from "@aihot/contracts/locale";
-import { siteCopy } from "@aihot/site";
+import type { SiteLang } from "@gamesnews/contracts/locale";
+import { siteCopy } from "@gamesnews/site";
 import { Presence } from "../components/ui/Presence";
 import { edgeTtl } from "../lib/api.server";
 import { metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageMeta, titled } from "../lib/seo";
 import { KEYS, lastPage, readJson, writeRaw } from "../lib/local-state";
 import { IconCheck, IconClose, IconImage } from "../components/icons";
-import { RingMark } from "@aihot/site/brand/Logo.tsx";
+import { RingMark } from "@gamesnews/site/brand/Logo.tsx";
 import { AsideCard, ReadingLayout } from "../components/ui/Page";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";

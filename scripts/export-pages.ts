@@ -1,5 +1,5 @@
 // Publish the site's actual server-rendered reader pages as a static snapshot.
-// The only source is the anonymous, local GAMEHOT web service; secrets and admin routes stay there.
+// The only source is the anonymous, local GAMESNEWS web service; secrets and admin routes stay there.
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
@@ -10,8 +10,8 @@ import { load } from "cheerio";
 import { mediaIdentity } from "./pages-media.ts";
 import { resolvePagesCname } from "./pages-domain.ts";
 import { BLOCK, LIMITS, SnapshotFileReservations, allocatedFileBytes, directoriesOf, type DimensionKey } from "./pages-budget.ts";
-import { SITE, siteCopy } from "@aihot/site";
-import { PAGES_MODULES } from "@aihot/site/modules/pages";
+import { SITE, siteCopy } from "@gamesnews/site";
+import { PAGES_MODULES } from "@gamesnews/site/modules/pages";
 import { isChineseText, type SiteLang } from "../packages/contracts/src/locale.ts";
 import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { isChannelKey } from "../packages/contracts/src/taxonomy.ts";
@@ -504,7 +504,7 @@ await batches([...groupRequests], async ([key, target]) => {
   } catch { /* Keep the source count if the report group is temporarily unavailable. */ }
 });
 
-// AIHOT hides the strip until it has three stories. A new GAMEHOT can have fewer;
+// AIHOT hides the strip until it has three stories. A new GAMESNEWS can have fewer;
 // use the same component and the real public ranking instead of hiding those stories.
 if (hot?.entries.length && hot.entries.length < 3) {
   for (const route of ["", ...selectedFilters]) {
@@ -777,7 +777,7 @@ function useIcons($: ReturnType<typeof load>) {
     if (!shape || shape.length < 80 || /(?:id|style|href|class|on[a-z]+)=|url\(/i.test(shape)) return;
     const key = `icon-${createHash("sha256").update(shape).digest("hex").slice(0, 20)}`;
     iconShapes.set(key, shape);
-    svg.html(`<use href="__GAMEHOT_ICON_SPRITE__#${key}"></use>`);
+    svg.html(`<use href="__GAMESNEWS_ICON_SPRITE__#${key}"></use>`);
   });
 }
 function replaceKnownIcons($: ReturnType<typeof load>, spriteHref: string) {
@@ -1081,7 +1081,7 @@ const index = [...poolItems.values()].map((item) => {
 }).filter((item) => item.available || item.original);
 await emit("search-index.json", JSON.stringify(index));
 
-const bootInit = `(function(){try{var p=new URLSearchParams(location.search).get('lang');var l=p==='zh'||p==='en'?p:(localStorage.getItem('gamehot-lang')==='zh'?'zh':'en');if(p==='zh'||p==='en')try{localStorage.setItem('gamehot-lang',l)}catch(e){}document.documentElement.setAttribute('data-lang',l);document.documentElement.lang=l==='zh'?'zh-CN':'en';var m=localStorage.getItem('gamehot-theme')||'system';var d=m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');document.documentElement.setAttribute('data-font',localStorage.getItem('gamehot-font')==='browser'?'browser':'system')}catch(e){}})();`;
+const bootInit = `(function(){try{var p=new URLSearchParams(location.search).get('lang');var l=p==='zh'||p==='en'?p:(localStorage.getItem('gamesnews-lang')==='zh'?'zh':'en');if(p==='zh'||p==='en')try{localStorage.setItem('gamesnews-lang',l)}catch(e){}document.documentElement.setAttribute('data-lang',l);document.documentElement.lang=l==='zh'?'zh-CN':'en';var m=localStorage.getItem('gamesnews-theme')||'system';var d=m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');document.documentElement.setAttribute('data-font',localStorage.getItem('gamesnews-font')==='browser'?'browser':'system')}catch(e){}})();`;
 const zhSwapInit = `(function(){try{if(document.documentElement.getAttribute('data-lang')!=='zh')return;var m=document.getElementById('main'),zh=document.getElementById('snapshot-lang-zh');if(!m||!zh)return;var en=document.createElement('template');en.id='snapshot-lang-en';en.setAttribute('data-title',document.title);en.innerHTML=m.innerHTML;m.after(en);m.innerHTML=zh.innerHTML;var t=zh.getAttribute('data-title');if(t)document.title=t;zh.remove()}catch(e){}})();`;
 const escapeAttr = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const speculationRules = JSON.stringify({
@@ -1472,7 +1472,7 @@ async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title
   try {
     const raw = await detailHtml(withLangZh(inputFor(route)));
     const $zh = load(raw);
-    $zh("script, link[rel=modulepreload], link[rel=manifest], meta[name=aihot-release], main meta, main link[rel=canonical]").remove();
+    $zh("script, link[rel=modulepreload], link[rel=manifest], meta[name=gamesnews-release], main meta, main link[rel=canonical]").remove();
     const currentTimeline = timelines.get(route);
     if (currentTimeline) injectTimeline($zh, currentTimeline, route, "zh");
     if (route === "all/" || route.startsWith("all/page/") || route.startsWith("filtered/all/")) {
@@ -1502,8 +1502,8 @@ const isExcludedSitemapRoute = (route: string) =>
   /^items\/[^/]+\/original\/$/.test(route);
 
 await batches([...pages.keys()].sort(), async (route) => {
-  const $ = load(pageMarkup(route)!.replaceAll("__GAMEHOT_ICON_SPRITE__", publicUrl(spritePath)));
-  $("script, link[rel=modulepreload], link[rel=manifest], meta[name=aihot-release]").remove();
+  const $ = load(pageMarkup(route)!.replaceAll("__GAMESNEWS_ICON_SPRITE__", publicUrl(spritePath)));
+  $("script, link[rel=modulepreload], link[rel=manifest], meta[name=gamesnews-release]").remove();
   $("html").attr({ lang: "en", "data-lang": "en" });
   $("head").prepend(`<script>${bootInit}</script>`);
   $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script><script type="speculationrules">${speculationRules}</script>`);

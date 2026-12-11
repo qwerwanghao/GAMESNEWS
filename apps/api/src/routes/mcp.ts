@@ -6,21 +6,21 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { DEPLOYMENT, POLICY, SITE } from "@aihot/site";
-import { PUBLIC_INTERFACE_VERSION } from "@aihot/contracts/http-policy";
-import { MCP_TOOL_NAMES as T, mcpToolName } from "@aihot/contracts/mcp";
-import { PUBLIC_API_CATEGORY_KEYS } from "@aihot/contracts/taxonomy";
-import { isValidDate } from "@aihot/contracts/time";
-import { config } from "@aihot/backend/config";
-import { cachedByKey } from "@aihot/backend/lib/cache";
-import { logError } from "@aihot/backend/lib/log-error";
-import { dailyAnswer, hotAnswer, latestAnswer, periodAnswer, searchAnswer, searchItems, storyAnswer } from "@aihot/backend/publication/agent";
-import { SELECTION } from "@aihot/industry/selection";
-import { v1Items } from "@aihot/backend/publication/v1";
-import { SearchBusyError } from "@aihot/backend/publication/pool";
-import { resolveStory, v1HotTopics, v1Story } from "@aihot/backend/publication/stories";
-import { dailyWithNotes, isPeriodKey, v1Period } from "@aihot/backend/publication/reports";
-import { serverModules } from "@aihot/backend/modules";
+import { DEPLOYMENT, POLICY, SITE } from "@gamesnews/site";
+import { PUBLIC_INTERFACE_VERSION } from "@gamesnews/contracts/http-policy";
+import { MCP_TOOL_NAMES as T, mcpToolName } from "@gamesnews/contracts/mcp";
+import { PUBLIC_API_CATEGORY_KEYS } from "@gamesnews/contracts/taxonomy";
+import { isValidDate } from "@gamesnews/contracts/time";
+import { config } from "@gamesnews/backend/config";
+import { cachedByKey } from "@gamesnews/backend/lib/cache";
+import { logError } from "@gamesnews/backend/lib/log-error";
+import { dailyAnswer, hotAnswer, latestAnswer, periodAnswer, searchAnswer, searchItems, storyAnswer } from "@gamesnews/backend/publication/agent";
+import { SELECTION } from "@gamesnews/industry/selection";
+import { v1Items } from "@gamesnews/backend/publication/v1";
+import { SearchBusyError } from "@gamesnews/backend/publication/pool";
+import { resolveStory, v1HotTopics, v1Story } from "@gamesnews/backend/publication/stories";
+import { dailyWithNotes, isPeriodKey, v1Period } from "@gamesnews/backend/publication/reports";
+import { serverModules } from "@gamesnews/backend/modules";
 
 /** What each tool is for, in the order the instructions name them; the modules' come last. */
 const USES = [

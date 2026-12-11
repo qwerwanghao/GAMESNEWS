@@ -2,15 +2,15 @@
 // button on phones), the phone bar of 精选 and 全部, and search.
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
-import type { SiteLang } from "@aihot/contracts/locale";
-import { categoryLabel, type CategoryKey, type ChannelKey, type SectionKey } from "@aihot/contracts/taxonomy";
-import { SECTIONS, sectionLabel, sectionRule } from "@aihot/industry/sections";
-import { localizeTag } from "@aihot/industry/taxonomy";
-import { SITE } from "@aihot/site";
+import type { SiteLang } from "@gamesnews/contracts/locale";
+import { categoryLabel, type CategoryKey, type ChannelKey, type SectionKey } from "@gamesnews/contracts/taxonomy";
+import { SECTIONS, sectionLabel, sectionRule } from "@gamesnews/industry/sections";
+import { localizeTag } from "@gamesnews/industry/taxonomy";
+import { SITE } from "@gamesnews/site";
 import { IconClose, IconFilter, IconSearch } from "../../components/icons";
 import { PillTabs } from "../../components/ui/Tabs";
 import { ChoiceTick, Sheet, sheetChoice } from "../../components/ui/Sheet";
-import { Wordmark } from "@aihot/site/brand/Logo.tsx";
+import { Wordmark } from "@gamesnews/site/brand/Logo.tsx";
 import { LanguageSwitch } from "../../components/shell/LanguageSwitch";
 import { BarButton, PhoneBar } from "../../components/shell/PhoneBar";
 import { t, useLang } from "../../lib/i18n";

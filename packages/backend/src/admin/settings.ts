@@ -1,9 +1,9 @@
 // Operator settings: about-page QR codes (replaced without a release), notification targets
 // (switching a group on records enabled_at so older content is never back-filled) and per-service
 // request budgets (the circuit breaker paid calls check before sending).
-import type { AdminBudget, AdminNotifyTarget, AdminSettings, BeforeJson } from "@aihot/contracts/admin";
-import { PAID_SERVICES } from "@aihot/contracts/site-config";
-import { PRESETS } from "@aihot/site/models";
+import type { AdminBudget, AdminNotifyTarget, AdminSettings, BeforeJson } from "@gamesnews/contracts/admin";
+import { PAID_SERVICES } from "@gamesnews/contracts/site-config";
+import { PRESETS } from "@gamesnews/site/models";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";

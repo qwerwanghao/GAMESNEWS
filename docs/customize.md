@@ -1,6 +1,6 @@
 # 把它改成你的行业
 
-这份仓库默认运行 GAMEHOT，示范信源覆盖全球 PC、主机和手游，精选规则重点关注发售、版本更新、平台优惠和行业影响。要把它变成“法律热点”“HR 热点”“黄金热点”，要改的东西几乎都在 [`site/`](../site/)（这个站自己的名字、文案、品牌和页面）和 [`industry/`](../industry/)（行业的分类、信源、提示词和门槛）这两个文件夹里，代码基本不用动。
+这份仓库默认运行 GAMESNEWS，示范信源覆盖全球 PC、主机和手游，精选规则重点关注发售、版本更新、平台优惠和行业影响。要把它变成“法律热点”“HR 热点”“黄金热点”，要改的东西几乎都在 [`site/`](../site/)（这个站自己的名字、文案、品牌和页面）和 [`industry/`](../industry/)（行业的分类、信源、提示词和门槛）这两个文件夹里，代码基本不用动。
 
 如果你用 Claude Code、Codex 这类 Agent，可以把下面这段直接发给它，然后回答它的问题：
 
@@ -78,7 +78,7 @@
 
 ## 5. 门槛与校准：`industry/selection.ts`
 
-两次评分之和 ≥ 2 × 门槛才够分（够分的还要过归组时的去重，见 [精选与校准](selection.md)）。GAMEHOT 当前的分级门槛是 T1 60、T1_5 62、T2 64。`classes` 是抬高门槛的信源类别（当前包括单品长线运营官号、平台与开发工具、评测与性能对比，换行业时换成你的类别或删空），`browseFloor` 是浏览“全部动态”的最低分（默认 40）。换了行业和提示词，需要重新校准：
+两次评分之和 ≥ 2 × 门槛才够分（够分的还要过归组时的去重，见 [精选与校准](selection.md)）。GAMESNEWS 当前的分级门槛是 T1 60、T1_5 62、T2 64。`classes` 是抬高门槛的信源类别（当前包括单品长线运营官号、平台与开发工具、评测与性能对比，换行业时换成你的类别或删空），`browseFloor` 是浏览“全部动态”的最低分（默认 40）。换了行业和提示词，需要重新校准：
 
 1. 从你的信源里挑 100–200 条资料，自己标“该选 / 不该选”，存成 `.data/gold.jsonl`（格式见 [精选与校准](selection.md)，`industry/gold.example.jsonl` 有两条示例）。
 2. 运行 `node --env-file=.env scripts/eval-selection.ts --gold .data/gold.jsonl`，看准确率、查准率、查全率，和不同门槛下的结果。
@@ -119,7 +119,7 @@
 ```bash
 npm run typecheck
 DATABASE_URL=postgres://…/myhot_test npm test     # 库名必须以 _test 或 _ci 结尾，数据库账号要能建库
-npm run build -w @aihot/web && npm run test:web
+npm run build -w @gamesnews/web && npm run test:web
 node scripts/smoke.ts --base http://localhost:3000   # 站点跑起来以后
 ```
 

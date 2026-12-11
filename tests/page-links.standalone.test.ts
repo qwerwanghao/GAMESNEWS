@@ -9,9 +9,9 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import * as cheerio from "cheerio";
-import type { SiteItemDetail, StoryDetail } from "@aihot/contracts/site";
-import { beijingDate } from "@aihot/contracts/time";
-import { ITEM_COPY_EN, withSubject } from "@aihot/site";
+import type { SiteItemDetail, StoryDetail } from "@gamesnews/contracts/site";
+import { beijingDate } from "@gamesnews/contracts/time";
+import { ITEM_COPY_EN, withSubject } from "@gamesnews/site";
 import { fakeApi, FIXTURE_AT, itemDetail, startWebServer, type WebServer } from "../apps/web/tests/web-server.ts";
 
 const agent = { slug: "agent", name: "Agent 智能体" };

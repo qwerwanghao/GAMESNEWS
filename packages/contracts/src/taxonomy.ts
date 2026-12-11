@@ -1,9 +1,9 @@
 // Public vocabularies shared by the website, the API and the worker. The categories themselves belong to
 // the industry pack (industry/taxonomy.ts); their keys are external identities (URLs, API, RSS) and never change.
 // How the public API, RSS and MCP differ from the website is the site's (site/site.ts PUBLIC_CATEGORIES).
-import { CATEGORIES, localizeTag } from "@aihot/industry/taxonomy";
-import { SECTION_KEYS, isSectionKey, type SectionKey } from "@aihot/industry/sections";
-import { PUBLIC_CATEGORIES } from "@aihot/site";
+import { CATEGORIES, localizeTag } from "@gamesnews/industry/taxonomy";
+import { SECTION_KEYS, isSectionKey, type SectionKey } from "@gamesnews/industry/sections";
+import { PUBLIC_CATEGORIES } from "@gamesnews/site";
 import type { SiteLang } from "./locale.ts";
 
 export { isSectionKey, localizeTag, SECTION_KEYS };

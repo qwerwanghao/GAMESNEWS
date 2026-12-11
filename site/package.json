@@ -1,5 +1,5 @@
 {
-  "name": "@aihot/site",
+  "name": "@gamesnews/site",
   "private": true,
   "type": "module",
   "sideEffects": false,
@@ -14,6 +14,6 @@
     "./modules/pages": "./modules/pages.ts"
   },
   "dependencies": {
-    "@aihot/game-discovery": "*"
+    "@gamesnews/game-discovery": "*"
   }
 }

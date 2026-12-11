@@ -1,8 +1,8 @@
 // Site navigation in one place: the desktop sidebar's sections and the phone tab bar's tabs, the engine's
 // and the site's modules'.
 import type { ReactNode } from "react";
-import { DEFAULT_LANG, type SiteLang } from "@aihot/contracts/locale";
-import { NAV, subjectAfter, withSubject } from "@aihot/site";
+import { DEFAULT_LANG, type SiteLang } from "@gamesnews/contracts/locale";
+import { NAV, subjectAfter, withSubject } from "@gamesnews/site";
 import { webModules } from "../../site-modules";
 import {
   IconBolt, IconBookmark, IconDoc, IconFlame, IconGrid, IconHeart, IconHistory, IconList, IconMessage, IconPlug, IconUser,

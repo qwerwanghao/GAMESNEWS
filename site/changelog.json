@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-06T09:00",
+  "latestVersion": "2026-12-11T15:15",
   "releases": [
+    {
+      "date": "2026-12-11",
+      "time": "15:15",
+      "kind": "更新",
+      "title": "站点更名为 GAMESNEWS",
+      "titleEn": "The site is now GAMESNEWS",
+      "body": [
+        "中英文站点、分享卡片和订阅统一使用 GAMESNEWS。访问地址和原有 10 份 RSS 订阅地址继续使用 gamesnews.top。",
+        "浏览器从新的存储键读取语言、外观、收藏和阅读状态。动态站的收藏备份仍可通过「收藏」页导入。"
+      ],
+      "bodyEn": [
+        "The English and Chinese editions, share cards, and feeds now use GAMESNEWS. The site and all 10 RSS feed addresses remain on gamesnews.top.",
+        "Language, appearance, bookmarks, and reading history use new browser storage keys. You can still import a bookmark backup on the dynamic site's Saved page."
+      ]
+    },
     {
       "date": "2026-12-06",
       "time": "09:00",
@@ -592,13 +607,13 @@
       "date": "2026-11-14",
       "time": "08:00",
       "kind": "公告",
-      "title": "GAMEHOT 初始版本",
-      "titleEn": "Initial GAMEHOT Release",
+      "title": "GAMESNEWS 初始版本",
+      "titleEn": "Initial GAMESNEWS Release",
       "body": [
         "汇总全球 PC、主机和手游的新作、版本更新、平台优惠与行业动态。"
       ],
       "bodyEn": [
-        "Launched GAMEHOT to track global PC, console, and mobile game releases, updates, platform deals, and industry news."
+        "Launched GAMESNEWS to track global PC, console, and mobile game releases, updates, platform deals, and industry news."
       ]
     }
   ]

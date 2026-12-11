@@ -4,8 +4,8 @@ import { Link, useLocation } from "react-router";
 import { Collapse } from "../../components/ui/Presence";
 import { Sheet } from "../../components/ui/Sheet";
 import { ContentImage } from "../../components/ui/ContentImage";
-import type { SiteLang } from "@aihot/contracts/locale";
-import type { GroupInfo, GroupReport, GroupReportsResponse, TimelineFilters } from "@aihot/contracts/site";
+import type { SiteLang } from "@gamesnews/contracts/locale";
+import type { GroupInfo, GroupReport, GroupReportsResponse, TimelineFilters } from "@gamesnews/contracts/site";
 import { IconArrowUpRight, IconChevronDown, IconChevronRight } from "../../components/icons";
 import { CnSourceBadge } from "../../components/ui/Badge";
 import { monthDayTime } from "../../lib/format";
@@ -27,7 +27,7 @@ const labelOf = (group: GroupInfo, lang: SiteLang) =>
 // The groups left open in each history entry, with what they showed (null: still loading): back from an
 // item finds them open again. In memory for back within the app; in session storage for a page the
 // browser reloaded on back/forward.
-const openGroups = sessionCache<{ savedAt: number; groups: Record<string, GroupReport[] | null> }>("aihot:open-groups:", 30 * 60 * 1000);
+const openGroups = sessionCache<{ savedAt: number; groups: Record<string, GroupReport[] | null> }>("gamesnews:open-groups:", 30 * 60 * 1000);
 
 /** Keeps what an open group shows for its history entry; `undefined` forgets a closed one. */
 function remember(entry: string, key: string, reports: GroupReport[] | null | undefined) {

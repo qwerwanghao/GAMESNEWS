@@ -3,11 +3,11 @@
 import { tag } from './setup.ts';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { sql, closeDb } from '@aihot/backend/db';
-import { stopBoss } from '@aihot/backend/jobs/queue';
-import { publishArticle } from '@aihot/backend/publication/publish';
-import { ledgerEpoch } from '@aihot/backend/publication/v1';
-import { upsertMaterial } from '@aihot/backend/content/materials';
+import { sql, closeDb } from '@gamesnews/backend/db';
+import { stopBoss } from '@gamesnews/backend/jobs/queue';
+import { publishArticle } from '@gamesnews/backend/publication/publish';
+import { ledgerEpoch } from '@gamesnews/backend/publication/v1';
+import { upsertMaterial } from '@gamesnews/backend/content/materials';
 import { buildApp } from '../apps/api/src/app.ts';
 
 const app = await buildApp();

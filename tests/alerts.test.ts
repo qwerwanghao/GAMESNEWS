@@ -3,17 +3,17 @@
 import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
-import { upsertMaterial } from "@aihot/backend/content/materials";
-import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
-import { checkAlerts, collectFindings, providerStops, sendDigest } from "@aihot/backend/operations/alerts";
-import { CAPABILITIES, invalidateModelCache, modelFor, modelRoute, stepsOnService } from "@aihot/backend/editorial/models";
-import { installModules, serverModules } from "@aihot/backend/modules";
-import { MODELS } from "@aihot/backend/providers/llm";
-import { assertAccepted, paidRequest } from "@aihot/backend/providers/receipts";
-import { READER_WORDING } from "@aihot/industry/wording";
-import { resolveDelivery } from "@aihot/backend/notify/deliver";
-import { runsOverview } from "@aihot/backend/admin/runs";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { upsertMaterial } from "@gamesnews/backend/content/materials";
+import { getBoss, stopBoss } from "@gamesnews/backend/jobs/queue";
+import { checkAlerts, collectFindings, providerStops, sendDigest } from "@gamesnews/backend/operations/alerts";
+import { CAPABILITIES, invalidateModelCache, modelFor, modelRoute, stepsOnService } from "@gamesnews/backend/editorial/models";
+import { installModules, serverModules } from "@gamesnews/backend/modules";
+import { MODELS } from "@gamesnews/backend/providers/llm";
+import { assertAccepted, paidRequest } from "@gamesnews/backend/providers/receipts";
+import { READER_WORDING } from "@gamesnews/industry/wording";
+import { resolveDelivery } from "@gamesnews/backend/notify/deliver";
+import { runsOverview } from "@gamesnews/backend/admin/runs";
 
 process.env.COLLECT_ENABLED = "false";
 process.env.MODEL_CALLS_ENABLED = "false";

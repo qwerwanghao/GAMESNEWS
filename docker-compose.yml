@@ -1,6 +1,6 @@
 # docker compose up -d --build     → http://localhost:3000   (the admin is at /admin)
 # docker compose --profile https up -d --build   → HTTPS for SITE_DOMAIN through Caddy
-name: gamehot
+name: gamesnews
 
 x-limits: &limits
   pids_limit: 256
@@ -15,26 +15,26 @@ x-app: &app
   build:
     context: .
     args:
-      AIHOT_RELEASE: ${AIHOT_RELEASE:-dev}
+      GAMESNEWS_RELEASE: ${GAMESNEWS_RELEASE:-dev}
       # Empty by default; set it to switch npm to a mirror (see deploy/release.sh).
       NPM_REGISTRY: ${NPM_REGISTRY:-}
-  image: gamehot-app
+  image: gamesnews-app
   restart: unless-stopped
   init: true
 
 # Create the optional roles and grant them access before configuring their URLs. All three
 # default to the original database/role/password, and should point to the same database.
-x-runtime-url: &runtime-url "${RUNTIME_DATABASE_URL:-postgres://aihot:${POSTGRES_PASSWORD}@db:5432/aihot}"
+x-runtime-url: &runtime-url "${RUNTIME_DATABASE_URL:-postgres://gamesnews:${POSTGRES_PASSWORD}@db:5432/gamesnews}"
 
 x-backend: &backend
   <<: *app
   environment: &backend-env
     NODE_ENV: production
     DATABASE_URL: *runtime-url
-    AIHOT_DATA_DIR: /data
+    GAMESNEWS_DATA_DIR: /data
     SITE_URL: ${SITE_URL:-http://localhost:3000}
-    AIHOT_CREDENTIALS_DIR:
-    AIHOT_ENVIRONMENT:
+    GAMESNEWS_CREDENTIALS_DIR:
+    GAMESNEWS_ENVIRONMENT:
     DATABASE_POOL_MAX:
     LOG_LEVEL:
     IMG_PROXY_SIGN_SECRET:
@@ -70,13 +70,13 @@ services:
     restart: unless-stopped
     mem_limit: 1536m
     environment:
-      POSTGRES_USER: aihot
+      POSTGRES_USER: gamesnews
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is empty: run node scripts/init-env.ts or fill it into .env (docs/deploy.md)}"
-      POSTGRES_DB: aihot
+      POSTGRES_DB: gamesnews
     volumes:
       - db:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U aihot -d aihot"]
+      test: ["CMD-SHELL", "pg_isready -U gamesnews -d gamesnews"]
       interval: 5s
       timeout: 5s
       retries: 30
@@ -88,7 +88,7 @@ services:
     restart: "no"
     environment:
       NODE_ENV: production
-      DATABASE_URL: "${MIGRATION_DATABASE_URL:-postgres://aihot:${POSTGRES_PASSWORD}@db:5432/aihot}"
+      DATABASE_URL: "${MIGRATION_DATABASE_URL:-postgres://gamesnews:${POSTGRES_PASSWORD}@db:5432/gamesnews}"
     depends_on:
       db:
         condition: service_healthy
@@ -97,11 +97,11 @@ services:
   # On-demand release backup client. The scheduled worker's pg_dump uses the same optional role.
   backup:
     <<: *limits
-    image: ${GAMEHOT_BACKUP_IMAGE:-gamehot-app}
+    image: ${GAMESNEWS_BACKUP_IMAGE:-gamesnews-app}
     profiles: ["maintenance"]
     mem_limit: 512m
     environment:
-      DATABASE_URL: "${BACKUP_DATABASE_URL:-postgres://aihot:${POSTGRES_PASSWORD}@db:5432/aihot}"
+      DATABASE_URL: "${BACKUP_DATABASE_URL:-postgres://gamesnews:${POSTGRES_PASSWORD}@db:5432/gamesnews}"
     volumes:
       - data:/data:ro
 
@@ -211,11 +211,11 @@ services:
         - -e
         - |
           import { hostname } from 'node:os';
-          import { closeDb, sql } from '@aihot/backend/db';
+          import { closeDb, sql } from '@gamesnews/backend/db';
           try {
             const [row] = await sql`SELECT value FROM settings WHERE key = 'heartbeat.worker'`;
             const beat = row?.value;
-            process.exitCode = beat?.host === hostname() && beat.release === process.env.AIHOT_RELEASE
+            process.exitCode = beat?.host === hostname() && beat.release === process.env.GAMESNEWS_RELEASE
               && Date.now() - Date.parse(beat.at) < 180_000 ? 0 : 1;
           } finally { await closeDb(); }
       interval: 30s

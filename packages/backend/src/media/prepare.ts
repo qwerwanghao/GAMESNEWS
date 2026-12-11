@@ -2,8 +2,8 @@
 // page ask the image proxy for is fetched and resized once (a first reader otherwise waits seconds
 // for the source site), animations are re-encoded, AVIF variants are made while the original is at
 // hand, and the share image is rendered before the content push makes chat apps fetch it.
-import type { ReportKind } from "@aihot/contracts/site";
-import { AVIF_MODE_SUFFIX } from "@aihot/contracts/site";
+import type { ReportKind } from "@gamesnews/contracts/site";
+import { AVIF_MODE_SUFFIX } from "@gamesnews/contracts/site";
 import { convertAnimated, convertAvif, produceImage } from "./images.ts";
 import { AVIF_MODES } from "./renditions.ts";
 import { loadItemDetail } from "../publication/detail.ts";

@@ -1,8 +1,8 @@
 import { useLoaderData } from "react-router";
-import { pickLocalized, type SiteLang } from "@aihot/contracts/locale";
-import { siteCopy, subjectAfter, withSubject } from "@aihot/site";
+import { pickLocalized, type SiteLang } from "@gamesnews/contracts/locale";
+import { siteCopy, subjectAfter, withSubject } from "@gamesnews/site";
 import type { Route } from "./+types/topics";
-import type { TopicSummary, TopicsResponse } from "@aihot/contracts/site";
+import type { TopicSummary, TopicsResponse } from "@gamesnews/contracts/site";
 import { apiGet, cachedPage } from "../lib/api.server";
 import { metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageReuse } from "../lib/page-reuse";

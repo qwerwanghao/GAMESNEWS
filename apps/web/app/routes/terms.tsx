@@ -1,7 +1,7 @@
 import type { Route } from "./+types/terms";
-import { policyCopy, SITE } from "@aihot/site";
-import copyZh from "@aihot/site/pages/terms.md?raw";
-import copyEn from "@aihot/site/pages/terms.en.md?raw";
+import { policyCopy, SITE } from "@gamesnews/site";
+import copyZh from "@gamesnews/site/pages/terms.md?raw";
+import copyEn from "@gamesnews/site/pages/terms.en.md?raw";
 import { edgeTtl } from "../lib/api.server";
 import { metaLang, t, useDocumentTitle, useLang } from "../lib/i18n";
 import { pageMeta, titled } from "../lib/seo";

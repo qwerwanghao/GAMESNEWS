@@ -110,7 +110,7 @@ test("rollback checks committed history and fails closed on an unrecorded concur
     encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   });
   try {
-    const history = "aihot|42|123.000\n0080_history.sql\n";
+    const history = "gamesnews|42|123.000\n0080_history.sql\n";
     writeFileSync(before, history);
     writeFileSync(after, history);
     assert.match(compare(), /New committed migrations: none/);

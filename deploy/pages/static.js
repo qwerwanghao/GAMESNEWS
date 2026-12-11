@@ -56,9 +56,9 @@
    */
   const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Reading remains available without storage. */ } };
 
-  const savedKey = "gamehot.saved.v1";
-  const readKey = "gamehot.read.v1";
-  const langKey = "gamehot-lang";
+  const savedKey = "gamesnews.saved.v1";
+  const readKey = "gamesnews.read.v1";
+  const langKey = "gamesnews-lang";
   const MAX_READ = 5000;
   const MAX_SAVED = 500;
 
@@ -212,7 +212,7 @@
   function theme(mode) {
     const dark = mode === "dark" || (mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
-    try { localStorage.setItem("gamehot-theme", mode); } catch { /* System theme still works. */ }
+    try { localStorage.setItem("gamesnews-theme", mode); } catch { /* System theme still works. */ }
     document.querySelectorAll('[data-theme-switch], [role="radiogroup"][aria-label="Appearance"], [role="radiogroup"][aria-label="外观"]').forEach((group) => {
       const buttons = [...group.querySelectorAll('[role="radio"]')].filter((el) => el instanceof HTMLElement);
       buttons.forEach((button) => {
@@ -232,17 +232,17 @@
   }
 
   let chosenTheme = "system";
-  try { chosenTheme = localStorage.getItem("gamehot-theme") || "system"; } catch { /* Keep system setting. */ }
+  try { chosenTheme = localStorage.getItem("gamesnews-theme") || "system"; } catch { /* Keep system setting. */ }
   theme(chosenTheme);
   matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
-    try { if ((localStorage.getItem("gamehot-theme") || "system") === "system") theme("system"); } catch { theme("system"); }
+    try { if ((localStorage.getItem("gamesnews-theme") || "system") === "system") theme("system"); } catch { theme("system"); }
   });
 
   /** @param {string} mode */
   function font(mode) {
     const value = mode === "browser" ? "browser" : "system";
     document.documentElement.dataset.font = value;
-    try { localStorage.setItem("gamehot-font", value); } catch { /* Keep the choice for this page. */ }
+    try { localStorage.setItem("gamesnews-font", value); } catch { /* Keep the choice for this page. */ }
     document.querySelectorAll('select[data-font-select], select[aria-label="Font"], select[aria-label="字体"]').forEach((select) => {
       if (!(select instanceof HTMLSelectElement)) return;
       select.value = value;
@@ -263,7 +263,7 @@
   }
 
   let chosenFont = "system";
-  try { chosenFont = localStorage.getItem("gamehot-font") || "system"; } catch { /* Keep default. */ }
+  try { chosenFont = localStorage.getItem("gamesnews-font") || "system"; } catch { /* Keep default. */ }
   font(chosenFont);
   bindFontSelects();
 
@@ -312,7 +312,7 @@
     document.querySelectorAll("aside").forEach((aside) => {
       const isRail = aside.className.includes("w-16");
       const logo = aside.querySelector(':scope > a');
-      if (logo) logo.setAttribute("aria-label", lang === "zh" ? "GAMEHOT 首页" : "GAMEHOT Home");
+      if (logo) logo.setAttribute("aria-label", lang === "zh" ? "GAMESNEWS 首页" : "GAMESNEWS Home");
       const nav = aside.querySelector("nav");
       if (nav) {
         nav.setAttribute("aria-label", lang === "zh" ? "主导航" : "Primary navigation");
@@ -344,9 +344,10 @@
           gh.setAttribute("title", lang === "zh" ? "GitHub 开源" : "GitHub repository");
         });
         aside.querySelectorAll('a').forEach((a) => {
-          const text = (a.textContent || "").trim();
-          if (/^Powered by |^由 .* 驱动$/.test(text)) {
-            a.textContent = lang === "zh" ? "由 AIHOT 驱动" : "Powered by AIHOT";
+          const credit = (a.textContent || "").trim().match(/^(?:Powered by (.+)|由 (.+) 驱动)$/);
+          if (credit) {
+            const provider = credit[1] || credit[2];
+            a.textContent = lang === "zh" ? `由 ${provider} 驱动` : `Powered by ${provider}`;
           }
         });
       }
@@ -1369,7 +1370,7 @@
       setupBackToTop();
       if (document.body.dataset.snapshotView === "search") void searchCollection();
       else if (document.body.dataset.snapshotView === "starred") void collection("starred");
-      window.dispatchEvent(new CustomEvent("gamehot:langchange", { detail: { lang: nextLang } }));
+      window.dispatchEvent(new CustomEvent("gamesnews:langchange", { detail: { lang: nextLang } }));
     };
 
     const doc = /** @type {Document & { startViewTransition?: (cb: () => void) => unknown }} */ (document);

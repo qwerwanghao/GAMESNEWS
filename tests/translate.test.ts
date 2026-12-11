@@ -5,12 +5,12 @@ import { gate, pointModels, Reply, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { after, before, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
-import { upsertMaterial } from "@aihot/backend/content/materials";
-import { translateArticle, translatePending, translateQuotes, importBodyTranslation } from "@aihot/backend/editorial/translate";
-import { stopBoss } from "@aihot/backend/jobs/queue";
-import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
-import { publishArticle } from "@aihot/backend/publication/publish";
+import { closeDb, sql } from "@gamesnews/backend/db";
+import { upsertMaterial } from "@gamesnews/backend/content/materials";
+import { translateArticle, translatePending, translateQuotes, importBodyTranslation } from "@gamesnews/backend/editorial/translate";
+import { stopBoss } from "@gamesnews/backend/jobs/queue";
+import { autoReleaseUnknownReceipts } from "@gamesnews/backend/operations/recover";
+import { publishArticle } from "@gamesnews/backend/publication/publish";
 import { buildApp } from "../apps/api/src/app.ts";
 
 const T = tag();

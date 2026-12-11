@@ -8,10 +8,10 @@
 import { IntentLink } from "../../components/ui/IntentLink";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { DEFAULT_LANG, pickLocalized, type SiteLang } from "@aihot/contracts/locale";
-import { reportName, type ReportCitation, type ReportDetail, type ReportNavigationEntry } from "@aihot/contracts/site";
-import { reportsCopy, seoTitles, siteCopy, subjectAfter, withSubject } from "@aihot/site";
-import { linkMentions, type MentionRun } from "@aihot/contracts/mentions";
+import { DEFAULT_LANG, pickLocalized, type SiteLang } from "@gamesnews/contracts/locale";
+import { reportName, type ReportCitation, type ReportDetail, type ReportNavigationEntry } from "@gamesnews/contracts/site";
+import { reportsCopy, seoTitles, siteCopy, subjectAfter, withSubject } from "@gamesnews/site";
+import { linkMentions, type MentionRun } from "@gamesnews/contracts/mentions";
 import { MentionText } from "../../components/ui/MentionText";
 import { Badge } from "../../components/ui/Badge";
 import { IconArrowLeft, IconArrowRight, IconArrowUpRight } from "../../components/icons";

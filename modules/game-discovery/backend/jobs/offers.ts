@@ -5,12 +5,12 @@ import * as cheerio from "cheerio";
 import type {
   FreeOffer, OffersResponse, SteamHistoricalLow, SteamHistoricalLowDeal, SteamPriceWatch,
 } from "../../contracts.ts";
-import { beijingDate } from "@aihot/contracts/time";
+import { beijingDate } from "@gamesnews/contracts/time";
 import { OFFERS, OFFERS_REGIONS, type OffersRegionConfig, type OffersRegionKey } from "../../offers.ts";
-import { credential } from "@aihot/backend/config";
-import { logError } from "@aihot/backend/lib/log-error";
-import { shutdownSignal } from "@aihot/backend/lib/shutdown";
-import { isNonArticleImage } from "@aihot/backend/lib/image-url";
+import { credential } from "@gamesnews/backend/config";
+import { logError } from "@gamesnews/backend/lib/log-error";
+import { shutdownSignal } from "@gamesnews/backend/lib/shutdown";
+import { isNonArticleImage } from "@gamesnews/backend/lib/image-url";
 import {
   importLegacyOffers, isCurrentFreeOffer, loadOffersSnapshot, updateOffers,
   type OffersSnapshot, type PriceWatchStatus, type RegionalOffersSnapshot,

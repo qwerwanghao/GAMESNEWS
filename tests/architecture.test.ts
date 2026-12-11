@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
-import { closeDb, sql } from "@aihot/backend/db";
+import { closeDb, sql } from "@gamesnews/backend/db";
 
 after(closeDb);
 
@@ -34,7 +34,7 @@ const specifiers = (text: string) => [...text.matchAll(/\b(?:from|import)\s*\(?\
 
 /** A specifier as a path under packages/backend/src (`events/group.ts`), or null outside the backend. */
 function backendPath(file: string, spec: string): string | null {
-  if (spec.startsWith("@aihot/backend/")) return `${spec.slice("@aihot/backend/".length)}.ts`;
+  if (spec.startsWith("@gamesnews/backend/")) return `${spec.slice("@gamesnews/backend/".length)}.ts`;
   if (!spec.startsWith(".")) return null;
   const target = path.posix.relative(BACKEND, path.posix.join(path.posix.dirname(file), spec));
   return target.startsWith("..") ? null : target;
@@ -45,7 +45,7 @@ function violations(files: Array<{ file: string; text: string }>, broken: (file:
 }
 
 test("the web reaches the backend only over HTTP", () => {
-  const found = violations([...sources("apps/web"), ...moduleWeb()], (_file, spec) => spec.startsWith("@aihot/backend") || spec.includes("packages/backend") || spec === "postgres" || spec === "pg-boss");
+  const found = violations([...sources("apps/web"), ...moduleWeb()], (_file, spec) => spec.startsWith("@gamesnews/backend") || spec.includes("packages/backend") || spec === "postgres" || spec === "pg-boss");
   assert.deepEqual(found, [], "apps/web imports backend code; read it through /api/site or /api/admin instead");
 });
 
@@ -190,8 +190,8 @@ test("Beijing time is converted only in contracts/time.ts", () => {
   assert.deepEqual(stale, [], "converts nothing any more or no longer exists: take it off CONVERTS_BEIJING_TIME");
 });
 
-// Workspace packages depend on each other by name: "@aihot/backend" is packages/backend, and a module
-// that imports "@aihot/api" would pull the API's request layer into the worker's start-up. The names are
+// Workspace packages depend on each other by name: "@gamesnews/backend" is packages/backend, and a module
+// that imports "@gamesnews/api" would pull the API's request layer into the worker's start-up. The names are
 // read from package.json, not from the folder layout, so an alias is followed wherever it points.
 interface WorkspacePackage {
   dir: string;
@@ -217,7 +217,7 @@ function workspacePackages(): Map<string, WorkspacePackage> {
 
 // The worker starts by installing the site's server list (site/modules/server.ts), which points at each
 // module's server.ts. Following the declared dependencies from there must never reach an app: a module
-// that imports "@aihot/api" to reuse a request helper pulled the whole API into the worker's start-up and
+// that imports "@gamesnews/api" to reuse a request helper pulled the whole API into the worker's start-up and
 // closed the cycle apps/api → site → modules/<x> → apps/api.
 test("no package the engine or a module loads depends on an app that runs a server", async () => {
   const packages = workspacePackages();
@@ -236,7 +236,7 @@ test("no package the engine or a module loads depends on an app that runs a serv
   };
   const found = [...packages]
     .filter(([, p]) => p.dir.startsWith("packages/") || p.dir.startsWith("modules/"))
-    .flatMap(([name]) => [...reached(name)].filter((dep) => apps.has(dep) && dep !== "@aihot/web").map((dep) => `${name} → … → ${dep}`));
+    .flatMap(([name]) => [...reached(name)].filter((dep) => apps.has(dep) && dep !== "@gamesnews/web").map((dep) => `${name} → … → ${dep}`));
   assert.deepEqual(found, [], "move what it needs into packages/: a package below the apps must not load an app's server");
 });
 
@@ -251,8 +251,8 @@ test("a package declares every workspace package it imports", () => {
     if (pkg.dir === "site" || pkg.dir === "industry") continue;
     const declared = new Set(pkg.deps);
     for (const { file, text } of sources(pkg.dir)) {
-      for (const spec of specifiers(text).filter((spec) => spec.startsWith("@aihot/"))) {
-        const target = `@aihot/${spec.slice("@aihot/".length).split("/")[0]!}`;
+      for (const spec of specifiers(text).filter((spec) => spec.startsWith("@gamesnews/"))) {
+        const target = `@gamesnews/${spec.slice("@gamesnews/".length).split("/")[0]!}`;
         if (packages.has(target) && target !== name && !declared.has(target)) found.push(`${file} imports ${target}`);
       }
     }
@@ -269,7 +269,7 @@ test("modules do not import other modules", () => {
       const target = path.posix.join(path.posix.dirname(file), spec).split("/");
       return target[0] === "modules" && target[1] !== owner;
     }
-    const target = /^@aihot\/([^/]+)/.exec(spec)?.[1];
+    const target = /^@gamesnews\/([^/]+)/.exec(spec)?.[1];
     return !!target && installed.includes(target) && target !== owner;
   });
   assert.deepEqual(found, [], "compose modules in site/modules instead of importing their implementation");
@@ -322,7 +322,7 @@ test("scripts read the reduced-motion preference only through lib/motion.ts", ()
 });
 
 test("a gray page is the admin's alone: its loader goes through grayGet and answers with GRAY_HEADERS", async () => {
-  const { MODULES } = await import("@aihot/site/modules");
+  const { MODULES } = await import("@gamesnews/site/modules");
   const gray = MODULES.flatMap((m) => (m.pages ?? []).flatMap((p) => ("layout" in p ? p.pages : [p])).filter((p) => p.gray).map((p) => `modules/${m.name}/${p.file}`));
   for (const file of gray) {
     const text = readFileSync(path.join(ROOT, file), "utf8");

@@ -284,7 +284,7 @@ test("LanguageSwitch toggles EN <-> ZH across desktop, tablet rail, and mobile, 
     await pill.getByRole("radio", { name: "中文", exact: true }).click();
     await expect(desktop.locator("html")).toHaveAttribute("lang", "zh-CN");
     await expect(desktop.locator("html")).toHaveAttribute("data-lang", "zh");
-    assert.equal(await desktop.evaluate(() => localStorage.getItem("gamehot-lang")), "zh");
+    assert.equal(await desktop.evaluate(() => localStorage.getItem("gamesnews-lang")), "zh");
     for (const label of ["精选", "全部游戏动态", "热点榜", "游戏日报", "排行榜", "游戏推荐", "喜加一", "主题", "收藏"]) {
       await expect(desktop.locator('aside nav[aria-label="主导航"]').getByRole("link", { name: label, exact: true })).toBeVisible();
     }
@@ -320,7 +320,7 @@ test("LanguageSwitch toggles EN <-> ZH across desktop, tablet rail, and mobile, 
     await pill.getByRole("radio", { name: "English", exact: true }).click();
     await expect(queryPage.locator("html")).toHaveAttribute("lang", "en");
     assert.equal(await queryPage.evaluate(() => new URLSearchParams(location.search).has("lang")), false);
-    assert.equal(await queryPage.evaluate(() => localStorage.getItem("gamehot-lang")), "en");
+    assert.equal(await queryPage.evaluate(() => localStorage.getItem("gamesnews-lang")), "en");
     await queryPage.reload();
     await expect(queryPage.locator("html")).toHaveAttribute("lang", "en");
   } finally {

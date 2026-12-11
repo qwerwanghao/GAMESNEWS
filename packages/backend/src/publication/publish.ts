@@ -1,9 +1,9 @@
 // Publishing: derive the public projection of one article from its material, the latest judgement,
 // manual overrides and grouping, then record selected-set changes in the sync ledger.
 // Rebuilding only re-reads stored results; it never calls a model.
-import { CATEGORY_LABELS_EN, feedCategoryLabel, isCategoryKey, toPublicApiCategory } from "@aihot/contracts/taxonomy";
-import { ENTITIES, TAG_LABELS_EN } from "@aihot/industry/taxonomy";
-import { SITE } from "@aihot/site";
+import { CATEGORY_LABELS_EN, feedCategoryLabel, isCategoryKey, toPublicApiCategory } from "@gamesnews/contracts/taxonomy";
+import { ENTITIES, TAG_LABELS_EN } from "@gamesnews/industry/taxonomy";
+import { SITE } from "@gamesnews/site";
 import { one, sql, type Tx } from "../db.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { collapseWhitespace, isChineseText } from "../lib/text.ts";
@@ -142,21 +142,21 @@ export function v1Payload(p: {
   articleId: string; title: string; originalTitle: string | null; summary: string | null; sourceName: string; url: string;
   publishedAt: Date | null; discoveredAt: Date; category: string | null; score: number | null; selected: boolean; reason: string | null;
 }): V1ItemPayload {
-  const aihot = itemUrl(p.articleId);
+  const readerUrl = itemUrl(p.articleId);
   return {
     id: p.articleId,
     title: p.title,
     originalTitle: p.originalTitle,
     summary: p.summary,
     source: { name: p.sourceName },
-    links: { aihot, original: p.url },
+    links: { aihot: readerUrl, original: p.url },
     publishedAt: p.publishedAt ? p.publishedAt.toISOString() : null,
     discoveredAt: p.discoveredAt.toISOString(),
     category: toPublicApiCategory(p.category),
     score: p.score === null ? null : Math.round(p.score),
     selected: p.selected,
     reason: p.selected ? p.reason : null,
-    attribution: { name: SITE.name, url: aihot },
+    attribution: { name: SITE.name, url: readerUrl },
   };
 }
 

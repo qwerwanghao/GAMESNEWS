@@ -1,8 +1,8 @@
 // Render additional selected-feed rows and date headers with the original components.
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
-import type { SiteLang } from "@aihot/contracts/locale";
-import type { TimelineCard, TimelineFilters } from "@aihot/contracts/site";
+import type { SiteLang } from "@gamesnews/contracts/locale";
+import type { TimelineCard, TimelineFilters } from "@gamesnews/contracts/site";
 import { DayHeader, TimelineSlot } from "../../apps/web/app/features/feed/Timeline";
 import { FeedItem } from "../../apps/web/app/features/feed/FeedItem";
 import { ToggleChip } from "../../apps/web/app/components/ui/Controls";

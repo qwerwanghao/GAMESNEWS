@@ -1,5 +1,5 @@
 // The same attributed image projection for news, games, citations and saved items.
-import type { ImageView } from "@aihot/contracts/site";
+import type { ImageView } from "@gamesnews/contracts/site";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
 import { isNonArticleImage } from "../lib/image-url.ts";
 

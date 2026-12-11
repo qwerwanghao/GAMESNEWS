@@ -5,10 +5,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import sharp from "sharp";
-import { resizeImage } from "@aihot/backend/media/images";
-import { config } from "@aihot/backend/config";
-import { verifyCardImage } from "@aihot/backend/content/card-image";
-import { toFeedItemSummary, toItemSummary, type ItemRow } from "@aihot/backend/publication/items";
+import { resizeImage } from "@gamesnews/backend/media/images";
+import { config } from "@gamesnews/backend/config";
+import { verifyCardImage } from "@gamesnews/backend/content/card-image";
+import { toFeedItemSummary, toItemSummary, type ItemRow } from "@gamesnews/backend/publication/items";
 
 const at = new Date("2026-11-17T00:00:00Z");
 const row = {
@@ -25,11 +25,11 @@ test("a summary-only article keeps its attributed picture on cards and details w
   for (const item of [toItemSummary(row), toFeedItemSummary(row)]) {
     const image = (item as typeof item & { image?: { url: string; srcSet?: string; alt: string | null; sourceUrl: string } }).image;
     assert.ok(image, "the ordinary news picture is projected");
-    assert.equal(new URL(image.url, "https://gamehot.example").searchParams.get("u"), row.card_image.url);
+    assert.equal(new URL(image.url, "https://gamesnews.example").searchParams.get("u"), row.card_image.url);
     assert.ok(image.srcSet, "cards have responsive source candidates");
     const candidates = image.srcSet.split(", ").map(candidate => {
       const [url, width] = candidate.split(" ");
-      return [new URL(url!, "https://gamehot.example").searchParams.get("mode"), width];
+      return [new URL(url!, "https://gamesnews.example").searchParams.get("mode"), width];
     });
     assert.deepEqual(candidates, [["card", "336w"], ["card-480", "480w"], ["thumb", "720w"], ["image-1200", "1200w"], ["full", "1600w"]],
       "shared card/detail images must offer enough pixels for wide and high-DPI displays");
@@ -71,9 +71,9 @@ test("image validation counts fetched bytes and refuses further requests when th
     const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/image`;
     const code = `
       import assert from "node:assert/strict";
-      import { config } from "@aihot/backend/config";
-      import { verifyCardImage } from "@aihot/backend/content/card-image";
-      import { ImageBudgetExceeded } from "@aihot/backend/media/images";
+      import { config } from "@gamesnews/backend/config";
+      import { verifyCardImage } from "@gamesnews/backend/content/card-image";
+      import { ImageBudgetExceeded } from "@gamesnews/backend/media/images";
       config.allowPrivateNetworkFetch = true;
       assert.equal(await verifyCardImage(${JSON.stringify(url)}), null);
       await assert.rejects(verifyCardImage(${JSON.stringify(url)}), ImageBudgetExceeded);

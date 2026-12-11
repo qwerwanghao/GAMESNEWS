@@ -1,6 +1,6 @@
 import { Link } from "react-router";
-import { pickLocalized } from "@aihot/contracts/locale";
-import type { HotStripEntry } from "@aihot/contracts/site";
+import { pickLocalized } from "@gamesnews/contracts/locale";
+import type { HotStripEntry } from "@gamesnews/contracts/site";
 import { IconArrowRight, IconMinus, IconTrendDown, IconTrendUp } from "../../components/icons";
 import { Faces } from "../hot/Faces";
 import { ContentImage } from "../../components/ui/ContentImage";

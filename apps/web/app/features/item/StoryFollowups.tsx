@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import type { StoryFollowup, StoryFollowupsResponse, StoryRef } from "@aihot/contracts/site";
+import type { StoryFollowup, StoryFollowupsResponse, StoryRef } from "@gamesnews/contracts/site";
 import { MoreLink } from "../../components/ui/Page";
 import { relativeTime } from "../../lib/format";
 import { itemTitle, t, useLang } from "../../lib/i18n";

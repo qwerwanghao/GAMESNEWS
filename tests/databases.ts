@@ -17,8 +17,8 @@ import postgres from "postgres";
 const template = new URL(process.env.DATABASE_URL!);
 const name = decodeURIComponent(template.pathname.slice(1));
 const suffix = name.slice(name.lastIndexOf("_") + 1);
-const runId = process.env.AIHOT_TEST_RUN_ID;
-const prefix = (id: string) => `gamehot_test_${id}_`;
+const runId = process.env.GAMESNEWS_TEST_RUN_ID;
+const prefix = (id: string) => `gamesnews_test_${id}_`;
 const templateName = (id: string) => `${prefix(id)}template_${suffix}`;
 
 function urlOf(database: string) {
@@ -46,7 +46,7 @@ const dropCopies = (id: string) =>
 
 export async function globalSetup() {
   const id = randomBytes(12).toString("hex");
-  process.env.AIHOT_TEST_RUN_ID = id;
+  process.env.GAMESNEWS_TEST_RUN_ID = id;
   const source = templateName(id);
   await onServer((db) => db`CREATE DATABASE ${db(source)}`);
   try {
@@ -60,11 +60,11 @@ export async function globalSetup() {
 }
 
 // Each file's scratch folder is named after the runner, so a run removes only its own leftovers.
-const scratchPrefix = (runner: number) => `aihot-test-${runner}-`;
+const scratchPrefix = (runner: number) => `gamesnews-test-${runner}-`;
 
 export async function globalTeardown() {
   try {
-    if (process.env.AIHOT_TEST_RUN_ID) await dropCopies(process.env.AIHOT_TEST_RUN_ID);
+    if (process.env.GAMESNEWS_TEST_RUN_ID) await dropCopies(process.env.GAMESNEWS_TEST_RUN_ID);
   } finally {
     for (const entry of readdirSync(tmpdir())) {
       if (entry.startsWith(scratchPrefix(process.pid))) rmSync(path.join(tmpdir(), entry), { recursive: true, force: true }); // a crashed file's
@@ -83,7 +83,7 @@ if (process.env.NODE_TEST_CONTEXT && isMainThread) {
     process.env.DATABASE_URL = urlOf(copy);
     const scratch = mkdtempSync(path.join(tmpdir(), scratchPrefix(process.ppid)));
     for (const dir of ["data", "tmp"]) mkdirSync(path.join(scratch, dir));
-    process.env.AIHOT_DATA_DIR = path.join(scratch, "data");
+    process.env.GAMESNEWS_DATA_DIR = path.join(scratch, "data");
     process.env.TMPDIR = path.join(scratch, "tmp"); // os.tmpdir(): whatever the file creates goes with it
     process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
   }

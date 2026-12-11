@@ -1,9 +1,9 @@
 import './setup.ts';
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { closeDb, sql } from '@aihot/backend/db';
-import { latestHotRanking } from '@aihot/backend/publication/hot';
-import { loadSiteStats } from '@aihot/backend/publication/stats';
+import { closeDb, sql } from '@gamesnews/backend/db';
+import { latestHotRanking } from '@gamesnews/backend/publication/hot';
+import { loadSiteStats } from '@gamesnews/backend/publication/stats';
 
 after(closeDb);
 

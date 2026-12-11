@@ -7,10 +7,10 @@
 // independent participants, first-hand), and the first one leads. Sections are the industry pack's
 // (industry/taxonomy.ts CATEGORIES). A thin issue's highlights are filled from the window's best reports it
 // left out (dailyPicks).
-import { addDays } from "@aihot/contracts/time";
-import { SECTION_LABELS_EN } from "@aihot/contracts/taxonomy";
-import { SELECTION } from "@aihot/industry/selection";
-import { CATEGORIES } from "@aihot/industry/taxonomy";
+import { addDays } from "@gamesnews/contracts/time";
+import { SECTION_LABELS_EN } from "@gamesnews/contracts/taxonomy";
+import { SELECTION } from "@gamesnews/industry/selection";
+import { CATEGORIES } from "@gamesnews/industry/taxonomy";
 import { sql } from "../db.ts";
 import { currentSignals } from "../events/hot.ts";
 import { pickRepresentative, representativePriority, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity } from "../publication/representative.ts";

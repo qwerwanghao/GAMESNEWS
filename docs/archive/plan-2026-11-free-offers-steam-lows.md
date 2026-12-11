@@ -1,4 +1,4 @@
-# GAMEHOT 免费领取来源收敛与 Steam 史低覆盖修正（历史阶段归档）
+# GAMESNEWS 免费领取来源收敛与 Steam 史低覆盖修正（历史阶段归档）
 
 - 日期：2026-11-18（北京时间）；2026-11-25 归档同步现行口径。
 - 状态：**历史实施文档（已归档）。** 后续 `dc438b9` 已将 `/freebies/steam` 收敛为「按国区热销顺序最多 100 款、每页 20 款、最多 5 页」（不再是下文中所述的 1,000 款 / 10 页）；独立 20 大类型 `/rankings` 与 10 套 `/picks` 已上线；2026-11-25 完成 Steam 官方限时 `-100%` 永久入库只读实测并作为第二个官方来源接入 `/freebies`。
@@ -317,10 +317,10 @@
 - 生产快照清理：dry-run/apply/再 dry-run 分别删除 3 项 PS Plus、0 项 GamerPower 和 2 条来源状态；剩余 2 项 Epic、1 条来源状态；Steam 58 条当前价和 61 条历史未变。
 - 生产读回：`/api/health` release 为 `595c2e6`，`/api/site/offers` 为 free 2 / steam 9 / steamLows 1000 / steamLowTotal 3735；`/freebies` 不再出现 PlayStation 或 PS Plus，保留 GamerPower 外链；`/freebies/steam?page=2` 为 200。
 - 静态导出测试快照：`freebies/steam/` 及 `page/2` 至 `page/10` 均生成，逐页 100 条当前史低，分页链接指向静态路径；第 1 页含 100 条当前史低 + 9 条热门跟踪，图片已落盘；免费页不含 PS Plus，GamerPower 外链保留。
-- Pages 发布：`gamehot-pages` 主分支为 `f63a6b6`，Pages build/deploy 成功；公开缓存绕过页显示“全站共 3735 款，展示降幅最大的 1000 款”，免费页不含 PlayStation/PS Plus，保留 GamerPower 外链；`freebies/steam/page/2/` 为 200。
-- 发布后定时器 `gamehot-pages.timer` 已恢复为每 30 分钟运行。
+- Pages 发布：`gamesnews-pages` 主分支为 `f63a6b6`，Pages build/deploy 成功；公开缓存绕过页显示“全站共 3735 款，展示降幅最大的 1000 款”，免费页不含 PlayStation/PS Plus，保留 GamerPower 外链；`freebies/steam/page/2/` 为 200。
+- 发布后定时器 `gamesnews-pages.timer` 已恢复为每 30 分钟运行。
 - 首次 GitHub Actions 运行在 “Browser test engines” 的 apt/Playwright 安装阶段撞到工作流 25 分钟上限被取消（不是测试失败）；重跑后同一 commit `595c2e6` 的 CI 已成功，Web、后端与 smoke 均通过。
-- 部署：候选镜像从 commit `595c2e6` 构建，变更文件 SHA-256 与 Git archive 一致；回滚镜像 `gamehot-app:rollback-pre-595c2e6...` 与数据库/数据卷备份已保留。Pages 发布与定时器恢复状态见最终回读。
+- 部署：候选镜像从 commit `595c2e6` 构建，变更文件 SHA-256 与 Git archive 一致；回滚镜像 `gamesnews-app:rollback-pre-595c2e6...` 与数据库/数据卷备份已保留。Pages 发布与定时器恢复状态见最终回读。
 
 ## 8. 验收标准
 
@@ -344,7 +344,7 @@
 
 - `npm run typecheck` 通过。
 - `DATABASE_URL=postgres://127.0.0.1:5432/<name>_test npm test` 通过（库名以 `_test` 结尾）。
-- `npm run build -w @aihot/web && npm run test:web` 通过。
+- `npm run build -w @gamesnews/web && npm run test:web` 通过。
 - `node scripts/smoke.ts --base http://localhost:3000` 通过。
 - 真实 Pages 快照在 1440 桌面和 390 手机：无坏图、无横向溢出、分页链接可用、搜索/收藏不回归。
 - `git diff --check` 通过；提交前检查没有密钥、没有 `.env`、没有 `.data/`。

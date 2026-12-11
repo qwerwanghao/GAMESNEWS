@@ -1,16 +1,16 @@
 // Public API v1 (long-term). Field shapes follow the OpenAPI document at /openapi-v1.json (the paths stay
 // /api/v1); each operation's query parameters and Cache-Control are listed in V1_OPERATIONS.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { PUBLIC_API_CATEGORY_KEYS, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
-import { config } from "@aihot/backend/config";
-import { InvalidCursorError } from "@aihot/backend/lib/cursor";
-import { SearchBusyError } from "@aihot/backend/publication/pool";
-import { selectedChanges, selectedSnapshot, SnapshotRequiredError, v1Items } from "@aihot/backend/publication/v1";
-import { resolveStory, v1HotTopics, v1Story } from "@aihot/backend/publication/stories";
-import { isPeriodKey, v1Dailies, v1Daily, v1Period, v1Periods } from "@aihot/backend/publication/reports";
-import { isValidDate } from "@aihot/contracts/time";
-import { requestNotice } from "@aihot/backend/modules";
-import { applyPublicHeaders, QueryError, sendJsonWithNotice, sendJsonWithEtag, sendProblem, strictQuery } from "@aihot/backend/http/respond";
+import { PUBLIC_API_CATEGORY_KEYS, type PublicApiCategoryKey } from "@gamesnews/contracts/taxonomy";
+import { config } from "@gamesnews/backend/config";
+import { InvalidCursorError } from "@gamesnews/backend/lib/cursor";
+import { SearchBusyError } from "@gamesnews/backend/publication/pool";
+import { selectedChanges, selectedSnapshot, SnapshotRequiredError, v1Items } from "@gamesnews/backend/publication/v1";
+import { resolveStory, v1HotTopics, v1Story } from "@gamesnews/backend/publication/stories";
+import { isPeriodKey, v1Dailies, v1Daily, v1Period, v1Periods } from "@gamesnews/backend/publication/reports";
+import { isValidDate } from "@gamesnews/contracts/time";
+import { requestNotice } from "@gamesnews/backend/modules";
+import { applyPublicHeaders, QueryError, sendJsonWithNotice, sendJsonWithEtag, sendProblem, strictQuery } from "@gamesnews/backend/http/respond";
 
 type Handler = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 

@@ -7,8 +7,8 @@ import { isMainThread } from "node:worker_threads";
 
 process.env.DATABASE_URL = "postgres://unreachable@127.0.0.1:1/standalone_test";
 if (isMainThread) {
-  const data = mkdtempSync(path.join(tmpdir(), "gamehot-standalone-"));
-  process.env.AIHOT_DATA_DIR = data;
+  const data = mkdtempSync(path.join(tmpdir(), "gamesnews-standalone-"));
+  process.env.GAMESNEWS_DATA_DIR = data;
   process.on("exit", () => rmSync(data, { recursive: true, force: true }));
 }
 await import("./setup.ts");

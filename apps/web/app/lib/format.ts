@@ -1,5 +1,5 @@
-import { DEFAULT_LANG, type SiteLang } from "@aihot/contracts/locale";
-import { beijingDate, beijingTime, beijingWeekdayShort, monthDay as engineMonthDay } from "@aihot/contracts/time";
+import { DEFAULT_LANG, type SiteLang } from "@gamesnews/contracts/locale";
+import { beijingDate, beijingTime, beijingWeekdayShort, monthDay as engineMonthDay } from "@gamesnews/contracts/time";
 
 /**
  * Formats a calendar date (YYYY-MM-DD) for the active language, adding the year when it differs from `now` (Beijing).
