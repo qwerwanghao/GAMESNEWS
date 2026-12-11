@@ -4,7 +4,7 @@
 
 GAMEHOT 基于 [AIHOT](https://github.com/KKKKhazix/AIHOT) 开源框架，覆盖全球 PC、主机和手游。它从平台、厂商公告和游戏媒体采集公开信息，通过模型筛选、评分与撰写摘要，将同一事件的多篇报道归组，生成热点与报告。
 
-[访问 GAMEHOT](https://qwerwanghao.github.io/gamehot-pages/) · [English](README.en.md) · [上游 AIHOT](https://github.com/KKKKhazix/AIHOT)
+[访问 GAMEHOT](https://gamesnews.top/) · [English](README.en.md) · [上游 AIHOT](https://github.com/KKKKhazix/AIHOT)
 
 ## 读什么
 
@@ -21,7 +21,7 @@ GAMEHOT 基于 [AIHOT](https://github.com/KKKKhazix/AIHOT) 开源框架，覆盖
 | 位置 | 用途 |
 | --- | --- |
 | 本仓库 `qwerwanghao/GAMEHOT` | 私有源码仓库：应用、行业配置、采集与 Pages 导出代码。需要获授权才能访问。 |
-| [`qwerwanghao/gamehot-pages`](https://github.com/qwerwanghao/gamehot-pages) | 公开的静态快照输出仓库，用于 GitHub Pages 阅读；不是源码开发仓库。 |
+| [`qwerwanghao/gamehot-pages`](https://github.com/qwerwanghao/gamehot-pages) | 公开的静态快照输出仓库，用于 GitHub Pages（<https://gamesnews.top/>）阅读；不是源码开发仓库。 |
 
 动态站由 Web、API、worker 和 PostgreSQL 组成，负责采集、处理、后台管理和公开接口。当前读者站是 Ubuntu 定时导出并推送的 GitHub Pages 静态快照，**不是**完整的动态站：采集、模型、数据库和管理后台留在服务器上；收藏和阅读状态保存在各自的浏览器。静态站部分交互使用独立脚本和打包组件，功能仍在逐步完善，不能默认与上游或动态站完全一致。
 

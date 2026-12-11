@@ -39,7 +39,9 @@
   const root = rootMeta instanceof HTMLMetaElement ? rootMeta.content : "";
   if (!root) return;
   const url = (part = "") => new URL(part, root).href;
-  const rootPathname = new URL(root).pathname;
+  const rootUrl = new URL(root);
+  const rootOrigin = rootUrl.origin;
+  const rootPathname = rootUrl.pathname;
 
   /**
    * @template T
@@ -293,9 +295,9 @@
   /** @param {HTMLAnchorElement} link @returns {string | null} */
   function relativeSnapshotRoute(link) {
     try {
-      const pathname = new URL(link.href, root).pathname;
-      if (!pathname.startsWith(rootPathname)) return null;
-      return pathname.slice(rootPathname.length);
+      const parsed = new URL(link.href, root);
+      if (parsed.origin !== rootOrigin || !parsed.pathname.startsWith(rootPathname)) return null;
+      return parsed.pathname.slice(rootPathname.length);
     } catch { return null; }
   }
 
@@ -423,7 +425,9 @@
 
   /** @param {URL} current */
   function feedLocation(current) {
-    const path = current.pathname.slice(rootPathname.length);
+    const path = current.pathname.startsWith(rootPathname)
+      ? current.pathname.slice(rootPathname.length)
+      : current.pathname.replace(/^\/+/, "");
     const filtered = path.match(/^filtered\/(all|selected)\/([^/]+)\//);
     const params = new URLSearchParams();
     for (const name of ["channel", "category", "section", "tag", "q"]) {

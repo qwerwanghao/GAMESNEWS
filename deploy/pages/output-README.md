@@ -2,7 +2,7 @@
 
 **Gaming news worth your time. / 值得关注的游戏动态。**
 
-[Open GAMEHOT / 打开 GAMEHOT](https://qwerwanghao.github.io/gamehot-pages/)
+[Open GAMEHOT / 打开 GAMEHOT](https://gamesnews.top/)
 
 GAMEHOT is a bilingual (English default / 中文) gaming news site covering global PC, console, and mobile releases, updates, deals & subscriptions, hardware, and industry events from first-party announcements and gaming media. Use the in-site `EN / 中文` switcher to switch languages at any time.
 
@@ -18,7 +18,7 @@ Reports and summaries are generated from public sources; verify release timing, 
 
 ## About This Repository / 关于本仓库
 
-This repository hosts the generated static snapshot of [GAMEHOT](https://qwerwanghao.github.io/gamehot-pages/). It is a **published build artifact, not the source repository** — collection, AI processing, PostgreSQL storage, and admin tools run elsewhere and publish snapshots here periodically. Do not edit generated files directly, as the next snapshot will overwrite them.
+This repository hosts the generated static snapshot of [GAMEHOT](https://gamesnews.top/). It is a **published build artifact, not the source repository** — collection, AI processing, PostgreSQL storage, and admin tools run elsewhere and publish snapshots here periodically. Do not edit generated files directly, as the next snapshot will overwrite them.
 
 ## Attribution / 来源与致谢
 

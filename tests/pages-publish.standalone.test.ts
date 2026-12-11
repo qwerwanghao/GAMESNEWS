@@ -1631,3 +1631,370 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots.txt, sitemap.xml, 10 RSS feeds, and root-safe Playwright E2E", async () => {
+  const customRoot = "https://gamesnews.top/";
+  const sidebarAndShell = `
+    <aside><a href="/" aria-label="GAMEHOT Home">Logo</a><nav aria-label="Primary navigation"><div><div>Content</div><div><a href="/"><span>Featured</span></a><a href="/all"><span>All News</span></a><a href="/hot"><span>Hot</span></a><a href="/daily"><span>Daily</span></a><a href="https://github.com/qwerwanghao/GAMEHOT"><span>Source Repo</span></a><a href="https://example.org/"><span>External Home</span></a></div></div></nav>
+      <div data-lang-switch="pill" role="radiogroup" aria-label="Language"><span aria-hidden="true"></span><button type="button" role="radio" data-lang-choice="en" aria-checked="true">EN</button><button type="button" role="radio" data-lang-choice="zh" aria-checked="false">中文</button></div>
+      <div data-theme-switch="" role="radiogroup" aria-label="Appearance"><span aria-hidden="true"></span><button type="button" role="radio" data-theme-choice="dark" title="Dark"><span class="sr-only">Dark</span></button><button type="button" role="radio" data-theme-choice="system" title="Auto"><span class="sr-only">Auto</span></button><button type="button" role="radio" data-theme-choice="light" title="Light"><span class="sr-only">Light</span></button></div>
+    </aside>`;
+  const enMainHome = `<h1>Featured Gaming News</h1><a href="/items/bi-1">Elden Ring Nightreign Launches Co-op Update</a><a href="/topics/steam">Steam Topic</a><a href="/topics/secret-noindex">Hidden Topic</a><a href="/items/bi-1/original">Original Text</a>`;
+  const zhMainHome = `<h1>精选游戏动态</h1><a href="/items/bi-1">《艾尔登法环：黑夜君临》多人合作更新上线</a><a href="/topics/steam">Steam 专题</a>`;
+  const allEn = `<h1>All News</h1><nav aria-label="Filter"><a href="/all">All</a><a href="/all?section=releases">Releases</a></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="Filter">Filter</button><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>Dec 8</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">Elden Ring Nightreign Launches Co-op Update</a></article></li></ol></section></div>`;
+  const allZh = `<h1>全部游戏动态</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?section=releases">新作发售</a></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button><div data-feed-list="" class="transition-opacity"><section aria-label="2026-12-08"><div><h2>12月8日</h2><span class="num">1</span></div><ol><li><article data-item-id="bi-1"><a href="/items/bi-1">《艾尔登法环：黑夜君临》多人合作更新上线</a></article></li></ol></section></div>`;
+  const releasesEn = `<h1>Releases</h1><nav aria-label="Filter"><a href="/all">All</a><a href="/all?section=releases">Releases</a><a href="/all?channel=firstParty">Official</a></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="Filter">Filter</button><div data-feed-list="" class="transition-opacity"></div>`;
+  const releasesZh = `<h1>新作发售</h1><nav aria-label="筛选"><a href="/all">全部</a><a href="/all?section=releases">新作发售</a><a href="/all?channel=firstParty">官方公告</a></nav><form role="search"><input id="site-search" name="q"></form><button type="button" aria-label="筛选">筛选</button><div data-feed-list="" class="transition-opacity"></div>`;
+  const feedPaths = [
+    "feed.xml", "feed/all.xml", "feed/daily.xml", "feed/weekly.xml", "feed/monthly.xml",
+    "feed/zh.xml", "feed/zh/all.xml", "feed/zh/daily.xml", "feed/zh/weekly.xml", "feed/zh/monthly.xml",
+  ];
+  const makeFeed = (self: string) => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>GAMEHOT</title><link>http://127.0.0.1:3000/</link><atom:link href="http://127.0.0.1:3000/${self}" rel="self" type="application/rss+xml"/><item><title>Entry</title><link>http://127.0.0.1:3000/items/bi-1</link><guid>bi-1</guid><description>Summary</description></item></channel></rss>`;
+  const date = "2026-12-08T10:00:00Z";
+  const pool = [{
+    id: "bi-1",
+    title: "《艾尔登法环：黑夜君临》多人合作更新上线",
+    titleEn: "Elden Ring Nightreign Launches Co-op Update",
+    summary: "支持三人联机挑战新 Boss。",
+    summaryEn: "Adds three-player co-op matchmaking and new bosses.",
+    reason: "热门联机动作更新",
+    reasonEn: "Major co-op mode update",
+    sourceLanguage: "zh",
+    category: "game-releases",
+    tags: ["游戏发售", "Steam"],
+    publishedAt: date,
+    timelineAt: date,
+    source: { name: "机核 GCORES" },
+    selected: true,
+    channel: "news",
+  }];
+
+  const directory = await mkdtemp(path.join(tmpdir(), "gamehot-root-domain-pages-"));
+  const output = path.join(directory, "snapshot");
+  const server = createServer((req, res) => {
+    const u = new URL(req.url!, "http://127.0.0.1");
+    if (u.pathname === "/assets/site.css") { res.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
+    if (u.pathname === "/og/site.png") { res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])); return; }
+    if (u.pathname.startsWith("/feed")) {
+      const f = feedPaths.find((p) => `/${p}` === u.pathname);
+      if (f) res.writeHead(200, { "content-type": "application/rss+xml" }).end(makeFeed(f));
+      else res.writeHead(404).end();
+      return;
+    }
+    if (u.pathname.startsWith("/api/")) {
+      const json = u.pathname === "/api/v1/items" ? { schemaVersion: 1, items: [] }
+        : u.pathname === "/api/site/timeline" ? { cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } }
+        : u.pathname === "/api/site/pool" ? { pageCount: 2, items: pool }
+        : u.pathname === "/api/site/hot" ? { entries: [] }
+        : u.pathname === "/api/site/stats" ? { latest: [], sampleSources: [] }
+        : {};
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(json));
+      return;
+    }
+    const lang = u.searchParams.get("lang") === "zh" ? "zh" : "en";
+    const section = u.searchParams.get("section");
+    const body = u.pathname === "/" ? (lang === "zh" ? zhMainHome : enMainHome)
+      : u.pathname === "/all" && section === "releases" ? (lang === "zh" ? releasesZh : releasesEn)
+      : u.pathname === "/all" ? (lang === "zh" ? allZh : allEn)
+      : u.pathname === "/topics/steam" ? `<h1>Steam Topic</h1><a href="/topics/steam/page/2">Page 2</a>`
+      : u.pathname === "/topics/steam/page/2" ? `<h1>Steam Topic Page 2</h1>`
+      : u.pathname === "/topics/secret-noindex" ? `<h1>Hidden Topic</h1>`
+      : u.pathname === "/items/bi-1" ? (lang === "zh" ? "<h1>《艾尔登法环：黑夜君临》多人合作更新上线</h1>" : "<h1>Elden Ring Nightreign Launches Co-op Update</h1>")
+      : u.pathname === "/items/bi-1/original" ? `<p>Original English body</p>`
+      : `<h1>${u.pathname} (${lang})</h1>`;
+    const robotsMeta = u.pathname === "/topics/secret-noindex" ? '<meta name="robots" content="noindex, follow">' : "";
+    res.writeHead(200, { "content-type": "text/html" }).end(
+      `<!DOCTYPE html><html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8">${robotsMeta}<title>${lang === "zh" ? "GAMEHOT 中文" : "GAMEHOT English"}</title><link rel="canonical" href="http://127.0.0.1:3000${u.pathname}"><meta property="og:url" content="http://127.0.0.1:3000${u.pathname}"><meta property="og:image" content="http://127.0.0.1:3000/og/site.png"><meta name="twitter:image" content="http://127.0.0.1:3000/og/site.png"><link rel="stylesheet" href="/assets/site.css"><link rel="alternate" type="application/rss+xml" href="/feed.xml"><link rel="alternate" type="application/rss+xml" href="/feed/zh.xml"></head><body>${sidebarAndShell}<main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`,
+    );
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", customRoot, "--cname", "gamesnews.top", "--output", output], {
+      env: { ...process.env, MEDIA_BASE_URL: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const status = await new Promise<number | null>((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
+    assert.equal(status, 0, `${stdout}\n${stderr}`);
+
+    // 1) CNAME, robots.txt, sitemap.xml
+    assert.equal(await readFile(path.join(output, "CNAME"), "utf8"), "gamesnews.top\n");
+    const robots = await readFile(path.join(output, "robots.txt"), "utf8");
+    assert.equal(robots, [
+      "User-agent: *",
+      "Allow: /",
+      "Disallow: /search/",
+      "Disallow: /starred/",
+      "Disallow: /filtered/",
+      "Disallow: /groups/",
+      "Disallow: /report-data/",
+      "",
+      "Sitemap: https://gamesnews.top/sitemap.xml",
+      "",
+    ].join("\n"));
+
+    const sitemapRaw = await readFile(path.join(output, "sitemap.xml"), "utf8");
+    assert.doesNotMatch(sitemapRaw, /\/gamehot-pages\/|localhost|127\.0\.0\.1/);
+    const $sitemap = load(sitemapRaw, { xml: true });
+    const locs = $sitemap("urlset > url > loc").toArray().map((el) => $sitemap(el).text());
+    assert.equal(locs[0], customRoot);
+    assert.ok(locs.includes(`${customRoot}all/`));
+    assert.ok(locs.includes(`${customRoot}items/bi-1/`));
+    assert.ok(locs.includes(`${customRoot}topics/steam/`));
+    for (const excluded of [
+      `${customRoot}filtered/all/s-releases/`,
+      `${customRoot}all/page/2/`,
+      `${customRoot}search/`,
+      `${customRoot}starred/`,
+      `${customRoot}more/`,
+      `${customRoot}topics/steam/page/2/`,
+      `${customRoot}items/bi-1/original/`,
+      `${customRoot}topics/secret-noindex/`,
+    ]) {
+      assert.ok(!locs.includes(excluded), `sitemap must exclude ${excluded}`);
+    }
+
+    // 2) Metadata & 10 RSS feeds
+    const $home = load(await readFile(path.join(output, "index.html"), "utf8"));
+    assert.equal($home('link[rel="canonical"]').attr("href"), customRoot);
+    assert.equal($home('meta[property="og:url"]').attr("content"), customRoot);
+    assert.equal($home('meta[property="og:image"]').attr("content"), `${customRoot}og/site.png`);
+    assert.equal($home('meta[name="twitter:image"]').attr("content"), `${customRoot}og/site.png`);
+    assert.equal($home(`meta[name="${SITE_ROOT_META}"]`).attr("content"), customRoot);
+
+    for (const f of feedPaths) {
+      const xml = await readFile(path.join(output, f), "utf8");
+      assert.ok(xml.includes(`<link>${customRoot}</link>`), `${f} channel link uses root`);
+      assert.ok(xml.includes(`href="${customRoot}${f}"`), `${f} atom:link uses root`);
+      assert.ok(xml.includes(`<link>${customRoot}items/bi-1/</link>`), `${f} item link uses root`);
+      assert.doesNotMatch(xml, /\/gamehot-pages\/|qwerwanghao\.github\.io|localhost|127\.0\.0\.1/);
+    }
+
+    // 3) Playwright E2E at https://gamesnews.top/
+    const browser = await chromium.launch({ headless: true });
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const notFound: string[] = [];
+    const errors: string[] = [];
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(4000);
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+      await page.route(`${customRoot}**`, async (route) => {
+        const reqUrl = new URL(route.request().url());
+        const rel = reqUrl.pathname.slice(1);
+        const filePath = path.join(output, !rel || rel.endsWith("/") ? `${rel}index.html` : rel);
+        const body = await readFile(filePath).catch(() => null);
+        if (!body) {
+          notFound.push(reqUrl.href);
+          await route.fulfill({ status: 404 });
+          return;
+        }
+        const contentType = filePath.endsWith(".html") ? "text/html"
+          : filePath.endsWith(".js") ? "text/javascript"
+          : filePath.endsWith(".json") ? "application/json"
+          : filePath.endsWith(".css") ? "text/css"
+          : filePath.endsWith(".svg") ? "image/svg+xml"
+          : filePath.endsWith(".xml") ? "application/xml"
+          : "application/octet-stream";
+        await route.fulfill({ contentType, body });
+      });
+
+      await page.goto(customRoot);
+      await page.locator("main h1").waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "en");
+      assert.equal(await page.locator("main h1").textContent(), "Featured Gaming News");
+      assert.equal(await page.locator(`aside nav a[href="${customRoot}all/"]`).first().textContent(), "All News");
+      assert.equal(await page.locator('aside nav a[href="https://github.com/qwerwanghao/GAMEHOT"]').textContent(), "Source Repo");
+      assert.equal(await page.locator('aside nav a[href="https://example.org/"]').textContent(), "External Home");
+
+      await page.locator('[data-lang-choice="zh"]').click();
+      await page.waitForFunction(() => document.documentElement.dataset.lang === "zh");
+      assert.equal(await page.locator("main h1").textContent(), "精选游戏动态");
+      assert.equal(await page.locator(`aside nav a[href="${customRoot}all/"]`).first().textContent(), "全部游戏动态");
+      // External links inside <aside><nav> must never be overwritten by relativeSnapshotRoute at root "/"
+      assert.equal(await page.locator('aside nav a[href="https://github.com/qwerwanghao/GAMEHOT"]').textContent(), "Source Repo");
+      assert.equal(await page.locator('aside nav a[href="https://example.org/"]').textContent(), "External Home");
+      assert.equal(await page.evaluate(() => localStorage.getItem("gamehot-lang")), "zh");
+
+      await page.reload();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "zh");
+      assert.equal(await page.locator("main h1").textContent(), "精选游戏动态");
+
+      await page.goto(`${customRoot}?lang=en`);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "en");
+      assert.equal(await page.locator("main h1").textContent(), "Featured Gaming News");
+
+      await page.goto(`${customRoot}search/?q=Nightreign`);
+      await page.locator('article[data-item-id="bi-1"]').waitFor();
+      assert.match(await page.locator('article[data-item-id="bi-1"]').textContent() ?? "", /Nightreign/);
+
+      await page.goto(`${customRoot}search/?q=${encodeURIComponent("黑夜君临")}&lang=zh`);
+      await page.locator('article[data-item-id="bi-1"]').waitFor();
+      assert.match(await page.locator('article[data-item-id="bi-1"]').textContent() ?? "", /艾尔登法环：黑夜君临/);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`${customRoot}filtered/all/s-releases/?lang=en`);
+      await page.getByRole("button", { name: "Filter" }).click();
+      const official = page.getByRole("dialog").getByRole("link", { name: "Official" });
+      assert.equal(await official.getAttribute("href"), `${customRoot}filtered/all/first-party/`);
+
+      assert.deepEqual(notFound, [], `unexpected 404s: ${notFound.join(", ")}`);
+      assert.deepEqual(errors, [], `unexpected browser errors: ${errors.join("; ")}`);
+    } finally {
+      await context.close();
+      await browser.close();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("publish.sh preserves CNAME across publishes and retention, rejects invalid CNAME before git/docker, and omits CNAME on subpath rollback", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamehot-publish-cname-"));
+  try {
+    const remote = path.join(fixture, "remote.git");
+    const seed = path.join(fixture, "seed");
+    const homeDir = path.join(fixture, "home");
+    const binDir = path.join(fixture, "bin");
+    const callLog = path.join(fixture, "calls.log");
+    const keyFile = path.join(fixture, "deploy.key");
+    const hostsFile = path.join(fixture, "known_hosts");
+    await mkdir(homeDir, { recursive: true });
+    await mkdir(binDir, { recursive: true });
+    await writeFile(keyFile, "dummy-key\n");
+    await writeFile(hostsFile, "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n");
+
+    execFileSync("git", ["init", "--bare", "--initial-branch=main", remote]);
+    execFileSync("git", ["-C", remote, "config", "uploadpack.allowFilter", "true"]);
+    execFileSync("git", ["-C", remote, "config", "uploadpack.allowAnySHA1InWant", "true"]);
+    execFileSync("git", ["clone", "--quiet", `file://${remote}`, seed]);
+    execFileSync("git", ["-C", seed, "config", "user.name", "Test"]);
+    execFileSync("git", ["-C", seed, "config", "user.email", "test@example.invalid"]);
+    await mkdir(path.join(seed, "media"), { recursive: true });
+    await writeFile(path.join(seed, "index.html"), "seed\n");
+    await writeFile(path.join(seed, "media/old.webp"), "old-media");
+    execFileSync("git", ["-C", seed, "add", "--all"]);
+    execFileSync("git", ["-C", seed, "commit", "--quiet", "-m", "Seed"]);
+    execFileSync("git", ["-C", seed, "push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+
+    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    const gitWrapper = [
+      "#!/usr/bin/env python3",
+      "import os, subprocess, sys",
+      `remote_url = "file://${remote}"`,
+      `with open(${JSON.stringify(callLog)}, "a") as f: f.write("git " + " ".join(sys.argv[1:]) + "\\n")`,
+      "args = [remote_url if a == 'ssh://git@github.com/qwerwanghao/gamehot-pages.git' else a for a in sys.argv[1:]]",
+      `sys.exit(subprocess.call([${JSON.stringify(realGit)}, *args]))`,
+    ].join("\n") + "\n";
+    await writeFile(path.join(binDir, "git"), gitWrapper);
+    await chmod(path.join(binDir, "git"), 0o755);
+
+    const dockerWrapper = [
+      "#!/usr/bin/env python3",
+      "import os, pathlib, sys",
+      `with open(${JSON.stringify(callLog)}, "a") as f: f.write("docker " + " ".join(sys.argv[1:]) + "\\n")`,
+      "args = sys.argv[1:]",
+      "snapshot_dir = None",
+      "cname = None",
+      "for i, a in enumerate(args):",
+      "    if a == '--mount' and i + 1 < len(args) and 'target=/snapshot' in args[i + 1]:",
+      "        for part in args[i + 1].split(','):",
+      "            if part.startswith('source='):",
+      "                snapshot_dir = pathlib.Path(part.split('=', 1)[1])",
+      "    elif a == '--cname' and i + 1 < len(args):",
+      "        cname = args[i + 1]",
+      "assert snapshot_dir is not None",
+      "marker = os.environ.get('TEST_SNAPSHOT_BODY', 'snapshot-v1')",
+      "(snapshot_dir / 'index.html').write_text(f'<html>{marker}</html>\\n')",
+      "asset = os.environ.get('TEST_MEDIA_FILE', '')",
+      "if asset:",
+      "    (snapshot_dir / 'media').mkdir(exist_ok=True)",
+      "    (snapshot_dir / 'media' / asset).write_text('media-bytes')",
+      "if cname and os.environ.get('TEST_SKIP_CNAME') != '1':",
+      "    (snapshot_dir / 'CNAME').write_text(f'{cname}\\n')",
+    ].join("\n") + "\n";
+    await writeFile(path.join(binDir, "docker"), dockerWrapper);
+    await chmod(path.join(binDir, "docker"), 0o755);
+
+    const curlWrapper = "#!/usr/bin/env bash\nprintf '{\"size\":1024}\\n'\n";
+    await writeFile(path.join(binDir, "curl"), curlWrapper);
+    await chmod(path.join(binDir, "curl"), 0o755);
+
+    const baseEnv = {
+      ...process.env,
+      HOME: homeDir,
+      PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      GAMEHOT_PAGES_REPO: "qwerwanghao/gamehot-pages",
+      GAMEHOT_PAGES_KEY: keyFile,
+      GAMEHOT_PAGES_KNOWN_HOSTS: hostsFile,
+      GAMEHOT_PAGES_AUTHOR_EMAIL: "test@example.invalid",
+    };
+
+    // 1) Mismatched / invalid GAMEHOT_PAGES_CNAME must fail before calling git or docker
+    for (const [badUrl, badCname] of [
+      ["https://other.top/", "gamesnews.top"],
+      ["https://gamesnews.top/gamehot-pages/", "gamesnews.top"],
+      ["https://gamesnews.top/", "https://gamesnews.top"],
+      ["https://gamesnews.top/", "qwerwanghao.github.io"],
+    ]) {
+      await writeFile(callLog, "");
+      const failRun = spawnSync("bash", ["deploy/pages/publish.sh"], {
+        env: { ...baseEnv, GAMEHOT_PAGES_URL: badUrl, GAMEHOT_PAGES_CNAME: badCname },
+        encoding: "utf8",
+      });
+      assert.notEqual(failRun.status, 0, `expected failure for url=${badUrl} cname=${badCname}`);
+      assert.equal(await readFile(callLog, "utf8"), "", "must fail before invoking git or docker");
+    }
+
+    // 2) First custom-domain publish (with stub omitting CNAME to verify publish.sh fallback enforcement)
+    const run1 = spawnSync("bash", ["deploy/pages/publish.sh"], {
+      env: { ...baseEnv, GAMEHOT_PAGES_URL: "https://gamesnews.top/", GAMEHOT_PAGES_CNAME: "gamesnews.top", TEST_SNAPSHOT_BODY: "v1", TEST_MEDIA_FILE: "new.webp", TEST_SKIP_CNAME: "1" },
+      encoding: "utf8",
+    });
+    assert.equal(run1.status, 0, `${run1.stdout}\n${run1.stderr}`);
+    assert.equal(execFileSync("git", ["-C", remote, "show", "HEAD:CNAME"], { encoding: "utf8" }), "gamesnews.top\n");
+    assert.equal(execFileSync("git", ["-C", remote, "show", "HEAD:media/old.webp"], { encoding: "utf8" }), "old-media");
+    const tree1 = execFileSync("git", ["-C", remote, "rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim();
+
+    // 3) Identical no-op publish preserves CNAME and exits 0 cleanly
+    const run2 = spawnSync("bash", ["deploy/pages/publish.sh"], {
+      env: { ...baseEnv, GAMEHOT_PAGES_URL: "https://gamesnews.top/", GAMEHOT_PAGES_CNAME: "gamesnews.top", TEST_SNAPSHOT_BODY: "v1", TEST_MEDIA_FILE: "new.webp" },
+      encoding: "utf8",
+    });
+    assert.equal(run2.status, 0, `${run2.stdout}\n${run2.stderr}`);
+    assert.match(run2.stdout, /Pages snapshot is current/);
+    assert.equal(execFileSync("git", ["-C", remote, "rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim(), tree1);
+    assert.equal(execFileSync("git", ["-C", remote, "show", "HEAD:CNAME"], { encoding: "utf8" }), "gamesnews.top\n");
+
+    // 4) Updated publish with asset retention preserves CNAME and does not record CNAME in asset history
+    const run3 = spawnSync("bash", ["deploy/pages/publish.sh"], {
+      env: { ...baseEnv, GAMEHOT_PAGES_URL: "https://gamesnews.top/", GAMEHOT_PAGES_CNAME: "gamesnews.top", TEST_SNAPSHOT_BODY: "v2", TEST_MEDIA_FILE: "v2.webp" },
+      encoding: "utf8",
+    });
+    assert.equal(run3.status, 0, `${run3.stdout}\n${run3.stderr}`);
+    assert.equal(execFileSync("git", ["-C", remote, "show", "HEAD:CNAME"], { encoding: "utf8" }), "gamesnews.top\n");
+    assert.equal(execFileSync("git", ["-C", remote, "show", "HEAD:media/new.webp"], { encoding: "utf8" }), "media-bytes");
+    const history3 = JSON.parse(execFileSync("git", ["-C", remote, "show", "HEAD:.pages-asset-history.json"], { encoding: "utf8" })) as { current: string[]; retired: Record<string, number> };
+    assert.ok(!history3.current.includes("CNAME") && !("CNAME" in history3.retired));
+
+    // 5) Rollback to *.github.io subpath cleanly removes CNAME and retain-assets.py does not resurrect it
+    const rollback = spawnSync("bash", ["deploy/pages/publish.sh"], {
+      env: { ...baseEnv, GAMEHOT_PAGES_URL: "https://qwerwanghao.github.io/gamehot-pages/", GAMEHOT_PAGES_CNAME: "", TEST_SNAPSHOT_BODY: "rollback", TEST_MEDIA_FILE: "v2.webp" },
+      encoding: "utf8",
+    });
+    assert.equal(rollback.status, 0, `${rollback.stdout}\n${rollback.stderr}`);
+    const lsCname = spawnSync("git", ["-C", remote, "cat-file", "-e", "HEAD:CNAME"], { encoding: "utf8" });
+    assert.notEqual(lsCname.status, 0, "CNAME must not exist in remote HEAD after rollback to subpath");
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
