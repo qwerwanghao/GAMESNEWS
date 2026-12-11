@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { load } from "cheerio";
 import { mediaIdentity } from "./pages-media.ts";
+import { resolvePagesCname } from "./pages-domain.ts";
 import { BLOCK, LIMITS, SnapshotFileReservations, allocatedFileBytes, directoriesOf, type DimensionKey } from "./pages-budget.ts";
 import { SITE, siteCopy } from "@aihot/site";
 import { PAGES_MODULES } from "@aihot/site/modules/pages";
@@ -42,6 +43,7 @@ type Pool = { pageCount: number; items: PoolItem[] };
 const { values } = parseArgs({ options: {
   source: { type: "string", default: "http://127.0.0.1:3000" },
   url: { type: "string" },
+  cname: { type: "string" },
   output: { type: "string" },
   "max-snapshot-bytes": { type: "string" },
   "max-media-bytes": { type: "string" },
@@ -60,6 +62,7 @@ const site = new URL(values.url);
 if (source.protocol !== "http:" || source.username || source.password || source.search || source.hash) throw new Error("Expected a local HTTP source");
 if (site.protocol !== "https:" || site.username || site.password || site.search || site.hash) throw new Error("Expected a published HTTPS URL");
 site.pathname = site.pathname.replace(/\/?$/, "/");
+const cname = resolvePagesCname(site, values.cname);
 const output = path.resolve(values.output);
 await mkdir(output, { recursive: true });
 if ((await readdir(output)).length > 0) throw new Error("The output directory must be empty");
@@ -819,6 +822,7 @@ const homeChunkSlots = homeTimelineParts(load(pageMarkup("")!)).parts
 fileReservations.reserve([
   ...[...pages.keys()].map((route) => `${route}index.html`),
   "about-data.json", "search-index.json", "search-feed.json", "search/index.html", ".nojekyll",
+  "robots.txt", "sitemap.xml", ...(cname ? ["CNAME"] : []),
   ...homeChunkSlots, ...(homeChunkSlots.length ? [homeTimelineBucket + "index"] : []),
 ]);
 const optionalFileSlots = fileReservations.available;
@@ -1487,6 +1491,16 @@ async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title
   }
 }
 
+const indexableRoutes = new Set<string>();
+const isExcludedSitemapRoute = (route: string) =>
+  route.startsWith("filtered/") ||
+  route.startsWith("all/page/") ||
+  route.startsWith("search/") ||
+  route.startsWith("starred/") ||
+  route.startsWith("more/") ||
+  /^topics\/[^/]+\/page\//.test(route) ||
+  /^items\/[^/]+\/original\/$/.test(route);
+
 await batches([...pages.keys()].sort(), async (route) => {
   const $ = load(pageMarkup(route)!.replaceAll("__GAMEHOT_ICON_SPRITE__", publicUrl(spritePath)));
   $("script, link[rel=modulepreload], link[rel=manifest], meta[name=aihot-release]").remove();
@@ -1546,6 +1560,12 @@ await batches([...pages.keys()].sort(), async (route) => {
   const zh = await fetchZhFragment(route);
   if (zh && $("main#main").length) {
     $("main#main").after(`<template id="snapshot-lang-zh" data-title="${escapeAttr(zh.title)}">${zh.mainHtml}</template><script>${zhSwapInit}</script>`);
+  }
+  const hasNoindex = $('meta[name="robots"]')
+    .toArray()
+    .some((el) => /\bnoindex\b/i.test($(el).attr("content") ?? ""));
+  if (!isExcludedSitemapRoute(route) && !hasNoindex) {
+    indexableRoutes.add(route);
   }
   await emit(`${route}index.html`, $.html());
 });
@@ -1774,6 +1794,34 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
     zhTpl.replaceWith(`<template id="snapshot-lang-zh" data-title="${escapeAttr(`搜索 · ${SITE.name}`)}">${$zh("#__zh_root").html() ?? ""}</template>`);
   }
   await emit("search/index.html", $.html());
+}
+const escapeXml = (value: string) =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+const sitemapRoutes = [...indexableRoutes]
+  .sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a < b ? -1 : a > b ? 1 : 0))
+  .slice(0, 45_000);
+const sitemapXml =
+  '<?xml version="1.0" encoding="UTF-8"?>\n' +
+  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+  sitemapRoutes.map((route) => `<url><loc>${escapeXml(publicUrl(route))}</loc></url>`).join("\n") +
+  (sitemapRoutes.length ? "\n" : "") +
+  "</urlset>\n";
+await emit("sitemap.xml", sitemapXml);
+const robotsTxt = [
+  "User-agent: *",
+  "Allow: /",
+  `Disallow: ${site.pathname}search/`,
+  `Disallow: ${site.pathname}starred/`,
+  `Disallow: ${site.pathname}filtered/`,
+  `Disallow: ${site.pathname}groups/`,
+  `Disallow: ${site.pathname}report-data/`,
+  "",
+  `Sitemap: ${publicUrl("sitemap.xml")}`,
+  "",
+].join("\n");
+await emit("robots.txt", robotsTxt);
+if (cname !== null) {
+  await emit("CNAME", `${cname}\n`);
 }
 await emit(".nojekyll", "");
 fileReservations.verifyComplete();

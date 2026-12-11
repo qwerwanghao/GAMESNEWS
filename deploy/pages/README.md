@@ -2,7 +2,9 @@
 
 GAMEHOT 从本机匿名读者页面和公开资讯接口生成静态快照，沿用原站编译后的样式、桌面侧栏、手机导航、时间线、热点和文章详情。快照默认展示英文界面（`<html lang="en">`），同时在单一静态目录树中内嵌对应中文内容，通过 `localStorage["gamehot-lang"]` / `?lang=en|zh` 支持页面与导航的即时 `EN ↔ 中文` 切换（不增加额外 HTML 路由）。精选时间线按需加载。全部动态保留最近 2,000 条（最多 50 页）。单项筛选预渲染首页，继续浏览和组合筛选由读者浏览器执行。超出近期窗口的过期内容会在后续发布时直接移除。收藏保存在当前浏览器。新闻原文链接指向信源，同一事件的报道也可展开。管理后台、在线反馈和 Agent 接口留在本机站点。
 
-快照可提供英文与中文共 10 个公开 RSS 订阅：默认英文的精选、全部动态与日报/周报/月报（`feed.xml`、`feed/all.xml`、`feed/daily.xml`、`feed/weekly.xml`、`feed/monthly.xml`），以及对应的中文订阅（`feed/zh.xml`、`feed/zh/all.xml`、`feed/zh/daily.xml`、`feed/zh/weekly.xml`、`feed/zh/monthly.xml`）。导出成功的订阅及其站内阅读链接使用配置的 Pages 项目路径。
+快照可提供英文与中文共 10 个公开 RSS 订阅：默认英文的精选、全部动态与日报/周报/月报（`feed.xml`、`feed/all.xml`、`feed/daily.xml`、`feed/weekly.xml`、`feed/monthly.xml`），以及对应的中文订阅（`feed/zh.xml`、`feed/zh/all.xml`、`feed/zh/daily.xml`、`feed/zh/weekly.xml`、`feed/zh/monthly.xml`）。导出成功的订阅及其站内阅读链接使用配置的公开站地址（如 `https://gamesnews.top/`）。
+
+同时，导出器会基于配置的公开地址自动生成根目录 `robots.txt` 与 `sitemap.xml`（仅收录可索引的静态页面，自动排除 `filtered/`、`all/page/`、`search/`、`starred/`、`more/`、专题分页、`/original/` 及带 `noindex` 标记的页面）。当 `GAMEHOT_PAGES_URL` 使用自定义根域名（路径为 `/` 且非 `*.github.io`、IP 或 `localhost`）或显式指定 `GAMEHOT_PAGES_CNAME`（或 `--cname`）时，导出器与发布器会在快照根目录生成并校验单行 `CNAME` 文件；若回退至 `*.github.io` 子路径则不生成 `CNAME`。
 
 关于页使用原站的信源河流组件，事件页使用原站的热度图。首页热点少于三条时，也显示真实榜单；当天没有入选精选时，首页单独展示当天最新动态。热点页单独列出最近的单条报道，不把它们当成多信源热点。更新日志记录网站功能改动，新闻仍在资讯流中更新。更新这些原站组件后，重新生成随仓库保存的快照组件：
 
@@ -24,13 +26,14 @@ CI 运行 `npm run check:pages`：在临时目录重新打包并与仓库中的�
 
 ## 首次配置
 
-1. 在 GitHub 创建空白公开输出仓库并用 README 初始化。启用 GitHub Pages 的分支发布。
+1. 在 GitHub 创建空白公开输出仓库并用 README 初始化。启用 GitHub Pages 的分支发布；若绑定自定义域名（如 `gamesnews.top`），在 DNS 配置解析后于仓库 Settings → Pages 设置 Custom domain（如 `gamesnews.top`，GitHub Pages 会自动将 `www.gamesnews.top` 重定向至裸域）并勾选 **Enforce HTTPS**。
 2. 在 Ubuntu 生成专用 SSH 密钥。把公钥作为具有写权限的 deploy key 添加到输出仓库。私钥放在构建目录之外，仅运行发布任务的用户可读。按照 [GitHub 公布的指纹](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints) 验证 `github.com` 的主机密钥。
 3. 在 `~/.config/gamehot-pages/publisher.env` 配置目标和凭据路径。此文件在服务器本地维护。
 
 ```dotenv
 GAMEHOT_PAGES_REPO=OWNER/gamehot-pages
-GAMEHOT_PAGES_URL=https://OWNER.github.io/gamehot-pages/
+GAMEHOT_PAGES_URL=https://gamesnews.top/
+# GAMEHOT_PAGES_CNAME=gamesnews.top
 GAMEHOT_PAGES_KEY=/absolute/path/to/pages-deploy-key
 GAMEHOT_PAGES_KNOWN_HOSTS=/absolute/path/to/github-known-hosts
 GAMEHOT_PAGES_AUTHOR_EMAIL=verified-github-commit-address

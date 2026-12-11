@@ -13,6 +13,93 @@ if [[ ! $GAMEHOT_PAGES_REPO =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]; then
   exit 1
 fi
 
+command -v python3 >/dev/null || { printf '%s\n' 'python3 is required for Pages publication' >&2; exit 1; }
+expected_cname=$(python3 -c '
+import ipaddress, re, sys
+from urllib.parse import urlsplit
+
+raw_url, raw_cname = sys.argv[1], sys.argv[2]
+if any(c.isspace() for c in raw_url):
+    sys.exit("GAMEHOT_PAGES_URL must not contain whitespace")
+parsed = urlsplit(raw_url)
+if parsed.scheme != "https" or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment or "?" in raw_url or "#" in raw_url or not parsed.hostname:
+    sys.exit("GAMEHOT_PAGES_URL must be an HTTPS URL without credentials, query, or fragment")
+is_root = parsed.path in ("", "/")
+url_host = parsed.hostname.lower()
+
+def normalize_domain(raw: str) -> str:
+    if not raw or any(c.isspace() for c in raw):
+        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: whitespace and newlines are not allowed")
+    if "://" in raw or "/" in raw or ":" in raw or "@" in raw:
+        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: must be a bare hostname")
+    host = raw.lower()
+    if len(host) > 253 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", host):
+        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: invalid DNS hostname")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: IP addresses are not allowed")
+    if host == "localhost" or host.endswith(".localhost"):
+        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: localhost is not allowed")
+    if host == "github.io" or host.endswith(".github.io"):
+        raise ValueError(f"Invalid GAMEHOT_PAGES_CNAME {raw!r}: github.io hosts do not use CNAME")
+    return host
+
+if raw_cname:
+    try:
+        cname = normalize_domain(raw_cname)
+    except ValueError as err:
+        sys.exit(str(err))
+    if not is_root:
+        sys.exit(f"GAMEHOT_PAGES_CNAME {cname!r} cannot be used with non-root path {parsed.path!r}")
+    if parsed.port is not None or url_host != cname:
+        sys.exit(f"GAMEHOT_PAGES_CNAME {cname!r} must match GAMEHOT_PAGES_URL host {url_host!r}")
+    print(cname)
+elif is_root and parsed.port is None:
+    try:
+        print(normalize_domain(url_host))
+    except ValueError:
+        print("")
+else:
+    print("")
+' "$GAMEHOT_PAGES_URL" "${GAMEHOT_PAGES_CNAME:-}")
+
+verify_cname_invariant() {
+  local allow_create=${1:-0}
+  local cname_file="$scratch/site/CNAME"
+  if [[ -L "$cname_file" ]]; then
+    printf '%s\n' 'Refusing symlink CNAME in Pages snapshot.' >&2
+    exit 1
+  fi
+  if [[ -n "$expected_cname" ]]; then
+    if [[ -e "$cname_file" ]]; then
+      if [[ ! -f "$cname_file" ]]; then
+        printf '%s\n' 'CNAME in Pages snapshot must be a regular file.' >&2
+        exit 1
+      fi
+      python3 -c '
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+exp = (sys.argv[2] + "\n").encode("ascii")
+data = p.read_bytes()
+if data != exp:
+    sys.exit(f"Invalid CNAME file content: expected {exp!r}, got {data!r}")
+' "$cname_file" "$expected_cname"
+    elif [[ "$allow_create" == "1" ]]; then
+      printf '%s\n' "$expected_cname" > "$cname_file"
+    else
+      printf '%s\n' 'CNAME disappeared during Pages retention.' >&2
+      exit 1
+    fi
+  elif [[ -e "$cname_file" ]]; then
+    printf '%s\n' 'Unexpected CNAME file present for non-custom-domain Pages publish.' >&2
+    exit 1
+  fi
+}
+
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 # The timer and a manual run must never publish at the same time: both would clone, replace and push the
 # same branch. The second run leaves the work to the first one.
@@ -93,12 +180,17 @@ runtime_args=(
   --mount "type=bind,source=$scratch/site,target=/snapshot"
   --mount "type=bind,source=$checkout,target=/previous,readonly"
 )
-docker run "${runtime_args[@]}" gamehot-app node scripts/export-pages.ts \
-  --source http://web:3000 --url "$GAMEHOT_PAGES_URL" --output /snapshot --previous /previous
+export_args=(--source http://web:3000 --url "$GAMEHOT_PAGES_URL" --output /snapshot --previous /previous)
+if [[ -n "$expected_cname" ]]; then
+  export_args+=(--cname "$expected_cname")
+fi
+docker run "${runtime_args[@]}" gamehot-app node scripts/export-pages.ts "${export_args[@]}"
 test -s "$scratch/site/index.html"
 cp "$project/deploy/pages/output-README.md" "$scratch/site/README.md"
+verify_cname_invariant 1
 
 python3 "$project/deploy/pages/retain-assets.py" "$scratch/site" "$checkout"
+verify_cname_invariant 0
 site_kib=$(du -sk "$scratch/site" | awk '{print $1}')
 # The published tree is bounded at 700 MiB of allocation. GitHub Pages refuses a site over 1 GiB,
 # and the brief keeps the rest as working headroom for Git checkout, packing and push.
