@@ -23,7 +23,7 @@ import { after, before, test } from "node:test";
 import * as cheerio from "cheerio";
 import { reportDateLabel, type FeedItemSummary, type ReportCitation, type ReportDetail, type ReportKind, type SiteItemDetail, type StoryDetail } from "@gamesnews/contracts/site";
 import { SEO_TITLES, SEO_TITLES_EN, SITE, SITE_EN, withSubject } from "@gamesnews/site";
-import { articleLd, readFilters, reportLd } from "../apps/web/app/lib/seo.ts";
+import { articleLd, readFilters, reportDescription, reportLd, reportTitle } from "../apps/web/app/lib/seo.ts";
 import { dateLine } from "../apps/web/app/features/report/format.ts";
 import { startWebServer, type WebServer } from "../apps/web/tests/web-server.ts";
 
@@ -37,11 +37,12 @@ const details: Record<string, SiteItemDetail> = {
   "metadata-hidden": { ...detail, id: "metadata-hidden", selected: false, indexable: false },
   "metadata-undated": { ...detail, id: "metadata-undated", publishedAt: null, discoveredAt: "2026-10-04T07:30:00.000Z" },
 };
-const citation = (available: boolean): ReportCitation => ({ itemId: available ? item.id : "withdrawn", title: available ? item.title : "已撤下的旧头条", summary: item.summary, sourceName: item.source.name, sourceUrl: detail.links.original, sourceIconUrl: null, firstParty: true, publishedAt: at, available });
+const citationEn = "Verified news report";
+const citation = (available: boolean): ReportCitation => ({ itemId: available ? item.id : "withdrawn", title: available ? item.title : "已撤下的旧头条", titleEn: available ? citationEn : "Withdrawn headline", summary: item.summary, sourceName: item.source.name, sourceUrl: detail.links.original, sourceIconUrl: null, firstParty: true, publishedAt: at, available });
 /** A daily whose one entry was withdrawn: its highlights are only the reports a thin issue is filled with. */
 const leadless = (): ReportDetail => ({ ...report("daily"), key: "2026-10-05", lead: null, leadItemId: null,
   sections: [{ label: "发售", summary: null, items: [citation(false)] }], highlights: [{ ...citation(true), itemId: "metadata-pick", title: "同一时段值得一看的报道" }] });
-const report = (kind: ReportKind): ReportDetail => ({ kind, key: kind === "daily" ? "2026-10-04" : kind === "weekly" ? "2026-W40" : "2026-10", issueNumber: 1, title: `${SITE.name} 测试刊物`, generatedAt: at, lead: { title: "本期已验证的重要变化", leadParagraph: "本期的导读与依据。" }, leadItemId: item.id, overview: null, highlights: [citation(true)], sections: [], flashes: [], cover: null, metrics: {}, readingMinutes: 1, prev: null, next: null, mentions: [] });
+const report = (kind: ReportKind): ReportDetail => ({ kind, key: kind === "daily" ? "2026-10-04" : kind === "weekly" ? "2026-W40" : "2026-10", issueNumber: 1, title: `${SITE.name} 测试刊物`, generatedAt: at, lead: { title: "本期已验证的重要变化", titleEn: "Verified developments in this issue", leadParagraph: "本期的导读与依据。", leadParagraphEn: "The issue’s editorial introduction and evidence." }, leadItemId: item.id, overview: null, highlights: [citation(true)], sections: [], flashes: [], cover: null, metrics: {}, readingMinutes: 1, prev: null, next: null, mentions: [] });
 const story: StoryDetail = { publicId: "metadata-story", title: "测试事件的最新进展", status: "settled", reportCount: 1, sourceCount: 1, firstReportAt: at, latestAt: at, digest: "当前可核实的事件综述。", digestUpdatedAt: "2026-10-04T09:00:00.000Z", summary: null, excerpt: null, latest: null, latestReport: null, whyHot: { participants48h: 0, newParticipants6h: 0, recentReports24h: 0, observationComplete: true, rank: null }, developments: [], officialReports: [], timeline: [{ id: item.id, title: item.title, summary: item.summary, source: { name: item.source.name, firstParty: true }, publishedAt: at, selected: true }], heat: [], related: [], topics: [], mentions: [] };
 /** The same event once a second report joined it. */
 const severalReports: StoryDetail = { ...story, publicId: "metadata-story-several", reportCount: 2, sourceCount: 2 };
@@ -132,14 +133,14 @@ for (const [kind, labelEn, labelZh, dateEn, dateZh] of [
   test(`${kind} issue metadata describes its visible lead and the permanent entry names the latest issue's date`, async () => {
     const r = report(kind);
     const $ = await page(`/${kind}/${r.key}`);
-    const titleEn = `${SITE_EN.subject} ${labelEn} | ${dateEn}: ${r.lead!.title}`;
+    const titleEn = `${SITE_EN.subject} ${labelEn} | ${dateEn}: ${r.lead!.titleEn}`;
     const descEn = kind === "daily"
-      ? `${dateEn} ${SITE_EN.subject} news: ${r.lead!.title}; ${item.title}.`
-      : `${dateEn} ${SITE_EN.subject} briefing: ${r.lead!.leadParagraph}`;
+      ? `${dateEn} ${SITE_EN.subject} news: ${r.lead!.titleEn}; ${citationEn}.`
+      : `${dateEn} ${SITE_EN.subject} briefing: ${r.lead!.leadParagraphEn}`;
     assert.equal($("meta[name=description]").attr("content"), descEn);
     assert.equal($("title").text(), `${titleEn} · ${SITE.name}`);
     assert.equal($("meta[property='og:title']").attr("content"), titleEn);
-    assert.ok($("main").text().includes(r.lead!.title));
+    assert.ok($("main").text().includes(r.lead!.titleEn!));
     const article = structured($).find((entry) => entry["@type"] === "NewsArticle")!;
     assert.equal(article.headline, titleEn);
     assert.equal(article.image, `${web.origin}/og/reports/${kind}/${r.key}.png`);
@@ -186,10 +187,21 @@ test("an issue's date reads as Chinese readers write it, across months and years
 test("a report without an edited lead uses only a still-public visible highlight", () => {
   // An issue's highlights are among its entries; the ones a thin daily is filled with never head it (above).
   const r = { ...report("weekly"), lead: null, highlights: [citation(false), citation(true)], sections: [{ label: "发售", summary: null, items: [citation(false), citation(true)] }] };
-  assert.match(reportLd(r, "/weekly/2026-W40", "导读").headline, new RegExp(item.title));
-  assert.doesNotMatch(reportLd(r, "/weekly/2026-W40", "导读").headline, /已撤下/);
+  assert.match(reportLd(r, "/weekly/2026-W40", "Introduction", "en").headline, new RegExp(citationEn));
+  assert.doesNotMatch(reportLd(r, "/weekly/2026-W40", "Introduction", "en").headline, /Withdrawn/);
+  assert.match(reportLd(r, "/weekly/2026-W40", "导读", "zh").headline, new RegExp(item.title));
+  assert.doesNotMatch(reportLd(r, "/weekly/2026-W40", "导读", "zh").headline, /已撤下/);
 });
 
+test("untranslated reports use English date metadata rather than inserting Chinese copy", () => {
+  const r = report("daily");
+  const untranslated = { ...r, lead: { title: r.lead!.title, leadParagraph: r.lead!.leadParagraph },
+    highlights: r.highlights.map((item) => ({ ...item, titleEn: null })) };
+  assert.equal(reportTitle(untranslated, "en"), `${SITE_EN.subject} Daily | Oct 4`);
+  assert.equal(reportDescription(untranslated, "en"), null);
+  assert.match(reportTitle(untranslated, "zh"), /本期已验证的重要变化/);
+  assert.match(reportDescription(untranslated, "zh") ?? "", /可核实的测试报道/);
+});
 test("the homepage ties the founder to every public profile the site lists", async () => {
   const founder = SITE.organization.founder;
   const organization = structured(await page("/")).find((entry) => entry["@type"] === "Organization")!;
