@@ -273,13 +273,19 @@ export function archiveLd(path: string, name: string, entries: Array<{ path: str
   };
 }
 
+// Visible article copy may fall back to the source language. English search
+// metadata instead falls back to the localized date/category when untranslated.
+function reportSearchCopy(lang: SiteLang, en: string | null | undefined, zh: string | null | undefined): string {
+  return lang === "en" ? (en?.trim() ?? "") : pickLocalized(lang, en, zh);
+}
+
 /** An issue's date and actual editorial lead, falling back only to a still-public visible highlight. */
 export function reportTitle(report: ReportDetail, lang: SiteLang = DEFAULT_LANG): string {
   const entries = new Set(report.sections.flatMap((s) => s.items.map((i) => i.itemId)));
-  const lead = pickLocalized(lang, report.lead?.titleEn, report.lead?.title)?.trim()
+  const lead = reportSearchCopy(lang, report.lead?.titleEn, report.lead?.title)?.trim()
     || report.highlights
       .filter((item) => item.available && entries.has(item.itemId))
-      .map((item) => pickLocalized(lang, item.titleEn, item.title)?.trim())
+      .map((item) => reportSearchCopy(lang, item.titleEn, item.title)?.trim())
       .find((t): t is string => !!t);
   const sep = lang === "zh" ? "｜" : " | ";
   const colon = lang === "zh" ? "：" : ": ";
@@ -293,8 +299,8 @@ export function reportTitle(report: ReportDetail, lang: SiteLang = DEFAULT_LANG)
 export function reportDescription(r: ReportDetail, lang: SiteLang = DEFAULT_LANG): string | null {
   const date = reportDateLabel(r.kind, r.key, lang);
   if (r.kind === "daily") {
-    const leadTitle = pickLocalized(lang, r.lead?.titleEn, r.lead?.title);
-    const hiTitles = r.highlights.filter((h) => h.available).map((h) => pickLocalized(lang, h.titleEn, h.title));
+    const leadTitle = reportSearchCopy(lang, r.lead?.titleEn, r.lead?.title);
+    const hiTitles = r.highlights.filter((h) => h.available).map((h) => reportSearchCopy(lang, h.titleEn, h.title));
     const titles = [...new Set([leadTitle, ...hiTitles].map((t) => t?.trim()).filter((t): t is string => !!t))];
     if (titles.length) {
       let text = titles[0]!;
@@ -309,8 +315,8 @@ export function reportDescription(r: ReportDetail, lang: SiteLang = DEFAULT_LANG
       return `${date} ${newsWord}${colon}${text}${end}`;
     }
   }
-  const lead = pickLocalized(lang, r.lead?.leadParagraphEn, r.lead?.leadParagraph)
-    ?? pickLocalized(lang, r.overviewEn, r.overview)?.slice(0, 150);
+  const lead = reportSearchCopy(lang, r.lead?.leadParagraphEn, r.lead?.leadParagraph)
+    || reportSearchCopy(lang, r.overviewEn, r.overview)?.slice(0, 150);
   if (!lead) return null;
   const prefix = lang === "zh" ? withSubject("资讯", "zh") : `${SITE_EN.subject} briefing`;
   return `${date} ${prefix}${lang === "zh" ? "：" : ": "}${lead}`;

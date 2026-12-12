@@ -8,7 +8,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import sharp from "sharp";
 import { load } from "cheerio";
-import { chromium } from "@playwright/test";
+import { chromium, type Route } from "@playwright/test";
 import { SITE_ROOT_META } from "../deploy/pages/site-root.ts";
 
 const published = "https://example.invalid/gamesnews/";
@@ -1556,10 +1556,11 @@ test("retain-assets.py fails non-zero when reading git HEAD fails and skips boot
   }
 });
 
-test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and supports live switching, reload persistence, and bilingual search", async () => {
+test("Pages exports independent bilingual static URLs, matching search metadata, and localized RSS and search", async () => {
   const sidebarAndShell = `
     <aside><a href="/" aria-label="GAMESNEWS Home">Logo</a><nav aria-label="Primary navigation"><div><div>Content</div><div><a href="/"><span>Featured</span></a><a href="/all"><span>All News</span></a><a href="/hot"><span>Hot</span></a><a href="/daily"><span>Daily</span></a></div></div></nav>
       <div data-lang-switch="pill" role="radiogroup" aria-label="Language"><span aria-hidden="true"></span><button type="button" role="radio" data-lang-choice="en" aria-checked="true">EN</button><button type="button" role="radio" data-lang-choice="zh" aria-checked="false">中文</button></div>
+      <button type="button" data-lang-switch="compact" aria-label="Switch to 中文">EN</button>
       <div data-theme-switch="" role="radiogroup" aria-label="Appearance"><span aria-hidden="true"></span><button type="button" role="radio" data-theme-choice="dark" title="Dark"><span class="sr-only">Dark</span></button><button type="button" role="radio" data-theme-choice="system" title="Auto"><span class="sr-only">Auto</span></button><button type="button" role="radio" data-theme-choice="light" title="Light"><span class="sr-only">Light</span></button></div>
     </aside>`;
   const enMainHome = `${sidebarAndShell.replace(/^[\s\S]*?<\/aside>/, "")}<h1>Featured Gaming News</h1><a href="/items/bi-1">Elden Ring Nightreign Launches Co-op Update</a>`;
@@ -1639,19 +1640,29 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
     });
     assert.equal(status, 0, `${stdout}\n${stderr}`);
 
-    // 1) Zero extra HTML routes, EN default root, clean canonical, all 10 RSS feeds written.
-    const allFiles = (await readdir(output, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name);
-    assert.ok(!allFiles.some((f) => f === "en" || f === "zh"), "0 extra /en or /zh HTML directory trees");
+    // Both versions have readable content in the actual HTML, not only in an inert template.
+    const $zhHome = load(await readFile(path.join(output, "zh/index.html"), "utf8"));
+    assert.equal($zhHome("html").attr("lang"), "zh-CN");
+    assert.equal($zhHome("main h1").text(), "精选游戏动态");
+    assert.equal($zhHome("title").text(), "GAMESNEWS 中文");
+    assert.equal($zhHome('head link[rel="canonical"]').attr("href"), `${pagesBase}zh/`);
+    assert.equal($zhHome('head link[hreflang="en"]').attr("href"), pagesBase);
+    assert.equal($zhHome('head link[hreflang="x-default"]').attr("href"), pagesBase);
+    assert.equal($zhHome('head link[hreflang="zh-CN"]').attr("href"), `${pagesBase}zh/`);
+    assert.equal($zhHome('main a').attr("href"), `${pagesBase}zh/items/bi-1/`);
+    assert.equal($zhHome('a[data-lang-choice="en"]').attr("href"), pagesBase);
     for (const f of feedPaths) {
       const xml = await readFile(path.join(output, f), "utf8");
-      assert.ok(xml.includes(`${pagesBase}items/bi-1/`), `${f} rewrites links to /gamesnews-pages/`);
+      const localized = /^feed\/zh(?:\.xml|\/)/.test(f) ? "zh/" : "";
+      assert.ok(xml.includes(`${pagesBase}${localized}items/bi-1/`), `${f} rewrites links to the correct language`);
     }
     const $home = load(await readFile(path.join(output, "index.html"), "utf8"));
     assert.equal($home("html").attr("lang"), "en");
     assert.equal($home("html").attr("data-lang"), "en");
     assert.equal($home('link[rel="canonical"]').attr("href"), pagesBase);
     assert.equal($home("main h1").text(), "Featured Gaming News");
-    assert.equal($home("#snapshot-lang-zh").attr("data-title"), "GAMESNEWS 中文");
+    assert.equal($home("#snapshot-lang-zh").length, 0);
+    assert.equal($home('head link[hreflang="zh-CN"]').attr("href"), `${pagesBase}zh/`);
 
     const searchIndex = JSON.parse(await readFile(path.join(output, "search-index.json"), "utf8")) as Array<{ id: string; titleEn?: string; tagsEn?: string[] }>;
     assert.equal(searchIndex[0]?.titleEn, "Elden Ring Nightreign Launches Co-op Update");
@@ -1662,7 +1673,7 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
     const context = await browser.newContext({ serviceWorkers: "block" });
     try {
       const page = await context.newPage();
-      await page.route(`${pagesBase}**`, async (route) => {
+      const serveSnapshot = async (route: Route) => {
         const reqUrl = new URL(route.request().url());
         const rel = reqUrl.pathname.slice("/gamesnews-pages/".length);
         const filePath = path.join(output, !rel || rel.endsWith("/") ? `${rel}index.html` : rel);
@@ -1670,7 +1681,19 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
         if (!body) { await route.fulfill({ status: 404 }); return; }
         const contentType = filePath.endsWith(".html") ? "text/html" : filePath.endsWith(".js") ? "text/javascript" : filePath.endsWith(".json") ? "application/json" : filePath.endsWith(".css") ? "text/css" : filePath.endsWith(".svg") ? "image/svg+xml" : "application/octet-stream";
         await route.fulfill({ contentType, body });
-      });
+      };
+      await page.route(`${pagesBase}**`, serveSnapshot);
+      const noScript = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
+      try {
+        await noScript.route(`${pagesBase}**`, serveSnapshot);
+        const mobile = await noScript.newPage();
+        await mobile.goto(pagesBase);
+        await mobile.getByRole("link", { name: "Switch to 中文", exact: true }).click();
+        assert.equal(mobile.url(), `${pagesBase}zh/`);
+        assert.equal(await mobile.locator("main h1").textContent(), "精选游戏动态");
+        await mobile.getByRole("link", { name: "切换到 English", exact: true }).click();
+        assert.equal(mobile.url(), pagesBase);
+      } finally { await noScript.close(); }
 
       await page.goto(pagesBase);
       await page.locator("main h1").waitFor();
@@ -1678,21 +1701,26 @@ test("Pages exports single-HTML-tree bilingual EN/ZH snapshot, 10 RSS feeds, and
       assert.equal(await page.locator("main h1").textContent(), "Featured Gaming News");
       assert.equal(await page.locator(`aside nav a[href="${pagesBase}all/"]`).first().textContent(), "All News");
 
-      // Switch to ZH via pill LanguageSwitch -> content & sidebar chrome update + saved to gamesnews-lang.
+      // Desktop language links navigate to the equivalent static document.
       await page.locator('[data-lang-choice="zh"]').click();
       await page.waitForFunction(() => document.documentElement.dataset.lang === "zh");
       assert.equal(await page.locator("main h1").textContent(), "精选游戏动态");
       assert.equal(await page.evaluate(() => document.title), "GAMESNEWS 中文");
-      assert.equal(await page.locator(`aside nav a[href="${pagesBase}all/"]`).first().textContent(), "全部游戏动态");
+      assert.equal(await page.locator(`aside nav a[href="${pagesBase}zh/all/"]`).first().textContent(), "全部游戏动态");
       assert.equal(await page.evaluate(() => localStorage.getItem("gamesnews-lang")), "zh");
 
-      // Reload persists ZH immediately via pre-paint boot + swap scripts.
+      assert.equal(page.url(), `${pagesBase}zh/`);
+      // Reload stays Chinese because the URL, not browser storage, selects it.
       await page.reload();
       assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "zh");
       assert.equal(await page.locator("main h1").textContent(), "精选游戏动态");
 
-      // ?lang=en query parameter overrides stored ZH preference and persists.
-      await page.goto(`${pagesBase}?lang=en`);
+      // A shared legacy URL converges to the canonical Chinese URL without losing the fragment.
+      await page.goto(`${pagesBase}items/bi-1/?lang=zh#main`);
+      await page.waitForURL(`${pagesBase}zh/items/bi-1/#main`);
+      assert.match(await page.locator("main h1").textContent() ?? "", /黑夜君临/);
+      // Opening the ordinary URL stays English even when the last page was Chinese.
+      await page.goto(pagesBase);
       assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "en");
       assert.equal(await page.locator("main h1").textContent(), "Featured Gaming News");
       assert.equal(await page.evaluate(() => localStorage.getItem("gamesnews-lang")), "en");
@@ -1784,7 +1812,8 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
       : u.pathname === "/items/bi-1" ? (lang === "zh" ? "<h1>《艾尔登法环：黑夜君临》多人合作更新上线</h1>" : "<h1>Elden Ring Nightreign Launches Co-op Update</h1>")
       : u.pathname === "/items/bi-1/original" ? `<p>Original English body</p>`
       : `<h1>${u.pathname} (${lang})</h1>`;
-    const robotsMeta = u.pathname === "/topics/secret-noindex" ? '<meta name="robots" content="noindex, follow">' : "";
+    const robotsMeta = u.pathname === "/topics/secret-noindex" ? '<meta name="robots" content="noindex, follow">'
+      : u.pathname === "/topics/steam" ? '<meta name="googlebot" content="noindex">' : "";
     res.writeHead(200, { "content-type": "text/html" }).end(
       `<!DOCTYPE html><html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8">${robotsMeta}<title>${lang === "zh" ? "GAMESNEWS 中文" : "GAMESNEWS English"}</title><link rel="canonical" href="http://127.0.0.1:3000${u.pathname}"><meta property="og:url" content="http://127.0.0.1:3000${u.pathname}"><meta property="og:image" content="http://127.0.0.1:3000/og/site.png"><meta name="twitter:image" content="http://127.0.0.1:3000/og/site.png"><link rel="stylesheet" href="/assets/site.css"><link rel="alternate" type="application/rss+xml" href="/feed.xml"><link rel="alternate" type="application/rss+xml" href="/feed/zh.xml"></head><body>${sidebarAndShell}<main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`,
     );
@@ -1829,7 +1858,14 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
     assert.equal(locs[0], customRoot);
     assert.ok(locs.includes(`${customRoot}all/`));
     assert.ok(locs.includes(`${customRoot}items/bi-1/`));
-    assert.ok(locs.includes(`${customRoot}topics/steam/`));
+    assert.ok(locs.includes(`${customRoot}zh/items/bi-1/`));
+    assert.ok(locs.includes(`${customRoot}zh/`));
+    assert.ok(!locs.some((url) => url.startsWith(`${customRoot}zh/`) && /secret-noindex|search\//.test(url)));
+    for (const locale of ["", "zh/"]) {
+      assert.ok(!locs.includes(`${customRoot}${locale}topics/steam/`));
+      const $topic = load(await readFile(path.join(output, locale, "topics/steam/index.html"), "utf8"));
+      assert.equal($topic('meta[name="googlebot"]').attr("content"), "noindex");
+    }
     for (const excluded of [
       `${customRoot}filtered/all/releases/`,
       `${customRoot}all/page/2/`,
@@ -1853,9 +1889,10 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
 
     for (const f of feedPaths) {
       const xml = await readFile(path.join(output, f), "utf8");
-      assert.ok(xml.includes(`<link>${customRoot}</link>`), `${f} channel link uses root`);
+      const localized = /^feed\/zh(?:\.xml|\/)/.test(f) ? "zh/" : "";
+      assert.ok(xml.includes(`<link>${customRoot}${localized}</link>`), `${f} channel link uses the correct language`);
       assert.ok(xml.includes(`href="${customRoot}${f}"`), `${f} atom:link uses root`);
-      assert.ok(xml.includes(`<link>${customRoot}items/bi-1/</link>`), `${f} item link uses root`);
+      assert.ok(xml.includes(`<link>${customRoot}${localized}items/bi-1/</link>`), `${f} item link uses root`);
       assert.doesNotMatch(xml, /\/gamesnews-pages\/|qwerwanghao\.github\.io|localhost|127\.0\.0\.1/);
     }
 
@@ -1900,7 +1937,7 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
       await page.locator('[data-lang-choice="zh"]').click();
       await page.waitForFunction(() => document.documentElement.dataset.lang === "zh");
       assert.equal(await page.locator("main h1").textContent(), "精选游戏动态");
-      assert.equal(await page.locator(`aside nav a[href="${customRoot}all/"]`).first().textContent(), "全部游戏动态");
+      assert.equal(await page.locator(`aside nav a[href="${customRoot}zh/all/"]`).first().textContent(), "全部游戏动态");
       // External links inside <aside><nav> must never be overwritten by relativeSnapshotRoute at root "/"
       assert.equal(await page.locator('aside nav a[href="https://github.com/qwerwanghao/GAMESNEWS"]').textContent(), "Source Repo");
       assert.equal(await page.locator('aside nav a[href="https://example.org/"]').textContent(), "External Home");

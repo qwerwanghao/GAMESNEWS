@@ -859,12 +859,46 @@ function homeTimelineParts($: ReturnType<typeof load>, rootScope?: ReturnType<Re
 }
 const homeChunkSlots = homeTimelineParts(load(pageMarkup("")!)).parts
   .filter(({ removed }) => removed.length).map(({ day }) => homeTimelineBucket + day);
+const isExcludedSitemapRoute = (route: string) =>
+  route.startsWith("filtered/") ||
+  route.startsWith("all/page/") ||
+  route.startsWith("search/") ||
+  route.startsWith("starred/") ||
+  route.startsWith("more/") ||
+  /^topics\/[^/]+\/page\//.test(route) ||
+  /^items\/[^/]+\/original\/$/.test(route);
+const zhRoute = (route: string) => `zh/${route}`;
+const hasIndexBlock = ($: ReturnType<typeof load>, agent: "robots" | "googlebot") =>
+  $(`meta[name="${agent}"]`).toArray().some((el) => /\b(?:noindex|none)\b/i.test($(el).attr("content") ?? ""));
+const noindex = ($: ReturnType<typeof load>) => hasIndexBlock($, "robots");
+const bilingualCandidates = new Set([...pages.keys()].filter((route) =>
+  !isExcludedSitemapRoute(route) && !noindex(load(pageMarkup(route)!))));
 fileReservations.reserve([
   ...[...pages.keys()].map((route) => `${route}index.html`),
   "about-data.json", "search-index.json", "search-feed.json", "search/index.html", ".nojekyll",
   "robots.txt", "sitemap.xml", ...(cname ? ["CNAME"] : []),
   ...homeChunkSlots, ...(homeChunkSlots.length ? [homeTimelineBucket + "index"] : []),
 ]);
+// Probe the actual localized response before optional assets can consume its slot.
+const stagedZh = new Map<string, Uint8Array | null>();
+await batches([...bilingualCandidates], async (route) => {
+  let raw: string;
+  try {
+    raw = await detailHtml(withLangZh(inputFor(route)));
+  } catch (error) {
+    if (!(error instanceof DetailUnavailableError)) throw error;
+    stagedZh.set(route, null);
+    return;
+  }
+  const bytes = gzipSync(raw, { level: 1 });
+  stagedBytes += bytes.length;
+  if (stagedBytes > LIMITS.stagedHtmlBytes) throw new Error("Pages staged bilingual HTML memory ceiling exceeded");
+  stagedZh.set(route, bytes);
+  const $ = load(raw);
+  if (/^zh(?:-|$)/i.test($("html").attr("lang") ?? "") && !noindex($) && $("main#main").html()) {
+    fileReservations.reserve([`${zhRoute(route)}index.html`]);
+  }
+});
 const optionalFileSlots = fileReservations.available;
 for (const asset of ["/favicon.ico", "/icon.png", "/apple-icon.png"]) {
   let bytes: Uint8Array;
@@ -1129,7 +1163,8 @@ const index = indexEntries.map(({ item, firstPartyOnly }) => {
 }).filter((item) => item.available || item.original);
 await emit("search-index.json", JSON.stringify(index));
 
-const bootInit = `(function(){try{var p=new URLSearchParams(location.search).get('lang');var l=p==='zh'||p==='en'?p:(localStorage.getItem('gamesnews-lang')==='zh'?'zh':'en');if(p==='zh'||p==='en')try{localStorage.setItem('gamesnews-lang',l)}catch(e){}document.documentElement.setAttribute('data-lang',l);document.documentElement.lang=l==='zh'?'zh-CN':'en';var m=localStorage.getItem('gamesnews-theme')||'system';var d=m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');document.documentElement.setAttribute('data-font',localStorage.getItem('gamesnews-font')==='browser'?'browser':'system')}catch(e){}})();`;
+const bootInit = `(function(){try{var p=new URLSearchParams(location.search).get('lang');var f=document.documentElement.getAttribute('data-snapshot-locale');var l=f||(p==='zh'||p==='en'?p:(localStorage.getItem('gamesnews-lang')==='zh'?'zh':'en'));if(f||p==='zh'||p==='en')try{localStorage.setItem('gamesnews-lang',l)}catch(e){}document.documentElement.setAttribute('data-lang',l);document.documentElement.lang=l==='zh'?'zh-CN':'en';var m=localStorage.getItem('gamesnews-theme')||'system';var d=m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');document.documentElement.setAttribute('data-font',localStorage.getItem('gamesnews-font')==='browser'?'browser':'system')}catch(e){}})();`;
+const localeRedirect = `(function(){var p=new URL(location.href),l=p.searchParams.get('lang'),f=document.documentElement.dataset.snapshotLocale;if(l!=='zh'&&l!=='en')return;var a=document.querySelector('link[hreflang="'+(l==='zh'?'zh-CN':'en')+'"]');if(!a)return;var u=new URL(a.href);p.searchParams.delete('lang');u.search=p.search;u.hash=p.hash;if(l===f)history.replaceState(null,'',u.href);else location.replace(u.href)})();`;
 const zhSwapInit = `(function(){try{if(document.documentElement.getAttribute('data-lang')!=='zh')return;var m=document.getElementById('main'),zh=document.getElementById('snapshot-lang-zh');if(!m||!zh)return;var en=document.createElement('template');en.id='snapshot-lang-en';en.setAttribute('data-title',document.title);en.innerHTML=m.innerHTML;m.after(en);m.innerHTML=zh.innerHTML;var t=zh.getAttribute('data-title');if(t)document.title=t;zh.remove()}catch(e){}})();`;
 const escapeAttr = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const speculationRules = JSON.stringify({
@@ -1514,9 +1549,19 @@ function transformDocument($: ReturnType<typeof load>, route: string, lang: Site
   }
 }
 
+const localizedMetadata = [
+  'meta[name="description"]', 'meta[property="og:title"]', 'meta[property="og:description"]',
+  'meta[property="og:locale"]', 'meta[name="twitter:title"]', 'meta[name="twitter:description"]',
+];
+const zhMetadata = new Map<string, Map<string, string>>();
+const zhGoogleIndexBlocked = new Set<string>();
+const enGoogleIndexBlocked = new Set<string>();
 async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title: string } | null> {
   try {
-    const raw = await detailHtml(withLangZh(inputFor(route)));
+    const staged = stagedZh.get(route);
+    if (staged === null) return null;
+    const raw = staged ? gunzipSync(staged).toString("utf8") : await detailHtml(withLangZh(inputFor(route)));
+    if (staged) { stagedBytes -= staged.length; stagedZh.delete(route); }
     const $zh = load(raw);
     $zh("script, link[rel=modulepreload], link[rel=manifest], meta[name=gamesnews-release], main meta, main link[rel=canonical]").remove();
     const currentTimeline = timelines.get(route);
@@ -1531,21 +1576,24 @@ async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title
     replaceKnownIcons($zh, publicUrl(spritePath));
     const mainHtml = $zh("main#main").html() ?? "";
     const title = $zh("title").first().text().trim() || SITE.homeTitle;
+    if (mainHtml && bilingualCandidates.has(route) && /^zh(?:-|$)/i.test($zh("html").attr("lang") ?? "") && !noindex($zh)) {
+      const meta = new Map<string, string>();
+      for (const selector of localizedMetadata) {
+        const value = $zh(selector).first().attr("content")?.trim();
+        if (value) meta.set(selector, value);
+      }
+      zhMetadata.set(route, meta);
+      if (hasIndexBlock($zh, "googlebot")) zhGoogleIndexBlocked.add(route);
+    }
     return mainHtml ? { mainHtml, title } : null;
-  } catch {
+  } catch (error) {
+    if (bilingualCandidates.has(route)) throw error;
     return null;
   }
 }
 
 const indexableRoutes = new Set<string>();
-const isExcludedSitemapRoute = (route: string) =>
-  route.startsWith("filtered/") ||
-  route.startsWith("all/page/") ||
-  route.startsWith("search/") ||
-  route.startsWith("starred/") ||
-  route.startsWith("more/") ||
-  /^topics\/[^/]+\/page\//.test(route) ||
-  /^items\/[^/]+\/original\/$/.test(route);
+
 
 await batches([...pages.keys()].sort(), async (route) => {
   const $ = load(pageMarkup(route)!.replaceAll("__GAMESNEWS_ICON_SPRITE__", publicUrl(spritePath)));
@@ -1607,11 +1655,10 @@ await batches([...pages.keys()].sort(), async (route) => {
   if (zh && $("main#main").length) {
     $("main#main").after(`<template id="snapshot-lang-zh" data-title="${escapeAttr(zh.title)}">${zh.mainHtml}</template><script>${zhSwapInit}</script>`);
   }
-  const hasNoindex = $('meta[name="robots"]')
-    .toArray()
-    .some((el) => /\bnoindex\b/i.test($(el).attr("content") ?? ""));
+  const hasNoindex = noindex($);
   if (!isExcludedSitemapRoute(route) && !hasNoindex) {
     indexableRoutes.add(route);
+    if (hasIndexBlock($, "googlebot")) enGoogleIndexBlocked.add(route);
   }
   await emit(`${route}index.html`, $.html());
 });
@@ -1865,11 +1912,137 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
   }
   await emit("search/index.html", $.html());
 }
+// The completed document includes the timeline and fallback patches above. Split each
+// verified language pair here, so both URLs ship the same features as the original reader.
+const pairedRoutes = new Set([...indexableRoutes].filter((route) => zhMetadata.has(route)));
+for (const route of bilingualCandidates) {
+  if (!pairedRoutes.has(route)) fileReservations.writtenFile(`${zhRoute(route)}index.html`);
+}
+
+function setPageLocale($: ReturnType<typeof load>, route: string, lang: SiteLang) {
+  const chinese = lang === "zh";
+  const enUrl = publicUrl(route);
+  const zhUrl = publicUrl(zhRoute(route));
+  const pageUrl = chinese ? zhUrl : enUrl;
+  $("html").attr({ lang: chinese ? "zh-CN" : "en", "data-lang": lang, "data-snapshot-locale": lang });
+  $('link[rel="canonical"], link[hreflang]').remove();
+  for (const [code, href] of [["en", enUrl], ["zh-CN", zhUrl], ["x-default", enUrl]] as const) {
+    $("head").append($("<link>").attr({ rel: "alternate", hreflang: code, href }));
+  }
+  $("head").append($("<link>").attr({ rel: "canonical", href: pageUrl }));
+  $('meta[property="og:url"]').attr("content", pageUrl);
+  $("head").append(`<script>${localeRedirect}</script>`);
+  if (chinese) {
+    if (zhGoogleIndexBlocked.has(route) && !hasIndexBlock($, "googlebot")) {
+      $("head").append($("<meta>").attr({ name: "googlebot", content: "noindex" }));
+    }
+    const translation = $("#snapshot-lang-zh");
+    $("title").first().text(translation.attr("data-title")!);
+    $("main#main").html(translation.html()!);
+    for (const selector of localizedMetadata) {
+      $(selector).remove();
+      const content = zhMetadata.get(route)?.get(selector);
+      if (!content) continue;
+      const key = selector.startsWith("meta[property") ? "property" : "name";
+      const name = selector.split('"')[1]!;
+      $("head").append($("<meta>").attr({ [key]: name, content }));
+    }
+    const root = publicUrl();
+    $("a[href], form[action]").each((_i, el) => {
+      const node = $(el);
+      const attr = el.name === "a" ? "href" : "action";
+      const raw = node.attr(attr);
+      if (!raw?.startsWith(root)) return;
+      const url = new URL(raw);
+      const destination = url.pathname.slice(site.pathname.length);
+      if (pairedRoutes.has(destination)) url.pathname = site.pathname + zhRoute(destination);
+      else if (destination === "search/" && attr === "action") {
+        if (!node.find('input[name="lang"]').length) node.append('<input type="hidden" name="lang" value="zh">');
+      } else if (destination === "search/" || pages.has(destination)) url.searchParams.set("lang", "zh");
+      node.attr(attr, url.href);
+    });
+  }
+  const template = $("#snapshot-lang-zh");
+  if (template.next("script").text() === zhSwapInit) template.next("script").remove();
+  template.remove();
+  $('a[href="#main"]').text(chinese ? "跳到正文" : "Skip to main content");
+  $('[data-lang-switch="pill"]').each((_i, el) => {
+    const group = $(el);
+    group.attr({ "aria-label": chinese ? "语言" : "Language", role: "navigation" });
+    group.children('[aria-hidden="true"]').attr("style", `transform:translateX(${chinese ? 100 : 0}%)`);
+    group.find("button[data-lang-choice]").each((_j, button) => {
+      const control = $(button);
+      const choice = control.attr("data-lang-choice");
+      if (choice !== "en" && choice !== "zh") return;
+      const active = choice === lang;
+      const link = $("<a>").attr({
+        href: choice === "zh" ? zhUrl : enUrl, lang: choice === "zh" ? "zh-CN" : "en",
+        hreflang: choice === "zh" ? "zh-CN" : "en",
+        "aria-label": choice === "zh" ? "中文" : "English",
+        "data-lang-choice": choice,
+      }).html(control.html() ?? "");
+      link.attr("class", (control.attr("class") ?? "").replace(/\b(?:text-ink(?:-4)?|hover:text-ink-2)\b/g, "").trim());
+      link.addClass(active ? "text-ink" : "text-ink-4 hover:text-ink-2");
+      if (active) link.attr("aria-current", "page");
+      control.replaceWith(link);
+    });
+  });
+  $('button[data-lang-switch="compact"]').each((_i, el) => {
+    const button = $(el);
+    const prompt = chinese ? "切换到 English" : "Switch to 中文";
+    button.replaceWith($("<a>").attr({ href: chinese ? enUrl : zhUrl, class: button.attr("class") ?? "",
+      "aria-label": prompt, title: prompt }).text(chinese ? "中" : "EN"));
+  });
+}
+
+await batches([...pairedRoutes].sort(), async (route) => {
+  const file = `${route}index.html`;
+  const html = await readFile(path.join(output, file), "utf8");
+  const en = load(html);
+  const zh = load(html);
+  setPageLocale(en, route, "en");
+  setPageLocale(zh, route, "zh");
+  // Write EN first to reclaim the inline translation's allocation before writing ZH.
+  await emit(file, en.html());
+  await emit(`${zhRoute(route)}index.html`, zh.html());
+});
+
+for (const [feedPath, $] of feedDocuments) {
+  if (feedPath !== "feed/zh.xml" && !feedPath.startsWith("feed/zh/")) continue;
+  const localize = (raw: string) => {
+    if (!raw.startsWith(publicUrl())) return raw;
+    const url = new URL(raw);
+    const route = url.pathname.slice(site.pathname.length);
+    if (!pairedRoutes.has(route)) return raw;
+    url.pathname = site.pathname + zhRoute(route);
+    return url.href;
+  };
+  $("channel > link, item > link").each((_i, el) => {
+    const link = $(el);
+    link.text(localize(link.text()));
+  });
+  $("item > description").each((_i, el) => {
+    const description = $(el);
+    const fragment = load(description.text(), {}, false);
+    fragment("a[href]").each((_j, anchor) => {
+      const link = fragment(anchor);
+      const href = link.attr("href")!;
+      const localized = localize(href);
+      link.attr("href", localized);
+      if (link.text() === href) link.text(localized);
+    });
+    description.text(fragment.html());
+  });
+  await emit(feedPath, $.xml());
+}
 const escapeXml = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 const sitemapRoutes = [...indexableRoutes]
   .sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a < b ? -1 : a > b ? 1 : 0))
-  .slice(0, 45_000);
+  .flatMap((route) => [
+    ...(!enGoogleIndexBlocked.has(route) ? [route] : []),
+    ...(pairedRoutes.has(route) && !enGoogleIndexBlocked.has(route) && !zhGoogleIndexBlocked.has(route) ? [zhRoute(route)] : []),
+  ]);
 const sitemapXml =
   '<?xml version="1.0" encoding="UTF-8"?>\n' +
   '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +

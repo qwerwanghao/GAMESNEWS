@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-12T07:00",
+  "latestVersion": "2026-12-12T10:46",
   "releases": [
+    {
+      "date": "2026-12-12",
+      "time": "10:46",
+      "kind": "优化",
+      "title": "为中英文资讯提供独立搜索入口",
+      "titleEn": "Separate search URLs for English and Chinese",
+      "body": [
+        "中文资讯、日报和栏目页可通过独立地址打开；现有英文地址保留，语言切换会跳到同一内容的对应版本。"
+      ],
+      "bodyEn": [
+        "Chinese pages have their own URLs. Existing English URLs are unchanged, and the language switch opens the corresponding version of the same page."
+      ]
+    },
     {
       "date": "2026-12-12",
       "time": "07:00",

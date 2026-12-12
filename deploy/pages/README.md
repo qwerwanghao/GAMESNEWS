@@ -1,10 +1,10 @@
 # GitHub Pages 发布
 
-GAMESNEWS 从本机匿名读者页面和公开资讯接口生成静态快照，沿用原站编译后的样式、桌面侧栏、手机导航、时间线、热点和文章详情。快照默认展示英文界面（`<html lang="en">`），同时在单一静态目录树中内嵌对应中文内容，通过 `localStorage["gamesnews-lang"]` / `?lang=en|zh` 支持页面与导航的即时 `EN ↔ 中文` 切换（不增加额外 HTML 路由）。精选时间线按需加载。全部动态保留最近 2,000 条（最多 50 页）。单项筛选预渲染首页，继续浏览和组合筛选由读者浏览器执行。超出近期窗口的过期内容会在后续发布时直接移除。收藏保存在当前浏览器。新闻原文链接指向信源，同一事件的报道也可展开。管理后台、在线反馈和 Agent 接口留在本机站点。
+GAMESNEWS 从本机匿名读者页面和公开资讯接口生成静态快照，沿用原站编译后的样式、桌面侧栏、手机导航、时间线、热点和文章详情。可索引的双语页面为英文保留原地址，为中文生成独立的 `/zh/` 静态地址。两种版本的正文都随 HTML 返回，各自使用自己的 canonical，并通过 `hreflang` 互相标注；手动切换会打开同一篇内容的另一语言版本。旧的 `?lang=zh|en` 阅读链接仍可用，搜索、收藏等不进入索引的工具页继续共用原路径。精选时间线按需加载。全部动态保留最近 2,000 条（最多 50 页）。单项筛选预渲染首页，继续浏览和组合筛选由读者浏览器执行。超出近期窗口的过期内容会在后续发布时直接移除。收藏保存在当前浏览器。新闻原文链接指向信源，同一事件的报道也可展开。管理后台、在线反馈和 Agent 接口留在本机站点。
 
 快照可提供英文与中文共 10 个公开 RSS 订阅：默认英文的精选、全部动态与日报/周报/月报（`feed.xml`、`feed/all.xml`、`feed/daily.xml`、`feed/weekly.xml`、`feed/monthly.xml`），以及对应的中文订阅（`feed/zh.xml`、`feed/zh/all.xml`、`feed/zh/daily.xml`、`feed/zh/weekly.xml`、`feed/zh/monthly.xml`）。导出成功的订阅及其站内阅读链接使用配置的公开站地址（如 `https://gamesnews.top/`）。
 
-同时，导出器会基于配置的公开地址自动生成根目录 `robots.txt` 与 `sitemap.xml`（仅收录可索引的静态页面，自动排除 `filtered/`、`all/page/`、`search/`、`starred/`、`more/`、专题分页、`/original/` 及带 `noindex` 标记的页面）。当 `GAMESNEWS_PAGES_URL` 使用自定义根域名（路径为 `/` 且非 `*.github.io`、IP 或 `localhost`）或显式指定 `GAMESNEWS_PAGES_CNAME`（或 `--cname`）时，导出器与发布器会在快照根目录生成并校验单行 `CNAME` 文件；若回退至 `*.github.io` 子路径则不生成 `CNAME`。
+同时，导出器会基于配置的公开地址自动生成根目录 `robots.txt` 与 `sitemap.xml`（收录有实际内容且可索引的中英文静态页面，自动排除 `filtered/`、`all/page/`、`search/`、`starred/`、`more/`、专题分页、`/original/` 及带 `noindex` 标记的页面）。当 `GAMESNEWS_PAGES_URL` 使用自定义根域名（路径为 `/` 且非 `*.github.io`、IP 或 `localhost`）或显式指定 `GAMESNEWS_PAGES_CNAME`（或 `--cname`）时，导出器与发布器会在快照根目录生成并校验单行 `CNAME` 文件；若回退至 `*.github.io` 子路径则不生成 `CNAME`。
 
 关于页使用原站的信源河流组件，事件页使用原站的热度图。首页热点少于三条时，也显示真实榜单；当天没有入选精选时，首页单独展示当天最新动态。热点页单独列出最近的单条报道，不把它们当成多信源热点。更新日志记录网站功能改动，新闻仍在资讯流中更新。更新这些原站组件后，重新生成随仓库保存的快照组件：
 

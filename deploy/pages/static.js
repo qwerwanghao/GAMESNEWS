@@ -65,6 +65,8 @@
 
   /** @returns {SiteLang} */
   const getLang = () => {
+    const fixed = document.documentElement.dataset.snapshotLocale;
+    if (fixed === "zh" || fixed === "en") return fixed;
     const query = new URLSearchParams(location.search).get("lang");
     if (query === "zh" || query === "en") return query;
     if (document.documentElement.dataset.lang === "zh") return "zh";
@@ -73,6 +75,13 @@
       if (localStorage.getItem(langKey) === "zh") return "zh";
     } catch { /* Default to English. */ }
     return "en";
+  };
+
+  /** @param {string} [part] */
+  const readerUrl = (part = "") => {
+    const target = new URL(part, root);
+    if (getLang() === "zh") target.searchParams.set("lang", "zh");
+    return target.href;
   };
 
   /**
@@ -298,8 +307,28 @@
     try {
       const parsed = new URL(link.href, root);
       if (parsed.origin !== rootOrigin || !parsed.pathname.startsWith(rootPathname)) return null;
-      return parsed.pathname.slice(rootPathname.length);
+      return parsed.pathname.slice(rootPathname.length).replace(/^zh\//, "");
     } catch { return null; }
+  }
+
+  /** @param {ParentNode} scope @param {SiteLang} lang */
+  function retainReaderLanguage(scope, lang) {
+    scope.querySelectorAll("a[href]").forEach((link) => {
+      if (!(link instanceof HTMLAnchorElement)) return;
+      const href = link.getAttribute("href") || "";
+      if (href.startsWith("#") || link.hasAttribute("hreflang")) return;
+      const target = URL.parse(link.href);
+      if (!target || target.origin !== rootOrigin || !target.pathname.startsWith(rootPathname) || !target.pathname.endsWith("/")) return;
+      if (target.pathname.startsWith(rootPathname + "zh/")) return;
+      if (lang === "zh" && !target.searchParams.has("lang")) {
+        target.searchParams.set("lang", "zh");
+        link.dataset.snapshotLangLink = "";
+      } else if (lang === "en" && link.hasAttribute("data-snapshot-lang-link")) {
+        target.searchParams.delete("lang");
+        delete link.dataset.snapshotLangLink;
+      } else return;
+      link.href = target.href;
+    });
   }
 
   /** @param {SiteLang} lang */
@@ -380,6 +409,7 @@
     });
 
     syncLanguageControls(lang);
+    if (!document.documentElement.dataset.snapshotLocale) retainReaderLanguage(document, lang);
   }
 
   function syncStars() {
@@ -454,10 +484,10 @@
       const query = new URLSearchParams(params);
       if (scope === "selected") query.set("scope", scope);
       if (page !== undefined && page > 1) query.set("page", String(page));
-      return url(`search/?${query}`);
+      return readerUrl(`search/?${query}`);
     }
     const slug = params.get("category") || (channel === "firstParty" ? "first-party" : "");
-    return url(slug ? `filtered/${scope}/${encodeURIComponent(slug)}/` : scope === "selected" ? "" : "all/");
+    return readerUrl(slug ? `filtered/${scope}/${encodeURIComponent(slug)}/` : scope === "selected" ? "" : "all/");
   }
 
   /**
@@ -537,7 +567,7 @@
     const link = node("a", "", copy.title);
     const local = available.has(item.id);
     const external = safeHttpUrl(item.original);
-    link.href = local ? url(`items/${encodeURIComponent(item.id)}/`) : (external || url());
+    link.href = local ? readerUrl(`items/${encodeURIComponent(item.id)}/`) : (external || url());
     if (!local && external) { link.target = "_blank"; link.rel = "noopener noreferrer"; }
     title.append(link); article.append(header, title);
     if (copy.summary) article.append(node("p", "snapshot-result-summary", copy.summary));
@@ -1167,7 +1197,7 @@
         const reportTitle = lang === "en" ? ((report.titleEn || "").trim() || report.title) : report.title;
         const title = node("a", "snapshot-group-title", reportTitle);
         const external = safeHttpUrl(report.original);
-        if (report.available) title.href = url(`items/${encodeURIComponent(report.id)}/`);
+        if (report.available) title.href = readerUrl(`items/${encodeURIComponent(report.id)}/`);
         else if (external) { title.href = external; title.target = "_blank"; title.rel = "noopener noreferrer"; }
         row.append(source, title); panel.append(row);
       }
@@ -1249,6 +1279,7 @@
           if (typeof html !== "string") continue;
           const template = document.createElement("template"); template.innerHTML = html;
           const section = template.content.querySelector("section[aria-label]");
+          if (section) retainReaderLanguage(section, getLang());
           const day = section?.getAttribute("aria-label");
           if (!section || !day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
           const existing = [...parent.querySelectorAll("section[aria-label]")].find((el) => el.getAttribute("aria-label") === day);
@@ -1537,7 +1568,7 @@
       try { previous = document.referrer ? new URL(document.referrer) : null; } catch { previous = null; }
       const siteRoot = new URL(root);
       if (previous && previous.origin === siteRoot.origin && previous.pathname.startsWith(siteRoot.pathname)) history.back();
-      else location.href = url(button.dataset.snapshotBack || "");
+      else location.href = readerUrl(button.dataset.snapshotBack || "");
       return;
     }
     if (button.dataset.storyNav) {
@@ -1573,7 +1604,7 @@
     if (/participants,\s*view list|位参与者，查看名单/i.test(label)) { event.preventDefault(); event.stopPropagation(); modal("participants", button.title, button); return; }
     if (button.hasAttribute("data-back-to-top") || label === "Back to top" || label === "回到顶部") { window.scrollTo({ top: 0, behavior: scrollBehavior() }); return; }
     if (label === "Back" || label === "返回") { if (sameOriginReferrer()) history.back(); else location.href = root; return; }
-    if (label === "More" || label === "我的") { location.href = url("more/"); return; }
+    if (label === "More" || label === "我的") { location.href = readerUrl("more/"); return; }
     if (label === "Share" || label === "分享") { await share(button); return; }
     if ((button.textContent ?? "").includes("Unread only") || (button.textContent ?? "").includes("只看未读")) {
       unread = !unread; document.querySelectorAll("button").forEach((candidate) => {
