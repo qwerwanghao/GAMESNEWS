@@ -91,3 +91,45 @@ test("upstream 500 is retried once, but ordinary missing URLs and access/rate re
     assert.equal(hits, 1, host + path);
   }
 });
+
+const riot = "https://www.riotgames.com";
+const news = riot + "/en/news/";
+const mapSource = (url = riot + "/sitemap.xml") => source("web_list", { url, parseMode: "sitemap", allowUrlPrefixes: [news] });
+const mapXml = (...urls: string[]) => `<urlset>${urls.map(url => `<url><loc>${url}</loc><lastmod>2026-12-15</lastmod></url>`).join("")}</urlset>`;
+const articlePage = (name: string) => `<html><head><link rel="canonical" href="${news + name}"><script type="application/ld+json">{"datePublished":"2026-11-01T00:00:00Z"}</script></head><body><article><h1>${name}</h1><p>${"An official update to the game and the tournament rules. ".repeat(12)}</p></article></body></html>`;
+
+test("sitemap rejects unsafe entries before any reads, orders ties and preserves valid articles alongside failures", async () => {
+  const pool = mockAgent.get(riot);
+  const hits: string[] = [];
+  pool.intercept({ path: "/sitemap.xml" }).reply(200, mapXml(
+    news, news + "a/", news + "a/b", news + "a?x", news + "a#y", news + "%2e%2e/x", news.replace("//", "//user@") + "a",
+    news.replace("https:", "http:") + "a", origin + "/en/news/a", riot + "/en/other",
+    news + "d", news + "c", news + "a", news + "b", news + "a",
+  ));
+  pool.intercept({ path: "/en/news/b" }).reply(302, "", { headers: { location: news + "trap" } });
+  pool.intercept({ path: /.*/ }).reply(200, ({ path }) => { hits.push(path); return articlePage(path.split("/").at(-1)!); }).times(4);
+  let failed = 0;
+  const items = await fetchWebList(mapSource(), n => { failed = n; });
+  assert.deepEqual(hits, ["/en/news/a", "/en/news/c"]);
+  assert.equal(failed, 1);
+  assert.deepEqual(items.map(i => [i.title, i.publishedAt?.toISOString()]), [["a", "2026-11-01T00:00:00.000Z"], ["c", "2026-11-01T00:00:00.000Z"]]);
+});
+
+test("sitemap never follows listing redirects, accepts no directories, and fails closed on unusable articles", async () => {
+  const base = "https://publisher.invalid";
+  const draft = (url: string) => source("web_list", { url, parseMode: "sitemap", allowUrlPrefixes: [base + "/en/news/"] });
+  for (const url of ["http://publisher.invalid/sitemap.xml", "https://user@publisher.invalid/sitemap.xml", base + "/other"]) {
+    await assert.rejects(fetchWebList(draft(url)), /sitemap URL/);
+  }
+  const pool = mockAgent.get(base);
+  const map = draft(base + "/sitemap.xml");
+  pool.intercept({ path: "/sitemap.xml" }).reply(302, "", { headers: { location: base + "/elsewhere" } });
+  await assert.rejects(fetchWebList(map), /redirect/i);
+  pool.intercept({ path: "/sitemap.xml" }).reply(200, mapXml(base + "/en/news/"));
+  await assert.rejects(fetchWebList(map), /no items/);
+  pool.intercept({ path: "/sitemap.xml" }).reply(200, mapXml(...["a", "b", "c"].map(name => base + "/en/news/" + name)));
+  pool.intercept({ path: "/en/news/a" }).reply(200, articlePage("a"));
+  pool.intercept({ path: "/en/news/b" }).reply(200, articlePage("b").replace(riot, base).replace("datePublished", "dateModified"));
+  pool.intercept({ path: "/en/news/c" }).reply(200, articlePage("c").replace(riot, base).replace("<h1>c</h1>", ""));
+  await assert.rejects(fetchWebList(map), /3 sitemap articles failed/);
+});

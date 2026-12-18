@@ -64,7 +64,7 @@ const NUMBERS: Record<string, (value: unknown) => boolean> = {
 const VALUES: Record<string, string[]> = {
   publisherRole: ["organization", "person"],
   adapter: ["mimo_home"],
-  parseMode: ["html", "markdown", "docusaurus_changelog", "markdown_changelog", "intercom_changelog"],
+  parseMode: ["html", "sitemap", "markdown", "docusaurus_changelog", "markdown_changelog", "intercom_changelog"],
 };
 
 // An Accept-Language value: language ranges with optional weights, e.g. "en-US,en;q=0.9".

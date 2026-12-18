@@ -252,15 +252,10 @@ rm -f -- "$scratch/push.pack"
 require_space "$scratch" "$((pack_kib + 128 * mib))" before-push
 
 # An unavailable repository size is a closed gate. No push has occurred at this point.
-repo_kib=$(curl --disable -fsS --max-time 10 "https://api.github.com/repos/$GAMESNEWS_PAGES_REPO" \
-  | python3 -c 'import json, sys; n = json.load(sys.stdin)["size"]; assert type(n) is int and 0 <= n < 2**53; print(n)') || {
+repo_kib=$(python3 "$project/deploy/pages/repository-size.py" "$GAMESNEWS_PAGES_REPO" "$pack_kib") || {
   printf '%s\n' 'Cannot verify the published repository size; refusing to push.' >&2
   exit 1
 }
-if (( repo_kib + pack_kib >= 4 * 1024 * mib )); then
-  printf '%s\n' "Published repository is $((repo_kib / mib)) MiB, would reach the 4 GiB ceiling with this pack; refusing to push." >&2
-  exit 1
-fi
 if (( repo_kib >= 3 * 1024 * mib )); then
   printf '%s\n' "Warning: published repository is $((repo_kib / mib)) MiB, at or above the 3 GiB warning line." >&2
 fi

@@ -102,15 +102,21 @@ export function failedReceiptId(error: unknown): number | null {
 }
 
 /** The provider boundary accepts both OpenAI-compatible nested errors and flat provider errors. */
-function rejectionDetail(body: string): { code: string; message: string } {
+function rejectionDetail(body: string, status?: number): { code: string; message: string } {
   let data: unknown;
   try { data = JSON.parse(body); } catch { return { code: "", message: body }; }
   if (!data || typeof data !== "object") return { code: "", message: body };
   const root = data as Record<string, unknown>;
   const error = root.error && typeof root.error === "object" ? root.error as Record<string, unknown> : root;
+  const explicit = typeof error.code === "string" || typeof error.code === "number" ? String(error.code) : "";
+  const filter = status === 400 && Array.isArray(root.contentFilter) && root.contentFilter.some(
+    item => item?.level === 1 && (item.role === "user" || item.role === "assistant"));
+  // Keep the filter signal even when the same response also reports a bad image.
+  // A type name alone cannot supply either moderation signal.
+  const type = typeof error.type === "string" && !["1301", "contentFilter"].includes(error.type) ? error.type : "";
   return {
-    code: typeof error.code === "string" || typeof error.code === "number" ? String(error.code) : typeof error.type === "string" ? error.type : "",
-    message: typeof error.message === "string" ? error.message : typeof root.error === "string" ? root.error : body,
+    code: filter && explicit !== "1301" ? "contentFilter" : explicit || type,
+    message: typeof error.message === "string" ? error.message : status === 400 ? "" : typeof root.error === "string" ? root.error : body,
   };
 }
 
@@ -153,7 +159,7 @@ export function providerSpendingRefused(service: string, error: string): boolean
 /** A temporary rate limit can pass; account/spending refusals need access restored first. */
 export function assertAccepted(service: string, status: number, body: string): void {
   if (status >= 200 && status < 300) return;
-  const { code, message } = rejectionDetail(body);
+  const { code, message } = rejectionDetail(body, status);
   // Keep the structured code before truncating verbose text, so saved evidence classifies the same way.
   // The provider echoes the request (and sometimes the key) in its error body: keep the shape, not the secrets.
   const detail = redactSecrets(code ? JSON.stringify({ code, message: message.slice(0, 500) }) : body.slice(0, 500));
@@ -168,16 +174,20 @@ function providerStatus(error: unknown): number | null {
 }
 
 /** The vendor error code of a refusal, read from the preserved JSON detail. */
-function providerCode(error: unknown): string | null {
+function providerDetail(error: unknown): { code?: unknown; message?: unknown } | null {
   if (!(error instanceof ProviderRejectedError)) return null;
   const detail = /^\S+ HTTP \d{3}: (\{.*\})$/.exec(error.message)?.[1];
   if (!detail) return null;
   try {
-    const parsed = JSON.parse(detail) as { code?: unknown };
-    return typeof parsed.code === "string" && parsed.code ? parsed.code.slice(0, 120) : null;
+    return JSON.parse(detail);
   } catch {
     return null;
   }
+}
+
+function providerCode(error: unknown): string | null {
+  const code = providerDetail(error)?.code;
+  return typeof code === "string" && code ? code.slice(0, 120) : null;
 }
 
 export interface CallOutcome {
@@ -215,12 +225,69 @@ export function logicalKeyFor(req: ReceiptRequest): string {
   return [req.service, req.purpose, req.model ?? "-", identity, req.attemptTag ?? "0"].join(":");
 }
 
+// The global key deliberately shares identical answers. A failed request belongs
+// to its original subject: a different revision needs its own slot and audit.
+function ownerKey(key: string, subject?: string | null) {
+  return subject?.startsWith("article:") ? key + ":owner:" + sha256(subject) : key;
+}
+
+async function lookupReceipt(db: Db, key: string, subject?: string | null, lock = false) {
+  const scoped = ownerKey(key, subject);
+  const [row] = await db<ReceiptRow[]>`
+    SELECT id, logical_key, subject, status, response, error, created_at, updated_at FROM receipts
+    WHERE logical_key IN (${key}, ${scoped}) ORDER BY (logical_key = ${scoped}) DESC LIMIT 1 ${lock ? sql`FOR UPDATE` : sql``}`;
+  if (row?.status === "failed" && row.subject !== subject && scoped !== key) return { key: scoped, row: undefined };
+  return { key: row?.logical_key ?? key, row };
+}
+
 export async function receiptState(req: ReceiptRequest): Promise<string | null> {
-  const [row] = await sql<{ status: string }[]>`SELECT status FROM receipts WHERE logical_key = ${logicalKeyFor(req)}`;
+  const { row } = await lookupReceipt(sql, logicalKeyFor(req), req.subject);
+  if (row) checkSavedRefusal(row);
   return row?.status ?? null;
 }
 
+// Only the structured refusal observed on the GLM route. A quoted code in prose,
+// an account refusal or a transient status must retain its usual recovery path.
+export function isContentFilter(error: unknown): boolean {
+  if (!(error instanceof ProviderRejectedError) || error.status !== 400 || error.retryable
+    || !/^(?:llm|zhipu) HTTP 400: /.test(error.message)) return false;
+  const detail = providerDetail(error);
+  return (detail?.code === "1301" || detail?.code === "contentFilter")
+    && typeof detail.message === "string" && !/^\s*(?:\{|\[)/.test(detail.message)
+    && detail.message.includes("不安全或敏感内容");
+}
+
+// A crash before committing the block must not buy a second attempt, including
+// when the backup was the provider that rejected the material.
+function checkSavedRefusal(row: { status: string; error: string | null }) {
+  if (row.status !== "failed" || !row.error) return;
+  const refusal = new ProviderRejectedError(row.error, 400, false);
+  if (isContentFilter(refusal)) throw refusal;
+}
+
+/** Only answers belonging to the refused attempt can be settled on recovery. */
+export async function checkAnalysisReceipts(subject: string, keys: string[], onAnswer?: (id: number) => void) {
+  const candidates = keys.flatMap(key => [key, ownerKey(key, subject)]);
+  const rows = await sql<{ id: number; status: string; error: string | null }[]>`
+    SELECT id, status, error FROM receipts WHERE subject = ${subject} AND logical_key IN ${sql(candidates)}
+      AND status IN ('failed', 'received', 'completed')`;
+  try {
+    for (const row of rows) checkSavedRefusal(row);
+  } catch (error) {
+    for (const row of rows) if (row.status !== "failed") onAnswer?.(row.id);
+    throw error;
+  }
+}
+
+export function rejectedImage(error: unknown): boolean {
+  return error instanceof ProviderRejectedError && error.status === 400
+    && /^(invalid_image(_url|_format)?|image_download_failed|unsupported_image_format)$/i.test(providerCode(error) ?? "");
+}
+
 interface ReceiptRow {
+  logical_key: string;
+  subject: string | null;
+  error: string | null;
   id: number;
   status: string;
   response: unknown;
@@ -287,13 +354,12 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
  * A caller persisting business results completes the receipt in the same transaction.
  */
 export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallOutcome>, beforeRequest?: (tx: Db) => Promise<void>): Promise<ReceiptResult> {
-  const logicalKey = logicalKeyFor(req);
+  const baseKey = logicalKeyFor(req);
 
   const claimed = await sql.begin(async (tx) => {
     // Serialise budget checks per service so concurrent workers cannot overshoot.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${"budget:" + req.service}))`;
-    const [existing] = await tx<ReceiptRow[]>`
-      SELECT id, status, response, created_at, updated_at FROM receipts WHERE logical_key = ${logicalKey} FOR UPDATE`;
+    const { key: logicalKey, row: existing } = await lookupReceipt(tx, baseKey, req.subject, true);
     if (existing?.status === "received" || existing?.status === "completed") return { kind: "reuse" as const, row: existing };
     // Finish business writes from saved answers during shutdown, but never reserve or send the
     // next paid page/batch. An answer already in flight still saves below, without this check.
@@ -305,6 +371,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
         return { kind: "unknown" as const, row: existing };
       }
       if (existing.status === "unknown") return { kind: "unknown" as const, row: existing };
+      checkSavedRefusal(existing);
       // failed: the provider did not take the request, or its answer was unusable; a new attempt is allowed.
       await checkBudget(tx, req.service, req.model);
       await beforeRequest?.(tx);
@@ -321,8 +388,9 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
               ${tx.json((req.requestSummary ?? {}) as never)}, 1)
       RETURNING id`;
     if (req.fallbackFor) {
+      const primary = await lookupReceipt(tx, req.fallbackFor, req.subject);
       await tx`UPDATE receipts SET request = request || ${tx.json({ fallbackReceiptId: row!.id })}
-               WHERE logical_key = ${req.fallbackFor}`;
+               WHERE logical_key = ${primary.key}`;
     }
     const attemptId = await startAttempt(tx, row!.id, 1, req);
     return { kind: "call" as const, id: row!.id, attemptId };

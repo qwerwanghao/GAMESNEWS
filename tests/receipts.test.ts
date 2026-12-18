@@ -3,13 +3,15 @@
 // answer cut off at the output limit says so, and the valve stops calls before they are sent.
 import { gate, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { contentChain } from "@gamesnews/backend/admin/content";
 import { after, test } from "node:test";
 import { z } from "zod";
 import { config } from "@gamesnews/backend/config";
 import { closeDb, sql } from "@gamesnews/backend/db";
 import { chatJson } from "@gamesnews/backend/providers/llm";
 import { embeddingsAvailable } from "@gamesnews/backend/providers/embeddings";
-import { assertAccepted, failureKind, ProviderRejectedError, BudgetExceededError, BudgetNotConfiguredError, logicalKeyFor, markStalePendingReceipts, ModelOutputError, paidRequest, providerStopKey, ReceiptUnknownError } from "@gamesnews/backend/providers/receipts";
+import { rejectedImage, isContentFilter, assertAccepted, failureKind, ProviderRejectedError, BudgetExceededError, BudgetNotConfiguredError, logicalKeyFor, markStalePendingReceipts, ModelOutputError, paidRequest, providerStopKey, ReceiptUnknownError } from "@gamesnews/backend/providers/receipts";
 import { autoReleaseUnknownReceipts } from "@gamesnews/backend/operations/recover";
 
 const usage = { prompt_tokens: 80, completion_tokens: 20, total_tokens: 100 };
@@ -476,4 +478,126 @@ test("an answer to a call sent before the refusal does not release the stop", as
     await sql`DELETE FROM budgets WHERE service = ${service}`;
     await sql`DELETE FROM settings WHERE key = ${providerStopKey(service)}`;
   }
+});
+
+test("only a confirmed content rejection blocks a revision", () => {
+  const message = "系统检测到输入或生成内容可能包含不安全或敏感内容";
+  for (const [status, code, detail, blocked] of [
+    [400, 1301, message, true], [400, "13010", message, false], [400, "other", message + " contentFilter 1301", false],
+    [400, "1301", "unknown error", false], [429, "1301", message, false], [503, "1301", message, false],
+  ] as const) {
+    assert.throws(() => assertAccepted("llm", status, JSON.stringify({ error: { code, message: detail } })),
+      (error: unknown) => isContentFilter(error) === blocked);
+  }
+  assert.throws(() => assertAccepted("zhipu", 400, JSON.stringify({ contentFilter: [{ role: "user", level: 1 }], error: { message } })),
+    (e: unknown) => isContentFilter(e) && !rejectedImage(e));
+  for (const type of ["1301", "contentFilter"]) {
+    assert.throws(() => assertAccepted("llm", 400, JSON.stringify({ error: { type, message } })),
+      (e: unknown) => !isContentFilter(e) && !rejectedImage(e));
+  }
+  assert.throws(() => assertAccepted("llm", 400, JSON.stringify({ error: { code: "invalid_image_url" } })),
+    (e: unknown) => !isContentFilter(e) && rejectedImage(e));
+  assert.throws(() => assertAccepted("zhipu", 400, JSON.stringify({
+    contentFilter: [{ role: "user", level: 1 }], error: { code: "invalid_image_url", message: "ambiguous" },
+  })), (e: unknown) => !isContentFilter(e) && !rejectedImage(e));
+  assert.equal(isContentFilter(new Error("contentFilter 1301")), false);
+});
+
+test("1301 reconciliation requires the reviewed set, a write freeze and complete same-batch evidence on replay", async () => {
+  const db = new URL(process.env.DATABASE_URL!);
+  assert.match(db.pathname, /_(test|ci)$/);
+  const run = (digest?: string) => {
+    const args = digest === undefined ? [] : ["-v", "apply=true", "-v", "digest=" + digest];
+    return spawnSync("psql", ["-XAtq", "-w", ...args, "-f", "scripts/reconcile-1301.sql"], {
+      encoding: "utf8", timeout: 6000,
+      env: { PATH: process.env.PATH, PGHOST: db.hostname, PGPORT: db.port, PGDATABASE: db.pathname.slice(1),
+        PGUSER: decodeURIComponent(db.username), PGPASSWORD: decodeURIComponent(db.password) },
+    });
+  };
+  const rejected = (digest: string) => {
+    const result = run(digest);
+    assert.equal(result.status, 3, result.stderr);
+    return result.stderr;
+  };
+  const preview = () => {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^11\|23\|[a-f0-9]{64}\s*$/);
+    return result.stdout.trim().split("|")[2]!;
+  };
+  const applied = (digest: string, expected: string) => {
+    const result = run(digest);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), expected);
+  };
+  const wrong = "0".repeat(64);
+  rejected(wrong);
+  const refusal = 'llm HTTP 400: {"code":"1301","message":"系统检测到不安全或敏感内容"}';
+  await sql`INSERT INTO sources(id,name,kind,tier) VALUES ('batch','batch','rss','T1')`;
+  await sql`INSERT INTO articles(id,source_id,identity_key,url,title,discovered_at,timeline_at,processing_state,processing_error)
+    SELECT 'a'||i,'batch','a'||i,'https://example.invalid','test',now(),now(),'failed',${refusal} FROM generate_series(1,14)i`;
+  await sql`INSERT INTO receipts(logical_key,service,model,purpose,subject,status,error,updated_at)
+    SELECT id,'llm','glm-5.3-flash','structure_article','article:'||id||'@'||CASE WHEN id='a12' THEN 2 ELSE 1 END,
+      'failed',CASE WHEN id='a13' THEN replace(processing_error,'1301','13010') ELSE processing_error END,'2026-12-17 00:00+08'
+    FROM articles WHERE source_id='batch'`;
+  await sql`INSERT INTO receipts(logical_key,service,purpose,subject,status,updated_at)
+    SELECT 'batch'||i,'llm','score_article','article:a1@1','received','2026-12-17 00:00+08' FROM generate_series(1,23)i`;
+  await sql`INSERT INTO receipts(logical_key,service,purpose,subject,status) VALUES ('hold','llm','score_article','article:a14@1','unknown')`;
+  const original = preview();
+  rejected("");
+  rejected("invalid");
+  rejected(wrong);
+  await sql`UPDATE receipts SET subject='article:a2@1' WHERE logical_key='batch1'`;
+  rejected(original);
+  const digest = preview();
+  assert.notEqual(original, digest);
+  await sql.begin(async tx => {
+    await tx`LOCK TABLE publications IN ROW EXCLUSIVE MODE`;
+    assert.match(rejected(digest), /lock timeout/i);
+  });
+  assert.equal((await sql`SELECT FROM audit_log WHERE reason='1301/20261218'`).length, 0);
+  applied(digest, "11 articles 23 receipts");
+  applied(digest, "0 articles 0 receipts");
+  rejected(wrong);
+  const chain = await contentChain("a1");
+  assert.equal(chain?.article.processing_error, null);
+  assert.equal(chain?.article.processing_state, "blocked");
+  assert.equal(chain?.history[0]?.action, "article.block");
+  assert.equal((await sql`SELECT FROM articles WHERE source_id='batch' AND processing_state='failed'`).length, 3);
+  assert.equal((await sql`SELECT FROM audit_log WHERE reason='1301/20261218'`).length, 34);
+  await sql`UPDATE articles SET processing_state='new' WHERE id='a1'`;
+  rejected(digest);
+  await sql`UPDATE articles SET processing_state='blocked' WHERE id='a1'`;
+  await sql`UPDATE receipts SET status='received' WHERE logical_key='batch1'`;
+  rejected(digest);
+  await sql`UPDATE receipts SET status='completed' WHERE logical_key='batch1'`;
+  await sql`DELETE FROM audit_log WHERE subject='content:a1'`;
+  rejected(digest);
+});
+
+test("echoes without an explicit error message cannot prove moderation", () => {
+  for (const body of [{ error: { code: 1301 }, input: "不安全或敏感内容" }, { code: "1301", prompt: "不安全或敏感内容" }]) {
+    assert.throws(() => assertAccepted("llm", 400, JSON.stringify(body)), (e: unknown) => !isContentFilter(e));
+  }
+});
+
+test("different owners of identical scoring inputs do not inherit refusals, while successful answers remain reusable", async () => {
+  const req = { service: "llm", model: "glm-5.3-flash", purpose: "score_article", identity: tag(), subject: "article:first@1" };
+  let calls = 0;
+  const reject = async () => {
+    calls++;
+    assertAccepted("llm", 400, JSON.stringify({ error: { code: 1301, message: "系统检测到不安全或敏感内容" } }));
+    return { response: {} };
+  };
+  const success = async () => { calls++; return { response: { score: 50 } }; };
+  await assert.rejects(paidRequest(req, reject), isContentFilter);
+  await assert.rejects(paidRequest({ ...req, subject: "article:first@2" }, reject), isContentFilter);
+  const other = { ...req, subject: "article:second@1" };
+  const good = await paidRequest(other, success);
+  assert.equal((await paidRequest(other, success)).receiptId, good.receiptId);
+  await assert.rejects(paidRequest(req, success), isContentFilter);
+  await paidRequest({ ...req, attemptTag: "review" }, success);
+  assert.equal(calls, 4);
+  const rows = await sql`SELECT subject,status FROM receipts WHERE model=${req.model} AND purpose='score_article' AND subject LIKE 'article:%@%' ORDER BY id`;
+  assert.deepEqual(rows.map(r => [r.subject,r.status]), [[req.subject,"failed"],["article:first@2","failed"],[other.subject,"received"],[req.subject,"received"]]);
 });

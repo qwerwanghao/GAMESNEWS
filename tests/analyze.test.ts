@@ -2,14 +2,20 @@
 // against the source's threshold (its tier's, raised by its class) decide 精选, selected and near-selected items are written by the content
 // understanding and the rest by the title/summary translation, a structure step gives the category,
 // subjects and fact. Material with only a feed summary has its page fetched first.
-import { pointModels, Reply, stub, tag } from "./setup.ts";
+import { gate, pointModels, Reply, stub, tag } from "./setup.ts";
 import { analysisStep, type AnalysisStep } from "./analysis-steps.ts";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@gamesnews/backend/db";
 import { config as runtimeConfig } from "@gamesnews/backend/config";
 import { upsertMaterial } from "@gamesnews/backend/content/materials";
 import { analyzeArticle, buildMaterial, loadAnalyzeInput, normalizeStructure, selectionThreshold, StructureSchema, UNDERSTAND_FLOOR } from "@gamesnews/backend/editorial/analyze";
+import { buildApp } from "../apps/api/src/app.ts";
+import { publishArticle } from "@gamesnews/backend/publication/publish";
+import { switchModel } from "@gamesnews/backend/admin/models";
 import { createSource, updateSource } from "@gamesnews/backend/admin/sources";
 import { processArticle, queueProcessing } from "@gamesnews/backend/jobs/content";
 import { QUEUES, stopBoss } from "@gamesnews/backend/jobs/queue";
@@ -26,7 +32,7 @@ const CLASSED_SOURCE = `test-analyze-classed-${T}`;
 
 interface Req { step: AnalysisStep; marker: string; user: string }
 const requests: Req[] = [];
-const MARKERS = ["CLEAR", "RESCUE", "LOW", "WITH_REASON", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS"];
+const MARKERS = ["IMAGE_BLOCK", "SCORE_OUTAGE", "MEND_BLOCK", "MEND_OTHER", "MEND_PROSE", "REVISED", "FILTER_PARALLEL", "FILTER_PREFILTER", "FILTER_SCORE", "CLEAR", "RESCUE", "LOW", "WITH_REASON", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS"];
 // The scores sit a few points around the pack's T1 threshold and understand floor, so each case means
 // the same after a site recalibrates them: selected when the two add up to 2 × T1, written like a
 // selected item when they add up to more than 2 × FLOOR, translated otherwise.
@@ -36,15 +42,18 @@ const FLOOR = UNDERSTAND_FLOOR;
 // A pack class whose floor lies between the official and the media threshold: it raises the first, not the second.
 const [CLASS, CLASS_FLOOR] = Object.entries(SELECTION.classes).map(([key, c]) => [key, c.threshold] as const).find(([, t]) => t > T1 && t < T2) ?? [undefined, NaN];
 const scoreAnswers: Record<string, number[]> = {
-  CLEAR: [T1 + 3, T1 - 1], RESCUE: [FLOOR + 1, FLOOR], LOW: [FLOOR, FLOOR - 1], WITH_REASON: [FLOOR, FLOOR - 1], THIN: [T1, T1], SENSITIVE: [T1, T1], 推文: [FLOOR, FLOOR],
+  MEND_BLOCK: [T1, T1], MEND_OTHER: [T1, T1], MEND_PROSE: [T1, T1], REVISED: [T1, T1],
+  IMAGE_BLOCK: [T1, T1], CLEAR: [T1 + 3, T1 - 1], RESCUE: [FLOOR + 1, FLOOR], LOW: [FLOOR, FLOOR - 1], WITH_REASON: [FLOOR, FLOOR - 1], THIN: [T1, T1], SENSITIVE: [T1, T1], 推文: [FLOOR, FLOOR],
   BARE: [FLOOR - 2, FLOOR - 4], VAGUE: [T1, T1 + 2], WORDY: [T1, T1], REFUSAL: [T1, T1], RENUMBER: [T1, T1], UNMENDED: [T1, T1],
   ECOSYS: [CLASS_FLOOR, CLASS_FLOOR - 1],
 };
 
-const WORDY = ["WORDY", "REFUSAL", "RENUMBER", "UNMENDED"];
+const firstScore = gate();
+const finishScore = gate();
+const WORDY = ["MEND_BLOCK", "MEND_OTHER", "MEND_PROSE", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED"];
 
 // One stub stands in for DashScope (prefilter, structure), Zhipu (score, understand) and 卡普空 (summarize).
-const provider = await stub((_hit, req) => {
+const provider = await stub(async (_hit, req) => {
   const body = JSON.parse(req.body) as { messages: Array<{ role: string; content: unknown }> };
   const last = body.messages[body.messages.length - 1]!.content;
   const user = typeof last === "string" ? last : JSON.stringify(last);
@@ -52,18 +61,35 @@ const provider = await stub((_hit, req) => {
   const marker = MARKERS.find((m) => user.includes(m)) ?? "";
   requests.push({ step, marker, user });
   const answer = (content: unknown) => ({ id: `stub-${requests.length}`, model: "stub", choices: [{ message: { content: typeof content === "string" ? content : JSON.stringify(content) } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
+  if (marker === "FILTER_PARALLEL" && step === "structure") await firstScore.promise;
+  if ((marker === "FILTER_PARALLEL" && step === "structure") || (marker === "FILTER_PREFILTER" && step === "prefilter")) {
+    return new Reply(400, { error: { code: "1301", message: "系统检测到不安全或敏感内容" } });
+  }
+  if (marker === "FILTER_PARALLEL" && step === "score") {
+    firstScore.open();
+    await finishScore.promise;
+    return answer({ attentionScore: T1 });
+  }
   if (step === "prefilter") return answer({ label: marker === "OFFTOPIC" || marker === "BARE" ? "BLOCK" : marker === "VAGUE" ? "UNKNOWN" : "PASS", reason: "测试" });
+  if (marker === "SCORE_OUTAGE" && step === "structure") return new Reply(503, { error: "temporary outage" });
+  if (step === "score" && (marker === "FILTER_SCORE" || marker === "SCORE_OUTAGE")) return new Reply(400, { error: { code: 1301, message: "系统检测到不安全或敏感内容" } });
   if (step === "score") return answer({ attentionScore: scoreAnswers[marker]!.shift() });
   // Copy with a word a site keeps from readers (added to the pack's list below), and its mended form: whole (WORDY),
   // refused by the provider, with a number changed, or with as many such words as before.
   if (step === "understand" && WORDY.includes(marker)) return answer({ itemType: ITEM_TYPES[0], authorRole: "principal", editorialJudgment: `理由里有禁用词 ${marker}`, titleZh: `标题里有禁用词 ${marker}`, summaryZh: `${marker} 的摘要。第二句补充 3 个数字。` });
   // A refusal in a provider's own words: each provider words its own, and the same request would meet it again.
+  if (step === "wording" && marker === "MEND_PROSE") return new Reply(400, { error: { code: "other", message: "contentFilter 1301" } });
+  if (step === "wording" && marker.startsWith("MEND_")) return new Reply(400, { error: { code: "1301", message: "系统检测到不安全或敏感内容" } });
   if (step === "wording" && marker === "REFUSAL") return new Reply(400, { error: { message: "request refused", type: "invalid_request_error" } });
   if (step === "wording") {
     const unmended = marker === "UNMENDED" ? "有禁用词" : "换了说法";
     return answer({ titleZh: `标题里${unmended} ${marker}`, summaryZh: `${marker} 的摘要。第二句补充 ${marker === "RENUMBER" ? 4 : 3} 个数字。`, reasonZh: `理由里${unmended} ${marker}` });
   }
   if (step === "understand") {
+    if (marker === "IMAGE_BLOCK" && calls(marker).filter(s => s === step).length <= 2) {
+      return new Reply(400, { error: Array.isArray(last) ? { code: "invalid_image_url", message: "bad image" }
+        : { code: "1301", message: "系统检测到不安全或敏感内容" } });
+    }
     if (marker === "SENSITIVE") return new Reply(400, { contentFilter: [{ level: 1, role: "user" }], error: { code: "1301", message: "系统检测到输入或生成内容可能包含不安全或敏感内容" } });
     return answer({ itemType: "game_release", authorRole: "principal", editorialJudgment: `理由 ${marker}`, titleZh: `理解标题 ${marker}`, summaryZh: `理解摘要 ${marker}。第二句补充一个关键数字。` });
   }
@@ -232,7 +258,7 @@ test("a feed summary alone: the article page is fetched first, then the whole ar
   assert.deepEqual([second!.needsBody ?? false, second!.output!.selected], [false, true]);
 });
 
-test("a short post in Chinese is its own copy; a content-filter refusal is translated instead", async () => {
+test("a short post in Chinese is its own copy; a content-filter refusal blocks publication", async () => {
   // The tag rides as a hashtag, which the language check strips.
   const text = `推文：今天把智能体接进了工作流，效果不错。#t${T}`;
   const { articleId } = await upsertMaterial({
@@ -242,9 +268,16 @@ test("a short post in Chinese is its own copy; a content-filter refusal is trans
   const post = await analyzeArticle(articleId);
   assert.deepEqual([post!.output!.titleZh, post!.output!.summaryZh], [text, text]);
   assert.ok(!calls("推文").includes("summarize"), "no translation call");
-  const sensitive = await analyzeArticle(await article("SENSITIVE"));
-  assert.deepEqual([sensitive!.output!.selected, sensitive!.output!.titleZh], [true, "翻译标题 SENSITIVE"]);
-  assert.deepEqual(calls("SENSITIVE").filter((s) => s === "understand" || s === "summarize"), ["understand", "summarize"]);
+  const id = await article("SENSITIVE");
+  const sensitive = await analyzeArticle(id);
+  assert.deepEqual([sensitive!.output!.selected, sensitive!.output!.relevance], [false, "block"]);
+  assert.deepEqual(calls("SENSITIVE").filter((s) => s === "understand" || s === "summarize"), ["understand"]);
+  assert.equal((await row(id)).receipt_ids.length, 4);
+  const before = calls("SENSITIVE");
+  assert.equal((await analyzeArticle(id))?.output?.relevance, "block");
+  assert.deepEqual(calls("SENSITIVE"), before);
+  const receipts = await sql`SELECT status FROM receipts WHERE subject = ${"article:" + id + "@1"}`;
+  assert.deepEqual(receipts.map(r => r.status).sort(), ["completed", "completed", "completed", "completed", "failed"]);
 });
 
 test("guards: a company the input does not name is not written in; long summaries are cut at sentences", () => {
@@ -347,4 +380,134 @@ test("with model calls off an article waits instead of consuming its retries", a
   const [after] = await sql<{ processing_state: string; processing_attempts: number }[]>`
     SELECT processing_state, processing_attempts FROM articles WHERE id = ${id}`;
   assert.deepEqual([after!.processing_state, after!.processing_attempts], ["analyzed", 0]);
+});
+
+test("a score refusal settles the parallel structure step and leaves no publishable copy", async () => {
+  const id = await article("FILTER_SCORE");
+  // A second upsert can fail even if ON CONFLICT would leave every field unchanged.
+  await sql.unsafe(`CREATE SEQUENCE withdrawal_writes;
+    CREATE FUNCTION fail_second_publication() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF nextval('withdrawal_writes') > 1 THEN RAISE EXCEPTION 'duplicate publication'; END IF; RETURN NULL; END $$;
+    CREATE TRIGGER fail_second_publication BEFORE INSERT ON publications FOR EACH STATEMENT EXECUTE FUNCTION fail_second_publication()`);
+  try {
+    assert.equal((await processArticle(id)).state, "block");
+    const [writes] = await sql`SELECT last_value, is_called FROM withdrawal_writes`;
+    assert.equal(writes?.is_called, true);
+    assert.equal(Number(writes?.last_value), 1);
+  } finally {
+    await sql.unsafe("DROP TRIGGER fail_second_publication ON publications; DROP FUNCTION fail_second_publication(); DROP SEQUENCE withdrawal_writes");
+  }
+  assert.equal((await row(id)).receipt_ids.length, 2);
+  assert.deepEqual(calls("FILTER_SCORE").sort(), ["prefilter", "score", "structure"]);
+  const [state] = await sql`SELECT processing_state, processing_retry_at FROM articles WHERE id = ${id}`;
+  assert.equal(state!.processing_state, "blocked");
+  assert.equal(state!.processing_retry_at, null);
+  assert.equal((await sql`SELECT FROM publications WHERE article_id = ${id} AND visibility = 'public'`).length, 0);
+});
+
+test("a stored score refusal prevents buying another structure after an outage, without closing the failed request", async () => {
+  const id = await article("SCORE_OUTAGE");
+  assert.equal((await processArticle(id)).state, "block");
+  const before = provider.hits();
+  assert.equal((await processArticle(id)).state, "block");
+  assert.equal(provider.hits(), before);
+  const statuses = await sql`SELECT status FROM receipts WHERE subject=${"article:" + id + "@1"} ORDER BY purpose`;
+  assert.deepEqual(statuses.map(r => r.status), ["completed", "failed", "failed"]);
+});
+
+test("an early structure refusal lets the in-flight score settle but stops the following score and all replays", async () => {
+  for (const step of ["prefilter", "structure"]) await switchModel(step, "glm-5.3-flash", "filter test", "test");
+  try {
+    const first = await article("FILTER_PREFILTER");
+    assert.equal((await processArticle(first)).state, "block");
+    assert.deepEqual(calls("FILTER_PREFILTER"), ["prefilter"]);
+    const id = await article("FILTER_PARALLEL");
+    const running = processArticle(id);
+    try {
+      await firstScore.promise;
+      for (let i = 0; i < 100; i++) {
+        const [r] = await sql`SELECT status FROM receipts WHERE subject = ${"article:" + id + "@1"} AND purpose = 'structure_article'`;
+        if (r?.status === "failed") break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+        assert.ok(i < 99, "structure refusal must be durable before releasing the first score");
+      }
+    } finally { finishScore.open(); }
+    assert.equal((await running).state, "block");
+    assert.equal(calls("FILTER_PARALLEL").filter(x => x === "score").length, 1);
+    assert.equal((await row(id)).receipt_ids.length, 2);
+    const receipts = await sql`SELECT status FROM receipts WHERE subject = ${"article:" + id + "@1"}`;
+    assert.deepEqual(receipts.map(r => r.status).sort(), ["completed", "completed", "failed"]);
+    const before = provider.hits();
+    await sql`UPDATE receipts SET status='received', completed_at=NULL WHERE subject=${"article:" + id + "@1"} AND purpose='score_article'`;
+    assert.equal((await processArticle(id)).state, "block");
+    assert.equal((await sql`SELECT status FROM receipts WHERE subject=${"article:" + id + "@1"} AND purpose='score_article'`)[0]?.status, "completed");
+    assert.equal(provider.hits(), before);
+    assert.equal((await analyzeArticle(id, { attemptTag: "review" }))?.output?.relevance, "block");
+    assert.ok(provider.hits() > before, "an explicit evaluation has its own identity");
+  } finally {
+    for (const step of ["prefilter", "structure"]) await switchModel(step, null, "restore", "test");
+  }
+});
+
+test("only the configured provider's structured wording refusal blocks the first copy", async () => {
+  const rules = READER_WORDING as Array<readonly [RegExp, string]>;
+  rules.push([/禁用词/u, "换一个说法"]);
+  try {
+    const other = await article("MEND_OTHER");
+    assert.equal((await analyzeArticle(other))?.output?.titleZh, "标题里有禁用词 MEND_OTHER");
+    await switchModel("wording", "glm-5.3-flash", "filter test", "test");
+    const prose = await article("MEND_PROSE");
+    assert.equal((await analyzeArticle(prose))?.output?.titleZh, "标题里有禁用词 MEND_PROSE");
+    const id = await article("MEND_BLOCK");
+    assert.equal((await processArticle(id)).state, "block");
+    assert.equal((await row(id)).receipt_ids.length, 5);
+    assert.equal((await sql`SELECT FROM receipts WHERE subject=${"article:" + id + "@1"} AND status='received'`).length, 0);
+    assert.equal((await sql`SELECT visibility FROM publications WHERE article_id=${id}`)[0]?.visibility, "withdrawn");
+  } finally {
+    rules.pop();
+    await switchModel("wording", null, "restore", "test");
+  }
+});
+
+test("a rejected new revision withdraws cached images, Markdown and detail despite a manual public override", async () => {
+  const app = await buildApp();
+  try {
+    const id = await article("REVISED");
+    await analyzeArticle(id);
+    await sql`INSERT INTO editorial_overrides(article_id,fields,visibility,updated_by) VALUES (${id},'{"relevance":"pass","selected":true}','public','test')`;
+    await publishArticle(id, { releasedAt: new Date(Date.now() - 60_000) });
+    const paths = [`/api/site/items/${id}`, `/items/${id}/markdown`, `/og/items/${id}.png`, `/og/posters/${id}.png`];
+    for (const path of paths) assert.equal((await app.inject(path)).statusCode, 200, path);
+    await sql`UPDATE articles SET revision=revision+1, title='FILTER_SCORE updated', body_text=${"FILTER_SCORE " + LONG},processing_state='new' WHERE id=${id}`;
+    await sql.unsafe(`CREATE FUNCTION fail_withdrawal() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.visibility='withdrawn' THEN RAISE EXCEPTION 'injected withdrawal failure'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER fail_withdrawal BEFORE UPDATE ON publications FOR EACH ROW EXECUTE FUNCTION fail_withdrawal()`);
+    try {
+      assert.equal((await processArticle(id)).state, "retrying");
+      assert.equal((await sql`SELECT FROM analyses WHERE article_id=${id} AND input_revision=2`).length, 0);
+    } finally {
+      await sql.unsafe("DROP TRIGGER fail_withdrawal ON publications; DROP FUNCTION fail_withdrawal()");
+    }
+    const before = provider.hits();
+    assert.equal((await analyzeArticle(id))?.output?.relevance, "block");
+    assert.equal(provider.hits(), before);
+    for (const path of paths) assert.equal((await app.inject(path)).statusCode, 404, path);
+    await publishArticle(id);
+    for (const path of paths) assert.equal((await app.inject(path)).statusCode, 404, path);
+  } finally { await app.close(); }
+});
+
+test("a filtered text retry stops a recovered vision provider from accepting the same revision", async () => {
+  const url = "https://images.invalid/fixture.png";
+  const key = createHash("sha256").update(`thumb|${url}`).digest("hex");
+  const file = path.join(runtimeConfig.dataDir, "imgcache", key.slice(0, 2), key);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, Buffer.from("local image"));
+  await writeFile(file + ".type", "image/png");
+  const id = await article("IMAGE_BLOCK", { media: [{ kind: "image", url }] });
+  assert.equal((await processArticle(id)).state, "block");
+  const before = provider.hits();
+  assert.equal((await processArticle(id)).state, "block");
+  assert.equal(provider.hits(), before);
+  assert.equal(calls("IMAGE_BLOCK").filter(s => s === "understand").length, 2);
 });

@@ -14,6 +14,7 @@ export async function extractArticleBody(articleId: string): Promise<"ok" | "unc
     SELECT a.id, a.url, a.body_status, a.revision, a.x_post, s.config
     FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
   if (!a || a.body_status === "ok") return "skipped";
+  if (a.config.parseMode === "sitemap") return markUnconfirmed(a.id, a.revision);
   if (a.x_post?.tweetId) return extractXArticle(a.id, a.x_post.tweetId, a.revision);
   const got = await extractFromUrl(a.url, `article:${a.id}`, pageRules(a.config));
   if (!got) {

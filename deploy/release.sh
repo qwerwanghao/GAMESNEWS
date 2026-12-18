@@ -9,8 +9,10 @@ umask 077
 
 usage() {
   cat <<'EOF'
-Usage: deploy/release.sh [commit-sha-or-ref] [--skip-ci-check] [--skip-pages] [--expect-pages-head=SHA]
+Usage: deploy/release.sh [commit-sha-or-ref] [--skip-ci-check] [--skip-pages|--stage-only] [--expect-pages-head=SHA]
 
+  --stage-only             Keep live writers and Pages stopped. Verify on a private
+                           restore, without running live setup or automatic rollback.
   --expect-pages-head=SHA  Bind the first Pages push to the verified previous SHA
                            and leave the timer paused for public verification.
 
@@ -30,6 +32,9 @@ EOF
 TARGET_REF=""
 SKIP_CI_CHECK=0
 SKIP_PAGES=0
+STAGE_ONLY=0
+stage_db=""
+stage_app=""
 EXPECTED_PAGES_HEAD=""
 
 for arg in "$@"; do
@@ -40,6 +45,9 @@ for arg in "$@"; do
       ;;
     --skip-ci-check)
       SKIP_CI_CHECK=1
+      ;;
+    --stage-only)
+      STAGE_ONLY=1
       ;;
     --skip-pages)
       SKIP_PAGES=1
@@ -66,6 +74,10 @@ for arg in "$@"; do
       ;;
   esac
 done
+if (( STAGE_ONLY )) && { [[ -n "$EXPECTED_PAGES_HEAD" ]] || (( SKIP_PAGES )); }; then
+  printf '%s\n' '--stage-only cannot be combined with Pages options.' >&2
+  exit 2
+fi
 if [[ -n "$EXPECTED_PAGES_HEAD" ]] && (( SKIP_PAGES == 1 )); then
   printf '%s\n' '--expect-pages-head requires the Pages publish step.' >&2
   exit 2
@@ -311,13 +323,20 @@ rollback_release() {
   fi
 }
 cleanup() {
-  local status=$?
+  local status=$? stop_failed=0
   set +e
   if [[ -n "$ENV_TMP" ]]; then
     rm -f -- "$ENV_TMP"
     ENV_TMP=""
   fi
-  if (( CUTOVER_STARTED == 1 && RELEASE_VERIFIED == 0 )); then
+  if [[ -n "$stage_app" ]]; then docker stop "$stage_app" >/dev/null || stop_failed=1; fi
+  if [[ -n "$stage_db" ]]; then docker stop "$stage_db" >/dev/null || stop_failed=1; fi
+  if (( STAGE_ONLY && CUTOVER_STARTED )); then
+    # Never start either generation on a partially verified database.
+    compose stop worker || stop_failed=1
+    compose stop api web || stop_failed=1
+    printf 'Keep writers and Pages paused pending operator checks. Backup: %s\n' "$BACKUP_DIR" >&2
+  elif (( CUTOVER_STARTED == 1 && RELEASE_VERIFIED == 0 )); then
     rollback_release
   fi
   if (( RELEASE_VERIFIED == 1 || (ROLLBACK_OK == 1 && PAGES_PREVIOUSLY_PAUSED == 0) )); then
@@ -343,6 +362,16 @@ cleanup() {
   git -C "$LIVE_DIR" worktree prune >/dev/null 2>&1 || true
   rm -rf -- "$WT_DIR"
   docker image rm -f "$BUILDER_TAG" >/dev/null 2>&1 || true
+  # Returning from an EXIT trap cannot turn a successful script into a failure.
+  if (( STAGE_ONLY && CUTOVER_STARTED )); then
+    if (( stop_failed )); then
+      printf 'Staging cleanup incomplete. Verify all containers are stopped before proceeding.\n' >&2
+      if (( status == 0 )); then status=1; fi
+    elif (( status == 0 )); then
+      printf 'Isolated validation passed for %s. Live setup and startup still pending.\n' "$SHA"
+    fi
+    exit "$status"
+  fi
   return "$status"
 }
 trap cleanup EXIT
@@ -509,7 +538,40 @@ PY
 mv -fT -- "$ENV_TMP" "$LIVE_DIR/.env"
 ENV_TMP=""
 
-docker tag "$CANDIDATE_TAG" gamesnews-app:latest
+if (( STAGE_ONLY )); then
+  # Only the restored DB and verification processes share this loopback namespace.
+  # No production mounts, env files, published ports, worker or external network.
+  stage_db=$(docker run --detach --rm --network none --pull=never -e POSTGRES_HOST_AUTH_METHOD=trust \
+    -e POSTGRES_DB=stage_test postgres:17)
+  for i in $(seq 1 45); do
+    if docker exec "$stage_db" pg_isready -h 127.0.0.1 -U postgres -d stage_test >/dev/null; then break; fi
+    (( i < 45 )) || exit 1
+    sleep 1
+  done
+  docker exec -i "$stage_db" pg_restore --exit-on-error --no-owner --no-privileges -U postgres -d stage_test < "$BACKUP_DIR/database.dump"
+  stage_app=$(docker run --detach --rm --network "container:$stage_db" -e NODE_ENV=development \
+    -e DATABASE_URL=postgres://postgres@127.0.0.1/stage_test -e GAMESNEWS_DATA_DIR=/data \
+    -e COLLECT_ENABLED=false -e MODEL_CALLS_ENABLED=false -e IMG_PROXY_SIGN_SECRET=isolated-stage-only \
+    --entrypoint sh "$CANDIDATE_ID" -ec '
+      node scripts/migrate.ts
+      node scripts/seed.ts
+      node apps/api/src/main.ts &
+      NODE_ENV=production exec node apps/web/server.ts
+    ')
+  for i in $(seq 1 90); do
+    if docker exec "$stage_app" node -e '
+      fetch("http://127.0.0.1:3000/api/health", { signal: AbortSignal.timeout(3000) })
+        .then(r => r.json()).then(h => process.exit(h.ok === true && h.db === "ok" && h.release === process.argv[1] ? 0 : 1))
+        .catch(() => process.exit(1))' "$SHA"; then break; fi
+    (( i < 90 )) || exit 1
+    sleep 1
+  done
+  docker exec "$stage_app" node scripts/smoke.ts --base http://127.0.0.1:3000
+  docker run --rm --network "container:$stage_db" --entrypoint node "$BUILDER_TAG" scripts/mcp-check.ts http://127.0.0.1:3000/api/mcp >/dev/null
+  docker tag "$CANDIDATE_ID" gamesnews-app:latest
+else
+  docker tag "$CANDIDATE_TAG" gamesnews-app:latest
+fi
 database_snapshot setup_client setup 1 > "$BACKUP_DIR/migrations.setup-target"
 if ! cmp -s "$BACKUP_DIR/migrations.before" "$BACKUP_DIR/migrations.setup-target"; then
   printf 'Migration connection does not see the backed-up database and migration ledger\n' >&2
@@ -522,6 +584,7 @@ if [[ "$(head -n 1 "$BACKUP_DIR/migrations.before")" != "$(cat "$BACKUP_DIR/data
   printf 'The candidate runtime connection does not match the backup database\n' >&2
   exit 1
 fi
+if (( STAGE_ONLY )); then exit 0; fi
 MIGRATION_STARTED=1
 setup_client setup
 database_snapshot backup_client backup 1 > "$BACKUP_DIR/migrations.after"

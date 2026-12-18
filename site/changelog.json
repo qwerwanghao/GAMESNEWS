@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-12T10:46",
+  "latestVersion": "2026-12-18T23:09",
   "releases": [
+    {
+      "date": "2026-12-18",
+      "time": "23:09",
+      "kind": "优化",
+      "title": "改进内容审核、公告采集和日报恢复",
+      "titleEn": "Content checks, news collection and daily report recovery",
+      "body": [
+        "审核明确拒绝的内容会同步撤下，重复处理时会核对先前的拒绝记录。新增从 Riot Games 官方站点地图查找新闻的能力，发布时间以原文为准。首次出刊失败后，系统会在次日检查是否有足够资料补齐首期。静态站发布前遇到短暂网络错误时会重查仓库容量。"
+      ],
+      "bodyEn": [
+        "Rejected articles are withdrawn with the review decision. Retries check earlier refusals before making new requests. The collector can now use the official Riot Games sitemap and read publication dates from each article. After a failed first daily report, the next day’s run checks for material to recover it. Brief network failures trigger a second repository size check before publication."
+      ]
+    },
     {
       "date": "2026-12-12",
       "time": "10:46",

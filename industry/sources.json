@@ -432,11 +432,8 @@
       "name": "Riot Games News",
       "kind": "web_list",
       "config": {
-        "url": "https://www.riotgames.com/en/news",
-        "itemSelector": ".summary:has(a[href^=\"/en/news/\"]):has(time)",
-        "linkSelector": "a[href^=\"/en/news/\"]",
-        "titleSelector": ".summary__heading",
-        "publishedAtSelector": "time",
+        "url": "https://www.riotgames.com/sitemap.xml",
+        "parseMode": "sitemap",
         "allowUrlPrefixes": [
           "https://www.riotgames.com/en/news/"
         ],
