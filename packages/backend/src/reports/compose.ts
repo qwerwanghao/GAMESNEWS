@@ -11,6 +11,7 @@ import { modelFor } from "../editorial/models.ts";
 import { ENTITIES, entityNames, isRelease } from "../editorial/vocabulary.ts";
 import { addDays, beijingAt, beijingDate, beijingTime, isoWeekLabel, isoWeekRange, monthRange } from "@gamesnews/contracts/time";
 import { sql } from "../db.ts";
+import { listedCondition } from "../publication/scope.ts";
 import { logError } from "../lib/log-error.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
@@ -389,7 +390,21 @@ export async function composeDueReports(now = new Date(), limit = 8): Promise<{ 
     WHERE p.visibility = 'public' AND p.eligible AND p.score IS NOT NULL AND NOT p.backfill`;
   kinds: for (const k of kinds) {
     const have = new Set((await sql<{ key: string }[]>`SELECT key FROM reports WHERE kind = ${k.kind}`).map((r) => r.key));
-    const first = [...have].sort()[0] ?? k.due;
+    let first = [...have].sort()[0] ?? k.due;
+    // Before the first issue there is no archive anchor. At rollover recover only
+    // yesterday's failed daily, with evidence in its own window. Never prepend to an archive.
+    if (k.kind === "daily" && !have.size) {
+      const prior = addDays(k.due, -1);
+      const end = beijingAt(prior, EDITION_TIMES.daily);
+      const [retry] = await sql`SELECT 1 FROM job_runs
+        WHERE job = 'reports.compose' AND status = 'failed' AND started_at >= ${end}
+          AND started_at < ${beijingAt(k.due, EDITION_TIMES.daily)}
+          AND error = ${"Error: reports: daily:" + prior + " failed"}
+          AND EXISTS (SELECT FROM publications p WHERE ${listedCondition(end)} AND p.score IS NOT NULL
+            AND NOT p.backfill AND p.timeline_at >= ${beijingAt(addDays(prior, -1), EDITION_TIMES.daily)} AND p.timeline_at < ${end})
+        LIMIT 1`;
+      if (retry) first = prior;
+    }
     for (let key = first; key <= k.due; key = k.next(key)) {
       if (have.has(key)) continue;
       if (k.kind === "daily" && have.size === 0 && (!earliestJudged || earliestJudged >= beijingAt(key, EDITION_TIMES.daily))) continue;

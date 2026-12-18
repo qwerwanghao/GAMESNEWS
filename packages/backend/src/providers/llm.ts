@@ -8,7 +8,7 @@ import { PRESETS } from "@gamesnews/site/models";
 import { config, credential } from "../config.ts";
 import { sha256 } from "../lib/ids.ts";
 import {
-  assertAccepted, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, ProviderRejectedError, receiptState, rejectReceivedResponse,
+  assertAccepted, checkAnalysisReceipts, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, ProviderRejectedError, receiptState, rejectReceivedResponse,
   type ReceiptRequest,
 } from "./receipts.ts";
 import { enterModelCircuit, recordModelHealth, type CircuitPermit } from "./circuit.ts";
@@ -127,6 +127,12 @@ function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSp
     attemptTag: opts.attemptTag,
   };
   return { request, temperature, maxTokens, userText };
+}
+
+/** Look up exactly the requests chatOnce would reserve, without reserving a budget slot. */
+export function checkSavedAnalysis(subject: string, steps: ChatJsonOptions<z.ZodType>[], onAnswer?: (id: number) => void) {
+  const keys = steps.map(step => logicalKeyFor(requestFor(step, MODELS[step.model]!).request));
+  return checkAnalysisReceipts(subject, keys, onAnswer);
 }
 
 /** A call without a backup waits this long for its answer. */

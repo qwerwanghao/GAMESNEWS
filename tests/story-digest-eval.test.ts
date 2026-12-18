@@ -2,7 +2,7 @@
 // event, so two things are held: a case exported from an event is what the site itself sends (other reports,
 // order, framing, system prompt, model or sampling would make the comparison meaningless), and nothing is
 // paid for when the calls exceed the limit or the candidate cannot be compared.
-import { pointModels, stub, tag } from "./setup.ts";
+import { pointModels, Reply, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -178,4 +178,27 @@ test("nothing is sent when the calls exceed the limit or the candidate cannot be
   assert.match(identical.stderr, /same as the site's prompt/);
   assert.equal(provider.hits(), 0);
   assert.deepEqual(readdirSync(dir).filter((name) => name.startsWith("story-digests-")), [], "no report for a run that did not start");
+});
+
+test("an unchanged rejected digest is not bought again, new evidence and a transient retry still work", async t => {
+  const { switchModel } = await import("@gamesnews/backend/admin/models");
+  const provider = await stub(hit => hit === 1
+    ? new Reply(400, { error: { code: "1301", message: "系统检测到不安全或敏感内容" } })
+    : hit === 2 ? new Reply(503, { error: "busy" }) : answer("", "已核实游戏工作室提供的新报道。", [100, 20]));
+  pointModels(provider.url, ["glm-5.3-flash"]);
+  await switchModel("digest", "glm-5.3-flash", "local test", "test");
+  t.after(async () => { await switchModel("digest", null, "restore", "test"); await provider.close(); });
+  const s = await source("digest-filter", "T1");
+  const g = await story("Digest replay");
+  const id = await report(s, g, { suffix: "filter-a", title: "Original report", hours: 10 });
+  for (let i = 0; i < 3; i++) await assert.rejects(composeStoryDigest(g.id), /1301/);
+  assert.equal(provider.hits(), 1);
+  assert.equal((await storyState(g.id)).versions, 0);
+  assert.equal((await sql`SELECT visibility FROM publications WHERE article_id=${id}`)[0]?.visibility, "public");
+  await report(s, g, { suffix: "filter-b", title: "Additional evidence", hours: 1 });
+  await assert.rejects(composeStoryDigest(g.id), /503/);
+  assert.equal((await composeStoryDigest(g.id)).updated, true);
+  assert.equal(provider.hits(), 3);
+  const rows = await sql`SELECT subject,status,attempts FROM receipts WHERE purpose='story_digest' AND subject LIKE ${"story:" + g.id + "@%"} ORDER BY id`;
+  assert.deepEqual(rows.map(r => [r.subject,r.status,r.attempts]), [[`story:${g.id}@1`,"failed",1],[`story:${g.id}@2`,"completed",2]]);
 });

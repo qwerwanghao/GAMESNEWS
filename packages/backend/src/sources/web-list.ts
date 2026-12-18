@@ -355,7 +355,54 @@ async function fromMimoHome(html: string, base: string, source: SourceRow): Prom
   throw new FetchError("mimo_home: no Blog list in the homepage's chunks");
 }
 
-export async function fetchWebList(source: SourceRow): Promise<Candidate[]> {
+// Riot's news index exceeds the response limit. Its sitemap is small, but lastmod
+// only ranks candidates: an edit must never turn an old article into today's news.
+async function fromSitemap(source: SourceRow, reportFailures?: (count: number) => void): Promise<Candidate[]> {
+  const url = String(source.config.url);
+  const map = URL.parse(url);
+  const prefixes: string[] = source.config.allowUrlPrefixes ?? [];
+  const prefix = prefixes[0];
+  if (source.config.detail || !map || map.protocol !== "https:" || url !== map.origin + "/sitemap.xml"
+    || prefixes.length !== 1 || !prefix?.startsWith(map.origin + "/") || !/^([a-z0-9-]+\/)+$/.test(prefix.slice(map.origin.length + 1))) {
+    throw new FetchError("invalid sitemap URL or article prefix");
+  }
+  // One map plus at most three pages, including failures. No redirects or paid rendering.
+  const options = { maxRedirects: 0, timeoutMs: 20_000 };
+  const xml = requireOk(await guardedFetch(url, options), "sitemap").text();
+  const $ = cheerio.load(xml, { xml: true });
+  const links = new Map<string, number>();
+  $("urlset > url").each((_, node) => {
+    const href = $(node).children("loc").text().trim();
+    const modified = Date.parse($(node).children("lastmod").text());
+    if (!Number.isFinite(modified) || !href.startsWith(prefix) || !/^[a-z0-9-]+$/.test(href.slice(prefix.length)) || !allowed(href, source)) return;
+    links.set(href, Math.max(links.get(href) ?? modified, modified));
+  });
+  const items: (Candidate & { cover: null })[] = [];
+  const latest = [...links].sort(([a, ta], [b, tb]) => tb - ta || (a < b ? -1 : 1)).slice(0, 3);
+  if (!latest.length) throw new FetchError("no items matched (sitemap)");
+  for (const [url] of latest) {
+    try {
+      const response = requireOk(await guardedFetch(url, options), "sitemap article");
+      const document = contentDocument(response.text());
+      const title = collapseWhitespace(document.querySelector("h1")?.textContent ?? "");
+      const date = pagePublicationDate(document, source.config.publishedAtUtcOffset);
+      if (response.url === url && document.querySelector('link[rel="canonical"]')?.getAttribute("href") === url && title && date.publishedAt) {
+        // This verified response is the only permitted body read. Suppress the
+        // later cover probe too: even that probe can leave the verified path.
+        const body = readableDocument(document, url, pageRules(source.config));
+        if (body) items.push({ url, title, ...date, bodyText: body.text, bodyHtml: body.html, bodyStatus: "ok", media: body.images, cover: null });
+      }
+    } catch {
+      // Count rejected responses with invalid metadata below. Never log an untrusted URL or body.
+    }
+  }
+  if (!items.length) throw new FetchError(`${latest.length} sitemap articles failed`);
+  if (items.length < latest.length) reportFailures?.(latest.length - items.length);
+  return items;
+}
+
+export async function fetchWebList(source: SourceRow, reportFailures?: (count: number) => void): Promise<Candidate[]> {
+  if (source.config.parseMode === "sitemap") return fromSitemap(source, reportFailures);
   const { text, viaJina, base } = await fetchListingText(source);
   const mode = source.config.adapter === "mimo_home" ? "mimo_home" : source.config.parseMode ?? (viaJina ? "markdown" : "html");
   let out: Candidate[];

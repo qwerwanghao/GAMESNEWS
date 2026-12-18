@@ -366,7 +366,9 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
       else delete nextCursor.rss;
       if (rss.notModified) detail = { notModified: true, httpStatus: 304 };
     }
-    else if (source.kind === "web_list") candidates = await fetchWebList(source);
+    else if (source.kind === "web_list") candidates = await fetchWebList(source, sitemapFailures => {
+      detail = { sitemapFailures };
+    });
     else if (source.kind === "json_list") candidates = await fetchJsonList(source);
     else {
       const x = await fetchXSearch(source, opts.xSince);

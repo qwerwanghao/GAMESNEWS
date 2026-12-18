@@ -1,11 +1,12 @@
 // Failure cases: a successful old response completes newer input; a failed business commit leaves
 // an analysis or completed receipts behind; retry buys responses already saved before that failure.
-import { gate, pointModels, stub, tag } from "./setup.ts";
+import { Reply, gate, pointModels, stub, tag } from "./setup.ts";
 import { analysisStep, SELECTING_SCORE } from "./analysis-steps.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@gamesnews/backend/db";
 import { upsertMaterial } from "@gamesnews/backend/content/materials";
+import { publishArticle } from "@gamesnews/backend/publication/publish";
 import { processArticle } from "@gamesnews/backend/jobs/content";
 import { stopBoss } from "@gamesnews/backend/jobs/queue";
 
@@ -18,6 +19,7 @@ const provider = await stub(async (_hit, request) => {
     waiting.entered.open();
     await waiting.release.promise;
   }
+  if (step === "score" && request.body.includes("late-rejection")) return new Reply(400, { error: { code: 1301, message: "系统检测到不安全或敏感内容" } });
   const content = step === "prefilter" ? { label: "PASS", reason: "local fixture" }
     : step === "score" ? { attentionScore: SELECTING_SCORE }
     : step === "structure" ? { category: "releases", subtype: "新作公布", platforms: [], topics: [], subjects: [], scope: "single", fact: null }
@@ -88,4 +90,21 @@ test("a failed analysis commit rolls back its judgement and receipt completion; 
   assert.ok(completed.every(r => r.status === "completed"));
   assert.deepEqual({ ...(await sql`SELECT selected, selection_candidate FROM publications WHERE article_id=${articleId}`)[0] },
     { selected: false, selection_candidate: true }, "saved analysis nominates a candidate while news identity is pending");
+});
+
+test("a late moderation result never withdraws a newer revision, even on a projection rebuild", async () => {
+  const input = material("late-rejection");
+  const { articleId } = await upsertMaterial(input);
+  await sql`INSERT INTO analyses(article_id,input_revision,origin,relevance,title_zh,summary_zh,score,selected)
+    VALUES (${articleId},1,'rule','pass','先前公开标题','先前公开摘要',90,true)`;
+  await publishArticle(articleId, { releasedAt: new Date() });
+  const waiting = { entered: gate(), release: gate() };
+  hold = waiting;
+  const pending = processArticle(articleId);
+  await waiting.entered.promise;
+  try {
+    await upsertMaterial({ ...input, title: "Revised", bodyText: "Updated title and release. ".repeat(20) });
+  } finally { hold = null; waiting.release.open(); }
+  assert.equal((await pending).state, "stale");
+  assert.equal((await publishArticle(articleId))?.visibility, "public");
 });

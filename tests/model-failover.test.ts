@@ -150,3 +150,18 @@ test("429 account refusals stop at the primary while temporary throttling can us
   assert.equal((await chatJson({ ...opts, subject: `${opts.subject}-rate`, user: "rate-limited" })).model, "qwen3.8-flash");
   assert.equal(backup.hits(), calls + 1);
 });
+
+test("a backup content refusal survives primary recovery only for the matching request identity", async () => {
+  // This fixture routes Qwen to the second server and GLM to the first.
+  const opts = { ...request("filtered-backup"), model: "qwen3.8-flash", fallbackModel: "glm-5.3-flash" };
+  backupAnswer = () => new Reply(503, { error: "busy" });
+  primaryAnswer = () => new Reply(400, { error: { code: "1301", message: "系统检测到不安全或敏感内容" } });
+  await assert.rejects(chatJson(opts), /1301/);
+  const hits = [primary.hits(), backup.hits()];
+  backupAnswer = () => answer("recovered");
+  await assert.rejects(chatJson(opts), /1301/);
+  assert.deepEqual([primary.hits(), backup.hits()], hits);
+  for (const change of [{ attemptTag: "review" }, { promptVersion: "new" }, { fallbackModel: "deepseek-flash" }]) {
+    assert.equal((await chatJson({ ...opts, ...change })).data.value, "recovered");
+  }
+});

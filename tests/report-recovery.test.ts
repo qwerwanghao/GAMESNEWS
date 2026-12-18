@@ -6,6 +6,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { closeDb, sql } from "@gamesnews/backend/db";
 import { addDays } from "@gamesnews/contracts/time";
 import { stopBoss } from "@gamesnews/backend/jobs/queue";
+import { listReports } from "@gamesnews/backend/publication/reports";
 import { composeDaily, composeDueReports, composeWeekly, composeMonthly } from "@gamesnews/backend/reports/compose";
 
 const T = tag();
@@ -21,6 +22,7 @@ before(async () => {
 });
 beforeEach(async () => {
   await sql`DELETE FROM reports`;
+  await sql`DELETE FROM job_runs WHERE job='reports.compose'`;
   await sql`DELETE FROM articles WHERE source_id = ${SOURCE}`;
 });
 after(async () => { await provider.close(); await stopBoss(); await closeDb(); });
@@ -191,3 +193,35 @@ test("quiet first periods start at the site's first daily, while later missing d
   await assert.rejects(composeWeekly("2024-W06"), /no daily entries/);
   await assert.rejects(composeMonthly("2024-02"), /no daily entries/);
 });
+
+test("the first failed daily with judged material survives the next cutoff without renumbering an existing issue", async () => {
+  await item("2026-12-11");
+  await item("2026-12-12");
+  const now = editionAt("daily", "2026-12-12", 60);
+  await sql`INSERT INTO job_runs(job,started_at,status,error)
+    VALUES ('reports.compose',${editionAt("daily", "2026-12-11", 60)},'failed','Error: reports: daily:2026-12-11 failed')`;
+  assert.deepEqual((await composeDueReports(now)).generated, ["daily:2026-12-11", "daily:2026-12-12"]);
+  assert.deepEqual((await composeDueReports(now)).generated, []);
+  await sql`DELETE FROM reports WHERE kind = 'daily' AND key = '2026-12-11'`;
+  const before = await listReports("daily");
+  assert.equal(before[0]?.issueNumber, 1);
+  assert.deepEqual((await composeDueReports(now)).generated, []);
+  assert.deepEqual(await listReports("daily"), before);
+});
+
+for (const scenario of ["no failed run", "before cutoff", "next cutoff", "archive only", "outside window"] as const) {
+  test(`first issue catch-up ignores ${scenario}`, async () => {
+    const day = "2026-12-11";
+    const prior = await item(scenario === "outside window" ? "2026-12-10" : day);
+    if (scenario === "archive only") await sql`UPDATE publications SET backfill=true WHERE article_id=${prior}`;
+    if (scenario !== "no failed run") {
+      const seconds = scenario === "before cutoff" ? -1 : scenario === "next cutoff" ? 86400 : 1;
+      await sql`INSERT INTO job_runs(job,started_at,status,error)
+        VALUES ('reports.compose',${editionAt("daily", day, seconds)},'failed','Error: reports: daily:2026-12-11 failed')`;
+    }
+    await item("2026-12-12");
+    assert.deepEqual((await composeDueReports(editionAt("daily", "2026-12-12", 60))).generated, ["daily:2026-12-12"]);
+    assert.equal(await report("daily", day), undefined);
+    assert.equal((await listReports("daily"))[0]?.issueNumber, 1);
+  });
+}

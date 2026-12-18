@@ -17,8 +17,9 @@ import { CATEGORIES } from "@gamesnews/industry/taxonomy";
 import { SELECTION } from "@gamesnews/industry/selection";
 import { ITEM_COPY } from "@gamesnews/site";
 import { sql } from "../db.ts";
-import { chatJson, MODELS, type ContentPart } from "../providers/llm.ts";
-import { completeReceipt, failedReceiptId, failureKind } from "../providers/receipts.ts";
+import { republishTx } from "../publication/publish.ts";
+import { chatJson, checkSavedAnalysis, MODELS, type ContentPart } from "../providers/llm.ts";
+import { completeReceipt, failedReceiptId, failureKind, isContentFilter, rejectedImage } from "../providers/receipts.ts";
 import { collapseWhitespace } from "../lib/text.ts";
 import { modelFor, modelRoute, modelSupportsVision } from "./models.ts";
 import { buildMaterial, firstImagePart, loadAnalyzeInput, type AnalyzeInputArticle } from "./input.ts";
@@ -228,6 +229,7 @@ export function normalizeStructure(data: z.infer<typeof StructureSchema>, a: Ana
 }
 
 export interface AnalysisRun {
+  contentBlocked?: boolean;
   /** Absent when there is nothing to judge yet: only a title, and no displayable original post. */
   prefilter: { label: "PASS" | "BLOCK" | "UNKNOWN"; reason: string; model: string; receiptId: number; reused: boolean } | null;
   /**
@@ -254,14 +256,12 @@ export interface AnalysisRun {
   structure: (ReturnType<typeof normalizeStructure> & { model: string; receiptId: number; reused: boolean }) | null;
 }
 
-const isContentFilter = (error: unknown) => failureKind(error) === "refused" && /contentFilter|"1301"/.test((error as Error).message);
-
 /** Only a title or a feed summary, and a page to fetch: the article is judged on the page. */
 export function waitsForPage(a: AnalyzeInputArticle): boolean {
   return a.bodyStatus === "pending" && !a.bodyText && !a.xPost && pageFetchable(a.url, a.source.kind);
 }
 
-type StepOpts = { attemptTag?: string; scoreModel?: string };
+type StepOpts = { attemptTag?: string; scoreModel?: string; onAnswer?: ReceiptObserver };
 type ReceiptObserver = (receiptId: number) => void;
 
 /** A stopping worker finishes the stage it is in, never starts the next. */
@@ -270,10 +270,9 @@ const checkAnalysisRunning = () => shutdownSignal.signal.throwIfAborted();
 const subjectOf = (a: AnalyzeInputArticle) => `article:${a.id}@${a.revision}`;
 const tagged = (attemptTag: string | undefined, step: string) => [attemptTag, step].filter(Boolean).join(":") || undefined;
 
-async function runPrefilter(a: AnalyzeInputArticle, opts: StepOpts): Promise<NonNullable<AnalysisRun["prefilter"]>> {
+async function prefilterRequest(a: AnalyzeInputArticle, opts: StepOpts) {
   const model = await modelFor("prefilter");
-  checkAnalysisRunning();
-  const res = await chatJson({
+  return {
     model,
     purpose: "prefilter_article",
     subject: subjectOf(a),
@@ -284,7 +283,12 @@ async function runPrefilter(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
     temperature: 0,
     maxTokens: 512,
     attemptTag: opts.attemptTag,
-  });
+  };
+}
+
+async function runPrefilter(a: AnalyzeInputArticle, request: Awaited<ReturnType<typeof prefilterRequest>>): Promise<NonNullable<AnalysisRun["prefilter"]>> {
+  checkAnalysisRunning();
+  const res = await chatJson(request);
   // A BLOCK without text to back it (an original post that is only media or a link) counts as UNKNOWN (which goes on).
   const label = res.data.label === "BLOCK" && missingEvidence(a) ? "UNKNOWN" : res.data.label;
   return { label, reason: res.data.reason, model: res.model, receiptId: res.receiptId, reused: res.reused };
@@ -297,7 +301,7 @@ export async function runSelectionPrefilter(
   onReceipt?: ReceiptObserver,
 ): Promise<NonNullable<AnalysisRun["prefilter"]>> {
   try {
-    const result = await runPrefilter(a, opts);
+    const result = await runPrefilter(a, await prefilterRequest(a, opts));
     onReceipt?.(result.receiptId);
     return result;
   } catch (error) {
@@ -307,36 +311,43 @@ export async function runSelectionPrefilter(
   }
 }
 
-async function runScores(
-  a: AnalyzeInputArticle,
-  threshold: number,
-  opts: StepOpts,
-  onReceipt?: ReceiptObserver,
-): Promise<NonNullable<AnalysisRun["scores"]>> {
+async function scoreRequests(a: AnalyzeInputArticle, opts: StepOpts) {
   const model = opts.scoreModel ?? (await modelFor("score"));
   const call = scoreCall(model);
   const input = buildScoreInput(a);
+  return Array.from({ length: SCORE_CALLS }, (_, i) => ({
+    model, purpose: "score_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.score, system: SCORE_SYSTEM, user: input,
+    schema: ScoreSchema, temperature: call.temperature, maxTokens: call.maxTokens, timeoutMs: call.timeoutMs,
+    attemptTag: tagged(opts.attemptTag, `score-${i + 1}`),
+  }));
+}
+
+async function runScores(
+  requests: Awaited<ReturnType<typeof scoreRequests>>,
+  threshold: number,
+  opts: StepOpts,
+  onReceipt?: ReceiptObserver,
+  beforeNext?: () => Promise<void>,
+): Promise<NonNullable<AnalysisRun["scores"]>> {
+  const model = requests[0]!.model;
   const values: number[] = [];
   const receiptIds: number[] = [];
   let reused = true;
   // One after the other: the second call reuses the provider's cached prompt.
-  for (let i = 0; i < SCORE_CALLS; i++) {
+  for (let i = 0; i < requests.length; i++) {
+    if (i > 0) await beforeNext?.();
     checkAnalysisRunning();
     try {
-      const res = await chatJson({
-        model, purpose: "score_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.score, system: SCORE_SYSTEM, user: input,
-        schema: ScoreSchema, temperature: call.temperature, maxTokens: call.maxTokens, timeoutMs: call.timeoutMs,
-        // Each call is its own paid request; an explicit re-evaluation gets new ones.
-        attemptTag: tagged(opts.attemptTag, `score-${i + 1}`),
-      });
+      const res = await chatJson(requests[i]!);
       onReceipt?.(res.receiptId);
+      opts.onAnswer?.(res.receiptId);
       values.push(res.data.attentionScore);
       receiptIds.push(res.receiptId);
       reused &&= res.reused;
     } catch (error) {
       const receiptId = failedReceiptId(error);
       if (receiptId !== null) onReceipt?.(receiptId);
-      // The model's content filter declines the material (Zhipu 1301): not scored, so not selected.
+      // Keep partial scores for SelectBench. A production refusal blocks the revision.
       if (isContentFilter(error)) return { model, threshold, values, receiptIds, reused: false, refused: true };
       throw error;
     }
@@ -351,13 +362,12 @@ export async function runSelectionScores(
   onReceipt?: ReceiptObserver,
 ): Promise<AnalysisRun["scores"]> {
   const threshold = selectionThreshold(a.source);
-  return threshold === null ? null : runScores(a, threshold, opts, onReceipt);
+  return threshold === null ? null : runScores(await scoreRequests(a, opts), threshold, opts, onReceipt);
 }
 
-export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<NonNullable<AnalysisRun["structure"]>> {
+async function structureRequest(a: AnalyzeInputArticle, opts: StepOpts) {
   const model = await modelFor("structure");
-  checkAnalysisRunning();
-  const res = await chatJson({
+  return {
     model,
     purpose: "structure_article",
     subject: subjectOf(a),
@@ -368,37 +378,38 @@ export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}):
     temperature: 0.2,
     maxTokens: 1200,
     attemptTag: tagged(opts.attemptTag, "structure"),
-  });
+  };
+}
+
+async function runStructure(a: AnalyzeInputArticle, request: Awaited<ReturnType<typeof structureRequest>>): Promise<NonNullable<AnalysisRun["structure"]>> {
+  checkAnalysisRunning();
+  const res = await chatJson(request);
   return { ...normalizeStructure(res.data, a), model: res.model, receiptId: res.receiptId, reused: res.reused };
 }
 
-/** Content understanding grounded in the original; null on a content-filter refusal. */
+/** Content understanding grounded in the original. */
 export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun["writing"]> {
   const model = await modelFor("understand");
   const text = understandUser(a);
+  const request = (image: ContentPart | null) => ({
+    model, purpose: "understand_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.understand, system: UNDERSTAND_SYSTEM,
+    user: image ? [{ type: "text" as const, text }, image] : text, schema: UnderstandSchema, temperature: 0.2, maxTokens: 16_384,
+    timeoutMs: 180_000, attemptTag: tagged(opts.attemptTag, "understand"),
+  });
   const call = (image: ContentPart | null) => {
     checkAnalysisRunning();
-    return chatJson({
-      model, purpose: "understand_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.understand, system: UNDERSTAND_SYSTEM,
-      user: image ? [{ type: "text", text }, image] : text, schema: UnderstandSchema, temperature: 0.2, maxTokens: 16_384,
-      timeoutMs: 180_000, attemptTag: tagged(opts.attemptTag, "understand"),
-    });
+    return chatJson(request(image));
   };
   // Image input is opt-in: an unspecified capability must not become a paid provider probe.
   const image = modelSupportsVision(model) ? await firstImagePart(a) : null;
+  if (image) await checkSavedAnalysis(subjectOf(a), [request(null)], opts.onAnswer);
   let res: Awaited<ReturnType<typeof call>>;
   try {
     res = await call(image);
   } catch (error) {
-    if (isContentFilter(error)) return null;
-    // The model refused the image (download, format): the text is written without it.
-    if (!image || failureKind(error) !== "refused") throw error;
-    try {
-      res = await call(null);
-    } catch (retryError) {
-      if (isContentFilter(retryError)) return null;
-      throw retryError;
-    }
+    // Only a confirmed image input error permits a text-only retry.
+    if (!image || !rejectedImage(error)) throw error;
+    res = await call(null);
   }
   const d = res.data;
   const rawTitleEn = collapseWhitespace(d.titleEn ?? "");
@@ -451,6 +462,7 @@ async function mendWording(a: AnalyzeInputArticle, w: NonNullable<AnalysisRun["w
     // its own), leaves the first copy: a mend that cannot be had must not hold the item back. Its receipt stays failed
     // (seen on the runs page, and asked again the next time the item is analysed); a busy provider is tried again later.
     const kind = failureKind(error);
+    if (isContentFilter(error)) throw error;
     if (kind === "unusable" || kind === "refused") return w;
     throw error;
   }
@@ -548,22 +560,42 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): 
   checkAnalysisRunning();
   // Missing article text waits for a later revision, before any paid step; displayable original posts keep their judgement.
   if (awaitsMaterial(a)) return { prefilter: null, scores: null, writing: null, structure: null };
-  const prefilter = await runSelectionPrefilter(a, opts);
+  const threshold = selectionThreshold(a.source);
+  const [filter, structureInput, scoresInput] = await Promise.all([
+    prefilterRequest(a, opts), structureRequest(a, opts), threshold === null ? [] : scoreRequests(a, opts),
+  ]);
+  await checkSavedAnalysis(subjectOf(a), [filter, structureInput, ...scoresInput], opts.onAnswer);
+  const prefilter = await runPrefilter(a, filter);
+  opts.onAnswer?.(prefilter.receiptId);
   if (prefilter.label === "BLOCK") return { prefilter, scores: null, writing: null, structure: null };
   const original = originalPostCopy(a.xPost, a.url);
   // The structure step needs nothing from the scores: it runs beside them.
-  const structure = runStructure(a, opts).then((value) => ({ value }), (error: unknown) => ({ error }));
+  const structure = runStructure(a, structureInput).then((value) => {
+    opts.onAnswer?.(value.receiptId);
+    return { value };
+  }, (error: unknown) => ({ error }));
   try {
-    const scores = await runSelectionScores(a, opts);
+    // The first score overlaps structure. Join before reserving another paid score.
+    const scores = threshold === null ? null : await runScores(scoresInput, threshold, opts, undefined, async () => {
+      const parallel = await structure;
+      if ("error" in parallel) throw parallel.error;
+    }).catch(async (error: unknown) => {
+      const parallel = await structure;
+      if ("error" in parallel && isContentFilter(parallel.error)) throw parallel.error;
+      throw error;
+    });
+    if (scores?.refused) return { contentBlocked: true, prefilter: null, scores, structure: null, writing: null };
     const sum = scoreSum(scores);
     const near = scoresSelect(scores) || (sum !== null && sum > UNDERSTAND_FLOOR * SCORE_CALLS);
     const s = await structure;
     if ("error" in s) throw s.error;
     // Writing checks the material itself and is never handed the structure's fact: given those
     // extracted conclusions, it rewrote copy that had been right.
-    const writing: NonNullable<AnalysisRun["writing"]> = original
+    const draft: NonNullable<AnalysisRun["writing"]> = original
       ? { kind: "verbatim", model: null, titleZh: original.title, summaryZh: original.summary ?? "", reasonZh: null, receiptIds: [], reused: true }
-      : await mendWording(a, (near ? await runUnderstand(a, opts) : null) ?? (await runSummarize(a, opts)), opts);
+      : (near ? await runUnderstand(a, opts) : null) ?? (await runSummarize(a, opts));
+    if (opts.onAnswer) draft.receiptIds.forEach(opts.onAnswer);
+    const writing = original ? draft : await mendWording(a, draft, opts);
     return { prefilter, scores, writing, structure: s.value };
   } finally {
     // A score/writing error or deploy must not let the job finish while a paid structure request
@@ -578,7 +610,7 @@ export function normalizeAnalysis(run: AnalysisRun) {
   const titleZh = collapseWhitespace(run.writing?.titleZh ?? "");
   const summaryZh = (run.writing?.summaryZh ?? "").trim();
   // Original posts can consist entirely of media. Model-written copy still needs a title and summary.
-  const relevance = label === "BLOCK" ? "block" : !run.writing || !titleZh || (!summaryZh && run.writing.kind !== "verbatim") ? "unknown" : "pass";
+  const relevance = run.contentBlocked || label === "BLOCK" ? "block" : !run.writing || !titleZh || (!summaryZh && run.writing.kind !== "verbatim") ? "unknown" : "pass";
   const values = run.scores && !run.scores.refused ? run.scores.values : null;
   const score = shownScore(run.scores);
   const threshold = run.scores?.threshold ?? null;
@@ -612,6 +644,7 @@ export interface AnalyzeResult {
   stale: boolean;
   /** The article page is to be fetched first; nothing was committed. */
   needsBody?: boolean;
+  projectionCommitted?: boolean;
   output: ReturnType<typeof normalizeAnalysis> | null;
   receiptIds: number[];
   reused: boolean;
@@ -626,14 +659,20 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
   if (!input) return null;
   // Its page first; extraction queues the analysis again (normally the queue already routed it there).
   if (waitsForPage(input)) return { analysisId: null, stale: false, needsBody: true, output: null, receiptIds: [], reused: true };
-  const run = await runAnalysis(input, opts);
+  // Only close successful steps from this attempt, never another evaluation of the same revision.
+  const partial: number[] = [];
+  const run: AnalysisRun = await runAnalysis(input, { ...opts, onAnswer: id => partial.push(id) }).catch((error: unknown) => {
+    if (!isContentFilter(error)) throw error;
+    return { contentBlocked: true, prefilter: null, scores: null, writing: null, structure: null };
+  });
   const out = normalizeAnalysis(run);
-  const receiptIds = [
+  const receiptIds = run.contentBlocked ? partial : [
     ...(run.prefilter ? [run.prefilter.receiptId] : []), ...(run.scores?.receiptIds ?? []), ...(run.writing?.receiptIds ?? []),
     ...(run.structure ? [run.structure.receiptId] : []),
   ];
   const w = run.writing;
   const detail = {
+    ...(run.contentBlocked ? { contentBlocked: true } : {}),
     prefilter: run.prefilter && { label: run.prefilter.label, reason: run.prefilter.reason },
     scores: out.scores, scoreModel: out.scoreModel, threshold: out.threshold, ...(out.scoreRefused ? { scoreRefused: true } : {}),
     ...(w ? { writer: w.kind, writerModel: w.model, itemType: w.itemType ?? null, authorRole: w.authorRole ?? null } : {}),
@@ -643,19 +682,24 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
   const committed = await sql.begin(async (tx) => {
     const [current] = await tx<{ revision: number }[]>`SELECT revision FROM articles WHERE id = ${articleId} FOR UPDATE`;
     const stale = !current || current.revision !== input.revision;
+    const evidence = stale && run.contentBlocked ? { ...detail, stale: true } : detail;
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags,
         subjects, title_zh, summary_zh, reason_zh, title_en, summary_en, reason_en, score, selected, output)
       VALUES (${articleId}, ${input.revision}, 'model', ${w?.model ?? run.prefilter?.model ?? null}, ${ANALYZE_PROMPT_VERSION}, ${receiptIds},
         ${out.relevance}, ${out.category}, ${out.tags}, ${out.subjects}, ${out.titleZh}, ${out.summaryZh}, ${out.reasonZh},
-        ${out.titleEn}, ${out.summaryEn}, ${out.reasonEn}, ${out.score}, ${out.selected}, ${tx.json(detail as never)})
+        ${out.titleEn}, ${out.summaryEn}, ${out.reasonEn}, ${out.score}, ${out.selected}, ${tx.json(evidence as never)})
       RETURNING id`;
     for (const id of receiptIds) await completeReceipt(tx, id);
     if (!stale) {
       await tx`UPDATE articles SET processing_state = ${out.relevance === "block" ? "blocked" : "analyzed"}, processing_error = NULL WHERE id = ${articleId}`;
     }
-    return { analysisId: row!.id, stale };
+    if (!stale && run.contentBlocked) {
+      await republishTx(tx, articleId);
+      await tx`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL WHERE id = ${articleId}`;
+    }
+    return { analysisId: row!.id, stale, projectionCommitted: !stale && run.contentBlocked };
   });
   const reused = (run.prefilter?.reused ?? true) && (run.scores?.reused ?? true) && (w?.reused ?? true) && (run.structure?.reused ?? true);
-  return { analysisId: committed.analysisId, stale: committed.stale, output: out, receiptIds, reused };
+  return { ...committed, output: out, receiptIds, reused };
 }

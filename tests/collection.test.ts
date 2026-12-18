@@ -99,3 +99,56 @@ test("finishing an in-flight collection cannot overwrite a source's paused state
     } finally {release.open();heldResponse=null;}
   }
 });
+
+test("sitemap intake stores verified body bytes without an extraction job, redirect follow or paid fallback", async () => {
+  const { MockAgent, getGlobalDispatcher, setGlobalDispatcher } = await import("undici");
+  const { extractArticleBody } = await import("@gamesnews/backend/content/article-body");
+  const { QUEUES } = await import("@gamesnews/backend/jobs/queue");
+  const previous = getGlobalDispatcher();
+  const mock = new MockAgent();
+  mock.disableNetConnect();
+  setGlobalDispatcher(mock);
+  const id = "map-" + T;
+  const base = "https://publisher.invalid";
+  const news = base + "/en/news/";
+  const src = { url: base + "/sitemap.xml", parseMode: "sitemap", allowUrlPrefixes: [news] };
+  const hits: string[] = [];
+  const now = Date.now();
+  const date = (name: string) => new Date(now - (name === "old" ? 7 * 86400000 : 60000)).toISOString();
+  const pages = ["old", "new", "redirect"];
+  const pool = mock.get(base);
+  const respond = (slug: string) => {
+    hits.push(slug);
+    if (slug === "map") return `<urlset>${pages.map(n => `<url><loc>${news + n}</loc><lastmod>${date(n)}</lastmod></url>`).join("")}</urlset>`;
+    return `<html><head><link rel="canonical" href="${news + slug}"><meta property="article:published_time" content="${date(slug)}"></head>
+      <body><article><h1>${slug}</h1><p>${slug === "empty" ? "" : "Gameplay and tournament details for the regional competition. ".repeat(20)}</p></article></body></html>`;
+  };
+  pool.intercept({ path: "/sitemap.xml" }).reply(200, () => respond("map")).persist();
+  pool.intercept({ path: "/en/news/redirect" }).reply(() => {
+    hits.push("redirect");
+    return { statusCode: 302, data: "", responseOptions: { headers: { location: base + "/trap" } } };
+  }).persist();
+  pool.intercept({ path: /.*/ }).reply(200, ({ path }) => respond(path.split("/").at(-1)!)).persist();
+  try {
+    await sql`INSERT INTO sources(id,name,kind,tier,config,cursor) VALUES (${id},'Local sitemap','web_list','T1',${sql.json(src)},
+      ${sql.json({initializedAt: new Date(now - 9 * 86400000).toISOString()})})`;
+    const before = await sql`SELECT count(*) FROM receipts`;
+    const result = await collectSource(id);
+    assert.equal(result.created, 2);
+    const articles = await sql`SELECT id,title,backfill,body_status,body_text FROM articles WHERE source_id=${id} ORDER BY title`;
+    assert.deepEqual(articles.map(a => [a.title,a.backfill,a.body_status]), [["new",false,"ok"],["old",true,"ok"]]);
+    for (const a of articles) {
+      assert.match(a.body_text, /regional competition/);
+      assert.equal(await extractArticleBody(a.id), "skipped");
+      const jobs = await sql`SELECT name FROM pgboss.job WHERE data->>'articleId'=${a.id}`;
+      assert.deepEqual(jobs.map(j => j.name), [QUEUES.analyze]);
+    }
+    assert.deepEqual(hits, ["map","new","redirect","old"]);
+    await sql`UPDATE articles SET body_status='pending',body_text=NULL,body_html=NULL WHERE id=${articles[0]!.id}`;
+    assert.equal(await extractArticleBody(articles[0]!.id), "unconfirmed");
+    pages.splice(0, 3, "empty");
+    assert.equal((await collectSource(id)).status, "failed");
+    assert.deepEqual(hits.slice(4), ["map","empty"]);
+    assert.deepEqual(await sql`SELECT count(*) FROM receipts`, before);
+  } finally { setGlobalDispatcher(previous); await mock.close(); }
+});

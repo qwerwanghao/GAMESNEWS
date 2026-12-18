@@ -101,6 +101,8 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 Pages 容量阈值、保留资源及采用已确认健康 bundle 恢复的步骤见 [Pages 运行手册](../deploy/pages/RUNBOOK.md)。恢复 Pages 可独立于动态站和数据库进行。
 
+**审核拒绝保护升级**使用 [隔离验证和分段启动](reliability-89.md#专项部署流程)。先从已审核的目标检出执行 `bash deploy/release.sh "$sha" --stage-only`。这个选项切换检出并在独立恢复库验证，不运行线上 setup，不启动线上 API、worker 或 Web，也不自动回滚。成功或切换后失败均保持写端和 Pages 暂停。普通发布及 `--skip-pages` 仍会启动写端，不能替代此流程。
+
 **GAMESNEWS 生产发布**只用单命令发布脚本 [`deploy/release.sh`](../deploy/release.sh)，不是可选项：在生产主机上、从一个位于目标提交的检出里运行，默认发布 `origin/main`。它把发布收敛为可追溯的流程（校验 `check`/`docker` CI 状态 → 从干净 worktree 构建并注入 `GAMESNEWS_RELEASE` → 暂停 Pages 定时任务与排空服务 → 打标回滚镜像 `gamesnews-app:rollback-pre-<sha>` 并验证数据库/附件备份 → 切换分离头检出与 `.env` 的 `GAMESNEWS_RELEASE` → 执行 `setup` 迁移种子与镜像切换 → 校验 `/api/health` 的 `release`、三容器镜像 ID、`smoke.ts` 与 `mcp-check.ts` → 发布 Pages 并恢复定时任务）：
 
 ```bash

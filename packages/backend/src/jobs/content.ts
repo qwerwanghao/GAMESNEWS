@@ -165,6 +165,7 @@ async function processRevision(articleId: string, row: NonNullable<Awaited<Retur
       return { state: "fetching-body" };
     }
     if (result.stale) return { state: "stale" }; // the newer revision has its own job
+    if (result.projectionCommitted) return { state: result.output.relevance };
     await publishArticle(articleId);
     if (needsGrouping({ participationMode: row.participation_mode, historical: row.historical, relevance: result.output.relevance })) await enqueue(QUEUES.group, { articleId }, { singletonKey: articleId, priority: groupingPriority({ signal: false, historical: row.historical }) });
     await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL

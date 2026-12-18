@@ -746,7 +746,7 @@ printf 'obsolete\n' > "$fixture/seed/obsolete.html"
 git -C "$fixture/seed" add -A
 git -C "$fixture/seed" commit -qm seed
 git -C "$fixture/seed" push -q origin HEAD:refs/heads/main
-cp deploy/pages/publish.sh deploy/pages/retain-assets.py "$fixture/project/deploy/pages/"
+cp deploy/pages/publish.sh deploy/pages/repository-size.py deploy/pages/retain-assets.py "$fixture/project/deploy/pages/"
 
 realgit=$(command -v git)
 cat > "$fixture/bin/git" <<'GIT'
@@ -775,17 +775,14 @@ for arg in "$@"; do
 done
 exit 1
 DOCKER
-realcurl=$(command -v curl)
-printf '{"size":1}\n' > "$fixture/repository.json"
 cat > "$fixture/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ $2 == --version ]]; then echo 'curl 8.0.0'; exit; fi
 args=("$@")
 [[ ${"$"}{args[-1]} == https://api.github.com/repos/example/test ]]
-args[-1]="file://__REPOSITORY_JSON__"
-exec "__REALCURL__" --proto '=file' "${"$"}{args[@]}"
+printf '{"size":1}\n200\n\n'
 CURL
-sed -i "s|__REALCURL__|$realcurl|; s|__REPOSITORY_JSON__|$fixture/repository.json|" "$fixture/bin/curl"
 chmod +x "$fixture/bin/git" "$fixture/bin/docker" "$fixture/bin/curl"
 export PATH="$fixture/bin:$PATH"
 export HOME="$fixture/home"
@@ -880,9 +877,16 @@ cat > "$fixture/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 printf '{"ok":true,"db":"ok","release":"%s"}\n' "$(git -C "$LIVE_DIR" rev-parse HEAD)"
 CURL
+export DOCKER_LOG="$fixture/docker.log"
 cat > "$fixture/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "$DOCKER_LOG"
+if [[ "$*" == "$FAIL_STOP" ]] && grep -Fxq 'stop localdb' "$DOCKER_LOG"; then exit 41; fi
+if [[ "$FAIL_STOP" == "stop localapp" && "$*" == "$FAIL_STOP" ]]; then exit 42; fi
 case "$*" in
+  'run --detach --rm --network none '*) echo localdb ;;
+  'run --detach --rm --network container:localdb '*) echo localapp ;;
+  'exec -i localdb pg_restore '*) cat >/dev/null; exit "${"$"}{RESTORE_EXIT:-0}" ;;
   'image inspect '*) printf 'fixture-image\n' ;;
   'inspect gamesnews-api-1 --format {{.Image}}') printf 'fixture-image\n' ;;
   'inspect gamesnews-api-1 gamesnews-worker-1 gamesnews-web-1')
@@ -893,24 +897,62 @@ case "$*" in
   *'exec pg_dump '*) printf 'fixture-dump\n' ;;
   *'--list /backup/database.dump'*) printf 'fixture-list\n' ;;
   *'scripts/smoke.ts'*) exit "${"$"}{SMOKE_EXIT:-0}" ;;
+  *'scripts/mcp-check.ts'*) exit "${"$"}{MCP_EXIT:-0}" ;;
 esac
 DOCKER
 chmod +x "$fixture/bin/"*
 export PATH="$fixture/bin:$PATH"
 state="$HOME/.local/state/gamesnews"
 old_head=218a5ae9eff87d644968aa153cc0fd529c6c19b0
-for mode in default skip-pages skip-pages-rollback success failure; do
+for mode in default skip-pages skip-pages-rollback success failure stage-restore stage-smoke stage-mcp stage stage-app-stop stage-db-stop stage-worker-stop stage-api-stop stage-smoke-stop; do
+  : > "$DOCKER_LOG"
+  export RESTORE_EXIT=0 MCP_EXIT=0 FAIL_STOP=""
   : > "$SYSTEMCTL_LOG"
   PAGES_EXIT=0
   SMOKE_EXIT=0
   args=()
   if [[ $mode == skip-pages || $mode == skip-pages-rollback ]]; then args=(--skip-pages);
   elif [[ $mode != default ]]; then args=(--expect-pages-head="$old_head"); fi
+  if [[ $mode == stage* ]]; then args=(--stage-only); fi
+  if [[ $mode == stage-restore ]]; then RESTORE_EXIT=24; fi
+  if [[ $mode == stage-smoke ]]; then SMOKE_EXIT=25; fi
+  if [[ $mode == stage-mcp ]]; then MCP_EXIT=26; fi
+  case "$mode" in
+    stage-app-stop) FAIL_STOP="stop localapp" ;;
+    stage-db-stop) FAIL_STOP="stop localdb" ;;
+    stage-worker-stop) FAIL_STOP="compose -p gamesnews stop worker" ;;
+    stage-api-stop) FAIL_STOP="compose -p gamesnews stop api web" ;;
+    stage-smoke-stop) SMOKE_EXIT=25; FAIL_STOP="stop localapp" ;;
+  esac
   if [[ $mode == failure ]]; then PAGES_EXIT=23; fi
   if [[ $mode == skip-pages-rollback ]]; then SMOKE_EXIT=1; fi
   export PAGES_EXIT SMOKE_EXIT
   status=0
-  bash "$release" "$SHA" --skip-ci-check "${"$"}{args[@]}" || status=$?
+  bash "$release" "$SHA" --skip-ci-check "${"$"}{args[@]}" > "$fixture/release.log" || status=$?
+  if [[ $mode == stage* ]]; then
+    expected=$((RESTORE_EXIT + SMOKE_EXIT + MCP_EXIT))
+    if [[ -n $FAIL_STOP && $expected == 0 ]]; then expected=1; fi
+    printf 'mode=%s expected=%s actual=%s\n' "$mode" "$expected" "$status"
+    test "$status" = "$expected"
+    if [[ $expected == 0 ]]; then
+      grep -F 'Isolated validation passed' "$fixture/release.log"
+    elif grep -F 'Isolated validation passed' "$fixture/release.log"; then exit 1; fi
+    test "$(grep -Fxc 'compose -p gamesnews stop worker' "$DOCKER_LOG")" = 2
+    test "$(grep -Fxc 'compose -p gamesnews stop api web' "$DOCKER_LOG")" = 2
+    test -f "$state/pages-paused"
+    grep -F -- 'stop worker' "$DOCKER_LOG"
+    grep -F -- 'stop api web' "$DOCKER_LOG"
+    grep -F -- 'exec -i localdb pg_restore' "$DOCKER_LOG"
+    grep -F -- 'stop localdb' "$DOCKER_LOG"
+    if grep -E 'up .* (api|web|worker)|run --rm --no-deps -T setup$|rollback-pre-.* gamesnews-app:latest' "$DOCKER_LOG"; then exit 1; fi
+    if grep -E -- '--user (enable|start)' "$SYSTEMCTL_LOG"; then exit 1; fi
+    if [[ $mode != stage-restore ]]; then
+      grep -F -- 'exec localapp node scripts/smoke.ts' "$DOCKER_LOG"
+      grep -F -- 'stop localapp' "$DOCKER_LOG"
+    fi
+    if [[ $mode == stage ]]; then grep -F -- 'scripts/mcp-check.ts' "$DOCKER_LOG"; fi
+    continue
+  fi
   if [[ $mode == skip-pages-rollback ]]; then
     test "$status" != 0
   else
@@ -1897,8 +1939,11 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
     }
 
     // 3) Playwright E2E at https://gamesnews.top/
-    const browser = await chromium.launch({ headless: true });
-    const context = await browser.newContext({ serviceWorkers: "block" });
+    // The fixture uses a real domain. Chromium can reuse a speculative navigation
+    // outside page.route, so only intercepted snapshot responses may be reachable.
+    const browser = await chromium.launch({ headless: true, args: ["--host-resolver-rules=MAP * ~NOTFOUND"] });
+    const context = await browser.newContext({ serviceWorkers: "block", offline: true });
+    const documents: string[] = [];
     const notFound: string[] = [];
     const errors: string[] = [];
     try {
@@ -1909,6 +1954,7 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
       await page.route(`${customRoot}**`, async (route) => {
         const reqUrl = new URL(route.request().url());
         const rel = reqUrl.pathname.slice(1);
+        if (route.request().isNavigationRequest()) documents.push(rel);
         const filePath = path.join(output, !rel || rel.endsWith("/") ? `${rel}index.html` : rel);
         const body = await readFile(filePath).catch(() => null);
         if (!body) {
@@ -1935,7 +1981,10 @@ test("Pages exports root custom domain https://gamesnews.top/ with CNAME, robots
       assert.equal(await page.locator('aside nav a[href="https://example.org/"]').textContent(), "External Home");
 
       await page.locator('[data-lang-choice="zh"]').click();
-      await page.waitForFunction(() => document.documentElement.dataset.lang === "zh");
+      await page.waitForURL(`${customRoot}zh/`, { waitUntil: "load" });
+      assert.equal(await page.evaluate(() => document.readyState), "complete");
+      assert.ok(documents.includes("zh/"), "Chinese document came from the fixture");
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.lang), "zh");
       assert.equal(await page.locator("main h1").textContent(), "精选游戏动态");
       assert.equal(await page.locator(`aside nav a[href="${customRoot}zh/all/"]`).first().textContent(), "全部游戏动态");
       // External links inside <aside><nav> must never be overwritten by relativeSnapshotRoute at root "/"
@@ -2044,7 +2093,7 @@ test("publish.sh preserves CNAME across publishes and retention, rejects invalid
     await writeFile(path.join(binDir, "docker"), dockerWrapper);
     await chmod(path.join(binDir, "docker"), 0o755);
 
-    const curlWrapper = "#!/usr/bin/env bash\nprintf '{\"size\":1024}\\n'\n";
+    const curlWrapper = "#!/usr/bin/env bash\nif [[ $2 == --version ]]; then echo 'curl 8.0.0'; exit; fi\nprintf '{\"size\":1024}\\n200\\n\\n'\n";
     await writeFile(path.join(binDir, "curl"), curlWrapper);
     await chmod(path.join(binDir, "curl"), 0o755);
 
@@ -2116,4 +2165,47 @@ test("publish.sh preserves CNAME across publishes and retention, rejects invalid
   } finally {
     await rm(fixture, { recursive: true, force: true });
   }
+});
+
+test("repository preflight retries transient reads only, never trusts an unknown size or leaks a body", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "pages-size-"));
+  try {
+    const curl = path.join(dir, "curl");
+    await writeFile(curl, `#!/bin/sh
+if [ "$2" = "--version" ]; then echo 'curl 8.0.0'; exit; fi
+[ "$2 $3" = "--proto =https" ] || exit 1
+echo hit >> calls
+line=$(head -1 responses)
+sed -i '1d' responses
+if [ "$line" = "timeout" ]; then exit 28; fi
+# curl --write-out ends at the last header, with no extra newline.
+case "$line" in *'|'*'|'*'|'*) ;; *) line="$line|" ;; esac
+printf '%s' "$line" | tr '|' '\\n'
+`, { mode: 0o755 });
+    const ok = '{"size":123}|200|';
+    const invoke = (pack: string) => spawnSync("python3", [path.resolve("deploy/pages/repository-size.py"), "example/test", pack], {
+      cwd: dir, env: { PATH: dir + ":/usr/bin:/bin" }, encoding: "utf8",
+    });
+    await writeFile(path.join(dir, "responses"), ok + "\n");
+    assert.notEqual(invoke("-1").status, 0);
+    assert.equal(await readFile(path.join(dir, "responses"), "utf8"), ok + "\n");
+    for (const [response, calls, success] of [
+      ['{"size":123}|200||0', 1, true], ['{"size":4194304}|200||0', 1, false], ["private|403||0", 1, false],
+      ["timeout", 2, true], ["timeout\ntimeout", 2, false],
+      ["private|403|1|0", 1, false], ["private|503|3600", 1, false],
+      ["private|503|", 2, true], ["private|403|1", 2, true], ["private|403|", 1, false],
+      ["private|401|", 1, false], ["private|429|60", 1, false], ["private|502|\nprivate|502|", 2, false],
+      ['{"size":true}|200|', 1, false], ["private|200|", 1, false], ['{"size":4194304}|200|', 1, false],
+    ] as const) {
+      await writeFile(path.join(dir, "responses"), response + "\n" + ok + "\n");
+      await writeFile(path.join(dir, "calls"), "");
+      const run = invoke("1");
+      assert.equal(run.status === 0, success, run.stderr);
+      assert.equal((await readFile(path.join(dir, "calls"), "utf8")).trim().split("\n").length, calls);
+      assert.doesNotMatch(run.stderr + run.stdout, /private/);
+      if (success) assert.equal(run.stdout.trim(), "123");
+    }
+    await writeFile(curl, "#!/bin/sh\necho 'curl 7.83.1'\n");
+    assert.match(invoke("1").stderr, /requires curl/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
