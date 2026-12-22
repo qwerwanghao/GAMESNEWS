@@ -437,6 +437,7 @@
         "allowUrlPrefixes": [
           "https://www.riotgames.com/en/news/"
         ],
+        "bodySelector": ".article-body",
         "_aihot": {
           "initialBackfillLimit": 5
         },

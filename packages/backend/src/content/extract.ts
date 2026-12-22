@@ -12,7 +12,7 @@ import type { SourceRow } from "../sources/types.ts";
 import { sanitizeBody, trimTrailingChrome } from "./sanitize.ts";
 import { markdownBody } from "./markdown.ts";
 import { articleCover, declaredCover, hasPicture, type Cover } from "./cover.ts";
-import { prepareDocument, withoutScreenReaderLinkText, type Doc, type PreserveRule } from "./dom.ts";
+import { dropHiddenWithin, prepareDocument, withoutScreenReaderLinkText, type Doc, type PreserveRule } from "./dom.ts";
 import { parseArticle } from "./readability.ts";
 
 export interface ExtractedBody {
@@ -82,9 +82,13 @@ export function isSignInRedirect(asked: string, landed: string): boolean {
 }
 
 /**
- * How a source's article pages are read: the zone of a time printed without one, the widgets to preserve, and the language asked for.
- * Never where the body is: extraction uses one set of rules for every page, and boilerplate that leaks into
- * bodies (subscribe prompts, recommendation blocks) is fixed in those rules rather than per source.
+ * How a source's article pages are read: the zone of a time printed without one, the widgets to preserve,
+ * the language asked for, and (only from a source that names one) the page's body container.
+ * Extraction uses one set of rules for every page and boilerplate that leaks into bodies (subscribe
+ * prompts, recommendation blocks) is fixed in those rules rather than per source. A page that does not
+ * mark its article in markup Readability can tell from a long recommendation list may declare its body
+ * container with bodySelector; its content becomes the body whole, and a missing or short container is
+ * a body that cannot be confirmed — never a fallback to the shared parse.
  */
 export interface PageRules {
   utcOffset?: string;
@@ -92,12 +96,14 @@ export interface PageRules {
   acceptLanguage?: string;
   /** A source's text alternate, such as a commit's .patch; the article keeps its original URL. */
   bodyUrlSuffix?: string;
+  /** A CSS selector for the source's article body container (config.bodySelector). */
+  bodySelector?: string;
 }
 
 export type { PreserveRule };
 
 export const pageRules = (config: SourceRow["config"]): PageRules =>
-  ({ utcOffset: articleUtcOffset(config), preserve: config.detail?.preserve, acceptLanguage: config.acceptLanguage, bodyUrlSuffix: config.detail?.bodyUrlSuffix });
+  ({ utcOffset: articleUtcOffset(config), preserve: config.detail?.preserve, acceptLanguage: config.acceptLanguage, bodyUrlSuffix: config.detail?.bodyUrlSuffix, bodySelector: config.bodySelector });
 
 /** Publication metadata a page names, in order of trust; a modification time is never one of them. */
 const PUBLISHED_META = ['meta[property="article:published_time"]', 'meta[name="pubdate"]', 'meta[itemprop="datePublished"]', 'meta[name="parsely-pub-date"]'];
@@ -175,12 +181,24 @@ export function readableDocument(document: Doc, url: string, rules: PageRules = 
     // no head
   }
   prepareDocument(document, rules.preserve ?? []);
-  const article = parseArticle(document, MIN_BODY_CHARS);
-  if (!article?.content) return null;
-  const clean = trimTrailingChrome(sanitizeBody(withoutScreenReaderLinkText(article.content), url));
+  let content: string;
+  let title: string;
+  if (rules.bodySelector) {
+    const container = document.querySelector(rules.bodySelector);
+    if (!container) return null;
+    dropHiddenWithin(container);
+    content = container.innerHTML;
+    title = document.querySelector("title")?.textContent ?? document.querySelector("h1")?.textContent ?? "";
+  } else {
+    const article = parseArticle(document, MIN_BODY_CHARS);
+    if (!article?.content) return null;
+    content = article.content;
+    title = article.title ?? "";
+  }
+  const clean = trimTrailingChrome(sanitizeBody(withoutScreenReaderLinkText(content), url));
   const text = stripTags(clean);
   if (text.length < MIN_BODY_CHARS) return null;
-  try { assertPageContent(article.title ?? "", text); }
+  try { assertPageContent(title, text); }
   catch (error) {
     if (error instanceof UnavailablePageError) return null;
     throw error;
