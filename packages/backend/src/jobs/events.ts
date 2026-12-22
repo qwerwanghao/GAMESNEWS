@@ -6,6 +6,7 @@ import { groupingPriority, settleNonEditorial } from "./content.ts";
 import { enqueue, ensureQueue, QUEUES, work } from "./queue.ts";
 import { sql } from "../db.ts";
 import { isHistorical, newsCondition } from "../content/materials.ts";
+import { config } from "../config.ts";
 
 export async function registerEventJobs(boss: PgBoss) {
   // Serial on purpose: two reports of the same new fact must not both create it.
@@ -30,10 +31,12 @@ export async function registerEventJobs(boss: PgBoss) {
  */
 export async function sweepUngrouped(): Promise<{ enqueued: number }> {
   await ensureQueue(QUEUES.group);
+  const cutoff = config.freezeArticlesBefore;
   return sql.begin(async (tx) => {
     const rows = await tx<{ id: string; participation_mode: string; backfill: boolean; published_at: Date | null; discovered_at: Date }[]>`
       SELECT a.id, s.participation_mode, a.backfill, a.published_at, a.discovered_at FROM articles a JOIN sources s ON s.id = a.source_id
       WHERE a.grouping_status = 'pending' AND a.created_at < now() - interval '3 minutes'
+        AND (${cutoff}::timestamptz IS NULL OR a.created_at >= ${cutoff}::timestamptz)
         AND (s.participation_mode = 'editorial' AND a.processing_state = 'analyzed' AND EXISTS (
               SELECT 1 FROM analyses an WHERE an.article_id = a.id AND an.input_revision = a.revision AND an.relevance = 'pass')
           OR s.participation_mode = 'hot_signal' AND a.processing_state = 'skipped' AND ${newsCondition})

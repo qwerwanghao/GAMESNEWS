@@ -8,7 +8,8 @@ import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@gamesnews/backend/db";
-import { upsertMaterial } from "@gamesnews/backend/content/materials";
+import { fillScheduledPublications, upsertMaterial } from "@gamesnews/backend/content/materials";
+import { isFrozenArticle } from "@gamesnews/backend/config";
 import { readPublicationDate } from "@gamesnews/backend/sources/dates";
 import { loadAnalyzeInput, buildMaterial } from "@gamesnews/backend/editorial/input";
 import { identityKeyForUrl } from "@gamesnews/backend/lib/url";
@@ -256,4 +257,49 @@ test("rereading an exact midnight upgrades day precision without a new revision"
   const [row] = await sql`SELECT publication_time, revision FROM articles WHERE id=${articleId}`;
   assert.equal(row!.publication_time, "2026-10-13T07:00:00.000Z");
   assert.equal(row!.revision, 1);
+});
+
+test("frozen pre-restore articles ignore source revisions and scheduled date fills; cutoff boundary and new articles work", async () => {
+  const url = `https://example.com/frozen-${tag()}`;
+  const initial = await upsertMaterial({ sourceId: SOURCE, url, title: "Before freeze", excerpt: "old summary", via: "fetch" });
+  await sql`UPDATE articles SET created_at = timestamptz '2026-12-19 08:00:00+08', processing_state = 'analyzed', grouping_status = 'complete' WHERE id = ${initial.articleId}`;
+  const now = Date.now();
+  const scheduled = await upsertMaterial({ sourceId: SOURCE, url: `https://example.com/frozen-scheduled-${tag()}`, title: "Scheduled frozen",
+    publishedAt: new Date(now - 3600_000), discoveredAt: new Date(now - 8 * 3600_000), via: "fetch" });
+  await sql`UPDATE articles SET created_at = timestamptz '2026-12-19 08:00:00+08' WHERE id = ${scheduled.articleId}`;
+  const previous = process.env.FREEZE_ARTICLES_BEFORE;
+  process.env.FREEZE_ARTICLES_BEFORE = "2026-12-19T09:27:40+08:00";
+  try {
+    const columns = "title, excerpt, body_text, body_status, revision, content_hash, processing_state, processing_error, grouping_status, updated_at";
+    const [before] = await sql`SELECT ${sql.unsafe(columns)} FROM articles WHERE id = ${initial.articleId}`;
+    const revisionsBefore = await sql`SELECT revision FROM article_revisions WHERE article_id = ${initial.articleId}`;
+    const discoveriesBefore = await sql`SELECT count(*)::int AS n FROM article_discoveries WHERE article_id = ${initial.articleId}`;
+    const changed = await upsertMaterial({ sourceId: SOURCE, url, title: "Changed title", excerpt: "changed summary", bodyText: "changed body", bodyStatus: "ok", via: "fetch" });
+    assert.deepEqual([changed.articleId, changed.created, changed.revised, changed.processingNeeded], [initial.articleId, false, false, undefined]);
+    const mirror = await upsertMaterial({ sourceId: OTHER, url, title: "Mirror changed title", excerpt: "mirror summary", via: "fetch" });
+    assert.deepEqual([mirror.articleId, mirror.revised, mirror.processingNeeded], [initial.articleId, false, undefined]);
+    const [after] = await sql`SELECT ${sql.unsafe(columns)} FROM articles WHERE id = ${initial.articleId}`;
+    assert.deepEqual({ ...after }, { ...before }, "frozen article fields stay untouched");
+    assert.equal((await sql`SELECT revision FROM article_revisions WHERE article_id = ${initial.articleId}`).length, revisionsBefore.length);
+    assert.equal((await sql`SELECT count(*)::int AS n FROM article_discoveries WHERE article_id = ${initial.articleId}`)[0]!.n, discoveriesBefore[0]!.n);
+    assert.ok(!(await fillScheduledPublications(SOURCE)).includes(scheduled.articleId), "frozen scheduled article is not filled");
+    const [scheduledAfter] = await sql`SELECT published_at, revision FROM articles WHERE id = ${scheduled.articleId}`;
+    assert.deepEqual([scheduledAfter!.published_at, scheduledAfter!.revision], [null, 1]);
+    assert.equal(isFrozenArticle(new Date("2026-12-19T09:27:39.999+08:00")), true);
+    assert.equal(isFrozenArticle(new Date("2026-12-19T09:27:40+08:00")), false, "cutoff itself is not frozen");
+    assert.equal(isFrozenArticle(new Date("2026-12-19T09:27:40.001+08:00")), false);
+    const freshUrl = `https://example.com/fresh-${tag()}`;
+    const fresh = await upsertMaterial({ sourceId: SOURCE, url: freshUrl, title: "Fresh", excerpt: "v1", via: "fetch" });
+    assert.equal(fresh.created, true);
+    assert.equal((await upsertMaterial({ sourceId: SOURCE, url: freshUrl, title: "Fresh revised", excerpt: "v2", via: "fetch" })).revised, true, "new article still revises");
+    assert.equal(isFrozenArticle((await sql`SELECT created_at FROM articles WHERE id = ${fresh.articleId}`)[0]!.created_at), false);
+    delete process.env.FREEZE_ARTICLES_BEFORE;
+    assert.ok((await fillScheduledPublications(SOURCE)).includes(scheduled.articleId), "unset cutoff leaves existing behavior");
+    assert.equal((await sql`SELECT revision FROM articles WHERE id = ${scheduled.articleId}`)[0]!.revision, 2);
+    process.env.FREEZE_ARTICLES_BEFORE = "not-a-timestamp";
+    assert.throws(() => isFrozenArticle(new Date()), /FREEZE_ARTICLES_BEFORE/);
+  } finally {
+    if (previous === undefined) delete process.env.FREEZE_ARTICLES_BEFORE;
+    else process.env.FREEZE_ARTICLES_BEFORE = previous;
+  }
 });

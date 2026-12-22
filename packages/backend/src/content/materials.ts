@@ -9,6 +9,7 @@ import { groupingReset, reconcileMaterialSource } from "./provenance.ts";
 import { emit } from "../modules.ts";
 import { rebaseTranslation } from "./presentation.ts";
 import { xArticleBody } from "./posts.ts";
+import { config, isFrozenArticle } from "../config.ts";
 
 export interface MediaItem {
   kind: "image" | "video";
@@ -108,9 +109,9 @@ export const explicitBackfill = (reason: string | null): string | null => (reaso
  */
 export async function fillPublicationTime(db: Db, articleId: string, claimed: Date | null | undefined, aheadMs = FUTURE_TOLERANCE_MS, publicationTime?: string | null): Promise<TimelineDecision | null> {
   if (!claimed || !Number.isFinite(claimed.getTime())) return null;
-  const [a] = await db<{ published_at: Date | null; discovered_at: Date; backfill_reason: string | null }[]>`
-    SELECT published_at, discovered_at, backfill_reason FROM articles WHERE id = ${articleId}`;
-  if (!a || a.published_at) return null;
+  const [a] = await db<{ published_at: Date | null; discovered_at: Date; backfill_reason: string | null; created_at: Date }[]>`
+    SELECT published_at, discovered_at, backfill_reason, created_at FROM articles WHERE id = ${articleId}`;
+  if (!a || a.published_at || isFrozenArticle(a.created_at)) return null;
   const next = decideTimeline(claimed, a.discovered_at, explicitBackfill(a.backfill_reason), aheadMs);
   // A time still ahead is kept as the latest claim: a postponed post waits for its new time (fillScheduledPublications).
   if (!next.publishedAt) {
@@ -129,16 +130,18 @@ export async function fillPublicationTime(db: Db, articleId: string, claimed: Da
  * caller queues the returned articles). A date further ahead (an event page) stays refused.
  */
 export async function fillScheduledPublications(sourceId: string): Promise<string[]> {
+  const cutoff = config.freezeArticlesBefore;
   const due = await sql<{ id: string }[]>`SELECT id FROM articles WHERE source_id = ${sourceId} AND published_at IS NULL
     AND published_at_claim > discovered_at + ${FUTURE_TOLERANCE_MS / 1000} * interval '1 second'
     AND published_at_claim <= discovered_at + ${SCHEDULED_AHEAD_MS / 1000} * interval '1 second'
-    AND published_at_claim <= now() + ${FUTURE_TOLERANCE_MS / 1000} * interval '1 second'`;
+    AND published_at_claim <= now() + ${FUTURE_TOLERANCE_MS / 1000} * interval '1 second'
+    AND (${cutoff}::timestamptz IS NULL OR created_at >= ${cutoff}::timestamptz)`;
   const filled: string[] = [];
   for (const { id } of due) {
     await sql.begin(async (tx) => {
-      const [a] = await tx<{ title: string; body_text: string | null; excerpt: string | null; published_at_claim: Date; publication_time: string | null }[]>`
-        SELECT title, body_text, excerpt, published_at_claim, publication_time FROM articles WHERE id = ${id} AND published_at IS NULL FOR UPDATE`;
-      if (!a || !(await fillPublicationTime(tx, id, a.published_at_claim, SCHEDULED_AHEAD_MS, a.publication_time))) return;
+      const [a] = await tx<{ title: string; body_text: string | null; excerpt: string | null; published_at_claim: Date; publication_time: string | null; created_at: Date }[]>`
+        SELECT title, body_text, excerpt, published_at_claim, publication_time, created_at FROM articles WHERE id = ${id} AND published_at IS NULL FOR UPDATE`;
+      if (!a || isFrozenArticle(a.created_at) || !(await fillPublicationTime(tx, id, a.published_at_claim, SCHEDULED_AHEAD_MS, a.publication_time))) return;
       await reviseMaterial(tx, id, { set: sql`title = title`, hash: contentHash({ title: a.title, bodyText: a.body_text, excerpt: a.excerpt }), title: a.title, bodyText: a.body_text });
       filled.push(id);
     });
@@ -260,8 +263,8 @@ export async function upsertMaterial(m: MaterialInput, db: Db = sql): Promise<Ma
 }
 
 async function lockMaterial(db: Db, identityKey: string) {
-  const [existing] = await db<{ id: string; source_id: string; revision: number; content_hash: string | null; backfill: boolean; published_at: Date | null; publication_time: string | null; title: string; body_text: string | null; excerpt: string | null; participation_mode: string }[]>`
-    SELECT a.id, a.source_id, a.revision, a.content_hash, a.backfill, a.published_at, a.publication_time, a.title, a.body_text, a.excerpt, s.participation_mode
+  const [existing] = await db<{ id: string; source_id: string; revision: number; content_hash: string | null; backfill: boolean; published_at: Date | null; publication_time: string | null; title: string; body_text: string | null; excerpt: string | null; participation_mode: string; created_at: Date }[]>`
+    SELECT a.id, a.source_id, a.revision, a.content_hash, a.backfill, a.published_at, a.publication_time, a.title, a.body_text, a.excerpt, s.participation_mode, a.created_at
     FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.identity_key = ${identityKey} FOR UPDATE OF a`;
   return existing;
 }
@@ -307,9 +310,11 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
   }
   // The insert lost to a concurrent first discovery, whose row the lock now holds; without it there is nothing to update.
   if (!existing) throw new Error(`material ${identityKey}: not found after the insert lost its race`);
+  const unchanged: MaterialResult = { articleId: existing.id, created: false, revised: false, backfill: existing.backfill };
+  // Frozen articles keep their stored material: no revision, discovery, presentation or provenance writes.
+  if (isFrozenArticle(existing.created_at)) return unchanged;
   await db`INSERT INTO article_discoveries (article_id, source_id, via, discovered_at)
            VALUES (${existing.id}, ${m.sourceId}, ${m.via}, ${discoveredAt}) ON CONFLICT DO NOTHING`;
-  const unchanged: MaterialResult = { articleId: existing.id, created: false, revised: false, backfill: existing.backfill };
   // Configuration may have gained a verified publisher since this same discovery channel last
   // saw the URL. Reconcile before accepting any of that channel's material changes.
   if (await reconcileMaterialSource(db, existing.id, { sourceId: m.sourceId, author: m.author })) {
@@ -378,9 +383,9 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
 
 /** Caller holds the material lock. A presentation update preserves all semantic processing state. */
 export async function updatePresentation(db: Db, articleId: string, next: { html?: string | null; media?: MediaItem[]; xArticleHtml?: string }): Promise<boolean> {
-  const [a] = await db<{ revision: number; body_html: string | null; media: MediaItem[]; x_html: string | null; x_text: string | null }[]>`
-    SELECT revision,body_html,media,x_article->>'html' AS x_html,x_post->>'text' AS x_text FROM articles WHERE id=${articleId} FOR UPDATE`;
-  if (!a) return false;
+  const [a] = await db<{ revision: number; body_html: string | null; media: MediaItem[]; x_html: string | null; x_text: string | null; created_at: Date }[]>`
+    SELECT revision,body_html,media,x_article->>'html' AS x_html,x_post->>'text' AS x_text,created_at FROM articles WHERE id=${articleId} FOR UPDATE`;
+  if (!a || isFrozenArticle(a.created_at)) return false;
   const html = next.html ?? a.body_html;
   const media = next.media ?? a.media;
   const xHtml = next.xArticleHtml ?? a.x_html;
@@ -410,11 +415,12 @@ export async function updatePresentation(db: Db, articleId: string, next: { html
  * grouping, the "adds value" check). The caller holds the row lock and has found the content changed.
  */
 export async function reviseMaterial(db: Db, articleId: string, revision: { set: ReturnType<typeof sql>; hash: string; title: string; bodyText: string | null }): Promise<void> {
+  const cutoff = config.freezeArticlesBefore;
   const [row] = await db<{ revision: number }[]>`
     UPDATE articles SET ${revision.set}, revision = revision + 1, content_hash = ${revision.hash}, ${groupingReset()},
       processing_state = 'new', processing_attempts = 0, processing_retry_at = NULL, processing_error = NULL, processing_queued_at = NULL,
       updated_at = now()
-    WHERE id = ${articleId}
+    WHERE id = ${articleId} AND (${cutoff}::timestamptz IS NULL OR created_at >= ${cutoff}::timestamptz)
     RETURNING revision`;
   if (!row) return;
   await db`INSERT INTO article_revisions (article_id, revision, content_hash, title, body_text)

@@ -31,6 +31,14 @@ function bool(name: string, fallback: boolean): boolean {
   return value === "true";
 }
 
+function timestamp(name: string): Date | null {
+  const value = env[name];
+  if (value === undefined || value === "") return null;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) throw new Error(`Environment variable ${name} must be an ISO 8601 timestamp`);
+  return new Date(parsed);
+}
+
 const productionNode = env.NODE_ENV === "production";
 
 /** GAMESNEWS_CREDENTIALS_DIR, else the site's own default (relative to the repository). */
@@ -62,6 +70,10 @@ export const config = {
   // External-action valve: off unless the environment turns it on, like COLLECT_ENABLED (read by the
   // worker).
   modelCallsEnabled: bool("MODEL_CALLS_ENABLED", false),
+  /** Articles stored before this instant are frozen: source revisions are ignored and processing skips them. Unset = off. */
+  get freezeArticlesBefore(): Date | null {
+    return timestamp("FREEZE_ARTICLES_BEFORE");
+  },
   articleAnalysisConcurrency: Math.max(1, int("ARTICLE_ANALYSIS_CONCURRENCY", 6)),
   devAdmin: env.DEV_AUTH_ROLE === "admin" ? { displayName: env.DEV_AUTH_DISPLAY_NAME || "Dev Admin" } : null,
   /** The admin password (at least 12 characters). Feishu sign-in below is optional. */
@@ -69,6 +81,14 @@ export const config = {
   adminUnionIds: (env.ADMIN_FEISHU_UNION_IDS || "").split(",").map((v) => v.trim()).filter(Boolean),
   adminEmails: (env.ADMIN_EMAILS || "").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean),
 };
+
+/** Whether the article was stored before FREEZE_ARTICLES_BEFORE (unset means frozen is off). */
+export function isFrozenArticle(createdAt: Date | string | null | undefined): boolean {
+  const cutoff = config.freezeArticlesBefore;
+  if (!cutoff || createdAt === null || createdAt === undefined) return false;
+  const at = createdAt instanceof Date ? createdAt.getTime() : Date.parse(createdAt);
+  return Number.isFinite(at) && at < cutoff.getTime();
+}
 
 export function isProduction(): boolean {
   return productionNode || config.environmentName === "production";

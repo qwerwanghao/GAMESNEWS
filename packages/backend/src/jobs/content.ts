@@ -5,7 +5,7 @@
 // an article wait and retry with backoff; only a permanent refusal or exhausted retries end in
 // "failed", which the admin re-queues in bulk.
 import type { PgBoss } from "pg-boss";
-import { config } from "../config.ts";
+import { config, isFrozenArticle } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { extractArticleBody } from "../content/article-body.ts";
 import { pageFetchable } from "../content/extract.ts";
@@ -48,11 +48,11 @@ interface Route {
  * while it is news: the module reads all of it.
  */
 async function route(articleId: string, db: Db): Promise<Route | null> {
-  const [row] = await db<{ body_status: string; participation_mode: string; kind: string; config: Record<string, unknown>; uses: string[]; url: string; bare: boolean; backfill: boolean; published_at: Date | null; discovered_at: Date }[]>`
+  const [row] = await db<{ body_status: string; participation_mode: string; kind: string; config: Record<string, unknown>; uses: string[]; url: string; bare: boolean; backfill: boolean; published_at: Date | null; discovered_at: Date; created_at: Date }[]>`
     SELECT a.body_status, s.participation_mode, s.kind, s.config, s.uses, a.url, (coalesce(a.body_text, '') = '' AND a.x_post IS NULL) AS bare,
-           a.backfill, a.published_at, a.discovered_at
+           a.backfill, a.published_at, a.discovered_at, a.created_at
     FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
-  if (!row) return null;
+  if (!row || isFrozenArticle(row.created_at)) return null;
   const historical = isHistorical(row);
   const signal = row.participation_mode !== "editorial";
   const whole = readsWhole(row) && (!signal || !historical);
@@ -117,9 +117,11 @@ export function needsGrouping(m: { participationMode: string; historical: boolea
  * never reaches public surfaces). Returns whether it is discussion evidence to group.
  */
 export async function settleNonEditorial(articleId: string): Promise<{ group: boolean }> {
+  const cutoff = config.freezeArticlesBefore;
   const [row] = await sql<{ participation_mode: string; backfill: boolean; published_at: Date | null; discovered_at: Date }[]>`
     UPDATE articles a SET processing_state = 'skipped', processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
     FROM sources s WHERE s.id = a.source_id AND a.id = ${articleId} AND s.participation_mode <> 'editorial'
+      AND (${cutoff}::timestamptz IS NULL OR a.created_at >= ${cutoff}::timestamptz)
     RETURNING s.participation_mode, a.backfill, a.published_at, a.discovered_at`;
   if (!row) return { group: false };
   await publishArticle(articleId);
@@ -127,8 +129,8 @@ export async function settleNonEditorial(articleId: string): Promise<{ group: bo
 }
 
 async function processingInput(articleId: string) {
-  const [row] = await sql<{ participation_mode: string; revision: number; backfill: boolean; published_at: Date | null; discovered_at: Date }[]>`
-    SELECT s.participation_mode, a.revision, a.backfill, a.published_at, a.discovered_at FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
+  const [row] = await sql<{ participation_mode: string; revision: number; backfill: boolean; published_at: Date | null; discovered_at: Date; created_at: Date }[]>`
+    SELECT s.participation_mode, a.revision, a.backfill, a.published_at, a.discovered_at, a.created_at FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
   return row ? { ...row, historical: isHistorical(row) } : null;
 }
 
@@ -140,6 +142,7 @@ async function processingInput(articleId: string) {
 export async function processArticle(articleId: string, opts: { attemptTag?: string } = {}): Promise<{ state: string; retryAt?: Date }> {
   const row = await processingInput(articleId);
   if (!row) return { state: "missing" };
+  if (isFrozenArticle(row.created_at)) return { state: "frozen" };
   try {
     return await processRevision(articleId, row, opts);
   } catch (error) {
@@ -235,8 +238,9 @@ export async function registerContentJobs(boss: PgBoss) {
  */
 export async function registerExtractionJobs(boss: PgBoss) {
   await work(boss, QUEUES.extractBody, { localConcurrency: 4, pollingIntervalSeconds: 2 }, async ({ articleId }) => {
-    const [input] = await sql<{ revision: number }[]>`SELECT revision FROM articles WHERE id = ${articleId}`;
+    const [input] = await sql<{ revision: number; created_at: Date }[]>`SELECT revision, created_at FROM articles WHERE id = ${articleId}`;
     if (!input) return { state: "missing" };
+    if (isFrozenArticle(input.created_at)) return { state: "frozen" };
     try {
       const state = await extractArticleBody(articleId);
       // Extraction's failures do not count against the analysis that follows (a new revision starts over anyway).
@@ -271,11 +275,13 @@ export async function registerExtractionJobs(boss: PgBoss) {
  * (pg-boss refuses the duplicate while it still exists). Returns the jobs actually created.
  */
 export async function sweepUnprocessed(): Promise<{ enqueued: number }> {
+  const cutoff = config.freezeArticlesBefore;
   const rows = await sql<{ id: string }[]>`
     SELECT id FROM articles
     WHERE processing_state = 'new' AND created_at < now() - interval '3 minutes'
       AND (processing_retry_at IS NULL OR processing_retry_at <= now())
       AND (processing_queued_at IS NULL OR processing_queued_at < now() - ${QUEUED_STALE}::interval)
+      AND (${cutoff}::timestamptz IS NULL OR created_at >= ${cutoff}::timestamptz)
     ORDER BY discovered_at DESC LIMIT 500`;
   let enqueued = 0;
   for (const r of rows) if (await queueProcessing(r.id)) enqueued += 1;
@@ -295,8 +301,10 @@ const ARTICLE_STEPS = new Set(["prefilter_article", "score_article", "structure_
 export async function resumeAfterRelease(receipt: { purpose: string; subject: string | null }, db: Db): Promise<boolean> {
   const article = ARTICLE_STEPS.has(receipt.purpose) ? /^article:([^@:#]+)/.exec(receipt.subject ?? "")?.[1] : undefined;
   if (!article) return false;
+  const cutoff = config.freezeArticlesBefore;
   const [a] = await db`UPDATE articles SET processing_state = 'new', processing_attempts = 0, processing_retry_at = NULL, processing_error = NULL
-                        WHERE id = ${article} AND processing_state = 'failed' RETURNING id`;
+                        WHERE id = ${article} AND processing_state = 'failed'
+                          AND (${cutoff}::timestamptz IS NULL OR created_at >= ${cutoff}::timestamptz) RETURNING id`;
   return !!a && !!(await queueProcessing(article, { step: "analyze", db }));
 }
 
@@ -309,9 +317,11 @@ export const failureGroupSql = () =>
  * first ones are queued now; the sweep picks up the rest within minutes.
  */
 export async function requeueFailed(group: string | null): Promise<{ requeued: number }> {
+  const cutoff = config.freezeArticlesBefore;
   const rows = await sql<{ id: string }[]>`
     UPDATE articles SET processing_state = 'new', processing_attempts = 0, processing_retry_at = NULL, processing_error = NULL
     WHERE processing_state = 'failed' AND discovered_at > now() - interval '30 days'
+      AND (${cutoff}::timestamptz IS NULL OR created_at >= ${cutoff}::timestamptz)
       AND (${group}::text IS NULL OR ${failureGroupSql()} = ${group})
     RETURNING id`;
   for (const r of rows.slice(0, 500)) await queueProcessing(r.id);

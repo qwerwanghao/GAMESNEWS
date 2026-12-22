@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { after, afterEach, before, test } from "node:test";
 import { closeDb, sql } from "@gamesnews/backend/db";
 import { groupArticle } from "@gamesnews/backend/events/group";
+import { extractArticleBody } from "@gamesnews/backend/content/article-body";
 import { upsertMaterial } from "@gamesnews/backend/content/materials";
 import { rerun } from "@gamesnews/backend/admin/content";
 import { processArticle, queueProcessing, registerContentJobs, sweepUnprocessed } from "@gamesnews/backend/jobs/content";
@@ -225,4 +226,48 @@ test("historical analysis queues a free identity confirmation behind live news",
   assert.equal(provider.hits(), hits, "historical grouping calls no model");
   const [a] = await sql`SELECT grouping_status FROM articles WHERE id=${id}`;
   assert.equal(a!.grouping_status, "complete");
+});
+
+test("frozen pre-restore articles skip existing queued jobs and every processing entry with zero model calls, while new articles still run", async () => {
+  const oldId = await article("frozen-old");
+  await sql`UPDATE articles SET created_at = timestamptz '2026-12-19 08:00:00+08', processing_state = 'new', processing_error = NULL,
+    processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL, body_status = 'pending', body_text = NULL,
+    grouping_status = 'pending', revision = 1 WHERE id = ${oldId}`;
+  const previous = process.env.FREEZE_ARTICLES_BEFORE;
+  process.env.FREEZE_ARTICLES_BEFORE = "2026-12-19T09:27:40+08:00";
+  try {
+    const receiptCount = async () => Number((await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM receipts`)[0]!.n);
+    const receiptsBefore = await receiptCount();
+    const hitsBefore = provider.hits();
+    const boss = await getBoss();
+    const jobId = await enqueue(QUEUES.analyze, { articleId: oldId });
+    await queuedMinuteAgo();
+    await registerContentJobs(boss);
+    await wakeAnalysis();
+    await waitFor(async () => (await sql`SELECT state FROM pgboss.job WHERE id = ${jobId}`)[0]?.state === "completed");
+    assert.equal(provider.hits(), hitsBefore, "an already queued analyze job for a frozen article makes no model call");
+    assert.equal(await receiptCount(), receiptsBefore, "and writes no receipt");
+    assert.deepEqual(await processArticle(oldId), { state: "frozen" });
+    assert.equal(await queueProcessing(oldId), null);
+    assert.equal(await extractArticleBody(oldId), "skipped");
+    assert.equal((await groupArticle(oldId)).verdict, "skipped");
+    await sweepUnprocessed();
+    assert.equal((await sql`SELECT count(*)::int AS n FROM pgboss.job WHERE data->>'articleId' = ${oldId} AND state IN ('created', 'retry', 'active')`)[0]!.n, 0);
+    const [old] = await sql`SELECT processing_state, processing_error, processing_attempts, processing_retry_at, processing_queued_at, grouping_status, body_status, revision FROM articles WHERE id = ${oldId}`;
+    assert.deepEqual({ ...old }, { processing_state: "new", processing_error: null, processing_attempts: 0, processing_retry_at: null,
+      processing_queued_at: null, grouping_status: "pending", body_status: "pending", revision: 1 });
+    assert.equal(provider.hits(), hitsBefore, "no frozen entry called a model");
+    assert.equal(await receiptCount(), receiptsBefore);
+    original = false;
+    refuseScore = false;
+    const freshId = await article("frozen-new");
+    assert.ok(await queueProcessing(freshId), "a new article is still queued");
+    const hitsBeforeFresh = provider.hits();
+    const result = await processArticle(freshId);
+    assert.notEqual(result.state, "frozen");
+    assert.ok(provider.hits() > hitsBeforeFresh, "new article still runs normally under an active freeze cutoff");
+  } finally {
+    if (previous === undefined) delete process.env.FREEZE_ARTICLES_BEFORE;
+    else process.env.FREEZE_ARTICLES_BEFORE = previous;
+  }
 });

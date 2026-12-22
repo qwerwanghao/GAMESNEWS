@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-18T23:09",
+  "latestVersion": "2026-12-22T20:10",
   "releases": [
+    {
+      "date": "2026-12-22",
+      "time": "20:10",
+      "kind": "优化",
+      "title": "冻结恢复前的历史稿件，恢复更新后只处理新采集内容",
+      "titleEn": "Freeze pre-restore articles so only newly collected content is processed",
+      "body": [
+        "恢复更新后，暂停前已存在的旧文章不再因源站后续修改标题或正文而重新进入处理队列，也不会触发分析、翻译或归组调用。旧文章内容与状态保持原样，新采集文章照常处理。"
+      ],
+      "bodyEn": [
+        "After updates resume, articles that existed before the pause are no longer revised when their source changes a title or body, and they never enter analysis, translation or grouping. Their stored content and state stay unchanged while newly collected articles are processed as usual."
+      ]
+    },
     {
       "date": "2026-12-18",
       "time": "23:09",
