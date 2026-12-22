@@ -26,6 +26,7 @@ import { chatJson } from "../providers/llm.ts";
 import { completeReceipt, failedReceiptId, failureKind } from "../providers/receipts.ts";
 import { embeddingsAvailable } from "../providers/embeddings.ts";
 import { isHistorical, newsCondition } from "../content/materials.ts";
+import { isFrozenArticle } from "../config.ts";
 import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
 import { groupingPriority } from "../jobs/content.ts";
 import { publishArticle, publishArticleTx, republishTx } from "../publication/publish.ts";
@@ -252,9 +253,9 @@ export interface GroupOptions {
 
 export async function groupArticle(articleId: string, opts: GroupOptions = {}): Promise<GroupResult> {
   const input = await sql.begin(async tx => {
-    const [current] = await tx<{ revision: number; grouping_status: string; selection_adds_value: boolean | null }[]>`
-      SELECT revision, grouping_status, selection_adds_value FROM articles WHERE id = ${articleId} FOR UPDATE`;
-    if (!current) return null;
+    const [current] = await tx<{ revision: number; grouping_status: string; selection_adds_value: boolean | null; created_at: Date }[]>`
+      SELECT revision, grouping_status, selection_adds_value, created_at FROM articles WHERE id = ${articleId} FOR UPDATE`;
+    if (!current || isFrozenArticle(current.created_at)) return null;
     await tx`UPDATE articles SET grouping_status = 'pending', grouped_at = NULL, grouping_error = NULL, grouping_receipt_id = NULL WHERE id = ${articleId}`;
     // An unfinished decision (new material, a failure, an explicit regroup) must withdraw its old public
     // seat in this transaction. Ordinary repeats of a completed identity reuse it immediately without

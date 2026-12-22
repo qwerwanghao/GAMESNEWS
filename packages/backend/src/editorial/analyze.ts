@@ -17,6 +17,7 @@ import { CATEGORIES } from "@gamesnews/industry/taxonomy";
 import { SELECTION } from "@gamesnews/industry/selection";
 import { ITEM_COPY } from "@gamesnews/site";
 import { sql } from "../db.ts";
+import { config, isFrozenArticle } from "../config.ts";
 import { republishTx } from "../publication/publish.ts";
 import { chatJson, checkSavedAnalysis, MODELS, type ContentPart } from "../providers/llm.ts";
 import { completeReceipt, failedReceiptId, failureKind, isContentFilter, rejectedImage } from "../providers/receipts.ts";
@@ -655,6 +656,10 @@ export interface AnalyzeResult {
  * is kept for traceability but never overwrites a newer input (stale = true).
  */
 export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Promise<AnalyzeResult | null> {
+  if (config.freezeArticlesBefore) {
+    const [article] = await sql<{ created_at: Date }[]>`SELECT created_at FROM articles WHERE id = ${articleId}`;
+    if (!article || isFrozenArticle(article.created_at)) return null;
+  }
   const input = await loadAnalyzeInput(articleId);
   if (!input) return null;
   // Its page first; extraction queues the analysis again (normally the queue already routed it there).

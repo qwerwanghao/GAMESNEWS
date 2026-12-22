@@ -20,7 +20,7 @@ if (!/_(test|ci)$/.test(database)) {
 // also runs in Node subprocesses, which may inherit explicitly configured local stubs from a test.
 if (process.env.GAMESNEWS_TEST_NETWORK_PRELOAD !== import.meta.url) {
   for (const key of Object.keys(process.env)) {
-    if (/(?:^|_)proxy(?:_url)?$|^NODE_USE_ENV_PROXY$|^(?:LLM|EMBEDDING|FEISHU|DINGTALK|INDEXNOW|BAIDU|WEBHOOK_HUB|DB_BACKUP_STORE|SOCIALDATA|DAJIALA|JINA|ITAD)_|_(?:API_KEY|BASE_URL|MODEL)$|^GITHUB_TOKEN$/i.test(key)) {
+    if (/(?:^|_)proxy(?:_url)?$|^NODE_USE_ENV_PROXY$|^(?:LLM|EMBEDDING|FEISHU|DINGTALK|INDEXNOW|BAIDU|WEBHOOK_HUB|DB_BACKUP_STORE|SOCIALDATA|DAJIALA|JINA|ITAD)_|_(?:API_KEY|BASE_URL|MODEL)$|^(?:GITHUB_TOKEN|FREEZE_ARTICLES_BEFORE)$/i.test(key)) {
       delete process.env[key];
     }
   }

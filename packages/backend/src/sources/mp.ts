@@ -9,6 +9,7 @@ import { stripTags } from "../lib/text.ts";
 import { sanitizeBody } from "../content/sanitize.ts";
 import { dajialaConfigured, mpArticle, mpHistory, type MpArticle } from "../providers/dajiala.ts";
 import { failureKind } from "../providers/receipts.ts";
+import { isFrozenArticle } from "../config.ts";
 
 const MAX_NEW_PER_CHECK = 8;
 /** Posts older than this on the first check of an account are history, not news. */
@@ -61,9 +62,11 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
       // skipped, unless its body failed for a passing reason: then it is tried again a few times.
       const key = await materialIdentityForUrl(p.url);
       const [known] = key
-        ? await sql<{ id: string; body_status: string; discovered_at: Date; retry: { attempts: number } | null }[]>`
-            SELECT id, body_status, discovered_at, raw->'dajiala'->'bodyRetry' AS retry FROM articles WHERE identity_key = ${key} LIMIT 1`
+        ? await sql<{ id: string; body_status: string; created_at: Date; discovered_at: Date; retry: { attempts: number } | null }[]>`
+            SELECT id, body_status, created_at, discovered_at, raw->'dajiala'->'bodyRetry' AS retry FROM articles WHERE identity_key = ${key} LIMIT 1`
         : [];
+      // Frozen old posts are not fetched again (no paid body call) and their raw payload is not touched.
+      if (known && isFrozenArticle(known.created_at)) continue;
       const retryBody = !!known?.retry && known.body_status === "none" && known.retry.attempts < BODY_RETRIES && Date.now() - known.discovered_at.getTime() < BODY_RETRY_WINDOW_MS;
       if (known && !retryBody) continue;
       fetched += 1;
@@ -97,6 +100,7 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
           },
         },
       });
+      if (res.frozen) continue;
       // A body fetched again arrives as a new revision (analysed again); stop retrying it.
       if (known) await sql`UPDATE articles SET raw = raw #- '{dajiala,bodyRetry}' WHERE id = ${known.id}`;
       if (res.created) created += 1;

@@ -63,6 +63,30 @@ test("a WeChat body that failed for a passing reason is fetched on the next chec
   assert.equal(bodyCalls, 2, "a body already stored is not bought again");
 });
 
+test("a frozen old WeChat post is not fetched again or updated even when a body retry is due", async () => {
+  const [known] = await sql<{ id: string }[]>`SELECT id FROM articles WHERE source_id = ${MP_SOURCE}`;
+  await sql`UPDATE articles SET created_at = timestamptz '2026-12-18 12:00:00+08', body_status = 'none',
+              raw = jsonb_set(raw, '{dajiala,bodyRetry}', ${sql.json({ attempts: 1, error: "old failure" })}) WHERE id = ${known!.id}`;
+  const columns = "body_status, revision, raw, processing_state, updated_at";
+  const [before] = await sql`SELECT ${sql.unsafe(columns)} FROM articles WHERE id = ${known!.id}`;
+  const calls = bodyCalls;
+  const jobsBefore = (await sql`SELECT id FROM pgboss.job WHERE data->>'articleId' = ${known!.id}`).length;
+  const previous = process.env.FREEZE_ARTICLES_BEFORE;
+  process.env.FREEZE_ARTICLES_BEFORE = "2026-12-19T09:27:40+08:00";
+  try {
+    const result = await checkMpAccount(MP_SOURCE, "manual");
+    assert.equal(result.status, "ok");
+    assert.equal(result.created, 0);
+    assert.equal(bodyCalls, calls, "no paid body call for a frozen old post");
+    const [after] = await sql`SELECT ${sql.unsafe(columns)} FROM articles WHERE id = ${known!.id}`;
+    assert.deepEqual({ ...after }, { ...before }, "frozen post raw payload and state stay untouched");
+    assert.equal((await sql`SELECT 1 FROM pgboss.job WHERE data->>'articleId' = ${known!.id}`).length, jobsBefore, "frozen post is not queued again");
+  } finally {
+    if (previous === undefined) delete process.env.FREEZE_ARTICLES_BEFORE;
+    else process.env.FREEZE_ARTICLES_BEFORE = previous;
+  }
+});
+
 /** A plain HTTP origin for redirect answers; `hits` records every request it receives. */
 async function origin(answer: (url: URL, res: http.ServerResponse) => void) {
   const hits: string[] = [];
