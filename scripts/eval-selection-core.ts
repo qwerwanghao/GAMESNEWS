@@ -72,7 +72,7 @@ export function selectionMetrics(cases: SelectionMetricCase[]) {
   };
 }
 
-/** A case's outcome: past the prefilter or not, and its scores; `available` false when it failed. */
+/** A case's outcome: past the prefilter or not, and its score; `available` false when it failed. */
 export interface SelectionThresholdCase {
   gold: SelectionGoldDecision;
   available: boolean;

@@ -17,9 +17,9 @@ export const BATCH_PROMPT_VERSION = promptVersion("group-batch");
 
 /**
  * Saved original evidence per report, shared by rendering and selected-background retrieval. Long analyses
- * put their conclusions last (one of 10,597 characters lost them at the former 6,000); longer text is still cut.
+ * put their conclusions last; 8k retains late evidence while avoiding paying for the full tail of long articles.
  */
-export const GROUP_BODY_CHARS = 10_000;
+export const GROUP_BODY_CHARS = 8_000;
 
 export const RELATIONS = ["SAME_OCCURRENCE", "SAME_STORY", "UNRELATED", "ROUNDUP"] as const;
 export type Relation = (typeof RELATIONS)[number];

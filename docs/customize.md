@@ -78,7 +78,7 @@
 
 ## 5. 门槛与校准：`industry/selection.ts`
 
-两次评分之和 ≥ 2 × 门槛才够分（够分的还要过归组时的去重，见 [精选与校准](selection.md)）。GAMESNEWS 当前的分级门槛是 T1 60、T1_5 62、T2 64。`classes` 是抬高门槛的信源类别（当前包括单品长线运营官号、平台与开发工具、评测与性能对比，换行业时换成你的类别或删空），`browseFloor` 是浏览“全部动态”的最低分（默认 40）。换了行业和提示词，需要重新校准：
+单次评分达到门槛才够分（够分的还要过归组时的去重，见 [精选与校准](selection.md)）。GAMESNEWS 当前的分级门槛是 T1 60、T1_5 62、T2 64。`classes` 是抬高门槛的信源类别（当前包括单品长线运营官号、平台与开发工具、评测与性能对比，换行业时换成你的类别或删空），`browseFloor` 是浏览“全部动态”的最低分（默认 40）。换了行业和提示词，需要重新校准：
 
 1. 从你的信源里挑 100–200 条资料，自己标“该选 / 不该选”，存成 `.data/gold.jsonl`（格式见 [精选与校准](selection.md)，`industry/gold.example.jsonl` 有两条示例）。
 2. 运行 `node --env-file=.env scripts/eval-selection.ts --gold .data/gold.jsonl`，看准确率、查准率、查全率，和不同门槛下的结果。

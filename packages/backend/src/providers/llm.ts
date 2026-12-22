@@ -60,6 +60,8 @@ export interface ChatJsonOptions<S extends z.ZodType> {
   schema: S;
   temperature?: number;
   maxTokens?: number;
+  /** Optional minimum reasoning headroom for this call (never lowers the model's configured headroom). */
+  minReasoningTokens?: number;
   attemptTag?: string;
   timeoutMs?: number;
   /** false: the model answers in its own text format (no JSON mode); `parse` turns it into the schema's input. */
@@ -118,7 +120,8 @@ function isConnectFailure(error: unknown): boolean {
 function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSpec) {
   const temperature = opts.temperature ?? 0.2;
   // Never below 512: a smaller cap cut short structured answers down to an empty response (production, 2026-06-19).
-  const maxTokens = Math.max(opts.maxTokens ?? 1500, 512) + (spec.reasoningTokens ?? 0);
+  const maxTokens = Math.max(opts.maxTokens ?? 1500, 512)
+    + Math.max(spec.reasoningTokens ?? 0, opts.minReasoningTokens ?? 0);
   const userText = typeof opts.user === "string" ? opts.user : JSON.stringify(opts.user);
   const request: ReceiptRequest = {
     service: spec.service, model: spec.model, purpose: opts.purpose, subject: opts.subject,

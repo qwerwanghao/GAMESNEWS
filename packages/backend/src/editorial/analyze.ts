@@ -5,10 +5,11 @@ import { describePublicationTime } from "../sources/dates.ts";
 // revision before any step.
 //   1. prefilter: does the material belong to this industry at all (wide recall). Only BLOCK stops an
 //      item; a BLOCK on an original post without text counts as UNKNOWN;
-//   2. score: two independent scores against the source's threshold (tier and class, industry/selection.ts) decide 精选;
+//   2. score: one score against the source's threshold (tier and class, industry/selection.ts) decides 精选;
 //   3. structure: category, tags, subjects and the current news fact, beside scoring;
 //   4. writing, once the structure is in: the Chinese title, summary and reason by the content
 //      understanding for selected and near-selected items, by the cheaper title/summary prompts for the rest;
+//      Chinese-language articles whose title and lead are already readable use a deterministic copy;
 //      copy that uses a word the site keeps from readers (industry/wording.ts) goes back once to change only those.
 // Material with only a title or a feed summary has its article page fetched before it is judged.
 import { z } from "zod";
@@ -27,7 +28,7 @@ import { buildMaterial, firstImagePart, loadAnalyzeInput, type AnalyzeInputArtic
 import { pageFetchable } from "../content/extract.ts";
 import { shutdownSignal } from "../jobs/queue.ts";
 import {
-  buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, finalizeCopy, isShortTweetInput, looksZh, MAX_BODY_CHARS, missingEvidence,
+  buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, cleanArticleTextForLLM, compactAnswerFirstSummary, finalizeCopy, isShortTweetInput, looksZh, MAX_BODY_CHARS, missingEvidence,
   needsShortTweetTranslation, parseTranslateOutput, PREFILTER_SYSTEM, prefilterUser, translateInputOf, UNDERSTAND_SYSTEM, understandUser,
   type IdentityGuard,
 } from "./writing.ts";
@@ -60,12 +61,12 @@ export const ANALYZE_PROMPT_VERSION = Object.values(PROMPT_VERSIONS).join("+");
 
 // Scoring
 
-/** Independent score calls per article; their sum decides, their mean (floored) is shown. */
-export const SCORE_CALLS = 2;
+/** Score calls per article: one call keeps the selection decision deterministic and halves scoring cost. */
+export const SCORE_CALLS = 1;
 
 /**
  * The threshold on the mean score for a source (industry/selection.ts): its tier's, raised to its
- * class's floor; a class never lowers it. Selected when score1 + score2 >= 2 × threshold. Tiers
+ * class's floor; a class never lowers it. Selected when the score reaches the threshold. Tiers
  * without a threshold are not scored for 精选.
  */
 export function selectionThreshold(source: { tier: string; selectionClass?: string | null }): number | null {
@@ -168,14 +169,18 @@ const UnderstandSchema = z.object({
 });
 
 const SummarizeSchema = z.object({
-  titleZh: z.string(),
-  summaryZh: z.string(),
-  bodyZh: z.string(),
+  titleZh: z.string().trim(),
+  summaryZh: z.string().trim(),
+  bodyZh: z.string().trim(),
   reasonZh: z.string().optional().catch(""),
   titleEn: z.string().optional().catch(""),
   summaryEn: z.string().optional().catch(""),
   bodyEn: z.string().optional().catch(""),
   reasonEn: z.string().optional().catch(""),
+}).superRefine((value, ctx) => {
+  if (!value.titleZh || (!value.summaryZh && !value.bodyZh)) {
+    ctx.addIssue({ code: "custom", message: "empty summarize output: title and summary/body are required" });
+  }
 });
 
 const ZH_COUNT = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"];
@@ -234,8 +239,8 @@ export interface AnalysisRun {
   /** Absent when there is nothing to judge yet: only a title, and no displayable original post. */
   prefilter: { label: "PASS" | "BLOCK" | "UNKNOWN"; reason: string; model: string; receiptId: number; reused: boolean } | null;
   /**
-   * The independent score calls and the source's threshold they are held against; absent when the material
-   * is not scored. `refused`: the model's content filter declined it, so it is not selected.
+   * The score and the source's threshold it is held against; absent when the material is not scored.
+   * `refused`: the model's content filter declined it, so it is not selected.
    */
   scores: { model: string; threshold: number; values: number[]; receiptIds: number[]; reused: boolean; refused?: boolean } | null;
   /** The reader-facing copy: `understand` (selected, near-selected), `summarize`, `verbatim` (a Chinese short post), `none`. */
@@ -334,7 +339,6 @@ async function runScores(
   const values: number[] = [];
   const receiptIds: number[] = [];
   let reused = true;
-  // One after the other: the second call reuses the provider's cached prompt.
   for (let i = 0; i < requests.length; i++) {
     if (i > 0) await beforeNext?.();
     checkAnalysisRunning();
@@ -487,6 +491,22 @@ async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
   // A short post already in Chinese is its own copy, and too little text is not written up from a title.
   if (short && !needsShortTweetTranslation(main)) return { kind: "verbatim", model: null, titleZh: main, summaryZh: main, ...plain };
   if (!short && t.text.trim().length < 20) return { kind: "none", model: null, titleZh: looksZh(t.title) ? t.title : "", summaryZh: "", ...plain };
+  // Already-Chinese article copy can be assembled from the source title and lead without a model call.
+  // Foreign-language items still need translation/summarization by the model.
+  const chineseTitle = collapseWhitespace(t.title).slice(0, 200);
+  const chineseText = collapseWhitespace(cleanArticleTextForLLM(t.text));
+  if (!short && looksZh(chineseTitle) && (!chineseText || looksZh(chineseText))) {
+    const rawSummary = chineseText || collapseWhitespace(t.title);
+    const summaryZh = compactAnswerFirstSummary(rawSummary, 190);
+    if (summaryZh) {
+      const copy = finalizeCopy(t, { titleZh: chineseTitle, summaryZh });
+      return {
+        kind: "summarize", model: null, titleZh: copy.titleZh, summaryZh: copy.summaryZh,
+        titleEn: copy.titleEn?.trim() || null, summaryEn: copy.summaryEn?.trim() || null, reasonEn: null,
+        identityGuard: copy.identityGuard, ...plain,
+      };
+    }
+  }
   const route = await modelRoute("summarize");
   checkAnalysisRunning();
   const res = await chatJson({
@@ -501,6 +521,7 @@ async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
     parse: parseTranslateOutput,
     temperature: 0.2,
     maxTokens: 2048,
+    minReasoningTokens: 6000,
     attemptTag: tagged(opts.attemptTag, "summarize"),
   });
   const p = res.data;
@@ -536,20 +557,20 @@ export function awaitsMaterial(a: AnalyzeInputArticle): boolean {
   return missingEvidence(a) && !originalPostCopy(a.xPost, a.url);
 }
 
-/** The two scores' sum; null when the scoring was refused or is incomplete. */
+/** The score total; null when scoring was refused or incomplete. */
 function scoreSum(scores: AnalysisRun["scores"]): number | null {
   return scores && !scores.refused && scores.values.length === SCORE_CALLS ? scores.values.reduce((total, v) => total + v, 0) : null;
 }
 
-/** The score shown: the two scores' mean, floored (it never decides a half point on its own). */
+/** The score shown (floored mean; with one call it is the score itself). */
 export function shownScore(scores: AnalysisRun["scores"]): number | null {
   const sum = scoreSum(scores);
   return sum === null ? null : Math.floor(sum / SCORE_CALLS);
 }
 
 /**
- * The selection rule on the scores: they add up to twice the source's threshold (or `threshold`,
- * when an evaluation sweeps it). The item must also pass relevance (normalizeAnalysis).
+ * The selection rule: the score meets the source's threshold (or `threshold` when an evaluation
+ * sweeps it). The item must also pass relevance (normalizeAnalysis).
  */
 export function scoresSelect(scores: AnalysisRun["scores"], threshold = scores?.threshold ?? null): boolean {
   const sum = scoreSum(scores);
@@ -576,11 +597,8 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): 
     return { value };
   }, (error: unknown) => ({ error }));
   try {
-    // The first score overlaps structure. Join before reserving another paid score.
-    const scores = threshold === null ? null : await runScores(scoresInput, threshold, opts, undefined, async () => {
-      const parallel = await structure;
-      if ("error" in parallel) throw parallel.error;
-    }).catch(async (error: unknown) => {
+    // The score overlaps structure; structure settles before any writing starts.
+    const scores = threshold === null ? null : await runScores(scoresInput, threshold, opts).catch(async (error: unknown) => {
       const parallel = await structure;
       if ("error" in parallel && isContentFilter(parallel.error)) throw parallel.error;
       throw error;

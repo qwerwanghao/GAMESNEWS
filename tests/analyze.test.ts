@@ -1,5 +1,5 @@
-// The judging and writing steps (editorial/analyze.ts): the prefilter decides relevance, two scores
-// against the source's threshold (its tier's, raised by its class) decide 精选, selected and near-selected items are written by the content
+// The judging and writing steps (editorial/analyze.ts): the prefilter decides relevance, one score
+// against the source's threshold (its tier's, raised by its class) decides 精选, selected and near-selected items are written by the content
 // understanding and the rest by the title/summary translation, a structure step gives the category,
 // subjects and fact. Material with only a feed summary has its page fetched first.
 import { gate, pointModels, Reply, stub, tag } from "./setup.ts";
@@ -32,20 +32,20 @@ const CLASSED_SOURCE = `test-analyze-classed-${T}`;
 
 interface Req { step: AnalysisStep; marker: string; user: string }
 const requests: Req[] = [];
-const MARKERS = ["IMAGE_BLOCK", "SCORE_OUTAGE", "MEND_BLOCK", "MEND_OTHER", "MEND_PROSE", "REVISED", "FILTER_PARALLEL", "FILTER_PREFILTER", "FILTER_SCORE", "CLEAR", "RESCUE", "LOW", "WITH_REASON", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS"];
+const MARKERS = ["IMAGE_BLOCK", "SCORE_OUTAGE", "MEND_BLOCK", "MEND_OTHER", "MEND_PROSE", "REVISED", "FILTER_PARALLEL", "FILTER_PREFILTER", "FILTER_SCORE", "CLEAR", "RESCUE", "LOW", "WITH_REASON", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS", "EMPTY_SUMMARY", "ZH_DIRECT"];
 // The scores sit a few points around the pack's T1 threshold and understand floor, so each case means
-// the same after a site recalibrates them: selected when the two add up to 2 × T1, written like a
-// selected item when they add up to more than 2 × FLOOR, translated otherwise.
+// the same after a site recalibrates them: selected at T1, written like a selected item above FLOOR,
+// translated otherwise.
 const T1 = selectionThreshold({ tier: "T1" })!;
 const T2 = selectionThreshold({ tier: "T2" })!;
 const FLOOR = UNDERSTAND_FLOOR;
 // A pack class whose floor lies between the official and the media threshold: it raises the first, not the second.
 const [CLASS, CLASS_FLOOR] = Object.entries(SELECTION.classes).map(([key, c]) => [key, c.threshold] as const).find(([, t]) => t > T1 && t < T2) ?? [undefined, NaN];
-const scoreAnswers: Record<string, number[]> = {
-  MEND_BLOCK: [T1, T1], MEND_OTHER: [T1, T1], MEND_PROSE: [T1, T1], REVISED: [T1, T1],
-  IMAGE_BLOCK: [T1, T1], CLEAR: [T1 + 3, T1 - 1], RESCUE: [FLOOR + 1, FLOOR], LOW: [FLOOR, FLOOR - 1], WITH_REASON: [FLOOR, FLOOR - 1], THIN: [T1, T1], SENSITIVE: [T1, T1], 推文: [FLOOR, FLOOR],
-  BARE: [FLOOR - 2, FLOOR - 4], VAGUE: [T1, T1 + 2], WORDY: [T1, T1], REFUSAL: [T1, T1], RENUMBER: [T1, T1], UNMENDED: [T1, T1],
-  ECOSYS: [CLASS_FLOOR, CLASS_FLOOR - 1],
+const scoreAnswers: Record<string, number> = {
+  MEND_BLOCK: T1, MEND_OTHER: T1, MEND_PROSE: T1, REVISED: T1,
+  IMAGE_BLOCK: T1, CLEAR: T1 + 1, RESCUE: FLOOR + 1, LOW: FLOOR - 1, WITH_REASON: FLOOR - 1, THIN: T1, SENSITIVE: T1, 推文: FLOOR,
+  BARE: FLOOR - 2, VAGUE: T1 + 2, WORDY: T1, REFUSAL: T1, RENUMBER: T1, UNMENDED: T1,
+  ECOSYS: CLASS_FLOOR - 1, EMPTY_SUMMARY: FLOOR - 1, ZH_DIRECT: FLOOR - 1,
 };
 
 const firstScore = gate();
@@ -73,7 +73,7 @@ const provider = await stub(async (_hit, req) => {
   if (step === "prefilter") return answer({ label: marker === "OFFTOPIC" || marker === "BARE" ? "BLOCK" : marker === "VAGUE" ? "UNKNOWN" : "PASS", reason: "测试" });
   if (marker === "SCORE_OUTAGE" && step === "structure") return new Reply(503, { error: "temporary outage" });
   if (step === "score" && (marker === "FILTER_SCORE" || marker === "SCORE_OUTAGE")) return new Reply(400, { error: { code: 1301, message: "系统检测到不安全或敏感内容" } });
-  if (step === "score") return answer({ attentionScore: scoreAnswers[marker]!.shift() });
+  if (step === "score") return answer({ attentionScore: scoreAnswers[marker] });
   // Copy with a word a site keeps from readers (added to the pack's list below), and its mended form: whole (WORDY),
   // refused by the provider, with a number changed, or with as many such words as before.
   if (step === "understand" && WORDY.includes(marker)) return answer({ itemType: ITEM_TYPES[0], authorRole: "principal", editorialJudgment: `理由里有禁用词 ${marker}`, titleZh: `标题里有禁用词 ${marker}`, summaryZh: `${marker} 的摘要。第二句补充 3 个数字。` });
@@ -94,6 +94,10 @@ const provider = await stub(async (_hit, req) => {
     return answer({ itemType: "game_release", authorRole: "principal", editorialJudgment: `理由 ${marker}`, titleZh: `理解标题 ${marker}`, summaryZh: `理解摘要 ${marker}。第二句补充一个关键数字。` });
   }
   if (step === "structure") return answer({ category: "releases", subtype: "游戏发售", platforms: [], topics: ["跨平台"], subjects: ["playstation", "unknown-co"], scope: "single", fact: { title: `事实 ${marker}`, subject: "某公司", action: "发布", object: "游戏", occurredAt: null, evidence: "a studio released a game", conditions: [] } });
+  if (step === "summarize" && marker === "EMPTY_SUMMARY") {
+    const seen = calls(marker).filter((s) => s === "summarize").length;
+    return seen === 1 ? answer("title_zh: \nsummary_zh: \nbody_zh: \n") : answer("title_zh: 重试标题\nsummary_zh: 重试摘要。");
+  }
   return answer(`title_zh: 翻译标题 ${marker}\nsummary_zh: 翻译摘要 ${marker}。第二句补充影响。${marker === "WITH_REASON" ? `\nreason_zh: 翻译看点 ${marker}\nreason_en: Translated rationale ${marker}` : ""}`);
 });
 pointModels(provider.url);
@@ -122,14 +126,14 @@ const row = async (id: string) =>
   (await sql<{ selected: boolean; relevance: string; score: string | null; title_zh: string; reason_zh: string | null; category: string | null; tags: string[]; subjects: string[]; receipt_ids: string[]; output: Record<string, any> }[]>`
     SELECT selected, relevance, score, title_zh, reason_zh, category, tags, subjects, receipt_ids, output FROM analyses WHERE article_id = ${id} ORDER BY id DESC LIMIT 1`)[0]!;
 
-test("a selected item: prefilter, two scores, the content understanding and the structure", async () => {
+test("a selected item: prefilter, one score, the content understanding and the structure", async () => {
   assert.ok(FLOOR >= 4 && FLOOR < T1 && T1 <= 97, "the cases need the understand floor below the T1 threshold, and a few points either side");
   const id = await article("CLEAR");
   const res = await analyzeArticle(id);
-  assert.deepEqual([res!.output!.selected, res!.output!.score], [true, T1 + 1], `${T1 + 3} + ${T1 - 1} >= 2 × ${T1}; the mean is shown`);
-  assert.deepEqual(calls("CLEAR").sort(), ["prefilter", "score", "score", "structure", "understand"]);
+  assert.deepEqual([res!.output!.selected, res!.output!.score], [true, T1 + 1], `${T1 + 1} >= ${T1}`);
+  assert.deepEqual(calls("CLEAR").sort(), ["prefilter", "score", "structure", "understand"]);
   const r = await row(id);
-  assert.deepEqual([r.title_zh, r.reason_zh, r.category, r.receipt_ids.length], ["理解标题 CLEAR", "理由 CLEAR", "releases", 5]);
+  assert.deepEqual([r.title_zh, r.reason_zh, r.category, r.receipt_ids.length], ["理解标题 CLEAR", "理由 CLEAR", "releases", 4]);
   // Failure case: the structural slot validation keeps priority ordering (subtype -> entities -> topics -> platforms).
   assert.deepEqual(r.tags, ["游戏发售", "PlayStation", "跨平台"], "category and tags come from the same structural judgement, plus the verified subject tag");
   assert.deepEqual(r.subjects, ["playstation"]);
@@ -216,11 +220,11 @@ test("structure retains grounded conditions, rejects invented or unseen quotes, 
 
 test("a near-selected item is written like a selected one; below the floor it is translated", async () => {
   const near = await analyzeArticle(await article("RESCUE"));
-  assert.deepEqual([near!.output!.selected, near!.output!.reasonZh], [false, "理由 RESCUE"], `${FLOOR + 1} + ${FLOOR} > 2 × ${FLOOR}`);
+  assert.deepEqual([near!.output!.selected, near!.output!.reasonZh], [false, "理由 RESCUE"], `${FLOOR + 1} > ${FLOOR}`);
   const lowId = await article("LOW");
   const low = await analyzeArticle(lowId);
   assert.deepEqual([low!.output!.selected, low!.output!.titleZh, low!.output!.reasonZh], [false, "翻译标题 LOW", null]);
-  assert.deepEqual(calls("LOW").sort(), ["prefilter", "score", "score", "structure", "summarize"]);
+  assert.deepEqual(calls("LOW").sort(), ["prefilter", "score", "structure", "summarize"]);
   assert.deepEqual((await row(lowId)).tags, ["游戏发售", "PlayStation", "跨平台"], "structure tags");
   const withReason = await analyzeArticle(await article("WITH_REASON"));
   assert.deepEqual([withReason!.output!.selected, withReason!.output!.reasonZh, withReason!.output!.reasonEn], [false, "翻译看点 WITH_REASON", "Translated rationale WITH_REASON"]);
@@ -230,7 +234,7 @@ test("the prefilter's BLOCK stops everything; UNKNOWN with material goes on like
   const off = await analyzeArticle(await article("OFFTOPIC"));
   assert.deepEqual([off!.output!.relevance, off!.output!.selected], ["block", false]);
   assert.deepEqual(calls("OFFTOPIC"), ["prefilter"]);
-  // An UNKNOWN with material is judged and written like a PASS, up to 精选 (T1 + T1 + 2 ≥ 2 × T1).
+  // An UNKNOWN with material is judged and written like a PASS, up to 精选 (T1 + 2 ≥ T1).
   const vagueId = await article("VAGUE");
   const vague = await analyzeArticle(vagueId);
   assert.deepEqual([vague!.output!.relevance, vague!.output!.selected, vague!.output!.titleZh], ["pass", true, "理解标题 VAGUE"]);
@@ -272,12 +276,12 @@ test("a short post in Chinese is its own copy; a content-filter refusal blocks p
   const sensitive = await analyzeArticle(id);
   assert.deepEqual([sensitive!.output!.selected, sensitive!.output!.relevance], [false, "block"]);
   assert.deepEqual(calls("SENSITIVE").filter((s) => s === "understand" || s === "summarize"), ["understand"]);
-  assert.equal((await row(id)).receipt_ids.length, 4);
+  assert.equal((await row(id)).receipt_ids.length, 3);
   const before = calls("SENSITIVE");
   assert.equal((await analyzeArticle(id))?.output?.relevance, "block");
   assert.deepEqual(calls("SENSITIVE"), before);
   const receipts = await sql`SELECT status FROM receipts WHERE subject = ${"article:" + id + "@1"}`;
-  assert.deepEqual(receipts.map(r => r.status).sort(), ["completed", "completed", "completed", "completed", "failed"]);
+  assert.deepEqual(receipts.map(r => r.status).sort(), ["completed", "completed", "completed", "failed"]);
 });
 
 test("guards: a company the input does not name is not written in; long summaries are cut at sentences", () => {
@@ -346,7 +350,7 @@ test("after the admin gives a source a class, analysing again holds the paid sco
 });
 
 test("analysing the same revision again reuses every paid answer", async () => {
-  scoreAnswers.CLEAR = [T1 + 2, T1];
+  scoreAnswers.CLEAR = T1 + 2;
   const id = await article("CLEAR", { url: `https://example.com/CLEAR-again-${T}`, title: `CLEAR model release again ${T}` });
   const first = await analyzeArticle(id);
   assert.equal(first!.reused, false);
@@ -361,7 +365,7 @@ test("analysing the same revision again reuses every paid answer", async () => {
 // the first one counted. Before, each skipped pass spent a retry and eight turned the article "failed".
 test("with model calls off an article waits instead of consuming its retries", async () => {
   MARKERS.push("OFFLINE");
-  scoreAnswers.OFFLINE = [T1 + 1, T1];
+  scoreAnswers.OFFLINE = T1 + 1;
   const id = await article("OFFLINE");
   runtimeConfig.modelCallsEnabled = false;
   try {
@@ -460,7 +464,7 @@ test("only the configured provider's structured wording refusal blocks the first
     assert.equal((await analyzeArticle(prose))?.output?.titleZh, "标题里有禁用词 MEND_PROSE");
     const id = await article("MEND_BLOCK");
     assert.equal((await processArticle(id)).state, "block");
-    assert.equal((await row(id)).receipt_ids.length, 5);
+    assert.equal((await row(id)).receipt_ids.length, 4);
     assert.equal((await sql`SELECT FROM receipts WHERE subject=${"article:" + id + "@1"} AND status='received'`).length, 0);
     assert.equal((await sql`SELECT visibility FROM publications WHERE article_id=${id}`)[0]?.visibility, "withdrawn");
   } finally {
@@ -510,4 +514,26 @@ test("a filtered text retry stops a recovered vision provider from accepting the
   assert.equal((await processArticle(id)).state, "block");
   assert.equal(provider.hits(), before);
   assert.equal(calls("IMAGE_BLOCK").filter(s => s === "understand").length, 2);
+});
+
+test("Chinese-language summaries use deterministic copy; empty model summaries fail and retry with summarize headroom", async () => {
+  const zhId = await article("ZH_DIRECT", { title: "ZH_DIRECT 游戏更新公布", bodyText: "ZH_DIRECT 游戏更新公布了新的关卡和角色，玩家今天可以体验。" });
+  const zh = await analyzeArticle(zhId);
+  assert.deepEqual(calls("ZH_DIRECT").sort(), ["prefilter", "score", "structure"], "no summarize model call for a Chinese title and body");
+  assert.equal(zh!.output!.titleZh, "ZH_DIRECT 游戏更新公布");
+  assert.match(zh!.output!.summaryZh, /新的关卡和角色/);
+  assert.equal(zh!.output!.reasonZh, null);
+
+  const emptyId = await article("EMPTY_SUMMARY");
+  await assert.rejects(analyzeArticle(emptyId), /empty summarize output/);
+  const [failed] = await sql<{ status: string; error: string | null }[]>`
+    SELECT status, error FROM receipts WHERE subject=${"article:" + emptyId + "@1"} AND purpose='summarize_article'`;
+  assert.equal(failed!.status, "failed");
+  assert.match(failed!.error ?? "", /empty summarize output/);
+  const retried = await analyzeArticle(emptyId);
+  assert.equal(retried!.output!.titleZh, "重试标题");
+  const [ok] = await sql<{ status: string; request: { maxTokens?: number } }[]>`
+    SELECT status, request FROM receipts WHERE subject=${"article:" + emptyId + "@1"} AND purpose='summarize_article' ORDER BY id DESC LIMIT 1`;
+  assert.equal(ok!.status, "completed");
+  assert.equal(ok!.request.maxTokens, 2048 + 6000, "summarize keeps its own larger reasoning headroom");
 });

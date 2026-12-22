@@ -601,3 +601,19 @@ test("different owners of identical scoring inputs do not inherit refusals, whil
   const rows = await sql`SELECT subject,status FROM receipts WHERE model=${req.model} AND purpose='score_article' AND subject LIKE 'article:%@%' ORDER BY id`;
   assert.deepEqual(rows.map(r => [r.subject,r.status]), [[req.subject,"failed"],["article:first@2","failed"],[other.subject,"received"],[req.subject,"received"]]);
 });
+
+test("MiniMax 422 new_sensitive is a final content refusal and is not sent again", async () => {
+  const body = JSON.stringify({ code: "unprocessable_entity_error", message: "input new_sensitive (1026)" });
+  assert.throws(() => assertAccepted("llm", 422, body), isContentFilter);
+  assert.throws(() => assertAccepted("llm", 422, JSON.stringify({ code: "unprocessable_entity_error", message: "input new_sensitive (999)" })), isContentFilter);
+  assert.throws(() => assertAccepted("llm", 422, JSON.stringify({ code: "unprocessable_entity_error", message: "bad request" })), (e: unknown) => !isContentFilter(e));
+  assert.throws(() => assertAccepted("zhipu", 422, body), (e: unknown) => !isContentFilter(e));
+  const req = { service: "llm", model: "DeepSeek-Flash", purpose: "group_article", identity: tag(), subject: `article:422-${tag()}@1` };
+  let calls = 0;
+  const reject = async () => { calls += 1; assertAccepted("llm", 422, body); return { response: null }; };
+  await assert.rejects(paidRequest(req, reject), isContentFilter);
+  await assert.rejects(paidRequest(req, reject), isContentFilter);
+  assert.equal(calls, 1, "a saved 422 moderation refusal is not sent again");
+  const [row] = await sql`SELECT status, attempts FROM receipts WHERE service='llm' AND purpose='group_article' AND subject=${req.subject} ORDER BY id DESC LIMIT 1`;
+  assert.deepEqual([row?.status, row?.attempts], ["failed", 1]);
+});

@@ -246,22 +246,33 @@ export async function receiptState(req: ReceiptRequest): Promise<string | null> 
   return row?.status ?? null;
 }
 
-// Only the structured refusal observed on the GLM route. A quoted code in prose,
+// Only structured refusals observed on the supported routes. A quoted code in prose,
 // an account refusal or a transient status must retain its usual recovery path.
+// MiniMax returns HTTP 422 {"code":"unprocessable_entity_error","message":"input new_sensitive (1026)"}
+// for content moderation; treat it (and equivalent input/output moderation claims) as a final refusal.
 export function isContentFilter(error: unknown): boolean {
-  if (!(error instanceof ProviderRejectedError) || error.status !== 400 || error.retryable
-    || !/^(?:llm|zhipu) HTTP 400: /.test(error.message)) return false;
+  if (!(error instanceof ProviderRejectedError) || error.retryable) return false;
   const detail = providerDetail(error);
-  return (detail?.code === "1301" || detail?.code === "contentFilter")
-    && typeof detail.message === "string" && !/^\s*(?:\{|\[)/.test(detail.message)
-    && detail.message.includes("不安全或敏感内容");
+  if (error.status === 400 && /^(?:llm|zhipu) HTTP 400: /.test(error.message)) {
+    return (detail?.code === "1301" || detail?.code === "contentFilter")
+      && typeof detail.message === "string" && !/^\s*(?:\{|\[)/.test(detail.message)
+      && detail.message.includes("不安全或敏感内容");
+  }
+  if (error.status === 422 && /^llm HTTP 422: /.test(error.message)) {
+    const code = typeof detail?.code === "string" ? detail.code : "";
+    const message = typeof detail?.message === "string" ? detail.message : "";
+    return (code === "unprocessable_entity_error" || code === "contentFilter" || code === "1026")
+      && /\b(?:input|output|prompt|content)[ _-]?new_sensitive\b|\bnew_sensitive\b/i.test(message);
+  }
+  return false;
 }
 
 // A crash before committing the block must not buy a second attempt, including
 // when the backup was the provider that rejected the material.
 function checkSavedRefusal(row: { status: string; error: string | null }) {
   if (row.status !== "failed" || !row.error) return;
-  const refusal = new ProviderRejectedError(row.error, 400, false);
+  const status = Number(/^\S+ HTTP (\d{3}): /.exec(row.error)?.[1] ?? 400);
+  const refusal = new ProviderRejectedError(row.error, status, false);
   if (isContentFilter(refusal)) throw refusal;
 }
 

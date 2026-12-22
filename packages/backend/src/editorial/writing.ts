@@ -12,8 +12,8 @@ import { promptText } from "./prompts.ts";
 export const PREFILTER_SYSTEM = promptText("prefilter");
 export const UNDERSTAND_SYSTEM = promptText("understand");
 
-/** A body longer than this is cut (whole bodies are sent; a few run past the context). */
-export const MAX_BODY_CHARS = 60_000;
+/** A body longer than this is cut; 24k keeps the analysis lead and avoids paying for long tails across four steps. */
+export const MAX_BODY_CHARS = 24_000;
 const capBody = (s: string) => (s.length > MAX_BODY_CHARS ? s.slice(0, MAX_BODY_CHARS) : s);
 
 // Text helpers
@@ -322,7 +322,7 @@ export function buildArticlePrompt(input: TranslateInput): string {
     sourceName: sourceName(input.sourceName),
     identity: identityPrompt(input),
     title: input.title,
-    body: input.text ? clampText(cleanArticleTextForLLM(input.text), 6000) : promptText("summarize-article-empty"),
+    body: input.text ? clampText(cleanArticleTextForLLM(input.text), 4000) : promptText("summarize-article-empty"),
   });
 }
 
@@ -425,7 +425,9 @@ export function parseTranslateOutput(text: string): {
   if (summaryEnLine >= 0) summaryEn = collectUntilNextLabel(summaryEnLine, summaryEn, false);
   if (bodyEnLine >= 0) bodyEn = collectUntilNextLabel(bodyEnLine, bodyEn, true);
   if (reasonEnLine >= 0) reasonEn = collectUntilNextLabel(reasonEnLine, reasonEn, false);
-  if (!titleZh && !summaryZh && !bodyZh) {
+  const hasLabels = titleLine >= 0 || summaryLine >= 0 || bodyLine >= 0 || reasonLine >= 0
+    || summaryEnLine >= 0 || bodyEnLine >= 0 || reasonEnLine >= 0;
+  if (!hasLabels && !titleZh && !summaryZh && !bodyZh) {
     const rest = text.trim().split(/\r?\n/).filter(Boolean);
     if (rest.length >= 2) {
       titleZh = rest[0]!.trim();
