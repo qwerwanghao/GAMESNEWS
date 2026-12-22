@@ -11,6 +11,7 @@ import { recordSignal, resetAutomatic } from "./group.ts";
 import { composeStoryDigest } from "./digest.ts";
 import { mergeStoryInto } from "./merge.ts";
 import { emit } from "../modules.ts";
+import { isFrozenArticle } from "../config.ts";
 
 /**
  * Takes an article out of its fact; it is shown on its own again and stays that way (automatic
@@ -119,7 +120,8 @@ export async function rewriteStoryDigest(storyId: number, reason: string, actor:
 export async function requestRegroup(articleId: string, requestId: string, db: Db = sql): Promise<string | null> {
   if ("begin" in db) return (db as typeof sql).begin(tx => requestRegroup(articleId, requestId, tx));
   // The grouping job writes under the same lock and reads the manual state again before it does.
-  await db`SELECT 1 FROM articles WHERE id = ${articleId} FOR UPDATE`;
+  const [article] = await db<{ created_at: Date }[]>`SELECT created_at FROM articles WHERE id = ${articleId} FOR UPDATE`;
+  if (article && isFrozenArticle(article.created_at)) throw new Conflict("该文章早于恢复冻结截点，已冻结，不可重排");
   const previous = await db<{ story_id: number }[]>`
     SELECT story_id FROM publications WHERE article_id = ${articleId} AND story_id IS NOT NULL
     UNION

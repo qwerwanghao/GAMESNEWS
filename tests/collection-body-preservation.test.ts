@@ -24,6 +24,8 @@ const server = http.createServer((req, res) => {
   }
   res.setHeader("content-type", "text/html");
   if (req.url === "/listing") return res.end(`<ul><li><a href="/complete">Complete article</a></li><li><a href="/pending">Pending article</a></li></ul>`);
+  if (req.url === "/frozen-listing") return res.end(`<ul><li><a href="/frozen-detail">Old listing title</a></li></ul>`);
+  if (req.url === "/frozen-detail") return res.end(`<html><head><title>Fresh detail title</title><meta property="og:image" content="https://cdn.example.com/frozen-${T}.jpg"><meta property="article:published_time" content="${publishedAt.toISOString()}"></head><body><article><h1>Fresh detail title</h1><p>${alternate}</p></article></body></html>`);
   const title = req.url === "/complete" ? "Complete article" : "Pending article";
   res.end(`<html><head><title>${title}</title><meta property="article:published_time" content="${publishedAt.toISOString()}"></head><body><article><h1>${title}</h1><p>${alternate}</p></article></body></html>`);
 });
@@ -49,6 +51,28 @@ test("publication metadata recovery keeps a confirmed body and only fills an unc
   assert.equal(filled!.published_at.toISOString(), publishedAt.toISOString());
 });
 
+
+test("a frozen old article keeps raw detail, cover, body and queue untouched during detail collection", async () => {
+  const sourceId = `frozen-store-${T}`;
+  await sql`INSERT INTO sources(id,name,kind,config,tier,participation_mode,cursor) VALUES (${sourceId},'Frozen detail','web_list',${sql.json({ url: base + "/frozen-listing", itemSelector: "li", titleSelector: "a", detail: { maxFetches: 5, titleSelector: "h1", titleAuthoritative: true, publishedAtSelector: "time", publishedAtAuthoritative: true } })},'T1','editorial',${sql.json({ initializedAt: new Date().toISOString() })})`;
+  const old = await upsertMaterial({ sourceId, url: base + "/frozen-detail", title: "Old listing title", bodyStatus: "pending", via: "fetch", raw: { marker: "keep" } });
+  await sql`UPDATE articles SET created_at = timestamptz '2026-12-18 12:00:00+08', processing_state = 'analyzed', grouping_status = 'complete' WHERE id = ${old.articleId}`;
+  const columns = "title, excerpt, body_html, body_text, body_status, cover, raw, revision, processing_state, grouping_status, updated_at";
+  const [before] = await sql`SELECT ${sql.unsafe(columns)} FROM articles WHERE id = ${old.articleId}`;
+  const previous = process.env.FREEZE_ARTICLES_BEFORE;
+  process.env.FREEZE_ARTICLES_BEFORE = "2026-12-19T09:27:40+08:00";
+  try {
+    const result = await collectSource(sourceId);
+    assert.equal(result.status, "ok");
+    assert.equal(result.revised, 0);
+    const [after] = await sql`SELECT ${sql.unsafe(columns)} FROM articles WHERE id = ${old.articleId}`;
+    assert.deepEqual({ ...after }, { ...before }, "frozen raw detail, cover, body and timestamps stay untouched");
+    assert.equal((await sql`SELECT 1 FROM pgboss.job WHERE data->>'articleId' = ${old.articleId}`).length, 0, "frozen article is not queued");
+  } finally {
+    if (previous === undefined) delete process.env.FREEZE_ARTICLES_BEFORE;
+    else process.env.FREEZE_ARTICLES_BEFORE = previous;
+  }
+});
 
 test("an unmatchable translated layout stays intact, is not a follow-up and does not stop its feed", async () => {
   const sourceId = `presentation-blocked-${T}`;

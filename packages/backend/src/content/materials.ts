@@ -66,6 +66,8 @@ export interface MaterialResult {
   backfill: boolean;
   /** Provenance moved an unanalysed signal into editorial processing, without a material revision. */
   processingNeeded?: boolean;
+  /** The article is older than the restore freeze cutoff: no material, raw or downstream writes. */
+  frozen?: true;
 }
 
 // Material first discovered more than this long after its source time is archived by source time,
@@ -312,7 +314,7 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
   if (!existing) throw new Error(`material ${identityKey}: not found after the insert lost its race`);
   const unchanged: MaterialResult = { articleId: existing.id, created: false, revised: false, backfill: existing.backfill };
   // Frozen articles keep their stored material: no revision, discovery, presentation or provenance writes.
-  if (isFrozenArticle(existing.created_at)) return unchanged;
+  if (isFrozenArticle(existing.created_at)) return { ...unchanged, frozen: true };
   await db`INSERT INTO article_discoveries (article_id, source_id, via, discovered_at)
            VALUES (${existing.id}, ${m.sourceId}, ${m.via}, ${discoveredAt}) ON CONFLICT DO NOTHING`;
   // Configuration may have gained a verified publisher since this same discovery channel last

@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { sql, closeDb } from "@gamesnews/backend/db";
 import { createSource, updateSource } from "@gamesnews/backend/admin/sources";
 import { overrideFields, rerun, setSeoIndexed, setVisibility } from "@gamesnews/backend/admin/content";
+import { requestRegroup } from "@gamesnews/backend/events/corrections";
 import { upsertMaterial } from "@gamesnews/backend/content/materials";
 import { publishArticle } from "@gamesnews/backend/publication/publish";
 import { getBoss, stopBoss } from "@gamesnews/backend/jobs/queue";
@@ -111,6 +112,36 @@ test("repeating a completed command returns its job without resetting newer proc
     assert.equal(state!.processing_state, "analyzed");
     assert.equal((await sql`SELECT 1 FROM grouping_overrides WHERE article_id = ${id}`).length, 1);
     assert.equal((await sql`SELECT 1 FROM audit_log WHERE request_id = ${key}`).length, 1);
+  }
+});
+
+test("frozen pre-restore articles reject admin rerun and regroup without state, audit or queue changes", async () => {
+  await getBoss();
+  const id = await article();
+  await sql`UPDATE articles SET created_at = timestamptz '2026-12-18 12:00:00+08', processing_state = 'analyzed', grouping_status = 'complete', revision = 3 WHERE id = ${id}`;
+  await sql`INSERT INTO grouping_overrides (article_id, reason, actor) VALUES (${id}, 'manual keep', 'test')`;
+  const columns = "title, processing_state, processing_error, processing_attempts, processing_retry_at, grouping_status, grouped_at, revision, body_status, updated_at";
+  const snapshot = async (articleId: string) => ({
+    article: (await sql`SELECT ${sql.unsafe(columns)} FROM articles WHERE id = ${articleId}`)[0],
+    overrides: await sql`SELECT article_id, reason, actor FROM grouping_overrides WHERE article_id = ${articleId}`,
+    publications: await sql`SELECT article_id, story_id, visibility, title FROM publications WHERE article_id = ${articleId}`,
+    audit: (await sql`SELECT count(*)::int AS n FROM audit_log WHERE subject = ${`content:${articleId}`}`)[0]!.n,
+    jobs: (await sql`SELECT id FROM pgboss.job WHERE data->>'articleId' = ${articleId}`).length,
+  });
+  const before = await snapshot(id);
+  const previous = process.env.FREEZE_ARTICLES_BEFORE;
+  process.env.FREEZE_ARTICLES_BEFORE = "2026-12-19T09:27:40+08:00";
+  try {
+    for (const step of ["extract", "analyze", "group"] as const) {
+      await assert.rejects(rerun(id, step, `frozen-${step}-${T}`, "test"), { code: "conflict" });
+    }
+    await assert.rejects(requestRegroup(id, `frozen-regroup-${T}`), { code: "conflict" });
+    assert.deepEqual(await snapshot(id), before, "frozen article keeps its state, overrides, publications, audit and queue");
+    const fresh = await article();
+    assert.ok((await rerun(fresh, "analyze", `frozen-fresh-${T}`, "test"))?.jobId, "a recent article still accepts a rerun while the cutoff is active");
+  } finally {
+    if (previous === undefined) delete process.env.FREEZE_ARTICLES_BEFORE;
+    else process.env.FREEZE_ARTICLES_BEFORE = previous;
   }
 });
 

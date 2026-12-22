@@ -23,6 +23,7 @@ import type { SourceRow } from "../sources/types.ts";
 import { computeHotRanking, storedHotRanking } from "../events/hot.ts";
 import { audit, auditHistory, Conflict } from "../audit.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
+import { isFrozenArticle } from "../config.ts";
 
 interface PublicationDateMaterial {
   id: string;
@@ -339,8 +340,9 @@ export async function rerun(id: string, step: AdminRerun["step"], requestId: str
   z.string().regex(/^[\w-]{8,80}$/, "a stable request id is required").parse(requestId);
   if (step === "presentation") return refreshPresentation(id, options, requestId, actor);
   return sql.begin(async (tx) => {
-    const [a] = await tx`SELECT id FROM articles WHERE id = ${id} FOR UPDATE`;
+    const [a] = await tx<{ id: string; created_at: Date }[]>`SELECT id, created_at FROM articles WHERE id = ${id} FOR UPDATE`;
     if (!a) return null;
+    if (isFrozenArticle(a.created_at)) throw new Conflict("该文章早于恢复冻结截点，已冻结，不可重跑");
     // Queue singleton keys expire when a job completes. The committed command remains in the audit.
     const [prior] = await tx<{ after: { jobId: string | null } }[]>`
       SELECT after FROM audit_log WHERE subject = ${`content:${id}`} AND action = ${`content.rerun.${step}`}

@@ -285,6 +285,8 @@ async function store(sourceId: string, kind: string, candidates: CollectionCandi
       // consistent original and translation, which is the outcome; later articles are still stored.
       continue;
     }
+    // A frozen article keeps its stored raw payload, cover and queue untouched (restore freeze).
+    if (res.frozen) continue;
     // A successful page with no matching field is complete too. Otherwise an undated article at
     // the front of a listing would consume the detail budget forever and strand the remaining ones.
     if (c.detailRules) await sql`UPDATE articles SET raw = jsonb_set(
