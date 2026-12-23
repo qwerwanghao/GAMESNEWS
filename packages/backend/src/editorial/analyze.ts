@@ -44,6 +44,8 @@ import {
 import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
 import { wordingProblems } from "./wording.ts";
+import { usesModelPipeline } from "./engine.ts";
+import { rulePrefilter, ruleStructure, ruleWriting } from "./rules.ts";
 
 export { buildMaterial, loadAnalyzeInput, type AnalyzeInputArticle };
 
@@ -207,6 +209,27 @@ export const STRUCTURE_SYSTEM = promptText("structure", {
   entities: Object.entries(ENTITIES).map(([id, e]) => `${id}（${e.aliases.slice(0, 3).join("/")}）`).join("，"),
 });
 
+/** The compact score input: lead and metadata only; the score step keeps one model call. */
+export const RULE_SCORE_BODY_CHARS = 1_200;
+
+export function buildRuleScoreInput(a: AnalyzeInputArticle): string {
+  let body: string;
+  if (a.xPost) {
+    const quoted = a.xPost.quoted?.text ? `\n\n[引用 ${a.xPost.quoted.handle ? `@${a.xPost.quoted.handle}` : "原推文"}]：${a.xPost.quoted.text}` : "";
+    body = `${String(a.xPost.text ?? "").trim()}${quoted}`.trim();
+  } else {
+    body = (a.bodyText ?? a.excerpt ?? "").trim();
+  }
+  if (!body) body = a.title;
+  const at = a.publishedAt;
+  return [
+    "请按系统规则评估以下单篇材料所代表的事件。只输出 attentionScore。",
+    `【发布时间（北京时间）】\n${at ? a.publicationTime === undefined || a.publicationTime?.includes("T") ? scoreInputTime(at) : describePublicationTime(at, a.publicationTime) : "未知（收录时间不代表发布时间）"}`,
+    `【标题】\n${a.title.trim()}`,
+    `【正文节选】\n${body.length > RULE_SCORE_BODY_CHARS ? body.slice(0, RULE_SCORE_BODY_CHARS) : body}`,
+  ].join("\n\n");
+}
+
 /** Keep only quotes present both in the original material and in the text the structure model saw. */
 export function normalizeStructure(data: z.infer<typeof StructureSchema>, a: AnalyzeInputArticle) {
   const visible = collapseWhitespace(buildMaterial(a));
@@ -249,7 +272,7 @@ export function normalizeStructure(data: z.infer<typeof StructureSchema>, a: Ana
 export interface AnalysisRun {
   contentBlocked?: boolean;
   /** Absent when there is nothing to judge yet: only a title, and no displayable original post. */
-  prefilter: { label: "PASS" | "BLOCK" | "UNKNOWN"; reason: string; model: string; receiptId: number; reused: boolean } | null;
+  prefilter: { label: "PASS" | "BLOCK" | "UNKNOWN"; reason: string; model: string | null; receiptId: number | null; reused: boolean } | null;
   /**
    * The score and the source's threshold it is held against; absent when the material is not scored.
    * `refused`: the model's content filter declined it, so it is not selected.
@@ -271,7 +294,7 @@ export interface AnalysisRun {
     receiptIds: number[];
     reused: boolean;
   } | null;
-  structure: (ReturnType<typeof normalizeStructure> & { model: string; receiptId: number; reused: boolean }) | null;
+  structure: (ReturnType<typeof normalizeStructure> & { model: string | null; receiptId: number | null; reused: boolean }) | null;
 }
 
 /** Only a title or a feed summary, and a page to fetch: the article is judged on the page. */
@@ -320,7 +343,7 @@ export async function runSelectionPrefilter(
 ): Promise<NonNullable<AnalysisRun["prefilter"]>> {
   try {
     const result = await runPrefilter(a, await prefilterRequest(a, opts));
-    onReceipt?.(result.receiptId);
+    if (result.receiptId !== null) onReceipt?.(result.receiptId);
     return result;
   } catch (error) {
     const receiptId = failedReceiptId(error);
@@ -332,7 +355,7 @@ export async function runSelectionPrefilter(
 async function scoreRequests(a: AnalyzeInputArticle, opts: StepOpts) {
   const model = opts.scoreModel ?? (await modelFor("score"));
   const call = scoreCall(model);
-  const input = buildScoreInput(a);
+  const input = usesModelPipeline() ? buildScoreInput(a) : buildRuleScoreInput(a);
   return Array.from({ length: SCORE_CALLS }, (_, i) => ({
     model, purpose: "score_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.score, system: SCORE_SYSTEM, user: input,
     schema: ScoreSchema, temperature: call.temperature, maxTokens: call.maxTokens, timeoutMs: call.timeoutMs,
@@ -594,8 +617,36 @@ export function scoresSelect(scores: AnalysisRun["scores"], threshold = scores?.
   return sum !== null && threshold !== null && sum >= threshold * SCORE_CALLS;
 }
 
+/** The rule-based analysis: deterministic prefilter/structure/writing and one compact score call. */
+async function runRuleAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun> {
+  checkAnalysisRunning();
+  if (awaitsMaterial(a)) return { prefilter: null, scores: null, writing: null, structure: null };
+  const rule = rulePrefilter(a);
+  const prefilter = { label: rule.label, reason: rule.reason, model: null, receiptId: null, reused: true };
+  if (rule.label === "BLOCK") return { prefilter, scores: null, writing: null, structure: null };
+  const threshold = selectionThreshold(a.source);
+  let scores: AnalysisRun["scores"] = null;
+  if (threshold !== null) {
+    const requests = await scoreRequests(a, opts);
+    await checkSavedAnalysis(subjectOf(a), requests, opts.onAnswer);
+    scores = await runScores(requests, threshold, opts);
+    if (scores?.refused) return { contentBlocked: true, prefilter: null, scores, structure: null, writing: null };
+  }
+  const structureRule = ruleStructure(a);
+  const structure = { ...normalizeStructure(StructureSchema.parse(structureRule), a), model: null, receiptId: null, reused: true };
+  const original = originalPostCopy(a.xPost, a.url);
+  const sum = scoreSum(scores);
+  const near = scoresSelect(scores) || (sum !== null && sum > UNDERSTAND_FLOOR * SCORE_CALLS);
+  const writing: NonNullable<AnalysisRun["writing"]> = original
+    ? { kind: "verbatim", model: null, titleZh: original.title, summaryZh: original.summary ?? "", reasonZh: null, receiptIds: [], reused: true }
+    : ruleWriting(a, { near, category: structure.category, subtype: structureRule.subtype });
+  opts.onAnswer && writing.receiptIds.forEach(opts.onAnswer);
+  return { prefilter, scores, writing, structure };
+}
+
 /** Runs the steps on the material as it is (or reuses their receipts) without writing business results. */
 export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun> {
+  if (!usesModelPipeline()) return runRuleAnalysis(a, opts);
   checkAnalysisRunning();
   // Missing article text waits for a later revision, before any paid step; displayable original posts keep their judgement.
   if (awaitsMaterial(a)) return { prefilter: null, scores: null, writing: null, structure: null };
@@ -605,12 +656,12 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): 
   ]);
   await checkSavedAnalysis(subjectOf(a), [filter, structureInput, ...scoresInput], opts.onAnswer);
   const prefilter = await runPrefilter(a, filter);
-  opts.onAnswer?.(prefilter.receiptId);
+  if (prefilter.receiptId !== null) opts.onAnswer?.(prefilter.receiptId);
   if (prefilter.label === "BLOCK") return { prefilter, scores: null, writing: null, structure: null };
   const original = originalPostCopy(a.xPost, a.url);
   // The structure step needs nothing from the scores: it runs beside them.
   const structure = runStructure(a, structureInput).then((value) => {
-    opts.onAnswer?.(value.receiptId);
+    if (value.receiptId !== null) opts.onAnswer?.(value.receiptId);
     return { value };
   }, (error: unknown) => ({ error }));
   try {
@@ -707,8 +758,8 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
   });
   const out = normalizeAnalysis(run);
   const receiptIds = run.contentBlocked ? partial : [
-    ...(run.prefilter ? [run.prefilter.receiptId] : []), ...(run.scores?.receiptIds ?? []), ...(run.writing?.receiptIds ?? []),
-    ...(run.structure ? [run.structure.receiptId] : []),
+    ...(run.prefilter?.receiptId != null ? [run.prefilter.receiptId] : []), ...(run.scores?.receiptIds ?? []), ...(run.writing?.receiptIds ?? []),
+    ...(run.structure?.receiptId != null ? [run.structure.receiptId] : []),
   ];
   const w = run.writing;
   const detail = {
@@ -723,10 +774,14 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
     const [current] = await tx<{ revision: number }[]>`SELECT revision FROM articles WHERE id = ${articleId} FOR UPDATE`;
     const stale = !current || current.revision !== input.revision;
     const evidence = stale && run.contentBlocked ? { ...detail, stale: true } : detail;
+    const origin = usesModelPipeline() ? "model" : "rule";
+    const model = usesModelPipeline()
+      ? (w?.model ?? run.prefilter?.model ?? run.structure?.model ?? null)
+      : (out.scoreModel ?? null);
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags,
         subjects, title_zh, summary_zh, reason_zh, title_en, summary_en, reason_en, score, selected, output)
-      VALUES (${articleId}, ${input.revision}, 'model', ${w?.model ?? run.prefilter?.model ?? null}, ${ANALYZE_PROMPT_VERSION}, ${receiptIds},
+      VALUES (${articleId}, ${input.revision}, ${origin}, ${model}, ${ANALYZE_PROMPT_VERSION}, ${receiptIds},
         ${out.relevance}, ${out.category}, ${out.tags}, ${out.subjects}, ${out.titleZh}, ${out.summaryZh}, ${out.reasonZh},
         ${out.titleEn}, ${out.summaryEn}, ${out.reasonEn}, ${out.score}, ${out.selected}, ${tx.json(evidence as never)})
       RETURNING id`;
