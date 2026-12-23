@@ -3,6 +3,7 @@
 // see one story. Stories that stay apart though reports keep tying them list each other as related
 // events (linkRelatedStories, hourly).
 import { modelRoute } from "../editorial/models.ts";
+import { usesModelPipeline } from "../editorial/engine.ts";
 import { beijingDate } from "@gamesnews/contracts/time";
 import { sql } from "../db.ts";
 import { chatJson } from "../providers/llm.ts";
@@ -94,6 +95,7 @@ export interface Consolidation {
  * to two different events (a comparison, a roundup) cannot fuse them on its own.
  */
 export async function consolidate(storyIds: number[]): Promise<Consolidation[]> {
+  if (!usesModelPipeline()) return [];
   const live = new Set<number>();
   for (const id of storyIds) {
     const s = await liveStory(id);

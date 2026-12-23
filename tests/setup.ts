@@ -100,6 +100,9 @@ process.env.LOG_LEVEL ??= "error";
 // Paid providers are local stubs in these tests: calls and collection may run (the valves default off).
 process.env.MODEL_CALLS_ENABLED ??= "true";
 process.env.COLLECT_ENABLED ??= "true";
+// Existing model-pipeline invariant tests exercise the legacy engine; the new rules tests override
+// this to verify the production default without any model calls beyond compact scoring.
+process.env.GAMESNEWS_PIPELINE_ENGINE ??= "model";
 // The tests were written against named model presets, one per step (each provider is pointed at a
 // local stub by the test that needs it). A step the site leaves on the `default` model gets its
 // preset here; tests/default-model.test.ts covers the default.

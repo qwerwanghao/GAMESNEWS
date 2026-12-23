@@ -8,6 +8,7 @@ import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
 import { digestFactEvidence, digestInputsHash, digestReports, type DigestReport } from "../publication/story-evidence.ts";
 import { promptText, promptVersion } from "../editorial/prompts.ts";
+import { usesModelPipeline } from "../editorial/engine.ts";
 
 export const DIGEST_PROMPT_VERSION = promptVersion("story-digest");
 
@@ -36,6 +37,28 @@ export function singleReportDigest(storyTitle: string, report: DigestReport) {
   const summaryEn = (report.summary_en ?? "").trim();
   const digestEn = (summaryEn || titleEn || report.title.trim()).slice(0, 3000);
   return { title, digest, titleEn, digestEn };
+}
+
+/**
+ * A multi-report story digest assembled from the public reports themselves (newest last, as
+ * digestReports/byReportTime returns them): dated source lines, no model synthesis.
+ */
+export function multiReportDigest(storyTitle: string, reports: DigestReport[]) {
+  if (reports.length === 1) return singleReportDigest(storyTitle, reports[0]!);
+  const latest = reports[reports.length - 1]!;
+  const title = (storyTitle.trim() || latest.title.trim()).slice(0, 120);
+  const lines = reports.slice(-12).map((r) => {
+    const text = (r.summary ?? "").trim() || r.title.trim();
+    return `${beijingDate(r.at)}｜${r.source_name.trim()}：${text}`;
+  });
+  const digest = (lines.join("\n") || `${title}。`).slice(0, 2000);
+  const titleEn = (latest.title_en?.trim() || latest.original_title?.trim() || "").trim().slice(0, 180);
+  const enLines = reports.slice(-12).map((r) => {
+    const text = (r.summary_en ?? "").trim() || (r.title_en ?? r.original_title ?? r.title).trim();
+    return `${beijingDate(r.at)}｜${r.source_name.trim()}：${text}`;
+  });
+  const digestEn = (enLines.join("\n") || titleEn || title).slice(0, 3000);
+  return { title, digest: digest.length >= 10 ? digest : `${digest}（事件进展）`.slice(0, 2000), titleEn, digestEn };
 }
 
 /** Oldest first; reports from the same moment keep the order digestReports returned them in. */
@@ -87,15 +110,18 @@ export async function composeStoryDigest(storyId: number, opts: { rewrite?: bool
   const latestEn = latestReport.title_en?.trim() || latestReport.original_title?.trim() || latestReport.title;
   // A withdrawal clears the public projection but retains its history. Restoring exactly the same
   // evidence reuses that digest through the normal version/input checks, without another model call.
-  // A single eligible report is handled deterministically; only multi-report stories call the model.
+  // The rule pipeline assembles every digest from its public reports; the model pipeline keeps
+  // the deterministic single-report copy and calls the model only for multi-report stories.
   const res = !opts.rewrite && last?.inputs_hash === inputsHash
     ? { data: { title: "", digest: last.digest, titleEn: "", digestEn: last.digest_en ?? "" }, receiptId: last.receipt_id }
-    : reports.length === 1
-      ? { data: singleReportDigest(story.title, reports[0]!), receiptId: null }
-      : await chatJson({
-        model: await modelFor("digest"), purpose: "story_digest", subject: `story:${storyId}@${ids.length}`, promptVersion: DIGEST_PROMPT_VERSION,
-        system: DIGEST_SYSTEM, user, schema: DigestSchema, ...DIGEST_SAMPLING,
-      });
+    : !usesModelPipeline()
+      ? { data: multiReportDigest(story.title, reports), receiptId: null }
+      : reports.length === 1
+        ? { data: singleReportDigest(story.title, reports[0]!), receiptId: null }
+        : await chatJson({
+          model: await modelFor("digest"), purpose: "story_digest", subject: `story:${storyId}@${ids.length}`, promptVersion: DIGEST_PROMPT_VERSION,
+          system: DIGEST_SYSTEM, user, schema: DigestSchema, ...DIGEST_SAMPLING,
+        });
   const titleEn = res.data.titleEn?.trim() || "";
   const digestEn = res.data.digestEn?.trim() || null;
   const version = story.version + 1;

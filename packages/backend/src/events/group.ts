@@ -31,7 +31,8 @@ import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
 import { groupingPriority } from "../jobs/content.ts";
 import { publishArticle, publishArticleTx, republishTx } from "../publication/publish.ts";
 import { isIndependentSelectedSource } from "../publication/rules.ts";
-import { groupingEvidenceCondition, latestCompositeCondition } from "../publication/scope.ts";
+import { groupingEvidenceCondition, latestCompositeCondition, selectedCondition } from "../publication/scope.ts";
+import { usesModelPipeline } from "../editorial/engine.ts";
 import { alreadyOnCard, echoesOnCard, factHasCard, foldsUnder, ownArticleOnCard, readerOf, retireCardTx, seenOnCard } from "./cards.ts";
 import { consolidate, liveStory, type Consolidation } from "./consolidate.ts";
 import { HEAT_WINDOW_HOURS } from "./hot.ts";
@@ -39,12 +40,15 @@ import { mergeFactInto, mergeStoryInto } from "./merge.ts";
 import { bestPerFact, candidateViews, cosine32, RECALL_DAYS, recallFacts, recallFactsByPosts, recallSelectedBackground, relatedPosts, vectorsFor, type Recalled, type CardRow } from "./recall.ts";
 import {
   BATCH_SYSTEM, BATCH_PROMPT_VERSION, BatchSchema, PAIR_SYSTEM, PairSchema, RELATE_PROMPT_VERSION, SIGNAL_SYSTEM, SignalSchema, STORY_REVIEW_MIN_CONFIDENCE, TIE_MIN_CONFIDENCE,
-  batchUser, completeDecisions, firmlyTied, pairUser, reportText, sameOccurrence, signalTarget, signalText, storyForDevelopment, verdictsByFact,
+  batchUser, completeDecisions, firmlyTied, pairUser, reportText, ruleTextSimilarity, sameOccurrence, signalTarget, signalText, storyForDevelopment, verdictsByFact,
   type CandidateView, type ReadingContext, type Relation, type ReportView, type SelectionValue, type Verdict,
 } from "./relate.ts";
 
 const RECALL_MIN_COSINE = 0.6;
 const RECALL_TOP_FACTS = 10;
+/** Rule grouping thresholds on symmetric full-text bigram Dice (no title shortcut, conservative). */
+const CARD_RULE_MIN_SIM = 0.84;
+const SIGNAL_RULE_MIN_SIM = 0.80;
 /** A merge with a candidate less similar than this is confirmed by the review model before it is written. */
 const CONFIRM_BELOW_COSINE = 0.85;
 /** Discussion posts are judged only against clear candidates, and attach without a call when nearly identical to a report. */
@@ -322,6 +326,9 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
     ? await sql.begin(async (tx) => { await lockCurrentRevision(tx, articleId, a.revision); return resetAutomatic(tx, articleId); })
     : [];
 
+  if (!usesModelPipeline()) {
+    return decideRules(articleId, opts, revision, recheckSelection, addedValue, a, an, composite, unsupported, historical, left);
+  }
   const reader = a.participation_mode === "editorial" ? await readerOf(articleId) : null;
   const independent = isIndependentSelectedSource(a.source_id);
   let replaces: { ids: string[]; title: string } | undefined;
@@ -615,6 +622,188 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
   // The fact, new or not, may now be what earlier discussion posts were about in other words.
   await rematch(result, articleId, reportText(title, an.summary_zh), result.factId!, SIGNAL_MIN_COSINE);
   return result;
+}
+
+/**
+ * Deterministic editorial/group decision for the rule pipeline: no identity, card or review model calls.
+ * Disclosed simplifications versus the model pipeline: a composite skips fine card comparison and
+ * mention extraction; same-URL always admits the report as a representative candidate; a material
+ * revision keeps its established membership without recomputing added value (recheckSelection).
+ */
+async function decideRules(
+  articleId: string,
+  opts: GroupOptions,
+  revision: number,
+  recheckSelection: boolean,
+  addedValue: boolean | null,
+  a: ArticleRow,
+  an: { input_revision: number; relevance: string | null; title_zh: string | null; title_en: string | null; summary_zh: string | null; output: StructureOutput | null } | undefined,
+  composite: boolean,
+  unsupported: boolean,
+  historical: boolean,
+  left: number[],
+): Promise<GroupResult & { replaces?: { ids: string[]; title: string } }> {
+  void recheckSelection;
+  void addedValue;
+  const observedAt = a.published_at ?? a.discovered_at;
+  const source = { id: a.source_id, signal_group_id: a.signal_group_id };
+  if (historical) {
+    await markGrouped(articleId, a.revision, { addsValue: true, reason: "历史资料按原文时间归档" });
+    return { verdict: "historical" };
+  }
+  if (opts.signalOnly || a.participation_mode !== "editorial") return groupSignalRules(a, source, observedAt);
+  if (unsupported) {
+    await markGrouped(articleId, a.revision, { addsValue: false, reason: "材料不足以确认当前消息" });
+    return { verdict: "standalone" };
+  }
+  const kept = await currentMembership(articleId);
+  if (kept) {
+    await markGrouped(articleId, a.revision);
+    return { verdict: "kept", factId: kept.factId, storyId: kept.storyId };
+  }
+  const frame = an?.output?.fact ?? null;
+  if (!an || an.relevance !== "pass") {
+    await markGrouped(articleId, a.revision, { addsValue: false, reason: "未通过内容分析" });
+    return { verdict: "standalone" };
+  }
+  const title = an.title_zh || a.title;
+  const newTitle = String(frame?.title || title).slice(0, 60);
+  if (composite) {
+    const late = await sql.begin(async (tx) => {
+      await lockCurrentRevision(tx, articleId, a.revision);
+      const manual = await manualDecision(tx, articleId);
+      if (manual) return manual;
+      await recordDecision(tx, articleId, null, null, "roundup", [], null);
+      await markGrouped(articleId, a.revision, NO_SELECTED_COVERAGE, tx);
+      return null;
+    });
+    for (const id of left) await enqueue(QUEUES.digest, { storyId: id }, { singletonKey: `story:${id}` });
+    return late ? { verdict: "manual", factId: late.factId } : { verdict: "roundup" };
+  }
+
+  const { sameUrl } = await relatedPosts(a);
+  const reader = a.participation_mode === "editorial" ? await readerOf(articleId) : null;
+  const card = reader && !sameUrl ? await ruleCardMatch(reader, null) : null;
+  let verdict: GroupResult["verdict"] = "new-story";
+  let factId: number | null = sameUrl ? sameUrl.fact_id : null;
+  let storyId: number | null = sameUrl ? sameUrl.story_id : null;
+  let selection: SelectionValue = NO_SELECTED_COVERAGE;
+  const decisionCandidates: DecisionCandidate[] = [];
+  if (sameUrl) {
+    verdict = "same-url";
+    selection = { addsValue: true, reason: "同一链接的已有事件" };
+    decisionCandidates.push({ id: sameUrl.fact_id, score: 1, relation: "SAME_OCCURRENCE", confidence: 1 });
+  } else if (card?.factId !== undefined && card.storyId !== undefined) {
+    verdict = "same-card";
+    factId = card.factId;
+    storyId = card.storyId;
+    selection = { addsValue: true, reason: "同一新闻的代表报道候选" };
+    decisionCandidates.push({ id: card.factId, score: roundScore(card.score), relation: "SAME_OCCURRENCE", confidence: 1 });
+  } else if (card) {
+    selection = { addsValue: false, reason: alreadyOnCard(card.title) };
+  }
+
+  const written = await sql.begin(async (tx) => {
+    await lockCurrentRevision(tx, articleId, a.revision);
+    const late = await manualDecision(tx, articleId);
+    if (late) {
+      await markGrouped(articleId, a.revision, { addsValue: true, reason: "人工确认的归属" }, tx);
+      return { manual: late, factId: null, storyId: null };
+    }
+    if (storyId !== null) {
+      const [current] = await tx`SELECT id FROM stories WHERE id = ${storyId} AND merged_into IS NULL FOR UPDATE`;
+      if (!current) throw new Error("Grouping target changed; retry against the current story");
+    }
+    const newTitleEn = frame?.titleEn?.trim() || an.title_en?.trim() || null;
+    const story = storyId ?? (await createStory(tx, newTitle, observedAt, newTitleEn));
+    const fact = factId ?? (await createFact(tx, story, newTitle, frame, observedAt));
+    const [hasPrimary] = await tx<{ n: number }[]>`SELECT count(*) AS n FROM fact_articles WHERE fact_id = ${fact} AND role = 'primary'`;
+    const role = a.first_party && Number(hasPrimary?.n ?? 0) === 0 ? "primary" : "report";
+    const evidence = [frame?.evidence, ...(Array.isArray(frame?.conditions) ? frame.conditions.map((c) => c?.quote) : [])].filter((x): x is string => typeof x === "string" && !!x).join("\n") || null;
+    await tx`INSERT INTO fact_articles (fact_id, article_id, role, evidence, created_at) VALUES (${fact}, ${articleId}, ${role}, ${evidence}, ${observedAt}) ON CONFLICT (fact_id, article_id) DO NOTHING`;
+    await recordSignal(tx, story, articleId, source, "editorial", observedAt);
+    await recordDecision(tx, articleId, fact, story, verdict, decisionCandidates, null);
+    await markGrouped(articleId, a.revision, selection, tx);
+    return { manual: null, factId: fact, storyId: story };
+  });
+  if (written.manual) return { verdict: "manual", factId: written.manual.factId };
+  const result: GroupResult & { replaces?: { ids: string[]; title: string } } = { verdict, factId: written.factId!, storyId: written.storyId! };
+  const redirected = await redirectEmptiedStories(articleId, result.storyId!);
+  if (redirected.length) result.redirected = redirected;
+  if (a.x_post?.tweetId) {
+    try {
+      result.reclaimed = await reclaimWaiting(a.x_post.tweetId);
+    } catch (error) {
+      result.reclaimError = String(error).slice(0, 300);
+    }
+  }
+  return result;
+}
+
+const roundScore = (n: number) => Math.round(n * 1000) / 1000;
+
+/** Local full-text card dedupe: no embeddings or model call. */
+async function ruleCardMatch(reader: NonNullable<Awaited<ReturnType<typeof readerOf>>>, ownFact: number | null): Promise<{ factId?: number; storyId?: number; title: string; score: number } | null> {
+  const rows = await sql<{ article_id: string; title: string; summary: string | null; fact_id: number | null; story_id: number | null }[]>`
+    SELECT p.article_id, p.title, p.summary, p.fact_id, p.story_id
+    FROM publications p JOIN articles a ON a.id = p.article_id
+    WHERE ${selectedCondition(new Date())} AND p.article_id <> ${reader.articleId}
+      AND a.timeline_at BETWEEN ${new Date(reader.at.getTime() - 7 * 86_400_000)} AND ${new Date(reader.at.getTime() + 7 * 86_400_000)}
+      AND (${ownFact}::bigint IS NULL OR p.fact_id IS DISTINCT FROM ${ownFact}::bigint)
+    ORDER BY a.timeline_at DESC, p.article_id LIMIT 300`;
+  let best: { row: (typeof rows)[number]; score: number } | null = null;
+  for (const row of rows) {
+    const score = ruleTextSimilarity({ title: reader.view.title, summary: reader.view.summary }, { title: row.title, summary: row.summary });
+    if (score < CARD_RULE_MIN_SIM) continue;
+    if (!best || score > best.score) best = { row, score };
+  }
+  if (!best) return null;
+  return {
+    ...(best.row.fact_id !== null ? { factId: Number(best.row.fact_id) } : {}),
+    ...(best.row.story_id !== null ? { storyId: Number(best.row.story_id) } : {}),
+    title: best.row.title,
+    score: best.score,
+  };
+}
+
+/** Deterministic discussion-post grouping: quoted/replied posts attach natively, otherwise by full-text similarity. */
+async function groupSignalRules(a: ArticleRow, source: { id: string; signal_group_id: string | null }, observedAt: Date): Promise<GroupResult> {
+  const write = async (target: { factId: number; storyId: number } | null, verdict: "signal" | "signal-native" | "signal-unmatched", candidates: DecisionCandidate[]): Promise<GroupResult> => {
+    return sql.begin(async (tx) => {
+      await lockCurrentRevision(tx, a.id, a.revision);
+      const manual = await manualDecision(tx, a.id);
+      if (!manual) {
+        await tx`DELETE FROM story_signals ss WHERE ss.article_id = ${a.id} AND (${target !== null} OR EXISTS (
+          SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN articles r ON r.id = fa.article_id
+          WHERE f.story_id = ss.story_id AND fa.role IN ('primary', 'report') AND ${groupingEvidenceCondition(sql`r.id`)}
+            AND r.discovered_at > now() - make_interval(days => ${RECALL_DAYS})))`;
+        if (target) await recordSignal(tx, target.storyId, a.id, source, "signal", observedAt);
+        await recordDecision(tx, a.id, target?.factId ?? null, target?.storyId ?? null, verdict, candidates, null);
+      }
+      return manual ? { verdict: "manual" as const, factId: manual.factId } : { verdict, ...(target ? { storyId: target.storyId } : {}) };
+    });
+  };
+  const { referenced } = await relatedPosts(a);
+  if (referenced.length) {
+    const target = referenced[0]!;
+    return write({ factId: target.fact_id, storyId: target.story_id }, "signal-native", [{ id: target.fact_id, score: 1, relation: "SAME_STORY", confidence: 1 }]);
+  }
+  const rows = await sql<{ fact_id: number; story_id: number; title: string; summary: string | null }[]>`
+    SELECT DISTINCT ON (fa.fact_id) fa.fact_id, f.story_id, coalesce(p.title, an.title_zh, b.title) AS title, coalesce(p.summary, an.summary_zh, '') AS summary
+    FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id JOIN stories st ON st.id = f.story_id AND st.merged_into IS NULL
+    JOIN articles b ON b.id = fa.article_id
+    LEFT JOIN publications p ON p.article_id = b.id
+    LEFT JOIN LATERAL (SELECT title_zh, summary_zh FROM analyses x WHERE x.article_id = b.id ORDER BY input_revision DESC, id DESC LIMIT 1) an ON true
+    WHERE fa.role IN ('primary', 'report') AND ${groupingEvidenceCondition(sql`b.id`)} AND b.discovered_at > now() - make_interval(days => ${RECALL_DAYS}) AND b.id <> ${a.id}
+    ORDER BY fa.fact_id, (fa.role = 'primary') DESC, coalesce(p.timeline_at, b.discovered_at) DESC`;
+  let best: { row: (typeof rows)[number]; score: number } | null = null;
+  for (const row of rows) {
+    const score = ruleTextSimilarity({ title: a.title, summary: a.body_text?.slice(0, 300) ?? null }, { title: row.title, summary: row.summary });
+    if (score >= SIGNAL_RULE_MIN_SIM && (!best || score > best.score)) best = { row, score };
+  }
+  if (!best) return write(null, "signal-unmatched", []);
+  const target = { factId: Number(best.row.fact_id), storyId: Number(best.row.story_id) };
+  return write(target, "signal", [{ id: target.factId, score: roundScore(best.score), relation: "SAME_OCCURRENCE", confidence: 1 }]);
 }
 
 /** How long a discussion post waits for the post it replies to or quotes. */
