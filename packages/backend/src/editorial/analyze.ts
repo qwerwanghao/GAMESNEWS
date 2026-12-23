@@ -183,6 +183,18 @@ const SummarizeSchema = z.object({
   }
 });
 
+/** Article copy always reads summaryZh; short posts and long tweets may fall back to bodyZh. */
+const ArticleSummarizeSchema = SummarizeSchema.refine((value) => value.summaryZh.length > 0, {
+  message: "empty summarize output: summaryZh is required for articles",
+});
+
+function hanRatio(text: string): number {
+  const chars = Array.from(text.replace(/\s+/g, ""));
+  if (!chars.length) return 0;
+  const han = chars.filter((ch) => /\p{Script=Han}/u.test(ch)).length;
+  return han / chars.length;
+}
+
 const ZH_COUNT = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"];
 
 /** The structure step owns the public category and tags, as well as grouping evidence (filled from the pack's vocabulary). */
@@ -492,12 +504,17 @@ async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
   if (short && !needsShortTweetTranslation(main)) return { kind: "verbatim", model: null, titleZh: main, summaryZh: main, ...plain };
   if (!short && t.text.trim().length < 20) return { kind: "none", model: null, titleZh: looksZh(t.title) ? t.title : "", summaryZh: "", ...plain };
   // Already-Chinese article copy can be assembled from the source title and lead without a model call.
-  // Foreign-language items still need translation/summarization by the model.
+  // Foreign-language items (and X long posts, which have their own prompt) still use the model.
+  // Require substantial Han density in both title and combined text so an English article quoting one
+  // Chinese word is not misclassified as Chinese.
   const chineseTitle = collapseWhitespace(t.title).slice(0, 200);
   const chineseText = collapseWhitespace(cleanArticleTextForLLM(t.text));
-  if (!short && looksZh(chineseTitle) && (!chineseText || looksZh(chineseText))) {
-    const rawSummary = chineseText || collapseWhitespace(t.title);
-    const summaryZh = compactAnswerFirstSummary(rawSummary, 190);
+  const titleHan = hanRatio(chineseTitle);
+  const combinedHan = hanRatio(`${chineseTitle}\n${chineseText}`);
+  if (!short && !isX && titleHan >= 0.25 && combinedHan >= 0.5) {
+    const rawSummary = Array.from(chineseText || collapseWhitespace(t.title)).slice(0, 600).join("");
+    const compacted = compactAnswerFirstSummary(rawSummary, 190);
+    const summaryZh = Array.from(compacted).slice(0, 190).join("");
     if (summaryZh) {
       const copy = finalizeCopy(t, { titleZh: chineseTitle, summaryZh });
       return {
@@ -516,7 +533,7 @@ async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
     promptVersion: PROMPT_VERSIONS.summarize,
     system: "",
     user: short ? buildShortTweetPrompt(t) : isX ? buildLongTweetPrompt(t) : buildArticlePrompt(t),
-    schema: SummarizeSchema,
+    schema: short || isX ? SummarizeSchema : ArticleSummarizeSchema,
     json: false,
     parse: parseTranslateOutput,
     temperature: 0.2,

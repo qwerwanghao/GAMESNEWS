@@ -32,7 +32,7 @@ const CLASSED_SOURCE = `test-analyze-classed-${T}`;
 
 interface Req { step: AnalysisStep; marker: string; user: string }
 const requests: Req[] = [];
-const MARKERS = ["IMAGE_BLOCK", "SCORE_OUTAGE", "MEND_BLOCK", "MEND_OTHER", "MEND_PROSE", "REVISED", "FILTER_PARALLEL", "FILTER_PREFILTER", "FILTER_SCORE", "CLEAR", "RESCUE", "LOW", "WITH_REASON", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS", "EMPTY_SUMMARY", "ZH_DIRECT"];
+const MARKERS = ["IMAGE_BLOCK", "SCORE_OUTAGE", "MEND_BLOCK", "MEND_OTHER", "MEND_PROSE", "REVISED", "FILTER_PARALLEL", "FILTER_PREFILTER", "FILTER_SCORE", "CLEAR", "RESCUE", "LOW", "WITH_REASON", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS", "EMPTY_SUMMARY", "EMPTY_ARTICLE_SUMMARY", "ZH_DIRECT", "ZH_LONG", "ZH_TWEET", "EN_ZH_WORD"];
 // The scores sit a few points around the pack's T1 threshold and understand floor, so each case means
 // the same after a site recalibrates them: selected at T1, written like a selected item above FLOOR,
 // translated otherwise.
@@ -45,7 +45,7 @@ const scoreAnswers: Record<string, number> = {
   MEND_BLOCK: T1, MEND_OTHER: T1, MEND_PROSE: T1, REVISED: T1,
   IMAGE_BLOCK: T1, CLEAR: T1 + 1, RESCUE: FLOOR + 1, LOW: FLOOR - 1, WITH_REASON: FLOOR - 1, THIN: T1, SENSITIVE: T1, 推文: FLOOR,
   BARE: FLOOR - 2, VAGUE: T1 + 2, WORDY: T1, REFUSAL: T1, RENUMBER: T1, UNMENDED: T1,
-  ECOSYS: CLASS_FLOOR - 1, EMPTY_SUMMARY: FLOOR - 1, ZH_DIRECT: FLOOR - 1,
+  ECOSYS: CLASS_FLOOR - 1, EMPTY_SUMMARY: FLOOR - 1, EMPTY_ARTICLE_SUMMARY: FLOOR - 1, ZH_DIRECT: FLOOR - 1, ZH_LONG: FLOOR - 1, ZH_TWEET: FLOOR - 1, EN_ZH_WORD: FLOOR - 1,
 };
 
 const firstScore = gate();
@@ -94,9 +94,10 @@ const provider = await stub(async (_hit, req) => {
     return answer({ itemType: "game_release", authorRole: "principal", editorialJudgment: `理由 ${marker}`, titleZh: `理解标题 ${marker}`, summaryZh: `理解摘要 ${marker}。第二句补充一个关键数字。` });
   }
   if (step === "structure") return answer({ category: "releases", subtype: "游戏发售", platforms: [], topics: ["跨平台"], subjects: ["playstation", "unknown-co"], scope: "single", fact: { title: `事实 ${marker}`, subject: "某公司", action: "发布", object: "游戏", occurredAt: null, evidence: "a studio released a game", conditions: [] } });
-  if (step === "summarize" && marker === "EMPTY_SUMMARY") {
+  if (step === "summarize" && (marker === "EMPTY_SUMMARY" || marker === "EMPTY_ARTICLE_SUMMARY")) {
     const seen = calls(marker).filter((s) => s === "summarize").length;
-    return seen === 1 ? answer("title_zh: \nsummary_zh: \nbody_zh: \n") : answer("title_zh: 重试标题\nsummary_zh: 重试摘要。");
+    if (seen > 1) return answer("title_zh: 重试标题\nsummary_zh: 重试摘要。");
+    return answer(marker === "EMPTY_SUMMARY" ? "title_zh: \nsummary_zh: \nbody_zh: \n" : "title_zh: 有标题\nsummary_zh: \nbody_zh: 有正文\n");
   }
   return answer(`title_zh: 翻译标题 ${marker}\nsummary_zh: 翻译摘要 ${marker}。第二句补充影响。${marker === "WITH_REASON" ? `\nreason_zh: 翻译看点 ${marker}\nreason_en: Translated rationale ${marker}` : ""}`);
 });
@@ -516,7 +517,7 @@ test("a filtered text retry stops a recovered vision provider from accepting the
   assert.equal(calls("IMAGE_BLOCK").filter(s => s === "understand").length, 2);
 });
 
-test("Chinese-language summaries use deterministic copy; empty model summaries fail and retry with summarize headroom", async () => {
+test("Chinese-language summaries use deterministic copy; X long posts and mostly-English items keep the model", async () => {
   const zhId = await article("ZH_DIRECT", { title: "ZH_DIRECT 游戏更新公布", bodyText: "ZH_DIRECT 游戏更新公布了新的关卡和角色，玩家今天可以体验。" });
   const zh = await analyzeArticle(zhId);
   assert.deepEqual(calls("ZH_DIRECT").sort(), ["prefilter", "score", "structure"], "no summarize model call for a Chinese title and body");
@@ -524,16 +525,44 @@ test("Chinese-language summaries use deterministic copy; empty model summaries f
   assert.match(zh!.output!.summaryZh, /新的关卡和角色/);
   assert.equal(zh!.output!.reasonZh, null);
 
-  const emptyId = await article("EMPTY_SUMMARY");
-  await assert.rejects(analyzeArticle(emptyId), /empty summarize output/);
-  const [failed] = await sql<{ status: string; error: string | null }[]>`
-    SELECT status, error FROM receipts WHERE subject=${"article:" + emptyId + "@1"} AND purpose='summarize_article'`;
-  assert.equal(failed!.status, "failed");
-  assert.match(failed!.error ?? "", /empty summarize output/);
-  const retried = await analyzeArticle(emptyId);
-  assert.equal(retried!.output!.titleZh, "重试标题");
-  const [ok] = await sql<{ status: string; request: { maxTokens?: number } }[]>`
-    SELECT status, request FROM receipts WHERE subject=${"article:" + emptyId + "@1"} AND purpose='summarize_article' ORDER BY id DESC LIMIT 1`;
-  assert.equal(ok!.status, "completed");
-  assert.equal(ok!.request.maxTokens, 2048 + 6000, "summarize keeps its own larger reasoning headroom");
+  const longId = await article("ZH_LONG", { title: "ZH_LONG 中文长文无标点测试", bodyText: "中文长文无标点内容".repeat(100) });
+  const long = await analyzeArticle(longId);
+  assert.ok(!calls("ZH_LONG").includes("summarize"), "long Chinese article still uses deterministic copy");
+  assert.ok(long!.output!.summaryZh.length > 0 && long!.output!.summaryZh.length <= 190, "deterministic summary is bounded");
+
+  const tweetText = `ZH_TWEET ${"这是一条很长的中文内容，包含很多细节和说明。".repeat(10)}`;
+  const { articleId: tweetId } = await upsertMaterial({
+    sourceId: X_SOURCE, url: `https://x.com/test/status/2${Date.now()}`, title: "ZH_TWEET 中文长帖", via: "fetch", publishedAt: new Date(),
+    xPost: { tweetId: `2${Date.now()}`, authorName: "测试", handle: "test", text: tweetText },
+  });
+  const beforeTweet = requests.length;
+  const tweet = await analyzeArticle(tweetId);
+  assert.ok(requests.slice(beforeTweet).some((r) => r.step === "summarize" && r.user.includes("主推文内容") && r.user.includes("ZH_TWEET")),
+    "Chinese long X post uses its model prompt instead of the article shortcut");
+  assert.equal(tweet!.output!.titleZh, "翻译标题 推文");
+
+  const mixedId = await article("EN_ZH_WORD", {
+    title: "EN_ZH_WORD English release adds 中文 label",
+    bodyText: "EN_ZH_WORD A studio released a new game with gameplay details and pricing. 中文",
+  });
+  const mixed = await analyzeArticle(mixedId);
+  assert.ok(calls("EN_ZH_WORD").includes("summarize"), "an English article with one Chinese word is not deterministic Chinese copy");
+  assert.equal(mixed!.output!.titleZh, "翻译标题 EN_ZH_WORD");
+});
+
+test("empty model summaries fail and retry with summarize headroom for both empty labels and article body-only output", async () => {
+  for (const marker of ["EMPTY_SUMMARY", "EMPTY_ARTICLE_SUMMARY"]) {
+    const id = await article(marker);
+    await assert.rejects(analyzeArticle(id), /empty summarize output/);
+    const [failed] = await sql<{ status: string; error: string | null }[]>`
+      SELECT status, error FROM receipts WHERE subject=${"article:" + id + "@1"} AND purpose='summarize_article'`;
+    assert.equal(failed!.status, "failed", marker);
+    assert.match(failed!.error ?? "", /empty summarize output/);
+    const retried = await analyzeArticle(id);
+    assert.equal(retried!.output!.titleZh, "重试标题", marker);
+    const [ok] = await sql<{ status: string; request: { maxTokens?: number } }[]>`
+      SELECT status, request FROM receipts WHERE subject=${"article:" + id + "@1"} AND purpose='summarize_article' ORDER BY id DESC LIMIT 1`;
+    assert.equal(ok!.status, "completed", marker);
+    assert.equal(ok!.request.maxTokens, 2048 + 6000, "summarize keeps its own larger reasoning headroom");
+  }
 });
