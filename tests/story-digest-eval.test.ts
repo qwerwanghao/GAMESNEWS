@@ -191,6 +191,7 @@ test("an unchanged rejected digest is not bought again, new evidence and a trans
   const s = await source("digest-filter", "T1");
   const g = await story("Digest replay");
   const id = await report(s, g, { suffix: "filter-a", title: "Original report", hours: 10 });
+  await report(s, g, { suffix: "filter-base", title: "Supporting report", hours: 11 });
   for (let i = 0; i < 3; i++) await assert.rejects(composeStoryDigest(g.id), /1301/);
   assert.equal(provider.hits(), 1);
   assert.equal((await storyState(g.id)).versions, 0);
@@ -200,5 +201,5 @@ test("an unchanged rejected digest is not bought again, new evidence and a trans
   assert.equal((await composeStoryDigest(g.id)).updated, true);
   assert.equal(provider.hits(), 3);
   const rows = await sql`SELECT subject,status,attempts FROM receipts WHERE purpose='story_digest' AND subject LIKE ${"story:" + g.id + "@%"} ORDER BY id`;
-  assert.deepEqual(rows.map(r => [r.subject,r.status,r.attempts]), [[`story:${g.id}@1`,"failed",1],[`story:${g.id}@2`,"completed",2]]);
+  assert.deepEqual(rows.map(r => [r.subject,r.status,r.attempts]), [[`story:${g.id}@2`,"failed",1],[`story:${g.id}@3`,"completed",2]]);
 });

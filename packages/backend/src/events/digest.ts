@@ -23,6 +23,21 @@ export const DigestSchema = z.object({
 /** Sampling of every digest request. */
 export const DIGEST_SAMPLING = { temperature: 0.3, maxTokens: 2400 };
 
+/**
+ * A story with one eligible public report needs no model synthesis: its current title and summary
+ * already are the event overview. This deterministic copy avoids a paid call for most young stories
+ * while multi-report stories keep the editorial synthesis prompt.
+ */
+export function singleReportDigest(storyTitle: string, report: DigestReport) {
+  const title = (storyTitle.trim() || report.title.trim()).slice(0, 120);
+  const summary = (report.summary ?? "").trim();
+  const digest = (summary || report.title.trim()).slice(0, 2000);
+  const titleEn = (report.title_en?.trim() || report.original_title?.trim() || "").trim().slice(0, 180);
+  const summaryEn = (report.summary_en ?? "").trim();
+  const digestEn = (summaryEn || titleEn || report.title.trim()).slice(0, 3000);
+  return { title, digest, titleEn, digestEn };
+}
+
 /** Oldest first; reports from the same moment keep the order digestReports returned them in. */
 export const byReportTime = (a: { at: Date }, b: { at: Date }) => a.at.getTime() - b.at.getTime();
 
@@ -72,12 +87,15 @@ export async function composeStoryDigest(storyId: number, opts: { rewrite?: bool
   const latestEn = latestReport.title_en?.trim() || latestReport.original_title?.trim() || latestReport.title;
   // A withdrawal clears the public projection but retains its history. Restoring exactly the same
   // evidence reuses that digest through the normal version/input checks, without another model call.
+  // A single eligible report is handled deterministically; only multi-report stories call the model.
   const res = !opts.rewrite && last?.inputs_hash === inputsHash
     ? { data: { title: "", digest: last.digest, titleEn: "", digestEn: last.digest_en ?? "" }, receiptId: last.receipt_id }
-    : await chatJson({
-      model: await modelFor("digest"), purpose: "story_digest", subject: `story:${storyId}@${ids.length}`, promptVersion: DIGEST_PROMPT_VERSION,
-      system: DIGEST_SYSTEM, user, schema: DigestSchema, ...DIGEST_SAMPLING,
-    });
+    : reports.length === 1
+      ? { data: singleReportDigest(story.title, reports[0]!), receiptId: null }
+      : await chatJson({
+        model: await modelFor("digest"), purpose: "story_digest", subject: `story:${storyId}@${ids.length}`, promptVersion: DIGEST_PROMPT_VERSION,
+        system: DIGEST_SYSTEM, user, schema: DigestSchema, ...DIGEST_SAMPLING,
+      });
   const titleEn = res.data.titleEn?.trim() || "";
   const digestEn = res.data.digestEn?.trim() || null;
   const version = story.version + 1;

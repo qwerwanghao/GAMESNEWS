@@ -204,12 +204,18 @@ test("digest input excludes mentions, preserves scoped conditions, and ignores g
   const composite = await report(s, g, { title: "COMPOSITE WAITING FOR GROUP CLEANUP", hours: 1 });
   await sql`UPDATE analyses SET output=output || '{"scope":"composite"}'::jsonb WHERE article_id=${composite}`;
   assert.equal((await candidates(at(100), now)).find((c) => c.itemId === composite)?.factId, null, "known composites cannot occupy a report's fact before projection repair");
+  const beforeSingle = provider.hits();
+  assert.equal((await composeStoryDigest(g.storyId)).updated, true);
+  assert.equal(provider.hits(), beforeSingle, "a single eligible report is summarized deterministically without a model call");
+  const [stored] = await sql`SELECT latest FROM stories WHERE id=${g.storyId}`;
+  assert.equal(stored!.latest, "Dots 任务仍计费用量");
+  // With two eligible reports the editorial synthesis model runs; mentions and composites remain excluded.
+  const second = await report(s, g, { title: "Dots 补充报道", hours: 4 });
   assert.equal((await composeStoryDigest(g.storyId)).updated, true);
   assert.ok(digestPrompt.includes("Tasks consume usage.") && digestPrompt.includes("自主执行任务消耗额度"));
   assert.ok(!digestPrompt.includes(mention) && !digestPrompt.includes("MENTION MUST NOT ENTER DIGEST"));
   assert.ok(!digestPrompt.includes(composite), "known composite input is excluded before its stale hard membership is cleaned");
-  const [stored] = await sql`SELECT latest FROM stories WHERE id=${g.storyId}`;
-  assert.equal(stored!.latest, "Dots 任务仍计费用量");
+  assert.equal((await sql`SELECT latest FROM stories WHERE id=${g.storyId}`)[0]!.latest, "Dots 补充报道");
   const calls = provider.hits();
   assert.equal((await composeStoryDigest(g.storyId)).updated, false);
   assert.equal(provider.hits(), calls);
@@ -217,9 +223,9 @@ test("digest input excludes mentions, preserves scoped conditions, and ignores g
   assert.equal((await composeStoryDigest(g.storyId)).updated, true, "changed conditions invalidate the saved inputs hash");
   assert.ok(digestPrompt.includes("仅自主任务消耗额度，对话不消耗"));
   const [version] = await sql`SELECT article_ids FROM story_digests WHERE story_id=${g.storyId} ORDER BY version DESC LIMIT 1`;
-  assert.deepEqual(version!.article_ids, [main]);
+  assert.deepEqual(version!.article_ids, [main, second].sort());
   const remaining = await report(s, g, { title: "保留的后续报道", hours: 2 });
-  await sql`UPDATE publications SET visibility='withdrawn' WHERE article_id=${main}`;
+  await sql`UPDATE publications SET visibility='withdrawn' WHERE article_id IN ${sql([main, second])}`;
   const publicStory = (await loadStoryDetail(g.storyId, now))!;
   assert.equal(publicStory.digest, null, "a saved digest loses its withdrawn evidence before any model refresh");
   assert.equal(publicStory.latestReport!.id, remaining);
@@ -238,6 +244,7 @@ test("rewriting a story digest uses the current reports and prompt and is audite
   const s = await source("digest-rewrite", "T1");
   const g = await story();
   await report(s, g, { title: "Dots 对话不计费", hours: 3 });
+  await report(s, g, { title: "Dots 对话补充说明", hours: 2 });
   assert.equal((await composeStoryDigest(g.storyId)).updated, true);
   const calls = provider.hits();
   assert.equal((await composeStoryDigest(g.storyId)).updated, false, "unchanged reports keep the digest");
@@ -276,8 +283,8 @@ test("a cleared digest recovers from matching saved evidence without another mod
   await composeStoryDigest(g.storyId);
   await sql`UPDATE publications SET visibility = 'public', summary = '已经更正的资料' WHERE article_id = ${id}`;
   assert.equal((await composeStoryDigest(g.storyId)).updated, true);
-  assert.equal(provider.hits(), calls + 1, "changed evidence must generate a corrected digest");
-  assert.ok(digestPrompt.includes("已经更正的资料"));
+  assert.equal(provider.hits(), calls, "the deterministic single-report digest needs no model call");
+  assert.equal((await v1Story(g.storyId))!.story.digest, "已经更正的资料", "changed evidence regenerates the deterministic digest");
 });
 
 // A digest can outlive its evidence without losing an article id: titles, summaries, source identity,
@@ -437,6 +444,7 @@ test("an in-flight digest cannot overwrite an editor revision or a merge, and it
   for (const merge of [false, true]) {
     const g = await story();
     await report(s, g, {title:'Dots 的同一条真实报道',hours:1});
+    await report(s, g, {title:'Dots 的第二篇真实报道',hours:2});
     const target = merge ? await story('人工合并目标') : null;
     const entered = gate(), release = gate();
     digestHold = {entered,release};
@@ -451,7 +459,7 @@ test("an in-flight digest cannot overwrite an editor revision or a merge, and it
     assert.deepEqual({...stored},{version:3,title:'人工修正后的事件',digest:'人工修正后的综述内容',latest:'人工确认进展',merged_into:target?.storyId ?? null});
     assert.equal((await sql`SELECT 1 FROM story_digests WHERE story_id=${g.storyId}`).length,0,'obsolete input cannot create digest history');
     const calls = provider.hits();
-    const reused = await chatJson({model:'deepseek-flash',purpose:'story_digest',subject:`story:${g.storyId}@1`,promptVersion:DIGEST_PROMPT_VERSION,
+    const reused = await chatJson({model:'deepseek-flash',purpose:'story_digest',subject:`story:${g.storyId}@2`,promptVersion:DIGEST_PROMPT_VERSION,
       system:DIGEST_SYSTEM,user,schema:DigestSchema,...DIGEST_SAMPLING});
     assert.equal(provider.hits(),calls,'the settled response is reused without another provider request');
     const [receipt] = await sql`SELECT status FROM receipts WHERE id=${reused.receiptId}`;
@@ -466,6 +474,7 @@ for (const change of ["correction", "withdrawal", "detach", "addition"] as const
     const s = await source(`digest-input-${change}`, "T1");
     const g = await story();
     const id = await report(s, g, { title: "生成期间可能更正的报道", hours: 2, selected: false });
+    await report(s, g, { title: "生成期间保持稳定的第二篇报道", hours: 3, selected: false });
     const entered = gate(), release = gate();
     digestHold = { entered, release };
     const pending = composeStoryDigest(g.storyId);
