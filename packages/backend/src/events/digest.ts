@@ -52,7 +52,7 @@ export function multiReportDigest(storyTitle: string, reports: DigestReport[]) {
     return `${beijingDate(r.at)}｜${r.source_name.trim()}：${text}`;
   });
   const digest = (lines.join("\n") || `${title}。`).slice(0, 2000);
-  const titleEn = (latest.title_en?.trim() || latest.original_title?.trim() || latest.title.trim()).slice(0, 180);
+  const titleEn = (latest.title_en?.trim() || latest.original_title?.trim() || "").trim().slice(0, 180);
   const enLines = reports.slice(-12).map((r) => {
     const text = (r.summary_en ?? "").trim() || (r.title_en ?? r.original_title ?? r.title).trim();
     return `${beijingDate(r.at)}｜${r.source_name.trim()}：${text}`;

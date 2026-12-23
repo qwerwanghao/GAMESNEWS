@@ -40,12 +40,15 @@ import { mergeFactInto, mergeStoryInto } from "./merge.ts";
 import { bestPerFact, candidateViews, cosine32, RECALL_DAYS, recallFacts, recallFactsByPosts, recallSelectedBackground, relatedPosts, vectorsFor, type Recalled, type CardRow } from "./recall.ts";
 import {
   BATCH_SYSTEM, BATCH_PROMPT_VERSION, BatchSchema, PAIR_SYSTEM, PairSchema, RELATE_PROMPT_VERSION, SIGNAL_SYSTEM, SignalSchema, STORY_REVIEW_MIN_CONFIDENCE, TIE_MIN_CONFIDENCE,
-  batchUser, completeDecisions, firmlyTied, lexicalSimilarity, pairUser, reportText, sameOccurrence, signalTarget, signalText, storyForDevelopment, verdictsByFact,
+  batchUser, completeDecisions, firmlyTied, pairUser, reportText, ruleTextSimilarity, sameOccurrence, signalTarget, signalText, storyForDevelopment, verdictsByFact,
   type CandidateView, type ReadingContext, type Relation, type ReportView, type SelectionValue, type Verdict,
 } from "./relate.ts";
 
 const RECALL_MIN_COSINE = 0.6;
 const RECALL_TOP_FACTS = 10;
+/** Rule grouping thresholds on symmetric full-text bigram Dice (no title shortcut, conservative). */
+const CARD_RULE_MIN_SIM = 0.84;
+const SIGNAL_RULE_MIN_SIM = 0.80;
 /** A merge with a candidate less similar than this is confirmed by the review model before it is written. */
 const CONFIRM_BELOW_COSINE = 0.85;
 /** Discussion posts are judged only against clear candidates, and attach without a call when nearly identical to a report. */
@@ -621,7 +624,12 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
   return result;
 }
 
-/** Deterministic editorial/group decision for the rule pipeline: no identity, card or review model calls. */
+/**
+ * Deterministic editorial/group decision for the rule pipeline: no identity, card or review model calls.
+ * Disclosed simplifications versus the model pipeline: a composite skips fine card comparison and
+ * mention extraction; same-URL always admits the report as a representative candidate; a material
+ * revision keeps its established membership without recomputing added value (recheckSelection).
+ */
 async function decideRules(
   articleId: string,
   opts: GroupOptions,
@@ -734,7 +742,7 @@ async function decideRules(
 
 const roundScore = (n: number) => Math.round(n * 1000) / 1000;
 
-/** Local lexical card dedupe: no embeddings or model call. */
+/** Local full-text card dedupe: no embeddings or model call. */
 async function ruleCardMatch(reader: NonNullable<Awaited<ReturnType<typeof readerOf>>>, ownFact: number | null): Promise<{ factId?: number; storyId?: number; title: string; score: number } | null> {
   const rows = await sql<{ article_id: string; title: string; summary: string | null; fact_id: number | null; story_id: number | null }[]>`
     SELECT p.article_id, p.title, p.summary, p.fact_id, p.story_id
@@ -745,8 +753,8 @@ async function ruleCardMatch(reader: NonNullable<Awaited<ReturnType<typeof reade
     ORDER BY a.timeline_at DESC, p.article_id LIMIT 300`;
   let best: { row: (typeof rows)[number]; score: number } | null = null;
   for (const row of rows) {
-    const score = lexicalSimilarity(reader.text, reportText(row.title, row.summary));
-    if (score < 0.82) continue;
+    const score = ruleTextSimilarity({ title: reader.view.title, summary: reader.view.summary }, { title: row.title, summary: row.summary });
+    if (score < CARD_RULE_MIN_SIM) continue;
     if (!best || score > best.score) best = { row, score };
   }
   if (!best) return null;
@@ -758,15 +766,17 @@ async function ruleCardMatch(reader: NonNullable<Awaited<ReturnType<typeof reade
   };
 }
 
-/** Deterministic discussion-post grouping: quoted/replied posts attach natively, otherwise by lexical similarity. */
+/** Deterministic discussion-post grouping: quoted/replied posts attach natively, otherwise by full-text similarity. */
 async function groupSignalRules(a: ArticleRow, source: { id: string; signal_group_id: string | null }, observedAt: Date): Promise<GroupResult> {
-  const text = signalText(a);
   const write = async (target: { factId: number; storyId: number } | null, verdict: "signal" | "signal-native" | "signal-unmatched", candidates: DecisionCandidate[]): Promise<GroupResult> => {
     return sql.begin(async (tx) => {
       await lockCurrentRevision(tx, a.id, a.revision);
       const manual = await manualDecision(tx, a.id);
       if (!manual) {
-        await tx`DELETE FROM story_signals WHERE article_id = ${a.id}`;
+        await tx`DELETE FROM story_signals ss WHERE ss.article_id = ${a.id} AND (${target !== null} OR EXISTS (
+          SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN articles r ON r.id = fa.article_id
+          WHERE f.story_id = ss.story_id AND fa.role IN ('primary', 'report') AND ${groupingEvidenceCondition(sql`r.id`)}
+            AND r.discovered_at > now() - make_interval(days => ${RECALL_DAYS})))`;
         if (target) await recordSignal(tx, target.storyId, a.id, source, "signal", observedAt);
         await recordDecision(tx, a.id, target?.factId ?? null, target?.storyId ?? null, verdict, candidates, null);
       }
@@ -788,8 +798,8 @@ async function groupSignalRules(a: ArticleRow, source: { id: string; signal_grou
     ORDER BY fa.fact_id, (fa.role = 'primary') DESC, coalesce(p.timeline_at, b.discovered_at) DESC`;
   let best: { row: (typeof rows)[number]; score: number } | null = null;
   for (const row of rows) {
-    const score = lexicalSimilarity(text, reportText(row.title, row.summary));
-    if (score >= 0.78 && (!best || score > best.score)) best = { row, score };
+    const score = ruleTextSimilarity({ title: a.title, summary: a.body_text?.slice(0, 300) ?? null }, { title: row.title, summary: row.summary });
+    if (score >= SIGNAL_RULE_MIN_SIM && (!best || score > best.score)) best = { row, score };
   }
   if (!best) return write(null, "signal-unmatched", []);
   const target = { factId: Number(best.row.fact_id), storyId: Number(best.row.story_id) };

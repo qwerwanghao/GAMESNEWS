@@ -8,10 +8,10 @@
       "title": "处理链路规则化：大幅减少模型调用与 token 用量",
       "titleEn": "Rule-based pipeline: sharply fewer model calls and tokens",
       "body": [
-        "预筛、结构化、标题摘要、事件归组/去重与事件综述改为确定性规则和模板，不再调用这些步骤的模型；仅保留每题一次的精简精选评分调用（评分输入只保留标题、发布时间与正文前 1200 字）。外文标题摘要保留原标题与原文，不再翻译；推荐理由、事实条件抽取与跨来源模型归组/复核暂由规则降级。需要回滚到旧模型管线时可在环境变量设 GAMESNEWS_PIPELINE_ENGINE=model。"
+        "预筛、结构化、标题摘要、事件归组/去重与事件综述改为确定性规则和模板，不再调用这些步骤的模型；仅保留每题一次的精简精选评分调用（评分输入只保留标题、发布时间与正文前 1200 字）。中文和外文标题摘要均保留原标题与原文（不翻译）；英文版页面、英文 RSS 与英文 API 对中文来源也回退中文原标题/导语，不再生成英文标题或摘要（titleEn/summaryEn 留空）。推荐理由、事实条件抽取与跨来源模型归组/复核暂由规则降级。需要回滚到旧模型管线时可在环境变量设 GAMESNEWS_PIPELINE_ENGINE=model（已在 compose 白名单，改后需重建 worker 容器）。"
       ],
       "bodyEn": [
-        "Prefiltering, structure extraction, title/summary copy, story grouping/deduplication and story digests are now deterministic rules and templates, with no model calls for those steps. Only one compact selection-score call per scored item remains (title, publication time and the first 1,200 characters of the body). Foreign-language copy keeps the original title and text without translation; reasons, condition extraction and cross-source model grouping/review degrade to rule defaults. Set GAMESNEWS_PIPELINE_ENGINE=model to roll back to the previous model pipeline."
+        "Prefiltering, structure extraction, title/summary copy, story grouping/deduplication and story digests are now deterministic rules and templates, with no model calls for those steps. Only one compact selection-score call per scored item remains (title, publication time and the first 1,200 characters of the body). Chinese and foreign copy keep the original title and text without translation; English pages, RSS and API also fall back to the original Chinese title/lead for Chinese sources, so English title/summary fields stay empty (titleEn/summaryEn null). Reasons, condition extraction and cross-source model grouping/review degrade to rule defaults. Set GAMESNEWS_PIPELINE_ENGINE=model to roll back to the previous model pipeline (already in the compose env whitelist; recreate the worker container after changing it)."
       ]
     },
     {

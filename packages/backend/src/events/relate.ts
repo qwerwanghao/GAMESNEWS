@@ -256,3 +256,57 @@ export function lexicalSimilarity(a: string, b: string): number {
   if (sharedLatin >= 2) score = Math.max(score, 0.35);
   return Math.min(1, score);
 }
+
+/** Symmetric bigram Dice similarity over normalized text: no title shortcut and no min-size bias. */
+export function symmetricBigramSimilarity(a: string, b: string): number {
+  const grams = (s: string) => {
+    const chars = [...normalizeLexical(s).replace(/\s+/g, "")];
+    return new Set(chars.map((_c, i) => chars.slice(i, i + 2).join("")).filter((g) => g.length === 2));
+  };
+  const x = grams(a), y = grams(b);
+  if (!x.size || !y.size) return 0;
+  let inter = 0;
+  for (const item of x) if (y.has(item)) inter++;
+  return (2 * inter) / (x.size + y.size);
+}
+
+/** Recurring columns / notices are expected to reuse the same generic headline week after week. */
+const RECURRING_TITLE = /(?:周销量榜|销量榜|周报|月报|每周|本周|发售表|排行榜|榜单|更新公告|更新日志|版本更新|维护公告|patch notes|weekly|roundup|top \d+)/iu;
+
+/**
+ * Final rule-grouping similarity: symmetric full-text (title + summary) bigram Dice, never the
+ * recall shortcut's titleScore*0.9. A shared title alone cannot merge different summaries, and a
+ * short title contained in a longer headline needs the summaries to agree too.
+ */
+export function ruleTextSimilarity(
+  a: { title: string; summary?: string | null },
+  b: { title: string; summary?: string | null },
+): number {
+  const ta = normalizeLexical(a.title), tb = normalizeLexical(b.title);
+  if (!ta || !tb) return 0;
+  const sa = normalizeLexical(a.summary ?? ""), sb = normalizeLexical(b.summary ?? "");
+  const full = symmetricBigramSimilarity(`${a.title}。${a.summary ?? ""}`, `${b.title}。${b.summary ?? ""}`);
+  const titleSim = symmetricBigramSimilarity(a.title, b.title);
+  const titlesEqual = ta === tb;
+  const recurring = RECURRING_TITLE.test(a.title) || RECURRING_TITLE.test(b.title);
+  if (titlesEqual) {
+    if (sa && sb) {
+      const bodySim = symmetricBigramSimilarity(a.summary!, b.summary!);
+      if (bodySim < 0.65) return Math.min(full, bodySim);
+      if (recurring && bodySim < 0.85) return Math.min(full, bodySim * 0.8);
+      return full;
+    }
+    if (sa || sb) return Math.min(full, 0.5);
+    return recurring ? 0 : full;
+  }
+  if (sa && sb) {
+    const bodySim = symmetricBigramSimilarity(a.summary!, b.summary!);
+    const contained = (ta.includes(tb) || tb.includes(ta)) && Math.min(ta.length, tb.length) / Math.max(ta.length, tb.length) < 0.85;
+    if (contained && bodySim < 0.72) return Math.min(full, bodySim * 0.8);
+    if (recurring && bodySim < 0.85) return Math.min(full, bodySim * 0.8);
+    if (titleSim >= 0.75 && bodySim < 0.5) return Math.min(full, bodySim);
+    return full;
+  }
+  // One or both summaries are missing: a title alone is not enough to merge different headlines.
+  return Math.min(full, 0.5);
+}
