@@ -9,6 +9,7 @@ import { config } from "@gamesnews/backend/config";
 import { fetchListing } from "@gamesnews/backend/sources/listing-fetch";
 import { fetchRss } from "@gamesnews/backend/sources/rss";
 import { fetchWebList } from "@gamesnews/backend/sources/web-list";
+import { unsupportedConfig } from "@gamesnews/backend/sources/config-keys";
 import { fetchJsonList } from "@gamesnews/backend/sources/json-list";
 import type { SourceRow } from "@gamesnews/backend/sources/types";
 
@@ -132,4 +133,44 @@ test("sitemap never follows listing redirects, accepts no directories, and fails
   pool.intercept({ path: "/en/news/b" }).reply(200, articlePage("b").replace(riot, base).replace("datePublished", "dateModified"));
   pool.intercept({ path: "/en/news/c" }).reply(200, articlePage("c").replace(riot, base).replace("<h1>c</h1>", ""));
   await assert.rejects(fetchWebList(map), /3 sitemap articles failed/);
+});
+
+const riotCard = (n: number) => `<div class="summary summary--game-meta"><a class="summary__overlay-link" href="/en/news/old-${n}"><span class="is-vhidden">Old story ${n}</span></a><div class="summary__content"><span>Old story ${n}</span><p>Historical card blurb ${n} that must never read as the article body.</p></div></div>`;
+const fixtureOrigin = "https://riot-news.example";
+const fixtureNews = fixtureOrigin + "/en/news/";
+const fixtureMapSource = () => source("web_list", { url: fixtureOrigin + "/sitemap.xml", parseMode: "sitemap", allowUrlPrefixes: [fixtureNews], bodySelector: ".article-body" });
+const riotPage = (name: string, hasBody = true) => {
+  const prose = "The official post explains the winter schedule, tournament results and the changes players can expect next season. ".repeat(3);
+  const body = hasBody ? `<div class="article-body"><div class="widget"><div class="prose"><p>${prose}</p><h2>What changes</h2><p>See <a href="/en/news/faq">the FAQ</a>.</p><figure><img src="https://cdn.example/schedule.jpg" width="640" height="360" alt="Schedule"></figure></div></div></div>` : "";
+  return `<html><head><title>${name} | Riot Games</title><link rel="canonical" href="${fixtureNews + name}">` +
+    `<script type="application/ld+json">[{"@context":"https://schema.org","@type":"WebPage","name":"${name}"},{"@context":"https://schema.org","@type":"Article","headline":"${name}","datePublished":"2026-12-18T23:00:00.000Z"}]</script></head>` +
+    `<body><main><header class="article-header"><h1>${name}</h1><strong>Dec 18, 2026</strong></header>${body}` +
+    `<div class="widget__wrapper widget__wrapper--latestnews"><div class="latest-news"><div class="grid">${Array.from({ length: 40 }, (_, i) => riotCard(i)).join("")}</div></div></div>` +
+    `</main></body></html>`;
+};
+
+test("sitemap reads the declared body container instead of the page's recommendation stream", async () => {
+  const pool = mockAgent.get(fixtureOrigin);
+  const withBody = fixtureMapSource();
+  assert.deepEqual(unsupportedConfig("web_list", withBody.config), []);
+  pool.intercept({ path: "/sitemap.xml" }).reply(200, mapXml(fixtureNews + "winter-break"));
+  pool.intercept({ path: "/en/news/winter-break" }).reply(200, riotPage("winter-break"));
+  const [item] = await fetchWebList(withBody);
+  assert.equal(item!.title, "winter-break");
+  assert.equal(item!.publishedAt?.toISOString(), "2026-12-18T23:00:00.000Z");
+  assert.equal(item!.bodyStatus, "ok");
+  assert.match(item!.bodyText!, /winter schedule, tournament results/);
+  assert.match(item!.bodyText!, /What changes/);
+  assert.doesNotMatch(item!.bodyText!, /Historical card blurb|Old story/);
+  assert.match(item!.bodyHtml!, new RegExp(`href="${fixtureOrigin}/en/news/faq"`));
+  assert.doesNotMatch(item!.bodyHtml!, /latest-news|summary__/);
+  assert.deepEqual(item!.media?.map((m) => m.url), ["https://cdn.example/schedule.jpg"]);
+});
+
+test("a missing declared body container fails instead of storing the recommendation stream", async () => {
+  const pool = mockAgent.get(fixtureOrigin);
+  const withBody = fixtureMapSource();
+  pool.intercept({ path: "/sitemap.xml" }).reply(200, mapXml(fixtureNews + "missing-body"));
+  pool.intercept({ path: "/en/news/missing-body" }).reply(200, riotPage("missing-body", false));
+  await assert.rejects(fetchWebList(withBody), /1 sitemap articles failed/);
 });

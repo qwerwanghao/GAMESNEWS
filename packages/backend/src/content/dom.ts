@@ -185,6 +185,11 @@ function unseen(el: El): boolean {
   return el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true" || /(?:^|;)(?:display:none|visibility:hidden)(?:;|$)/.test(el.getAttribute("style") ?? "");
 }
 
+/** A declared body container kept whole: drop what Readability would leave out for a reader. */
+export function dropHiddenWithin(root: El): void {
+  for (const el of root.querySelectorAll('[hidden], [aria-hidden="true"], [style]')) if (unseen(el)) el.remove();
+}
+
 function unseenWithin(el: El, root: El): boolean {
   for (let node: El | null = el; node && node !== root; node = node.parentElement) if (unseen(node)) return true;
   return false;
