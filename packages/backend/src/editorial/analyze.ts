@@ -340,6 +340,25 @@ export function buildHybridFragments(a: AnalyzeInputArticle): HybridFragments {
   return { lead, tail, visible: groundingText, originals: pieces, groundingText, user: lines.join("\n\n") };
 }
 
+/**
+ * Identity guard input for hybrid copy: only the title and fragments actually sent to the model
+ * (lead/tail/quoted post), never the full body or source metadata. The model cannot name a company
+ * that only appears in unsent text.
+ */
+function hybridIdentityInput(a: AnalyzeInputArticle, fragments: HybridFragments): TranslateInput {
+  const base = translateInputOf(a);
+  return {
+    ...base,
+    title: collapseWhitespace(a.title),
+    text: fragments.visible,
+    ...(a.xPost ? { mainText: fragments.lead.text } : {}),
+    quotedText: undefined,
+    sourceName: undefined,
+    documentUrl: undefined,
+    sourceOwnerEntityId: null,
+  };
+}
+
 const HAN = /\p{Script=Han}/u;
 const MAX_TITLE_ZH = 200;
 const MAX_SUMMARY_ZH = 190;
@@ -381,6 +400,11 @@ function fallbackCopy(a: AnalyzeInputArticle, t: TranslateInput, lead: string) {
   };
 }
 
+/**
+ * Validates copy fields of the merged output (titleZh/summaryZh/titleEn/summaryEn lengths, Chinese
+ * requirement, numbers from sent fragments). Any copy-field failure falls back (方案 A) to the
+ * original title/summary with the stored marker `translationFallback` (the historical field name).
+ */
 interface HybridCopy {
   titleZh: string;
   summaryZh: string;
@@ -391,6 +415,7 @@ interface HybridCopy {
   itemType: string;
   authorRole: string;
   identityGuard: IdentityGuard;
+  /** Copy-field validation fell back to the original title/summary (marker name kept for storage). */
   translationFallback?: { reason: string };
 }
 
@@ -458,6 +483,7 @@ function applyLocalWording(t: TranslateInput, copy: HybridCopy): HybridCopy {
     ...(copy.summaryEn ? { summaryEn: copy.summaryEn } : {}),
   });
   if (!guarded.titleZh || !guarded.summaryZh) return copy;
+  if (guarded.identityGuard?.outcome !== "pass") return copy;
   if (Array.from(guarded.titleZh).length > MAX_TITLE_ZH || Array.from(guarded.summaryZh).length > MAX_SUMMARY_ZH) return copy;
   const before = numberSignature([copy.titleZh, copy.summaryZh, copy.reasonZh, copy.titleEn, copy.summaryEn, copy.reasonEn]);
   const after = numberSignature([guarded.titleZh, guarded.summaryZh, mended.reasonZh, copy.titleEn, copy.summaryEn, copy.reasonEn]);
@@ -889,6 +915,7 @@ async function runHybridAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): P
   };
   const original = originalPostCopy(a.xPost, a.url);
   const t = translateInputOf(a);
+  const identityInput = hybridIdentityInput(a, fragments);
   const short = isShortTweetInput(t);
   const main = collapseWhitespace(t.mainText || t.title);
   const rawItemType = asText(data.itemType);
@@ -906,13 +933,13 @@ async function runHybridAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): P
       titleEn: null, summaryEn: null, reasonEn: null, itemType: derivedItemType, authorRole: derivedRole, receiptIds: [], reused: res.reused,
     };
   } else {
-    const validated = validateMergedCopy(a, data, fragments, t, structure);
+    const validated = validateMergedCopy(a, data, fragments, identityInput, structure);
     if (validated.translationFallback) {
       console.error(JSON.stringify({
-        level: "warn", msg: "hybrid analysis translation fallback", articleId: a.id, revision: a.revision, reason: validated.translationFallback.reason,
+        level: "warn", msg: "hybrid analysis copy validation fallback", articleId: a.id, revision: a.revision, reason: validated.translationFallback.reason,
       }));
     }
-    const copy = validated.translationFallback ? validated : applyLocalWording(t, validated);
+    const copy = validated.translationFallback ? validated : applyLocalWording(identityInput, validated);
     writing = {
       kind: "understand", model: res.model, titleZh: copy.titleZh, summaryZh: copy.summaryZh, reasonZh: copy.reasonZh,
       titleEn: copy.titleEn, summaryEn: copy.summaryEn, reasonEn: copy.reasonEn,

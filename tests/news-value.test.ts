@@ -248,16 +248,20 @@ for (const addsValue of [false, true]) test(`a selected composite supplies readi
   await sql`UPDATE articles SET body_text=${text + "首发原文。" + "原文已披露的其他能力。".repeat(200) + "原文核心功能：可调参数、自动资源和多人联机"} WHERE id=${background}`;
   relation = "SAME_OCCURRENCE"; // Reading context must never be turned into an identity candidate.
   selection = { addsValue, reason: addsValue ? "给出原首发没有的新结果" : "重述综合首发已经披露的能力" };
-  // The suffix stays long enough that lexical card similarity stays below the card bar (no embeddings).
-  const id = await report(text + (addsValue ? "独立的新评测结果" : "单项再次讲解"));
+  // With the lexical fallback (fixed 0.25 bar) the background composite is also recalled as a card;
+  // a card comparison is paid but says these are not the same news, so reading coverage decides.
+  pairAnswers = { deepseek: "UNRELATED", mimo: "UNRELATED" };
+  const id = await report(text + (addsValue ? "独立新评测" : "单项再次讲解"));
   const calls = provider.hits();
   const result = await groupArticle(id);
   assert.equal((await state(id)).selected, addsValue);
-  assert.equal(provider.hits(), calls + 1, "reading coverage is judged in the existing batch with zero fact candidates");
-  assert.ok(users.at(-1)!.includes(text + "综合首发"));
-  assert.ok(users.at(-1)!.includes("末项功能支持输出透明图层"), "the end of a public composite summary remains readable");
-  assert.ok(users.at(-1)!.includes("原文核心功能：可调参数、自动资源和多人联机"), "saved original evidence covers facts omitted by a terse summary");
-  assert.doesNotMatch(users.at(-1)!, /【候选 C\d+】/);
+  assert.equal(provider.hits(), calls + (addsValue ? 2 : 1), "reading coverage batch, plus a card comparison only when the report would be selected");
+  const batch = users.findLast((u) => u.includes("阅读背景 R1"))!;
+  assert.ok(batch.includes(text + "综合首发"));
+  assert.ok(batch.includes("末项功能支持输出透明图层"), "the end of a public composite summary remains readable");
+  assert.ok(batch.includes("原文核心功能：可调参数、自动资源和多人联机"), "saved original evidence covers facts omitted by a terse summary");
+  assert.doesNotMatch(batch, /【候选 C\d+】/);
+  pairAnswers = null;
   assert.equal(result.verdict, "new-story", "the new report owns its identity independently of the reading context");
   assert.equal((await state(background)).fact_id, null);
   assert.equal((await sql`SELECT 1 FROM fact_articles WHERE article_id=${background}`).length, 0);

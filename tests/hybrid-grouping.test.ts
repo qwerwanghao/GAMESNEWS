@@ -151,6 +151,31 @@ test("hybrid: card dedupe matches bilingual rule similarity across different Chi
   assert.equal(timeline.cards.filter((c) => [alpha, beta].includes(c.item.id)).length, 1, "one card for the bilingual duplicate");
 });
 
+test("hybrid: a high-similarity merge above 0.85 joins the fact without a group_review call", async () => {
+  const H = token(28);
+  const copy = { zhTitle: `${H}公布更新`, zhSummary: `${H}今日公布更新内容，支持 PC 平台。`, enTitle: `High ${latin(28)} announces update`, enSummary: `High ${latin(28)} announces an update for PC.`, score: 88 };
+  mergedCopies.set("HIGH1", copy);
+  mergedCopies.set("HIGH2", copy);
+  batchRelation = "UNRELATED";
+  const h1 = await article("HIGH1");
+  await analyzeArticle(h1);
+  const first = await groupArticle(h1);
+  assert.equal(first.verdict, "new-story");
+  await release(h1);
+
+  batchRelation = "SAME_OCCURRENCE";
+  const before = await maxReceiptId();
+  const h2 = await article("HIGH2");
+  await analyzeArticle(h2);
+  const second = await groupArticle(h2);
+  assert.deepEqual([second.verdict, second.factId, second.storyId], ["same-fact", first.factId, first.storyId]);
+  assert.equal(pairCalls, 0, "no group_review confirmation above 0.85");
+  const purposes = await purposesAfter(before);
+  assert.ok(purposes.includes("group_article"));
+  assert.ok(!purposes.includes("group_review"));
+  for (const purpose of FORBIDDEN) assert.ok(!purposes.includes(purpose), `no ${purpose} call`);
+});
+
 test("hybrid: a low-similarity same-occurrence merge is left unconfirmed; no group_review call", async () => {
   const L = token(20);
   const baseCopy = { zhTitle: `${L}公布发售日期`, zhSummary: `${L}今日公布发售日期，支持 PC 与主机。`, enTitle: `Base ${latin(20)} announces release date`, enSummary: `Base ${latin(20)} announces the release date on PC and consoles.`, score: 40 };

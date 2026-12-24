@@ -848,6 +848,9 @@ async function reclaimWaiting(tweetId: string): Promise<number> {
  * already answered for this fact is left as it is.
  */
 async function rematchSignals(articleId: string, queryText: string, factId: number, minScore: number): Promise<number> {
+  // The model engine's old no-embedding behavior: without vectors nothing is compared and no posts
+  // are woken. Hybrid recalls discussion posts by lexical similarity.
+  if (!usesHybridPipeline()) return 0;
   const posts = await sql<{ id: string; title: string; body_text: string | null }[]>`
     SELECT a.id, a.title, left(a.body_text, 300) AS body_text FROM articles a JOIN sources s ON s.id = a.source_id
     WHERE a.discovered_at > now() - make_interval(hours => ${HEAT_WINDOW_HOURS})
@@ -907,6 +910,9 @@ async function groupSignal(a: ArticleRow, source: { id: string; signal_group_id:
     const target = referenced[0]!;
     return write({ factId: target.fact_id, storyId: target.story_id }, "signal-native", [{ id: target.fact_id, score: 1, relation: "SAME_STORY", confidence: 1 }]);
   }
+  // The model engine's old no-embedding behavior: without vectors nothing was compared and the
+  // earlier evidence stands. Hybrid uses lexical recall and the signal judge.
+  if (!usesHybridPipeline()) return { verdict: "signal-unmatched" };
   const asCandidates = (recalled: Recalled[], verdicts?: Map<number, Verdict>): DecisionCandidate[] =>
     recalled.map((r) => ({ id: r.factId, score: Math.round(r.score * 1000) / 1000, relation: verdicts?.get(r.factId)?.relation, confidence: verdicts?.get(r.factId)?.confidence }));
   // The facts of the story the post counts for are judged again: an earlier "no" to one of them must

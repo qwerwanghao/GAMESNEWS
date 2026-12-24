@@ -1,5 +1,5 @@
 // Hybrid pipeline analysis: rule prefilter, one merged model call (score + structure + copy),
-// grounding limited to the sent fragments, numeric/identity guards, translation fallback A with an
+// grounding limited to the sent fragments, numeric/identity guards, copy validation fallback A with an
 // alert finding, and failure without partial publication.
 import { pointModels, Reply, stub, tag } from "./setup.ts";
 process.env.GAMESNEWS_PIPELINE_ENGINE = "hybrid";
@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { closeDb, sql } from "@gamesnews/backend/db";
 import { upsertMaterial } from "@gamesnews/backend/content/materials";
 import { analyzeArticle, MERGED_SYSTEM } from "@gamesnews/backend/editorial/analyze";
-import { collectFindings } from "@gamesnews/backend/operations/alerts";
+import { checkAlerts, collectFindings } from "@gamesnews/backend/operations/alerts";
 import { getBoss, stopBoss } from "@gamesnews/backend/jobs/queue";
 
 const T = tag();
@@ -19,6 +19,7 @@ type ReplyShape = unknown;
 let mergedReply: (user: string) => ReplyShape = () => baseOutput();
 let filterMerged = false;
 const mergedRequests: string[] = [];
+const mergedContentTypes: string[] = [];
 const otherRequests: Array<{ system: string; user: string }> = [];
 
 function baseOutput(overrides: Record<string, unknown> = {}) {
@@ -61,6 +62,7 @@ const provider = await stub((_hit, req) => {
   const user = typeof userContent === "string" ? userContent : JSON.stringify(userContent ?? "");
   if (system === MERGED_SYSTEM) {
     mergedRequests.push(user);
+    mergedContentTypes.push(typeof userContent);
     if (filterMerged) return new Reply(400, { code: "1301", message: "系统检测到不安全或敏感内容" });
     return { choices: [{ message: { content: content(mergedReply(user)) } }], usage: { prompt_tokens: 10, completion_tokens: 10 } };
   }
@@ -209,7 +211,7 @@ test("hybrid: invented numbers and non-Chinese copy fall back to the original ti
     assert.equal(r.selected, true);
     assert.equal(r.output.translationFallback.reason.includes("中文"), true);
     assert.equal(res!.output!.reasonZh, null);
-    assert.ok(errors.some((line) => line.includes("hybrid analysis translation fallback") && line.includes(nonChinese)), "structured warn log");
+    assert.ok(errors.some((line) => line.includes("hybrid analysis copy validation fallback") && line.includes(nonChinese)), "structured warn log");
 
     mergedReply = () => baseOutput({ summaryZh: "星海远征今日公布发售日期，限时 77 折优惠。", titleZh: "星海远征公布发售日期" });
     const invented = await article("fallback-number");
@@ -225,6 +227,10 @@ test("hybrid: invented numbers and non-Chinese copy fall back to the original ti
     assert.equal(finding.level, "later");
     assert.match(finding.title, /2 篇/);
     assert.ok(finding.detail?.includes(nonChinese));
+    // A later follow-up is not pushed immediately and writes no alert state.
+    const alertRun = await checkAlerts(Date.now());
+    assert.ok(!alertRun.sent.includes("analysis.translationFallback"));
+    assert.ok(!alertRun.open.includes("analysis.translationFallback"));
   } finally {
     console.error = originalError;
   }
@@ -322,4 +328,44 @@ test("hybrid: content filter follows the existing contentBlocked path", async ()
     filterMerged = false;
     if (previous === undefined) delete process.env.MERGED_MODEL; else process.env.MERGED_MODEL = previous;
   }
+});
+
+
+test("hybrid: X long post, quoted post and media sample send only title/lead/tail/quoted text without images", async () => {
+  const lead = "星海远征今日公布更新内容，支持 PC 与主机平台。".repeat(25);
+  const middle = "中段未发送标识：这段正文只用于测试没有被送进模型。";
+  const ending = "文末补充说明支持跨平台联机与云存档。".repeat(15);
+  const longPost = `${lead}\n\n${middle}\n\n${ending}`;
+  const handle = "QuotedStudio";
+  const quotedText = "QuotedStudio 官方引用帖：新内容将于本月开放。";
+  const tweetId = `long-${T}`;
+  const { articleId } = await upsertMaterial({
+    sourceId: X_SOURCE, url: `https://x.com/test/status/${tweetId}`, title: "星海远征公布更新内容", via: "fetch",
+    publishedAt: new Date(),
+    xPost: { tweetId, authorName: "Test Studio", handle: "teststudio", text: longPost, quoted: { authorName: "Quoted Studio", handle, text: quotedText, url: `https://x.com/${handle}/status/123456` } },
+  });
+  await sql`UPDATE articles SET media = ${sql.json([{ kind: "image", url: "https://example.com/hybrid-first-image.jpg" }] as never)} WHERE id = ${articleId}`;
+  mergedRequests.length = 0;
+  mergedContentTypes.length = 0;
+  mergedReply = () => baseOutput({
+    fact: null,
+    titleZh: "星海远征公布更新内容",
+    titleEn: "Star Voyage announces new update content",
+    summaryZh: "星海远征今日公布更新内容，支持 PC 与主机平台。",
+    summaryEn: "Star Voyage announces update content for PC and consoles.",
+    reasonZh: "",
+    reasonEn: "",
+  });
+  const res = await analyzeArticle(articleId);
+  assert.equal(mergedRequests.length, 1);
+  assert.deepEqual(mergedContentTypes, ["string"], "merged call is text-only; no image part is sent");
+  const sent = mergedRequests[0]!;
+  assert.ok(sent.includes("【原帖】"));
+  assert.ok(sent.includes(`【引用的帖子（@${handle}`));
+  assert.ok(sent.includes(quotedText));
+  assert.ok(sent.includes("【文末片段（可能含日期/条件）】"));
+  assert.ok(sent.includes("星海远征今日公布更新内容"));
+  assert.ok(!sent.includes("中段未发送标识"), "middle text is not sent");
+  assert.ok(!sent.includes("hybrid-first-image"), "no image is attached");
+  assert.equal(res!.output!.summaryZh, "星海远征今日公布更新内容，支持 PC 与主机平台。");
 });

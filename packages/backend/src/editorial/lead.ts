@@ -136,7 +136,8 @@ export function extractTail(input: FragmentInput, lead: string): string | null {
   // Prefer starting at a sentence that begins within the first 60 characters of the window.
   let tail = window;
   const head = window.slice(0, 60);
-  const boundary = head.search(/[。！？!?](?:\s|$)|\.(?:\s|$)/u);
+  // CJK terminators end a sentence without requiring whitespace; a Latin period needs a space or the end.
+  const boundary = head.search(/[。！？!?]|\.(?:\s|$)/u);
   if (boundary >= 0 && boundary + 1 < window.length) {
     const rest = window.slice(boundary + 1).trim();
     if (Array.from(rest).length >= TAIL_MIN_CHARS) tail = rest;

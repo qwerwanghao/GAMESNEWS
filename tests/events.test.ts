@@ -414,21 +414,30 @@ test("detaching a discussion post removes its signal even though it has no fact 
 
 test("a manual detach during a discussion judgement wins just as it does for an editorial report", async () => {
   // The post shares most of a story's wording: recalled, but not close enough to attach without a judgement.
-  const text = randomText() + randomText();
-  await storyWithRoot(text, "signal-race-root");
-  const reaction = text.slice(0, 26) + randomText().slice(0, 6);
-  const source = `${SOURCE}-discussion-race`;
-  await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES (${source},'Discussion race','rss','T2','hot_signal')`;
-  const { articleId } = await upsertMaterial({ sourceId: source, url: `https://example.org/${source}`, title: reaction,
-    publishedAt: new Date(), bodyText: reaction, bodyStatus: "ok", via: "fetch" });
-  hold = gate(); asked = gate();
-  const pending = groupArticle(articleId, { signalOnly: true });
-  await Promise.race([asked.promise, pending.then(() => assert.fail("expected a signal judgement"))]);
+  // The model engine has no lexical signal recall without embeddings, so run this judgement race under hybrid.
+  const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
+  process.env.GAMESNEWS_PIPELINE_ENGINE = "hybrid";
   try {
-    await detachFromFact(articleId, "unrelated reaction", "test-editor");
-  } finally { hold.open(); }
-  assert.equal((await pending).verdict, "manual");
-  assert.equal((await sql`SELECT 1 FROM story_signals WHERE article_id = ${articleId}`).length, 0);
+    const text = randomText() + randomText();
+    await storyWithRoot(text, "signal-race-root");
+    const reaction = text.slice(0, 26) + randomText().slice(0, 6);
+    const source = `${SOURCE}-discussion-race`;
+    await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES (${source},'Discussion race','rss','T2','hot_signal')`;
+    const { articleId } = await upsertMaterial({ sourceId: source, url: `https://example.org/${source}`, title: reaction,
+      publishedAt: new Date(), bodyText: reaction, bodyStatus: "ok", via: "fetch" });
+    hold = gate(); asked = gate();
+    const pending = groupArticle(articleId, { signalOnly: true });
+    await Promise.race([asked.promise, pending.then(() => assert.fail("expected a signal judgement"))]);
+    try {
+      await detachFromFact(articleId, "unrelated reaction", "test-editor");
+    } finally { hold.open(); }
+    assert.equal((await pending).verdict, "manual");
+    assert.equal((await sql`SELECT 1 FROM story_signals WHERE article_id = ${articleId}`).length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.GAMESNEWS_PIPELINE_ENGINE;
+    else process.env.GAMESNEWS_PIPELINE_ENGINE = previous;
+    hold.open();
+  }
 });
 
 // Facts store date-only input at Beijing midnight: a UTC conversion must not shift it a day back,
