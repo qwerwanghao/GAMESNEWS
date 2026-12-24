@@ -7,7 +7,8 @@
 // independent participants, first-hand), and the first one leads. Sections are the industry pack's
 // (industry/taxonomy.ts CATEGORIES). A thin issue's highlights are filled from the window's best reports it
 // left out (dailyPicks).
-import { addDays } from "@gamesnews/contracts/time";
+import { addDays, beijingAt } from "@gamesnews/contracts/time";
+import { EDITION_TIMES } from "@gamesnews/site";
 import { SECTION_LABELS_EN } from "@gamesnews/contracts/taxonomy";
 import { SELECTION } from "@gamesnews/industry/selection";
 import { CATEGORIES } from "@gamesnews/industry/taxonomy";
@@ -371,6 +372,36 @@ async function missedFacts(start: Date, end: Date): Promise<Array<{ key: string;
   return [...groupBy(rows, factKeyOf)]
     .filter(([, members]) => members.some((r) => representativePriority(r) < 3))
     .map(([key, members]) => ({ key, rows: members }));
+}
+
+/** The 24 hours a daily dated `date` covers: up to the site's edition time on that date (EDITION_TIMES). */
+export function dailyWindow(date: string): { start: Date; end: Date } {
+  const end = beijingAt(date, EDITION_TIMES.daily);
+  return { start: new Date(end.getTime() - 86400000), end };
+}
+
+/**
+ * How long after its window closes an empty daily (no entries and zero judged reports) still fails and
+ * retries. Past this grace it is a historical empty window (judging was not running then): compose skips
+ * it instead of failing forever, and alerts stop reporting it missing.
+ */
+export const EMPTY_DAILY_GRACE_MS = 48 * 3600_000;
+
+/**
+ * Whether a computed daily edition is a historical empty window: no entries (neither selected reports nor
+ * missed-fact fill-ins), zero judged reports, and its window closed beyond the grace. Shared by compose
+ * (to skip) and alerts (to stop reporting it missing), so both use the same condition.
+ */
+export function isHistoricalEmptyWindow(edition: { entries: readonly unknown[]; stats: Record<string, number> }, end: Date, now: Date): boolean {
+  return edition.entries.length === 0 && edition.stats.judgedReports === 0 && now.getTime() - end.getTime() > EMPTY_DAILY_GRACE_MS;
+}
+
+/** Whether `date` is a historical empty window; recomputes its edition read-only when it closed beyond the grace. */
+export async function isHistoricalEmptyDaily(date: string, now: Date): Promise<boolean> {
+  const { start, end } = dailyWindow(date);
+  if (now.getTime() - end.getTime() <= EMPTY_DAILY_GRACE_MS) return false;
+  if (await judgedReports(start, end) > 0) return false;
+  return isHistoricalEmptyWindow(await dailyEdition(date, start, end), end, now);
 }
 
 /** The window's public reports the editors scored: none means judging did not run there, not a quiet day. */

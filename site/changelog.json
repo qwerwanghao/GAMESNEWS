@@ -1,9 +1,9 @@
 {
-  "latestVersion": "2026-12-24T21:10",
+  "latestVersion": "2026-12-24T21:35",
   "releases": [
     {
       "date": "2026-12-24",
-      "time": "21:10",
+      "time": "21:35",
       "kind": "优化",
       "title": "新增合并分析模式与归组规则化，下线全文翻译和付费向量召回",
       "titleEn": "Add hybrid analysis mode and rule card dedupe; retire full-text translation and paid embeddings",
@@ -14,6 +14,19 @@
       "bodyEn": [
         "Adds the opt-in GAMESNEWS_PIPELINE_ENGINE=hybrid mode: after rule prefiltering, each article makes one model call that returns the score, taxonomy/fact structure and bilingual copy. The merged call sends only the title, lead (up to 500 characters / two paragraphs, continuing past a very short first paragraph, or the excerpt when there is no body), a 200–250 character tail fragment and quoted-post text; it does not send the full body, first image or any image, publication time, source, author or original URL; maxTokens=8192. Copy-field validation failures fall back to the original title/summary with a marker and alert, and wording repair is local and deterministic. Grouping keeps group_article/group_signal model judgement; hybrid makes no group_review/group_fact_review/group_story/group_story_review/group_card/group_card_review calls, dedupes cards with bilingual rule similarity, conservatively skips low-confidence, duplicate-fact and story merges, and calls the model for single- and multi-report story digests. Unset stays rules; model keeps the old model pipeline; no real-model A/B validation yet.",
         "Retires full-text translation (the content.translate schedule, translate_body/translate_quoted and prompts), the feedback noise model check (judge_feedback) and paid embedding recall (recall falls back to lexical similarity). Existing translations remain readable and legacy schema is kept in Phase 1. Approved changes in the model fallback engine: vector recall is gone even if embedding keys are configured (old no-key lexical threshold 0.25; discussion posts without references stay signal-unmatched and rematchSignals returns 0); full-text translation and feedback noise judging are retired; the remaining old model calls and the default rules behavior are unchanged."
+      ]
+    },
+    {
+      "date": "2026-12-24",
+      "time": "21:20",
+      "kind": "修复",
+      "title": "跳过历史空日报并停止重复告警",
+      "titleEn": "Skip historical empty daily windows and stop repeated missing-report alerts",
+      "body": [
+        "窗口结束后超过 48 小时且窗口内既没有条目也没有任何已评分报道的日期，定时补刊会跳过并视为成功，不再生成日报或每半小时重试失败；窗口结束不超过 48 小时，或窗口内已有条目（如补入条目）时，仍按原规则失败重试或照常出刊。日报缺失告警同步识别这类历史空窗，不再持续提醒，已有的此类告警会在下一次检查时自动关闭。"
+      ],
+      "bodyEn": [
+        "Daily dates whose window closed more than 48 hours ago with no entries and zero scored reports are skipped as successful by scheduled composition instead of publishing or retrying as failures every half hour; dates within 48 hours of closing, or windows with entries (such as fill-ins), still fail and retry or publish as before. Missing-daily alerts recognize these historical empty windows, stop reminding, and close existing alerts of this kind on the next check."
       ]
     },
     {
