@@ -2,7 +2,7 @@
 // must not become "unrelated", and releasing an unknown receipt must resume the exact grouping job
 // that a native TimeoutError failed. Lost pending jobs, of reports and discussion posts alike, must
 // recover without reviving terminal failures or buying the same request indefinitely.
-import { embeddingsStub, gate, pointModels, stub, tag } from "./setup.ts";
+import { gate, pointModels, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -35,7 +35,6 @@ MODELS["test-group-primary"] = { ...MODELS["deepseek-flash"]!, key: "test-group-
 MODELS["test-group-backup"] = { ...MODELS["glm-5.3-flash"]!, key: "test-group-backup", fallbackFor: { group: "test-group-primary" } };
 process.env.GROUP_MODEL = "test-group-primary";
 process.env.GROUP_REVIEW_MODEL = "mimo-v2.6-flash";
-const embeddings = await embeddingsStub();
 let factId: number;
 
 async function report(suffix: string, composite = false) {
@@ -49,7 +48,7 @@ async function report(suffix: string, composite = false) {
 
 /** A discussion post as collection leaves it: recorded, then handed to grouping. */
 async function post(suffix: string, history = false) {
-  const { articleId } = await upsertMaterial({ sourceId: signalSource, url: `https://example.org/group-${T}/${suffix}`, title: `讨论新游戏发布${T} ${suffix}`, via: "fetch",
+  const { articleId } = await upsertMaterial({ sourceId: signalSource, url: `https://example.org/group-${T}/${suffix}`, title: `讨论新游戏发布${T} root`, via: "fetch",
     publishedAt: history ? new Date(Date.now() - 30 * 86400_000) : new Date(), backfill: history ? "test history" : null });
   await settleNonEditorial(articleId);
   return articleId;
@@ -65,7 +64,7 @@ before(async () => {
   await sql`INSERT INTO fact_articles (fact_id,article_id,role) VALUES (${factId},${id},'primary')`;
   await groupArticle(id);
 });
-after(async () => { await provider.close(); await embeddings.close(); await stopBoss(); await closeDb(); });
+after(async () => { await provider.close(); await stopBoss(); await closeDb(); });
 
 test("missing and invalid identity answers cannot silently assert unrelated", () => {
   assert.equal(BatchSchema.safeParse({}).success, false);
@@ -208,7 +207,7 @@ const waits: Record<string, (attempt: () => Promise<unknown>) => Promise<void>> 
   },
   "a provider outage on primary and backup": async (attempt) => {
     const realFetch = globalThis.fetch;
-    globalThis.fetch = async (input, init) => [provider.url, embeddings.url].some((url) => String(input).startsWith(url))
+    globalThis.fetch = async (input, init) => String(input).startsWith(provider.url)
       ? new Response(JSON.stringify({ error: "overloaded" }), { status: 503, headers: { "content-type": "application/json" } })
       : realFetch(input, init);
     try { await assert.rejects(attempt(), /503/); }
@@ -225,22 +224,30 @@ for (const [cause, during] of Object.entries(waits)) for (const material of ["re
   test(`${cause} leaves a ${material}'s grouping pending and the repair sweep resumes it`, async () => {
     const signalOnly = material === "discussion post";
     const suffix = `${cause}-${material}`.replaceAll(" ", "-");
-    const id = signalOnly ? await post(suffix) : await report(suffix);
-    await during(() => groupArticle(id, { signalOnly }));
-    assert.equal((await sql`SELECT grouping_status FROM articles WHERE id=${id}`)[0]!.grouping_status, "pending");
-    await sql`UPDATE articles SET created_at=now()-interval '5 minutes' WHERE id=${id}`;
-    assert.equal((await sweepUngrouped()).enqueued, 1);
-    assert.equal((await sweepUngrouped()).enqueued, 0);
-    const [queued] = await sql<{ priority: number }[]>`SELECT priority FROM pgboss.job WHERE name=${QUEUES.group} AND data->>'articleId'=${id} AND state='created'`;
-    assert.equal(queued!.priority, signalOnly ? -1 : 0, "queued again in its first place");
-    const boss = await getBoss();
-    await queuedMinuteAgo();
-    const jobs = await boss.fetch(QUEUES.group);
-    assert.deepEqual(jobs.map(job => job.data), [signalOnly ? { articleId: id, signalOnly } : { articleId: id }]);
-    const { verdict } = await groupArticle(id, { signalOnly });
-    if (!signalOnly) assert.equal(verdict, "same-fact");
-    await boss.complete(QUEUES.group, jobs[0]!.id);
-    assert.equal((await sql`SELECT grouping_status FROM articles WHERE id=${id}`)[0]!.grouping_status, "complete");
+    // The model engine short-circuits discussion posts without embeddings; hybrid calls the signal judge.
+    const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
+    if (signalOnly) process.env.GAMESNEWS_PIPELINE_ENGINE = "hybrid";
+    try {
+      const id = signalOnly ? await post(suffix) : await report(suffix);
+      await during(() => groupArticle(id, { signalOnly }));
+      assert.equal((await sql`SELECT grouping_status FROM articles WHERE id=${id}`)[0]!.grouping_status, "pending");
+      await sql`UPDATE articles SET created_at=now()-interval '5 minutes' WHERE id=${id}`;
+      assert.equal((await sweepUngrouped()).enqueued, 1);
+      assert.equal((await sweepUngrouped()).enqueued, 0);
+      const [queued] = await sql<{ priority: number }[]>`SELECT priority FROM pgboss.job WHERE name=${QUEUES.group} AND data->>'articleId'=${id} AND state='created'`;
+      assert.equal(queued!.priority, signalOnly ? -1 : 0, "queued again in its first place");
+      const boss = await getBoss();
+      await queuedMinuteAgo();
+      const jobs = await boss.fetch(QUEUES.group);
+      assert.deepEqual(jobs.map(job => job.data), [signalOnly ? { articleId: id, signalOnly } : { articleId: id }]);
+      const { verdict } = await groupArticle(id, { signalOnly });
+      if (!signalOnly) assert.equal(verdict, "same-fact");
+      await boss.complete(QUEUES.group, jobs[0]!.id);
+      assert.equal((await sql`SELECT grouping_status FROM articles WHERE id=${id}`)[0]!.grouping_status, "complete");
+    } finally {
+      if (previous === undefined) delete process.env.GAMESNEWS_PIPELINE_ENGINE;
+      else process.env.GAMESNEWS_PIPELINE_ENGINE = previous;
+    }
   });
 }
 

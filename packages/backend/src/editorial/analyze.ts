@@ -28,9 +28,9 @@ import { buildMaterial, firstImagePart, loadAnalyzeInput, type AnalyzeInputArtic
 import { pageFetchable } from "../content/extract.ts";
 import { shutdownSignal } from "../jobs/queue.ts";
 import {
-  buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, cleanArticleTextForLLM, compactAnswerFirstSummary, finalizeCopy, isShortTweetInput, looksZh, MAX_BODY_CHARS, missingEvidence,
+  buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, cleanArticleTextForLLM, compactAnswerFirstSummary, compactEnglishSummary, finalizeCopy, isShortTweetInput, looksZh, MAX_BODY_CHARS, missingEvidence,
   needsShortTweetTranslation, parseTranslateOutput, PREFILTER_SYSTEM, prefilterUser, translateInputOf, UNDERSTAND_SYSTEM, understandUser,
-  type IdentityGuard,
+  type IdentityGuard, type TranslateInput,
 } from "./writing.ts";
 import {
   CATEGORY_GUIDE,
@@ -43,8 +43,9 @@ import {
 } from "./vocabulary.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
-import { wordingProblems } from "./wording.ts";
-import { usesModelPipeline } from "./engine.ts";
+import { extractLead, extractTail, type LeadResult } from "./lead.ts";
+import { mendWordingLocally, wordingProblems } from "./wording.ts";
+import { usesHybridPipeline, usesModelPipeline } from "./engine.ts";
 import { rulePrefilter, ruleStructure, ruleWriting } from "./rules.ts";
 
 export { buildMaterial, loadAnalyzeInput, type AnalyzeInputArticle };
@@ -60,6 +61,8 @@ export const PROMPT_VERSIONS = {
 /** Every step's prompt, as stored on each judgement. */
 export const SELECTION_PROMPT_VERSION = [PROMPT_VERSIONS.prefilter, PROMPT_VERSIONS.score].join("+");
 export const ANALYZE_PROMPT_VERSION = Object.values(PROMPT_VERSIONS).join("+");
+/** The single merged prompt of the hybrid engine (score + structure + copy). */
+export const MERGED_PROMPT_VERSION = promptVersion("merged-analysis");
 
 // Scoring
 
@@ -209,6 +212,15 @@ export const STRUCTURE_SYSTEM = promptText("structure", {
   entities: Object.entries(ENTITIES).map(([id, e]) => `${id}（${e.aliases.slice(0, 3).join("/")}）`).join("，"),
 });
 
+export const MERGED_SYSTEM = promptText("merged-analysis", {
+  categoryCount: ZH_COUNT[CATEGORIES.length] ?? String(CATEGORIES.length),
+  categoryGuide: CATEGORY_GUIDE,
+  subtypeGuide: SUBTYPE_GUIDE,
+  platformTags: PLATFORM_TAGS.join("、"),
+  topicTags: TOPIC_TAGS.join("、"),
+  entities: Object.entries(ENTITIES).map(([id, e]) => `${id}（${e.aliases.slice(0, 3).join("/")}）`).join("，"),
+});
+
 /** The compact score input: lead and metadata only; the score step keeps one model call. */
 export const RULE_SCORE_BODY_CHARS = 1_200;
 
@@ -230,12 +242,14 @@ export function buildRuleScoreInput(a: AnalyzeInputArticle): string {
   ].join("\n\n");
 }
 
-/** Keep only quotes present both in the original material and in the text the structure model saw. */
-export function normalizeStructure(data: z.infer<typeof StructureSchema>, a: AnalyzeInputArticle) {
-  const visible = collapseWhitespace(buildMaterial(a));
-  const originals = (a.xPost
-    ? [String(a.xPost.text ?? a.title), String(a.xPost.quoted?.text ?? "")]
-    : [a.bodyText ?? a.excerpt ?? ""]).map(collapseWhitespace);
+/** Keep only quotes present both in the original material and in the text the model saw. */
+export function normalizeStructure(data: z.infer<typeof StructureSchema>, a: AnalyzeInputArticle, fragments?: { visible: string; originals: string[] }) {
+  const visible = collapseWhitespace(fragments ? fragments.visible : buildMaterial(a));
+  const originals = (fragments
+    ? fragments.originals
+    : a.xPost
+      ? [String(a.xPost.text ?? a.title), String(a.xPost.quoted?.text ?? "")]
+      : [a.bodyText ?? a.excerpt ?? ""]).map(collapseWhitespace);
   // A title is not the unseen contents of a video/article, regardless of the model's confidence.
   const scope = originals.some(Boolean) ? data.scope : "unknown";
   const grounded = (quote: string | null | undefined) => {
@@ -269,6 +283,220 @@ export function normalizeStructure(data: z.infer<typeof StructureSchema>, a: Ana
   };
 }
 
+const MergedSchema = z.object({
+  attentionScore: z.coerce.number().int().min(0).max(100),
+  scope: z.enum(["single", "composite", "unknown"]).catch("unknown"),
+  category: z.enum(CATEGORY_KEYS).nullable().catch(null),
+  subtype: z.string().nullable().optional().catch(null),
+  platforms: z.array(z.string()).max(6).optional().catch(undefined),
+  topics: z.array(z.string()).max(6).optional().catch(undefined),
+  tags: z.array(z.string()).max(12).optional().catch([]),
+  subjects: z.array(z.string()).max(6).catch([]),
+  fact: FactSchema,
+  itemType: z.unknown().optional(),
+  authorRole: z.unknown().optional(),
+  titleZh: z.unknown().optional(),
+  titleEn: z.unknown().optional(),
+  summaryZh: z.unknown().optional(),
+  summaryEn: z.unknown().optional(),
+  reasonZh: z.unknown().optional(),
+  reasonEn: z.unknown().optional(),
+});
+type MergedOutput = z.infer<typeof MergedSchema>;
+
+export interface HybridFragments {
+  lead: LeadResult;
+  tail: string | null;
+  visible: string;
+  originals: string[];
+  groundingText: string;
+  user: string;
+}
+
+/**
+ * The material the merged call reads: title, lead (or excerpt for a bodyless/unconfirmed item),
+ * quoted/original post text, and a bounded tail fragment explicitly marked as possibly holding
+ * dates or conditions. Grounding checks use exactly the text sent here, never buildMaterial's full body.
+ */
+export function buildHybridFragments(a: AnalyzeInputArticle): HybridFragments {
+  const title = collapseWhitespace(a.title);
+  const postText = a.xPost?.text ? String(a.xPost.text) : null;
+  const leadInput = postText !== null ? { ...a, bodyText: postText, bodyHtml: null, bodyStatus: "ok" } : a;
+  const lead = extractLead(leadInput);
+  const tailInput = postText !== null ? { ...a, bodyText: postText, bodyHtml: null, bodyStatus: "ok", xPost: null } : a;
+  const tail = extractTail(tailInput, lead.text);
+  const quoted = a.xPost?.quoted?.text ? Array.from(collapseWhitespace(String(a.xPost.quoted.text))).slice(0, 4000).join("") : "";
+  const postShown = a.xPost ? (lead.source === "body" ? lead.text : collapseWhitespace(postText ?? "") || lead.text) : "";
+  const lines = ["请按系统规则对以下单篇材料做合并分析，一次返回全部 JSON 字段。", `【标题】\n${title}`];
+  if (a.xPost) {
+    lines.push(`【原帖】\n${postShown || "（无）"}`);
+    if (quoted) lines.push(`【引用的帖子（@${a.xPost.quoted?.handle ? String(a.xPost.quoted.handle) : "原推"}，他人内容，不是作者本人的产出）】\n${quoted}`);
+  } else {
+    lines.push(`【导语】\n${lead.text || "（无）"}`);
+  }
+  if (tail) lines.push(`【文末片段（可能含日期/条件）】\n${tail}`);
+  const pieces = [title, ...(a.xPost ? [postShown, quoted] : [lead.text]), tail ?? ""].map((t) => collapseWhitespace(t)).filter(Boolean);
+  const groundingText = pieces.join("\n");
+  return { lead, tail, visible: groundingText, originals: pieces, groundingText, user: lines.join("\n\n") };
+}
+
+/**
+ * Identity guard input for hybrid copy: only the title and fragments actually sent to the model
+ * (lead/tail/quoted post), never the full body or source metadata. The model cannot name a company
+ * that only appears in unsent text.
+ */
+function hybridIdentityInput(a: AnalyzeInputArticle, fragments: HybridFragments): TranslateInput {
+  const base = translateInputOf(a);
+  return {
+    ...base,
+    title: collapseWhitespace(a.title),
+    text: fragments.visible,
+    ...(a.xPost ? { mainText: fragments.lead.text } : {}),
+    quotedText: undefined,
+    sourceName: undefined,
+    documentUrl: undefined,
+    sourceOwnerEntityId: null,
+  };
+}
+
+const HAN = /\p{Script=Han}/u;
+const MAX_TITLE_ZH = 200;
+const MAX_SUMMARY_ZH = 190;
+const ITEM_TYPES_SET = new Set<string>(ITEM_TYPES);
+const AUTHOR_ROLES = new Set(["principal", "observer", "relayer"]);
+const ITEM_TYPE_BY_CATEGORY: Record<string, string> = {
+  releases: "game_release", updates: "game_update", deals: "game_deal",
+  hardware: "hardware_platform", industry: "industry_event", reviews: "review_analysis",
+};
+
+const numberTokens = (text: string) => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, ""));
+const numberSignature = (parts: Array<string | null | undefined>) => numberTokens(parts.filter((p): p is string => typeof p === "string").join(" ")).sort().join(" ");
+
+function asText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function fallbackCopy(a: AnalyzeInputArticle, t: TranslateInput, lead: string) {
+  const originalTitle = collapseWhitespace(a.title) || collapseWhitespace(a.url);
+  const summarySource = a.xPost
+    ? collapseWhitespace(String(a.xPost.text ?? "")) || collapseWhitespace(a.excerpt ?? "") || originalTitle
+    : collapseWhitespace(a.excerpt ?? "") || collapseWhitespace(lead) || collapseWhitespace(a.bodyText ?? "") || originalTitle;
+  const titleZh = Array.from(originalTitle).slice(0, MAX_TITLE_ZH).join("");
+  const summaryZh = Array.from(compactAnswerFirstSummary(summarySource || originalTitle, MAX_SUMMARY_ZH)).slice(0, MAX_SUMMARY_ZH).join("") || Array.from(originalTitle).slice(0, MAX_SUMMARY_ZH).join("");
+  const titleEn = !looksZh(originalTitle) ? Array.from(originalTitle).slice(0, 260).join("") : "";
+  const summaryEn = !looksZh(summarySource || originalTitle) ? compactEnglishSummary(summarySource || originalTitle, 420) : "";
+  const copy = finalizeCopy(t, {
+    titleZh,
+    summaryZh,
+    ...(titleEn ? { titleEn } : {}),
+    ...(summaryEn ? { summaryEn } : {}),
+  });
+  return {
+    titleZh: copy.titleZh || titleZh,
+    summaryZh: copy.summaryZh || summaryZh,
+    titleEn: copy.titleEn?.trim() || titleEn || null,
+    summaryEn: copy.summaryEn?.trim() || summaryEn || null,
+    identityGuard: copy.identityGuard,
+  };
+}
+
+/**
+ * Validates copy fields of the merged output (titleZh/summaryZh/titleEn/summaryEn lengths, Chinese
+ * requirement, numbers from sent fragments). Any copy-field failure falls back (方案 A) to the
+ * original title/summary with the stored marker `translationFallback` (the historical field name).
+ */
+interface HybridCopy {
+  titleZh: string;
+  summaryZh: string;
+  titleEn: string | null;
+  summaryEn: string | null;
+  reasonZh: string | null;
+  reasonEn: string | null;
+  itemType: string;
+  authorRole: string;
+  identityGuard: IdentityGuard;
+  /** Copy-field validation fell back to the original title/summary (marker name kept for storage). */
+  translationFallback?: { reason: string };
+}
+
+function validateMergedCopy(a: AnalyzeInputArticle, data: MergedOutput, fragments: HybridFragments, t: TranslateInput, structure: ReturnType<typeof normalizeStructure>): HybridCopy {
+  const rawItemType = asText(data.itemType);
+  const itemType = ITEM_TYPES_SET.has(rawItemType)
+    ? rawItemType
+    : String(data.subtype ?? "") === "实用攻略" ? "guide_tutorial" : ITEM_TYPE_BY_CATEGORY[structure.category ?? ""] ?? "industry_event";
+  const rawRole = asText(data.authorRole);
+  const authorRole = AUTHOR_ROLES.has(rawRole) ? rawRole : a.source.firstParty ? "principal" : "observer";
+  const fallback = (reason: string): HybridCopy => {
+    const copy = fallbackCopy(a, t, fragments.lead.text);
+    return { ...copy, reasonZh: null, reasonEn: null, itemType, authorRole, translationFallback: { reason } };
+  };
+  const titleZh = typeof data.titleZh === "string" ? collapseWhitespace(data.titleZh) : "";
+  const summaryZh = typeof data.summaryZh === "string" ? data.summaryZh.trim() : "";
+  const titleEn = typeof data.titleEn === "string" ? collapseWhitespace(data.titleEn) : "";
+  const summaryEn = typeof data.summaryEn === "string" ? data.summaryEn.trim() : "";
+  if (!titleZh) return fallback("标题缺失");
+  if (!HAN.test(titleZh)) return fallback("标题不含中文");
+  if (Array.from(titleZh).length > MAX_TITLE_ZH) return fallback("标题超过 200 字");
+  if (!summaryZh) return fallback("摘要缺失");
+  if (!HAN.test(summaryZh)) return fallback("摘要不含中文");
+  if (Array.from(summaryZh).length > 4000) return fallback("摘要超长");
+  if (!titleEn) return fallback("英文标题缺失");
+  if (Array.from(titleEn).length > 260) return fallback("英文标题超过 260 字符");
+  if (!summaryEn) return fallback("英文摘要缺失");
+  if (Array.from(summaryEn).length > 4000) return fallback("英文摘要超长");
+  const allowed = new Set(numberTokens(fragments.groundingText));
+  const invented = [...new Set([titleZh, summaryZh, titleEn, summaryEn].flatMap((text) => numberTokens(text)).filter((n) => !allowed.has(n)))];
+  if (invented.length) return fallback(`文案含输入中没有的数字：${invented.slice(0, 3).join("、")}`);
+  const copy = finalizeCopy(t, { titleZh, summaryZh, titleEn, summaryEn });
+  let finalSummary = copy.summaryZh;
+  if (finalSummary && Array.from(finalSummary).length > MAX_SUMMARY_ZH) {
+    finalSummary = Array.from(compactAnswerFirstSummary(finalSummary, MAX_SUMMARY_ZH)).slice(0, MAX_SUMMARY_ZH).join("");
+  }
+  if (finalSummary && Array.from(finalSummary).length > MAX_SUMMARY_ZH) return fallback("摘要超过 190 字");
+  if (copy.titleZh && Array.from(copy.titleZh).length > MAX_TITLE_ZH) return fallback("标题超过 200 字");
+  let reasonZh = asText(data.reasonZh) || null;
+  if (reasonZh && (!HAN.test(reasonZh) || Array.from(reasonZh).length > 400 || numberTokens(reasonZh).some((n) => !allowed.has(n)))) reasonZh = null;
+  let reasonEn = asText(data.reasonEn) || null;
+  if (reasonEn && (Array.from(reasonEn).length > 500 || numberTokens(reasonEn).some((n) => !allowed.has(n)))) reasonEn = null;
+  return {
+    titleZh: copy.titleZh,
+    summaryZh: finalSummary,
+    titleEn: copy.titleEn?.trim() || null,
+    summaryEn: copy.summaryEn?.trim() || null,
+    reasonZh,
+    reasonEn,
+    itemType,
+    authorRole,
+    identityGuard: copy.identityGuard,
+  };
+}
+
+/** Local wording repair for hybrid copy: keeps the result only when the guard and numbers stand. */
+function applyLocalWording(t: TranslateInput, copy: HybridCopy): HybridCopy {
+  if (!copy.titleZh || !copy.summaryZh) return copy;
+  const mended = mendWordingLocally({ titleZh: copy.titleZh, summaryZh: copy.summaryZh, reasonZh: copy.reasonZh });
+  if (mended.titleZh === copy.titleZh && mended.summaryZh === copy.summaryZh && mended.reasonZh === copy.reasonZh) return copy;
+  const guarded = finalizeCopy(t, {
+    titleZh: mended.titleZh,
+    summaryZh: mended.summaryZh,
+    ...(copy.titleEn ? { titleEn: copy.titleEn } : {}),
+    ...(copy.summaryEn ? { summaryEn: copy.summaryEn } : {}),
+  });
+  if (!guarded.titleZh || !guarded.summaryZh) return copy;
+  if (guarded.identityGuard?.outcome !== "pass") return copy;
+  if (Array.from(guarded.titleZh).length > MAX_TITLE_ZH || Array.from(guarded.summaryZh).length > MAX_SUMMARY_ZH) return copy;
+  const before = numberSignature([copy.titleZh, copy.summaryZh, copy.reasonZh, copy.titleEn, copy.summaryEn, copy.reasonEn]);
+  const after = numberSignature([guarded.titleZh, guarded.summaryZh, mended.reasonZh, copy.titleEn, copy.summaryEn, copy.reasonEn]);
+  if (before !== after) return copy;
+  return {
+    ...copy,
+    titleZh: guarded.titleZh,
+    summaryZh: guarded.summaryZh,
+    reasonZh: mended.reasonZh,
+    identityGuard: guarded.identityGuard ?? copy.identityGuard,
+  };
+}
+
 export interface AnalysisRun {
   contentBlocked?: boolean;
   /** Absent when there is nothing to judge yet: only a title, and no displayable original post. */
@@ -291,6 +519,8 @@ export interface AnalysisRun {
     itemType?: string;
     authorRole?: string;
     identityGuard?: IdentityGuard;
+    /** Copy validation fell back to the original title/summary in the hybrid engine. */
+    translationFallback?: { reason: string };
     receiptIds: number[];
     reused: boolean;
   } | null;
@@ -644,8 +874,86 @@ async function runRuleAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): Pro
   return { prefilter, scores, writing, structure };
 }
 
+/** The hybrid analysis: rule prefilter, then one merged model call for score, structure and copy. */
+async function runHybridAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun> {
+  checkAnalysisRunning();
+  if (awaitsMaterial(a)) return { prefilter: null, scores: null, writing: null, structure: null };
+  const rule = rulePrefilter(a);
+  const prefilter = { label: rule.label, reason: rule.reason, model: null, receiptId: null, reused: true };
+  if (rule.label === "BLOCK") return { prefilter, scores: null, writing: null, structure: null };
+  const threshold = selectionThreshold(a.source);
+  const fragments = buildHybridFragments(a);
+  const route = await modelRoute("merged");
+  const request = {
+    ...route,
+    purpose: "merged_article",
+    subject: subjectOf(a),
+    promptVersion: MERGED_PROMPT_VERSION,
+    system: MERGED_SYSTEM,
+    user: fragments.user,
+    schema: MergedSchema,
+    temperature: 0.2,
+    maxTokens: 8192,
+    timeoutMs: 180_000,
+    attemptTag: tagged(opts.attemptTag, "merged"),
+  };
+  await checkSavedAnalysis(subjectOf(a), [request], opts.onAnswer);
+  checkAnalysisRunning();
+  const res = await chatJson(request);
+  opts.onAnswer?.(res.receiptId);
+  const data = res.data;
+  const structureRaw = StructureSchema.parse({
+    scope: data.scope, category: data.category, subtype: data.subtype, platforms: data.platforms, topics: data.topics,
+    tags: data.tags, subjects: data.subjects, fact: data.fact,
+  });
+  const structure = {
+    ...normalizeStructure(structureRaw, a, { visible: fragments.visible, originals: fragments.originals }),
+    model: res.model, receiptId: res.receiptId, reused: res.reused,
+  };
+  const scores: AnalysisRun["scores"] = threshold === null ? null : {
+    model: res.model, threshold, values: [data.attentionScore], receiptIds: [res.receiptId], reused: res.reused,
+  };
+  const original = originalPostCopy(a.xPost, a.url);
+  const t = translateInputOf(a);
+  const identityInput = hybridIdentityInput(a, fragments);
+  const short = isShortTweetInput(t);
+  const main = collapseWhitespace(t.mainText || t.title);
+  const rawItemType = asText(data.itemType);
+  const derivedItemType = ITEM_TYPES_SET.has(rawItemType)
+    ? rawItemType
+    : String(data.subtype ?? "") === "实用攻略" ? "guide_tutorial" : ITEM_TYPE_BY_CATEGORY[structure.category ?? ""] ?? "industry_event";
+  const rawRole = asText(data.authorRole);
+  const derivedRole = AUTHOR_ROLES.has(rawRole) ? rawRole : a.source.firstParty ? "principal" : "observer";
+  let writing: NonNullable<AnalysisRun["writing"]>;
+  if (original) {
+    writing = { kind: "verbatim", model: null, titleZh: original.title, summaryZh: original.summary ?? "", reasonZh: null, receiptIds: [], reused: res.reused };
+  } else if (short && !needsShortTweetTranslation(main)) {
+    writing = {
+      kind: "verbatim", model: null, titleZh: main, summaryZh: main, reasonZh: null,
+      titleEn: null, summaryEn: null, reasonEn: null, itemType: derivedItemType, authorRole: derivedRole, receiptIds: [], reused: res.reused,
+    };
+  } else {
+    const validated = validateMergedCopy(a, data, fragments, identityInput, structure);
+    if (validated.translationFallback) {
+      console.error(JSON.stringify({
+        level: "warn", msg: "hybrid analysis copy validation fallback", articleId: a.id, revision: a.revision, reason: validated.translationFallback.reason,
+      }));
+    }
+    const copy = validated.translationFallback ? validated : applyLocalWording(identityInput, validated);
+    writing = {
+      kind: "understand", model: res.model, titleZh: copy.titleZh, summaryZh: copy.summaryZh, reasonZh: copy.reasonZh,
+      titleEn: copy.titleEn, summaryEn: copy.summaryEn, reasonEn: copy.reasonEn,
+      itemType: copy.itemType, authorRole: copy.authorRole, identityGuard: copy.identityGuard,
+      ...(copy.translationFallback ? { translationFallback: copy.translationFallback } : {}),
+      receiptIds: [], reused: res.reused,
+    };
+  }
+  return { prefilter, scores, writing, structure };
+}
+
 /** Runs the steps on the material as it is (or reuses their receipts) without writing business results. */
 export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun> {
+  if (usesHybridPipeline()) return runHybridAnalysis(a, opts);
   if (!usesModelPipeline()) return runRuleAnalysis(a, opts);
   checkAnalysisRunning();
   // Missing article text waits for a later revision, before any paid step; displayable original posts keep their judgement.
@@ -757,10 +1065,10 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
     return { contentBlocked: true, prefilter: null, scores: null, writing: null, structure: null };
   });
   const out = normalizeAnalysis(run);
-  const receiptIds = run.contentBlocked ? partial : [
+  const receiptIds = run.contentBlocked ? partial : [...new Set([
     ...(run.prefilter?.receiptId != null ? [run.prefilter.receiptId] : []), ...(run.scores?.receiptIds ?? []), ...(run.writing?.receiptIds ?? []),
     ...(run.structure?.receiptId != null ? [run.structure.receiptId] : []),
-  ];
+  ])];
   const w = run.writing;
   const detail = {
     ...(run.contentBlocked ? { contentBlocked: true } : {}),
@@ -768,20 +1076,23 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
     scores: out.scores, scoreModel: out.scoreModel, threshold: out.threshold, ...(out.scoreRefused ? { scoreRefused: true } : {}),
     ...(w ? { writer: w.kind, writerModel: w.model, itemType: w.itemType ?? null, authorRole: w.authorRole ?? null } : {}),
     ...(w?.identityGuard?.outcome === "fallback" ? { identityGuard: w.identityGuard } : {}),
+    ...(w?.translationFallback ? { translationFallback: w.translationFallback } : {}),
     scope: out.scope, fact: out.fact,
   };
   const committed = await sql.begin(async (tx) => {
     const [current] = await tx<{ revision: number }[]>`SELECT revision FROM articles WHERE id = ${articleId} FOR UPDATE`;
     const stale = !current || current.revision !== input.revision;
     const evidence = stale && run.contentBlocked ? { ...detail, stale: true } : detail;
-    const origin = usesModelPipeline() ? "model" : "rule";
-    const model = usesModelPipeline()
-      ? (w?.model ?? run.prefilter?.model ?? run.structure?.model ?? null)
+    const hybrid = usesHybridPipeline();
+    const origin = usesModelPipeline() || hybrid ? "model" : "rule";
+    const model = usesModelPipeline() || hybrid
+      ? (w?.model ?? run.prefilter?.model ?? run.structure?.model ?? out.scoreModel ?? null)
       : (out.scoreModel ?? null);
+    const promptVersionUsed = hybrid ? MERGED_PROMPT_VERSION : ANALYZE_PROMPT_VERSION;
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags,
         subjects, title_zh, summary_zh, reason_zh, title_en, summary_en, reason_en, score, selected, output)
-      VALUES (${articleId}, ${input.revision}, ${origin}, ${model}, ${ANALYZE_PROMPT_VERSION}, ${receiptIds},
+      VALUES (${articleId}, ${input.revision}, ${origin}, ${model}, ${promptVersionUsed}, ${receiptIds},
         ${out.relevance}, ${out.category}, ${out.tags}, ${out.subjects}, ${out.titleZh}, ${out.summaryZh}, ${out.reasonZh},
         ${out.titleEn}, ${out.summaryEn}, ${out.reasonEn}, ${out.score}, ${out.selected}, ${tx.json(evidence as never)})
       RETURNING id`;

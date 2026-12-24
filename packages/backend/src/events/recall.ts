@@ -1,7 +1,6 @@
 // Candidate recall for grouping (group.ts): the reports of the last RECALL_DAYS days that belong to a
-// live fact, compared with the report being decided by the same title-and-summary embedding on both
-// sides (without an embedding key, by their shared character bigrams), plus the same URL and the X
-// post it replies to or quotes. A membership counts as evidence only when its report is not a
+// live fact, compared with the report being decided by their shared character bigrams (lexical
+// similarity), plus the same URL and the X post it replies to or quotes. A membership counts as evidence only when its report is not a
 // composite or explicitly withdrawn (groupingEvidenceCondition). Selected reports are reading context
 // for READING_DAYS: a reader who saw a launch in 精选 still knows it when its maker introduces it again.
 // A discussion post is also compared with the posts already attached to a fact that still count for
@@ -9,9 +8,8 @@
 // they paraphrase its reports.
 import { sql } from "../db.ts";
 import { beijingDate } from "@gamesnews/contracts/time";
-import { sha256 } from "../lib/ids.ts";
-import { embeddingsAvailable, ensureEmbeddings } from "../providers/embeddings.ts";
 import { GROUP_BODY_CHARS, lexicalSimilarity, reportText, signalText, type CandidateView, type ReportView, type ReadingContext } from "./relate.ts";
+import { usesHybridPipeline } from "../editorial/engine.ts";
 import { groupingEvidenceCondition, ownFactEvidenceCondition, seatedCondition, selectedCondition } from "../publication/scope.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity, type RepresentativeRow } from "../publication/representative.ts";
 
@@ -115,87 +113,22 @@ async function postTexts(ids: string[]): Promise<Map<string, string>> {
   return new Map(rows.map((r) => [r.id, signalText(r)]));
 }
 
-// Vectors of the recall window stay in the worker process; only new or changed texts are embedded
-// (and stored) again. Grouping is serial, so one process holds the whole window. They are kept as
-// Float32Array, the precision the embeddings table stores (real[]), so a vector straight from the
-// provider and the same vector read back later give the same cosine.
-const vectorCache = new Map<string, { hash: string; vector: Float32Array; revision?: number }>();
-
-export async function vectorsFor(items: Array<{ id: string; text: string; revision?: number }>): Promise<Map<string, Float32Array>> {
-  const out = new Map<string, Float32Array>();
-  const missing: Array<{ id: string; text: string; hash: string; revision?: number }> = [];
-  for (const it of items) {
-    const hash = sha256(it.text);
-    const cached = vectorCache.get(it.id);
-    if (cached && cached.hash === hash) {
-      if (it.revision !== undefined) cached.revision = it.revision;
-      out.set(it.id, cached.vector);
-    } else missing.push({ ...it, hash });
-  }
-  if (missing.length) {
-    const got = await ensureEmbeddings(missing.map((m) => ({ id: m.id, text: m.text })));
-    for (const m of missing) {
-      const v = got.get(m.id);
-      if (!v) continue;
-      const vector = Float32Array.from(v);
-      vectorCache.set(m.id, { hash: m.hash, vector, revision: m.revision });
-      out.set(m.id, vector);
-    }
-  }
-  if (vectorCache.size > 30_000) vectorCache.clear();
-  return out;
-}
-
-export function cosine32(a: Float32Array, b: Float32Array): number {
-  // Vectors of different sizes (EMBEDDING_DIMS changed, or left to the provider) are not comparable.
-  if (a.length !== b.length) return 0;
-  let dot = 0, na = 0, nb = 0;
-  for (let i = 0; i < a.length; i++) {
-    dot += a[i]! * b[i]!;
-    na += a[i]! * a[i]!;
-    nb += b[i]! * b[i]!;
-  }
-  return na && nb ? dot / Math.sqrt(na * nb) : 0;
-}
-
 /** The lexical fallback's bar: shared bigrams are not on the cosine scale, so it has its own. */
 const LEXICAL_MIN = 0.25;
 
-/** Both identity candidates and reading context use the same stored vectors (or the lexical fallback). */
-async function similarReports(queryId: string, queryText: string, pool: Array<{ article_id: string; revision?: number }>, minScore: number,
+/**
+ * Both identity candidates and reading context use the lexical fallback (no paid embedding path).
+ * The old model engine keeps its fixed lexical bar (LEXICAL_MIN, ignoring cosine thresholds); hybrid
+ * applies its own caller thresholds on the lexical scale. Rules grouping does not use this recall.
+ */
+async function similarReports(_queryId: string, queryText: string, pool: Array<{ article_id: string; revision?: number }>, minScore: number,
   texts: (ids: string[]) => Promise<Map<string, string>> = reportTexts): Promise<Map<string, number>> {
   const scores = new Map<string, number>();
-  if (pool.length && !embeddingsAvailable()) {
-    for (const [id, text] of await texts([...new Set(pool.map((r) => r.article_id))])) {
-      const s = lexicalSimilarity(queryText, text);
-      if (s >= LEXICAL_MIN) scores.set(id, s);
-    }
-    return scores;
-  }
-  if (pool.length) {
-    // Publication revisions invalidate changed reports without fetching every cached text. The
-    // text hash still avoids paying again when a revision changed only non-text public fields.
-    const ids = [...new Set(pool.map((r) => r.article_id))];
-    const revisions = new Map(pool.map((r) => [r.article_id, r.revision]));
-    // Keep this call's hits even if loading new vectors clears the process cache.
-    const cached = new Map<string, Float32Array>();
-    const uncached = ids.filter((id) => {
-      const hit = vectorCache.get(id);
-      if (!hit || hit.revision !== revisions.get(id)) return true;
-      cached.set(id, hit.vector);
-      return false;
-    });
-    const uncachedTexts = await texts(uncached);
-    const fresh = await vectorsFor([{ id: queryId, text: queryText }, ...uncached.map((id) => ({ id, text: uncachedTexts.get(id) ?? "", revision: revisions.get(id) })).filter((x) => x.text)]);
-    const mine = fresh.get(queryId);
-    if (mine) {
-      for (const r of pool) {
-        const v = fresh.get(r.article_id) ?? cached.get(r.article_id);
-        if (!v) continue;
-        const s = cosine32(mine, v);
-        if (s >= minScore) scores.set(r.article_id, s);
-      }
-    }
+  if (!pool.length) return scores;
+  const threshold = usesHybridPipeline() ? Math.max(LEXICAL_MIN, minScore) : LEXICAL_MIN;
+  for (const [id, text] of await texts([...new Set(pool.map((r) => r.article_id))])) {
+    const s = lexicalSimilarity(queryText, text);
+    if (s >= threshold) scores.set(id, s);
   }
   return scores;
 }
@@ -312,7 +245,7 @@ export async function candidateViews(recalled: Recalled[]): Promise<CandidateVie
 /** How far from a report a card still tells a reader the same news. A late report is compared around its own date. */
 export const CARD_DAYS = 7;
 
-export type CardRow = ReportView & { article_id: string; revision: number; source_id: string; fact_id: number | null; story_id: number | null; score: number };
+export type CardRow = ReportView & { article_id: string; revision: number; source_id: string; fact_id: number | null; story_id: number | null; score: number; title_en?: string | null; summary_en?: string | null };
 
 /** The cards around `at`, closest first: every card a reader sees, with or without a fact (cards.ts). */
 export async function recallCards(queryId: string, queryText: string, at: Date, ownFact: number | null, sources: { skip?: string[]; only?: string[] }, minScore: number, top: number): Promise<CardRow[]> {

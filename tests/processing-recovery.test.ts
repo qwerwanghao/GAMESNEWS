@@ -141,7 +141,7 @@ test("a manual re-evaluation survives extraction, a lost job, and receipt releas
 test("an already released receipt wakes its failed grouping job once, with the original parameters", async () => {
   const id = await article("grouping");
   const [receipt] = await sql<{ id: number }[]>`INSERT INTO receipts (logical_key,service,purpose,subject,status)
-    VALUES (${`embedding-${T}`},'dashscope','embedding',${`article:${id}`},'unknown') RETURNING id`;
+    VALUES (${`group-receipt-${T}`},'deepseek','group_article',${`article:${id}`},'unknown') RETURNING id`;
   const data = { articleId: id, signalOnly: true };
   // Queued and run a minute ago, its receipt released by the admin half a minute ago; the woken job runs now. Stamps
   // made milliseconds apart would trade places when the VM's clock steps back (on the CI VMs by as much as 0.4 s).

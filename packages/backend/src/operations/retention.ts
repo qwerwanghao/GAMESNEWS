@@ -1,6 +1,10 @@
 // Daily housekeeping: expired leases, old run history, feedback screenshots left behind and derived caches,
 // and the site's modules' own periods (their server.ts retention). Paid receipts and their raw responses are
 // kept: they stop a request being paid for twice and are the record for reviewing a result.
+// Retired full-text translation and paid embedding writers no longer run; Phase 1 keeps their stored state
+// in place (no schema migration): translation_attempts (article_id, revision, attempts, outcome, reason,
+// updated_at), the legacy quote_translations.text_hash/origin metadata, and embeddings.ref_id/text_hash/vector
+// rows. Public readers still use quote_translations.text_zh.
 import { readdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.ts";

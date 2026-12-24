@@ -157,7 +157,7 @@ docker compose run --rm setup && docker compose up -d
 
 #### 读者反馈由 worker 转发
 
-API 保存反馈和附件后返回反馈编号。启用内部飞书推送时，worker 每分钟扫描待处理反馈，先筛选再转发。发送或上传失败后至少等十分钟再试，重试持续到提交满七天。setup 通过 `0129_feedback_forward_failed_at.sql` 添加可空的失败时间列。升级前已等待转发的反馈会在 worker 恢复后继续处理。
+API 保存反馈和附件后返回反馈编号。启用内部飞书推送时，worker 每分钟扫描待处理反馈并转发。发送或上传失败后至少等十分钟再试，重试持续到提交满七天。setup 通过 `0129_feedback_forward_failed_at.sql` 添加可空的失败时间列。升级前已等待转发的反馈会在 worker 恢复后继续处理。
 
 #### 精选校准、Steam 官方 `-100%` 限免与分享图字体/内链优化（2026 年 11 月 25 日）
 
@@ -431,7 +431,11 @@ docker compose logs -f --tail 100 api worker web
 
 ## 花多少钱
 
-- **模型**：默认规则管线只对需要评分的新资料调用一次精简的精选评分（`GAMESNEWS_PIPELINE_ENGINE` 未设或为 `rules`）：预筛、结构化、标题摘要、归组/去重和事件综述都由确定性代码完成，不调用模型；中文来源在英文页面、英文 RSS 与英文 API 中也回退显示中文原标题/导语（`titleEn`/`summaryEn` 为空，不调用翻译模型）；周报月报总述与精选全文翻译仍按旧配置按需调用（默认生产本批翻译 0 次）。设为 `model` 可回退旧的模型管线（预筛、结构化、理解/摘要、归组、综述都走模型），用于回滚或评测对比；回退后 token 用量会回到较高水位。`GAMESNEWS_PIPELINE_ENGINE` 已加入 `docker-compose.yml` 的 `backend-env` 白名单；改 `.env` 后必须重建容器才生效（restart 不刷新环境变量），例如回退：`docker compose up --no-start --no-deps --force-recreate --no-build worker`，再启动 worker（或等允许窗口/守卫启动），恢复规则模式同理。日报按规则编排，不调用模型。后台“模型与评测”页能看到每一步的调用次数和输入输出 token 数。
+- **模型**：`GAMESNEWS_PIPELINE_ENGINE` 在运行时读取；已加入 `docker-compose.yml` 的 `backend-env` 白名单，改 `.env` 后必须重建容器才生效（restart 不刷新环境变量），例如切换/回退：`docker compose up --no-start --no-deps --force-recreate --no-build worker`，再启动 worker（或等允许窗口/守卫启动）。
+  - **默认 `rules`（未设置、`rules` 或其他值）**：行为不变。只对需要评分的新资料调用一次精简的精选评分（评分输入只保留标题、发布时间与正文前 1200 字）；预筛、结构化、标题摘要、归组/去重和事件综述都由确定性代码完成，不调用模型；中文来源在英文页面、英文 RSS 与英文 API 中也回退显示中文原标题/导语（`titleEn`/`summaryEn` 为空）；周报月报总述仍按旧配置按需调用，日报按规则编排。全文翻译已下线。
+  - **`hybrid` 合并分析**：规则预筛（`BLOCK` 不调用模型）后，每篇资料只发起一次合并模型调用（`merged_article`，`MERGED_MODEL`，新 prompt `merged-analysis.md`，`maxTokens=8192`），一次产出评分、分类/标签/主体/事实结构与中英文标题摘要理由。**输入只发送**：标题 + 导语（正文开头，最多 2 段、≤500 字，首段过短时顺延下一段，按句末截断；无正文或 `body_status=unconfirmed` 用订阅摘要 `excerpt`）+ 文末片段（正文末尾 200–250 字，明确标注可能含日期/条件）+ X 原帖/引用帖文字；**不发送**正文全文、首图/图片（纯文本、不使用视觉能力）、发布时间、来源、作者、原文链接。旧 `model` 管线的 structure/understand 读全文，且模型声明 `vision` 且生产启用视觉时 understand 会发首图，这是 `hybrid` 的已知取舍（长文中段细节可能漏检）。文案类字段校验失败（缺失/非中文/超长/数字不来自所发片段等）按方案 A 回退保留原标题与原始摘要/原文，在 `analyses.output.translationFallback` 标记、写 warn 日志，并产生 `analysis.translationFallback`（`later` 级别，进入每日摘要，不即时推送）告警；事实证据/条件只允许逐字引用所发片段，身份守卫只允许所发片段中出现的主体。措辞修正改用本地确定性规则（不调用 `mend_wording`）；X 中文短帖/纯链接原帖保留 verbatim 文案（仍发起合并调用取得评分/结构）。归组保留 `group_article` 与 `group_signal` 模型调用，召回使用词面相似度 `max(0.25, 调用方阈值)`；`hybrid` 下不调用 `group_review`/`group_fact_review`/`group_story`/`group_story_review`/`group_card`/`group_card_review`：<0.85 合并保守跳过、重复事实与双根故事不合并；卡片判重改为中英双语规则 `max(ruleTextSimilarity(zh), ruleTextSimilarity(en))`（阈值 0.84，标题+摘要），不使用 embedding；事件综述单报道与多报道都调用模型。未验证项：合并输入不含全文/首图/时间/来源/作者，`maxTokens=8192` 的成功率与成本、新 prompt 的质量尚未真实模型 A/B。
+  - **`model` 回退已批准变化**：旧模型管线仍保留 prefilter、score、structure、understand/summarize、`group_article`/`group_signal`、旧 `group_review`/`group_fact_review`/`group_story`/`group_story_review`/`group_card`/`group_card_review` 与旧综述逻辑（单报道确定性、多报道模型），但**付费向量召回已下线**：即使配置 embedding key 也不再调用；`model` 引擎的召回使用旧无 key 的词面回退（阈值固定 0.25），无引用关系的讨论帖直接 `signal-unmatched`、`rematchSignals` 返回 0、不调用 `group_signal`。全文翻译（`translate_body`/`translate_quoted` 及 worker 定时任务/提示词）与反馈噪音模型判断（`judge_feedback`）已删除，反馈转发配置开关保留；旧译文数据仍可由公开读取路径显示，历史表结构在本 Phase 1 保留（不做 DB 迁移）。
+  - `hybrid` 的已知降级/未验证项详见 [精选与校准](selection.md#管线模式rules--hybrid--model)。后台“模型与评测”页能看到每一步的调用次数和输入输出 token 数。
 - **付费采集**（X、公众号、Jina）：按请求计费，默认不启用，填了 key 才会用。
 - 所有付费服务都有每分钟、每小时、每天的调用上限（后台“设置 → 付费请求上限”），超过就暂停，不会一夜之间刷爆账单。填 0 表示立即停用这个服务。
 

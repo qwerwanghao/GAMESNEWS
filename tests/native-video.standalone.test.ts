@@ -6,7 +6,6 @@ import * as cheerio from "cheerio";
 import { readable } from "@gamesnews/backend/content/extract";
 import { sanitizeBody } from "@gamesnews/backend/content/sanitize";
 import { bodyToMarkdown, markdownBody } from "@gamesnews/backend/content/markdown";
-import { shield, unshield } from "@gamesnews/backend/editorial/translate";
 import { proxyBodyImages } from "@gamesnews/backend/media/imgproxy";
 import { stripTags } from "@gamesnews/backend/lib/text";
 
@@ -87,15 +86,13 @@ test("a rejected poster never leaves an empty web or RSS player or hides its fal
   }
 });
 
-test("translation, Markdown and public image outputs retain cleaned video candidates", () => {
+test("Markdown and public image outputs retain cleaned video candidates", () => {
   const html = sanitizeBody(`<p>Before.</p>${video}<video><source data-src="/clip.webm?token=webm&amp;quality=high" type="video/webm"><source src="/clip.mp4?token=mp4&amp;quality=high" type="video/mp4"></video><p>After.</p>`, base);
   const expectedSources = [
     ["https://publisher.example/clip.webm?token=webm&quality=high", "video/webm"],
     ["https://publisher.example/clip.mp4?token=mp4&quality=high", "video/mp4"],
   ];
   const sources = ($: cheerio.CheerioAPI) => $("video").eq(1).children("source").toArray().map((el) => [$(el).attr("src"), $(el).attr("type")]);
-  const protectedBody = shield(html);
-  assert.equal(sanitizeBody(unshield(protectedBody.html, protectedBody)!, base), html);
   const markdown = bodyToMarkdown(html, base);
   const restored = cheerio.load(markdownBody(markdown, base));
   assert.equal(restored("video").length, 2);

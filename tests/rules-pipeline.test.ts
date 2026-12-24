@@ -13,7 +13,7 @@ import { composeStoryDigest, multiReportDigest } from "@gamesnews/backend/events
 import { ruleTextSimilarity, symmetricBigramSimilarity } from "@gamesnews/backend/events/relate";
 import { loadStoryDetail } from "@gamesnews/backend/publication/stories";
 import { loadItemDetail } from "@gamesnews/backend/publication/detail";
-import { pipelineEngine, usesModelPipeline } from "@gamesnews/backend/editorial/engine";
+import { pipelineEngine, usesHybridPipeline, usesModelPipeline } from "@gamesnews/backend/editorial/engine";
 import { stopBoss } from "@gamesnews/backend/jobs/queue";
 import type { DigestReport } from "@gamesnews/backend/publication/story-evidence";
 import { analysisStep } from "./analysis-steps.ts";
@@ -81,8 +81,14 @@ test("rules: engine switch is passed into backend containers and toggles rules/m
   try {
     process.env.GAMESNEWS_PIPELINE_ENGINE = "model";
     assert.equal(usesModelPipeline(), true);
+    assert.equal(usesHybridPipeline(), false);
+    process.env.GAMESNEWS_PIPELINE_ENGINE = "hybrid";
+    assert.equal(pipelineEngine(), "hybrid");
+    assert.equal(usesHybridPipeline(), true);
+    assert.equal(usesModelPipeline(), false);
     process.env.GAMESNEWS_PIPELINE_ENGINE = "rules";
     assert.equal(usesModelPipeline(), false);
+    assert.equal(usesHybridPipeline(), false);
     delete process.env.GAMESNEWS_PIPELINE_ENGINE;
     assert.equal(pipelineEngine(), "rules");
   } finally {

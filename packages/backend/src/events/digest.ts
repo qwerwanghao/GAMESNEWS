@@ -8,7 +8,7 @@ import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
 import { digestFactEvidence, digestInputsHash, digestReports, type DigestReport } from "../publication/story-evidence.ts";
 import { promptText, promptVersion } from "../editorial/prompts.ts";
-import { usesModelPipeline } from "../editorial/engine.ts";
+import { pipelineEngine } from "../editorial/engine.ts";
 
 export const DIGEST_PROMPT_VERSION = promptVersion("story-digest");
 
@@ -112,11 +112,13 @@ export async function composeStoryDigest(storyId: number, opts: { rewrite?: bool
   // evidence reuses that digest through the normal version/input checks, without another model call.
   // The rule pipeline assembles every digest from its public reports; the model pipeline keeps
   // the deterministic single-report copy and calls the model only for multi-report stories.
+  // Hybrid calls the model for single- and multi-report stories alike (the old model-pipeline behavior).
+  const engine = pipelineEngine();
   const res = !opts.rewrite && last?.inputs_hash === inputsHash
     ? { data: { title: "", digest: last.digest, titleEn: "", digestEn: last.digest_en ?? "" }, receiptId: last.receipt_id }
-    : !usesModelPipeline()
+    : engine === "rules"
       ? { data: multiReportDigest(story.title, reports), receiptId: null }
-      : reports.length === 1
+      : engine === "model" && reports.length === 1
         ? { data: singleReportDigest(story.title, reports[0]!), receiptId: null }
         : await chatJson({
           model: await modelFor("digest"), purpose: "story_digest", subject: `story:${storyId}@${ids.length}`, promptVersion: DIGEST_PROMPT_VERSION,

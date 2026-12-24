@@ -2,7 +2,7 @@
 // revision keeps its membership without asking the model; an explicit regroup drops the automatic
 // membership at once and decides again; a story's root is its earliest fact that still holds reports;
 // two stories a report ties together merge only when both models see one story in their roots.
-import { embeddingsStub, gate, stub, tag } from "./setup.ts";
+import { gate, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -47,15 +47,14 @@ for (const name of ["DEEPSEEK", "XIAOMI_MIMO"]) {
   process.env[`${name}_BASE_URL`] = `${provider.url}/v1`;
   process.env[`${name}_API_KEY`] = "test-key";
 }
-const embeddings = await embeddingsStub();
 
 let storyId: number;
 let factId: number;
 
 /**
- * A text that shares no character with any other report of the run: the embeddings stub compares
- * character pairs, and sixteen random capitals shared enough pairs with an earlier test's report now
- * and then to be recalled. CJK Extension A, which no fixed text here uses, each character drawn once.
+ * A text that shares no character with any other report of the run: lexical recall compares character
+ * pairs, and sixteen random capitals shared enough pairs with an earlier test's report now and then
+ * to be recalled. CJK Extension A, which no fixed text here uses, each character drawn once.
  */
 const drawn = new Set<number>();
 function randomText() {
@@ -97,7 +96,6 @@ before(async () => {
 });
 after(async () => {
   await provider.close();
-  await embeddings.close();
   await stopBoss();
   await closeDb();
 });
@@ -416,21 +414,30 @@ test("detaching a discussion post removes its signal even though it has no fact 
 
 test("a manual detach during a discussion judgement wins just as it does for an editorial report", async () => {
   // The post shares most of a story's wording: recalled, but not close enough to attach without a judgement.
-  const text = randomText() + randomText();
-  await storyWithRoot(text, "signal-race-root");
-  const reaction = text.slice(0, 26) + randomText().slice(0, 6);
-  const source = `${SOURCE}-discussion-race`;
-  await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES (${source},'Discussion race','rss','T2','hot_signal')`;
-  const { articleId } = await upsertMaterial({ sourceId: source, url: `https://example.org/${source}`, title: reaction,
-    publishedAt: new Date(), bodyText: reaction, bodyStatus: "ok", via: "fetch" });
-  hold = gate(); asked = gate();
-  const pending = groupArticle(articleId, { signalOnly: true });
-  await Promise.race([asked.promise, pending.then(() => assert.fail("expected a signal judgement"))]);
+  // The model engine has no lexical signal recall without embeddings, so run this judgement race under hybrid.
+  const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
+  process.env.GAMESNEWS_PIPELINE_ENGINE = "hybrid";
   try {
-    await detachFromFact(articleId, "unrelated reaction", "test-editor");
-  } finally { hold.open(); }
-  assert.equal((await pending).verdict, "manual");
-  assert.equal((await sql`SELECT 1 FROM story_signals WHERE article_id = ${articleId}`).length, 0);
+    const text = randomText() + randomText();
+    await storyWithRoot(text, "signal-race-root");
+    const reaction = text.slice(0, 26) + randomText().slice(0, 6);
+    const source = `${SOURCE}-discussion-race`;
+    await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES (${source},'Discussion race','rss','T2','hot_signal')`;
+    const { articleId } = await upsertMaterial({ sourceId: source, url: `https://example.org/${source}`, title: reaction,
+      publishedAt: new Date(), bodyText: reaction, bodyStatus: "ok", via: "fetch" });
+    hold = gate(); asked = gate();
+    const pending = groupArticle(articleId, { signalOnly: true });
+    await Promise.race([asked.promise, pending.then(() => assert.fail("expected a signal judgement"))]);
+    try {
+      await detachFromFact(articleId, "unrelated reaction", "test-editor");
+    } finally { hold.open(); }
+    assert.equal((await pending).verdict, "manual");
+    assert.equal((await sql`SELECT 1 FROM story_signals WHERE article_id = ${articleId}`).length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.GAMESNEWS_PIPELINE_ENGINE;
+    else process.env.GAMESNEWS_PIPELINE_ENGINE = previous;
+    hold.open();
+  }
 });
 
 // Facts store date-only input at Beijing midnight: a UTC conversion must not shift it a day back,

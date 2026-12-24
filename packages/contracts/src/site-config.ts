@@ -5,7 +5,7 @@
  * a request whose service has no row is refused instead of sent unlimited. A named model preset names
  * its own service in the site's models.ts, and a module names its paid services in its server.ts.
  */
-export const PAID_SERVICES = ["llm", "embedding", "jina", "socialdata", "dajiala"] as const;
+export const PAID_SERVICES = ["llm", "jina", "socialdata", "dajiala"] as const;
 export interface ModelPreset {
   service: string;
   model: string;
