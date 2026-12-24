@@ -1,5 +1,6 @@
 """Read public metadata only. Never retry the push or expose response text."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -16,12 +17,26 @@ match = re.match(rb"curl (\d+)\.(\d+)\.", version.stdout)
 if version.returncode or not match or tuple(map(int, match.groups())) < (7, 84):
     sys.exit("Repository metadata requires curl 7.84 or later")
 
+token = os.environ.get("GITHUB_TOKEN", "")
+auth_args = []
+auth_input = None
+auth_env = None
+if token:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", token):
+        sys.exit("Invalid GITHUB_TOKEN")
+    # Pass the token through curl's stdin config so it never appears in argv, logs, or errors,
+    # and keep it out of curl's environment.
+    auth_args = ["--config", "-"]
+    auth_input = f'header = "Authorization: Bearer {token}"\n'.encode()
+    auth_env = {key: value for key, value in os.environ.items() if key != "GITHUB_TOKEN"}
+
 for attempt in (1, 2):
     result = subprocess.run([
         "curl", "--disable", "--proto", "=https", "--silent", "--max-time", "10", "--max-filesize", "1048576",
         "--write-out", "\\n%{http_code}\\n%header{retry-after}\\n%header{x-ratelimit-remaining}",
+        *auth_args,
         f"https://api.github.com/repos/{repo}",
-    ], capture_output=True)
+    ], input=auth_input, env=auth_env, capture_output=True)
     if result.returncode:
         reason = f"curl={result.returncode}"
         delay = 2 if result.returncode in (6, 7, 18, 28, 52, 55, 56) else None

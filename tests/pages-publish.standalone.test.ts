@@ -781,11 +781,15 @@ set -euo pipefail
 if [[ $2 == --version ]]; then echo 'curl 8.0.0'; exit; fi
 args=("$@")
 [[ ${"$"}{args[-1]} == https://api.github.com/repos/example/test ]]
+[[ " ${"$"}{args[*]} " != *fixture-pages-token* ]]
+[[ " ${"$"}{args[*]} " == *" --config - "* ]]
+grep -qxF 'header = "Authorization: Bearer fixture-pages-token"' <<< "$(cat)"
 printf '{"size":1}\n200\n\n'
 CURL
 chmod +x "$fixture/bin/git" "$fixture/bin/docker" "$fixture/bin/curl"
 export PATH="$fixture/bin:$PATH"
 export HOME="$fixture/home"
+export GITHUB_TOKEN=fixture-pages-token
 export GAMESNEWS_PAGES_REPO=example/test GAMESNEWS_PAGES_URL=https://example.invalid/
 export GAMESNEWS_PAGES_KEY=unused GAMESNEWS_PAGES_KNOWN_HOSTS=unused GAMESNEWS_PAGES_AUTHOR_EMAIL=test@example.invalid
 
@@ -2207,5 +2211,55 @@ printf '%s' "$line" | tr '|' '\\n'
     }
     await writeFile(curl, "#!/bin/sh\necho 'curl 7.83.1'\n");
     assert.match(invoke("1").stderr, /requires curl/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("repository preflight authenticates with GITHUB_TOKEN through stdin only and stays anonymous without it", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "pages-auth-"));
+  try {
+    const curl = path.join(dir, "curl");
+    await writeFile(curl, `#!/bin/sh
+if [ "$2" = "--version" ]; then echo 'curl 8.0.0'; exit; fi
+[ -z "\${GITHUB_TOKEN:-}" ] || exit 8
+printf '%s\\n' "$@" > argv
+has_config=0
+prev=
+for arg in "$@"; do
+  if [ "$prev" = "--config" ]; then
+    [ "$arg" = "-" ] || exit 9
+    cat > config
+    has_config=1
+  fi
+  prev=$arg
+done
+[ "$has_config" = 1 ] || : > config
+printf '{"size":123}\\n200\\n\\n'
+`, { mode: 0o755 });
+    const invoke = (token?: string) => spawnSync("python3", [path.resolve("deploy/pages/repository-size.py"), "example/test", "1"], {
+      cwd: dir, env: token === undefined ? { PATH: dir + ":/usr/bin:/bin" } : { PATH: dir + ":/usr/bin:/bin", GITHUB_TOKEN: token }, encoding: "utf8",
+    });
+    const token = "ghp_fixtureSecretToken123";
+    let run = invoke(token);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim(), "123");
+    const argv = await readFile(path.join(dir, "argv"), "utf8");
+    assert.match(argv, /^--config$/m);
+    assert.doesNotMatch(argv, new RegExp(token));
+    assert.doesNotMatch(run.stdout + run.stderr, new RegExp(token));
+    assert.match(await readFile(path.join(dir, "config"), "utf8"), new RegExp(`^header = "Authorization: Bearer ${token}"$`, "m"));
+
+    for (const anonymous of [undefined, ""]) {
+      run = invoke(anonymous);
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stdout.trim(), "123");
+      assert.doesNotMatch(await readFile(path.join(dir, "argv"), "utf8"), /--config/);
+      assert.equal(await readFile(path.join(dir, "config"), "utf8"), "");
+    }
+
+    const bad = 'ghp_bad"token\nx';
+    run = invoke(bad);
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /Invalid GITHUB_TOKEN/);
+    assert.doesNotMatch(run.stdout + run.stderr, /ghp_bad/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
