@@ -38,6 +38,8 @@ GAMESNEWS_PAGES_KEY=/absolute/path/to/pages-deploy-key
 GAMESNEWS_PAGES_KNOWN_HOSTS=/absolute/path/to/github-known-hosts
 GAMESNEWS_PAGES_AUTHOR_EMAIL=verified-github-commit-address
 # MEDIA_BASE_URL=https://media.example.com/gamesnews/
+# 可选：发布前查询仓库体积的 GitHub API 令牌（只读即可，认证后配额 5000/h；不设时匿名查询 60/h）。
+# GITHUB_TOKEN=
 ```
 
 配置 `MEDIA_BASE_URL` 时，`media/` 文件仍会写入快照。启用前须将同名文件同步到该 HTTPS 根路径并验证存量哈希文件的保留期。
