@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-23T22:30",
+  "latestVersion": "2026-12-24T21:10",
   "releases": [
+    {
+      "date": "2026-12-24",
+      "time": "21:10",
+      "kind": "优化",
+      "title": "新增合并分析模式与归组规则化，下线全文翻译和付费向量召回",
+      "titleEn": "Add hybrid analysis mode and rule card dedupe; retire full-text translation and paid embeddings",
+      "body": [
+        "新增默认关闭的 GAMESNEWS_PIPELINE_ENGINE=hybrid 合并分析模式：规则预筛后每篇只调用一次模型，同时产出评分、分类事实结构与中英文标题摘要；文案校验失败时保留原标题与原始摘要并记录告警，措辞修正改为本地确定性规则。归组保留 group_article/group_signal 模型判断，卡片去重改用中英双语规则相似度，低置信合并、重复事实与故事合并保守跳过，事件综述单条和多条都调用模型。未设置该变量时仍为 rules，=model 仍回退旧模型管线。",
+        "下线全文翻译（content.translate 定时任务与翻译提示词）、反馈噪音模型判断和付费向量召回（召回改用词面相似度回退）；旧译文仍可读取，历史表结构在 Phase 1 保留。"
+      ],
+      "bodyEn": [
+        "Adds the opt-in GAMESNEWS_PIPELINE_ENGINE=hybrid mode: after rule prefiltering, each article makes one model call that returns the score, taxonomy/fact structure and bilingual copy. Invalid copy falls back to the original title/summary with an alert marker, and wording repair is local and deterministic. Grouping keeps the group_article/group_signal model judgement, card dedupe uses bilingual rule similarity, low-confidence, duplicate-fact and story merges are conservatively skipped, and story digests call the model for single- and multi-report stories. Unset stays rules; model keeps the old model pipeline.",
+        "Retires full-text translation (the content.translate schedule and prompts), the feedback noise model check and paid embedding recall (recall falls back to lexical similarity). Existing translations remain readable and legacy schema is kept in Phase 1."
+      ]
+    },
     {
       "date": "2026-12-23",
       "time": "22:30",

@@ -13,7 +13,6 @@ import * as cheerio from "cheerio";
 import { readable } from "@gamesnews/backend/content/extract";
 import { unsupportedConfig } from "@gamesnews/backend/sources/config-keys";
 import { bodyToMarkdown } from "@gamesnews/backend/content/markdown";
-import { shield, unshield } from "@gamesnews/backend/editorial/translate";
 
 const prose = "The article explains how to maintain software, with practical examples and measurements. ".repeat(6);
 const page = (content: string) => `<html><head><title>Maintenance</title></head><body><article><h1>Maintenance</h1><p>${prose}</p>${content}<p>${prose}</p></article></body></html>`;
@@ -28,14 +27,12 @@ const extract = (content: string) => {
 };
 const prompt = (attributes = "") => `<div class="not-prose" ${attributes}><div><div class="prompt-scroll-frame"><div class="prompt-scroll prompt-scroll--header-actions"><div class="prompt-scroll__content whitespace-pre-wrap">Review &lt;files&gt; &amp; preserve spelling.\n  Keep this indentation.</div></div></div><div class="prompt-actions"><span data-prompt-model="true">Model A</span><button>Copy prompt</button><script>untrusted()</script></div></div></div>`;
 
-test("custom prompt blocks survive extraction and translation verbatim, without their controls", () => {
+test("custom prompt blocks survive extraction verbatim, without their controls", () => {
   const body = extract(prompt());
   const $ = cheerio.load(body.html);
   assert.equal($("pre code").text(), "Review <files> & preserve spelling.\n  Keep this indentation.");
   assert.ok(body.text.includes("Model A"));
   assert.doesNotMatch(body.html, /Copy prompt|untrusted|<script|<files>/);
-  const protectedBody = shield(body.html);
-  assert.equal(unshield(protectedBody.html, protectedBody), body.html);
   assert.match(bodyToMarkdown(body.html), /```[\s\S]*Review <files> & preserve spelling\.\n  Keep this indentation\.[\s\S]*```/);
 });
 

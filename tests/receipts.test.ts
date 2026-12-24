@@ -10,7 +10,6 @@ import { z } from "zod";
 import { config } from "@gamesnews/backend/config";
 import { closeDb, sql } from "@gamesnews/backend/db";
 import { chatJson } from "@gamesnews/backend/providers/llm";
-import { embeddingsAvailable } from "@gamesnews/backend/providers/embeddings";
 import { rejectedImage, isContentFilter, assertAccepted, failureKind, ProviderRejectedError, BudgetExceededError, BudgetNotConfiguredError, logicalKeyFor, markStalePendingReceipts, ModelOutputError, paidRequest, providerStopKey, ReceiptUnknownError } from "@gamesnews/backend/providers/receipts";
 import { autoReleaseUnknownReceipts } from "@gamesnews/backend/operations/recover";
 
@@ -305,11 +304,8 @@ test("with the valve off nothing is sent", async () => {
     const before = provider.hits();
     await assert.rejects(ask(`valve-${tag()}`), /disabled/);
     assert.equal(provider.hits(), before);
-    process.env.DASHSCOPE_API_KEY = "test-key";
-    assert.equal(embeddingsAvailable(), false);
   } finally {
     config.modelCallsEnabled = true;
-    delete process.env.DASHSCOPE_API_KEY;
   }
 });
 

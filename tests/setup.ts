@@ -3,7 +3,6 @@
 // Secrets are test values set here, never real credentials; paid providers are pointed at local stubs
 // by the tests that need them, and the push valves stay off. npm test gives each database test file its own copy of
 // the database (databases.ts).
-import { createHash } from "node:crypto";
 import dns from "node:dns";
 import http from "node:http";
 import { syncBuiltinESMExports } from "node:module";
@@ -107,10 +106,10 @@ process.env.GAMESNEWS_PIPELINE_ENGINE ??= "model";
 // local stub by the test that needs it). A step the site leaves on the `default` model gets its
 // preset here; tests/default-model.test.ts covers the default.
 const STEP_MODELS: Record<string, [env: string, model: string]> = {
-  prefilter: ["PREFILTER_MODEL", "qwen3.7-flash"], score: ["SCORE_MODEL", "glm-5.3-flash-selection"], understand: ["UNDERSTAND_MODEL", "glm-5.3-flash"],
+  merged: ["MERGED_MODEL", "deepseek-flash"], prefilter: ["PREFILTER_MODEL", "qwen3.7-flash"], score: ["SCORE_MODEL", "glm-5.3-flash-selection"], understand: ["UNDERSTAND_MODEL", "glm-5.3-flash"],
   summarize: ["SUMMARIZE_MODEL", "deepseek-flash"], structure: ["STRUCTURE_MODEL", "qwen3.8-flash"], group: ["GROUP_MODEL", "deepseek-flash"],
   groupReview: ["GROUP_REVIEW_MODEL", "mimo-v2.6-flash"], digest: ["DIGEST_MODEL", "deepseek-flash"], report: ["REPORT_MODEL", "deepseek-flash"],
-  translate: ["TRANSLATE_MODEL", "deepseek-flash"], wording: ["WORDING_MODEL", "deepseek-flash"], feedback: ["FEEDBACK_MODEL", "qwen3.7-flash"],
+  wording: ["WORDING_MODEL", "deepseek-flash"],
 };
 for (const [step, [env, model]] of Object.entries(STEP_MODELS)) if (!DEFAULTS[step]) process.env[env] ??= model;
 
@@ -147,24 +146,6 @@ export async function stub(answer: (hit: number, req: { url: string; body: strin
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const { port } = server.address() as { port: number };
   return { url: `http://127.0.0.1:${port}`, hits: () => hits, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
-}
-
-/**
- * The embeddings provider as a stub of its own (DASHSCOPE_BASE_URL), so chat stubs count only their
- * calls. A text's vector marks the pairs of adjacent characters it contains, hashed into the model's
- * 1,024 dimensions: texts that share wording come out close, texts that share none do not.
- */
-export async function embeddingsStub() {
-  const vector = (text: string) => {
-    const out = Array<number>(1024).fill(0);
-    const chars = [...text.replace(/\s+/g, "")];
-    for (let i = 0; i + 1 < chars.length; i++) out[createHash("sha256").update(chars[i]! + chars[i + 1]!).digest().readUInt16BE(0) % 1024] = 1;
-    return out;
-  };
-  const server = await stub((_hit, req) => ({ data: (JSON.parse(req.body).input as string[]).map((text, index) => ({ index, embedding: vector(text) })) }));
-  process.env.DASHSCOPE_BASE_URL = `${server.url}/v1`;
-  process.env.DASHSCOPE_API_KEY = "test-key";
-  return server;
 }
 
 /** A stub answer with its own status (e.g. a provider's 503); anything else is a 200 JSON body. */

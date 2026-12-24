@@ -4,7 +4,6 @@ import type { PgBoss } from "pg-boss";
 import { enqueue, ensureQueue, QUEUES, recordRun } from "@gamesnews/backend/jobs/queue";
 import { serverModules, type Scheduled } from "@gamesnews/backend/modules";
 import { sweepUnprocessed } from "@gamesnews/backend/jobs/content";
-import { translatePending } from "@gamesnews/backend/editorial/translate";
 import { adaptIntervals, scheduleDueSources } from "@gamesnews/backend/sources/collect";
 import { scheduleMpReconcile } from "@gamesnews/backend/sources/mp";
 import { followXRenames } from "@gamesnews/backend/sources/x-renames";
@@ -26,8 +25,6 @@ const collecting = process.env.COLLECT_ENABLED === "true";
 
 const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "content.sweep", cron: "*/5 * * * *", run: sweepUnprocessed },
-  // Full-text translations of newly selected items (model calls; off with MODEL_CALLS_ENABLED=false).
-  { name: "content.translate", cron: "*/5 * * * *", run: () => translatePending() },
   { name: "hot.rank", cron: "*/5 * * * *", run: async () => {
     const result = await computeHotRanking();
     if (collecting) await enqueue(QUEUES.prepareMedia, { surface: "hot" }, { singletonKey: "surface-media:hot" });
