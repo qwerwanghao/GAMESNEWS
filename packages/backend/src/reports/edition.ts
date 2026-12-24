@@ -381,16 +381,27 @@ export function dailyWindow(date: string): { start: Date; end: Date } {
 }
 
 /**
- * How long after its window closes a daily with zero judged reports still fails and retries. Past this
- * grace it is a historical empty window (judging was not running then): compose skips it instead of
- * failing forever, and alerts stop reporting it missing.
+ * How long after its window closes an empty daily (no entries and zero judged reports) still fails and
+ * retries. Past this grace it is a historical empty window (judging was not running then): compose skips
+ * it instead of failing forever, and alerts stop reporting it missing.
  */
 export const EMPTY_DAILY_GRACE_MS = 48 * 3600_000;
 
-/** Whether `date` is a historical empty window: closed beyond the grace and with zero judged reports. */
+/**
+ * Whether a computed daily edition is a historical empty window: no entries (neither selected reports nor
+ * missed-fact fill-ins), zero judged reports, and its window closed beyond the grace. Shared by compose
+ * (to skip) and alerts (to stop reporting it missing), so both use the same condition.
+ */
+export function isHistoricalEmptyWindow(edition: { entries: readonly unknown[]; stats: Record<string, number> }, end: Date, now: Date): boolean {
+  return edition.entries.length === 0 && edition.stats.judgedReports === 0 && now.getTime() - end.getTime() > EMPTY_DAILY_GRACE_MS;
+}
+
+/** Whether `date` is a historical empty window; recomputes its edition read-only when it closed beyond the grace. */
 export async function isHistoricalEmptyDaily(date: string, now: Date): Promise<boolean> {
   const { start, end } = dailyWindow(date);
-  return now.getTime() - end.getTime() > EMPTY_DAILY_GRACE_MS && await judgedReports(start, end) === 0;
+  if (now.getTime() - end.getTime() <= EMPTY_DAILY_GRACE_MS) return false;
+  if (await judgedReports(start, end) > 0) return false;
+  return isHistoricalEmptyWindow(await dailyEdition(date, start, end), end, now);
 }
 
 /** The window's public reports the editors scored: none means judging did not run there, not a quiet day. */

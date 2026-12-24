@@ -500,8 +500,8 @@ async function dailyReportFindings(now: number, open: AlertState): Promise<Findi
   const at = new Date(now);
   const findings: Finding[] = [];
   for (const date of overdue.filter(date => !published.has(date))) {
-    // A window that closed beyond the grace with nothing judged is history (judging did not run then);
-    // composeDaily skips it, so there is no missing edition to report.
+    // A window that closed beyond the grace with no entries and nothing judged is history (judging did
+    // not run then); composeDaily skips it, so there is no missing edition to report.
     if (await isHistoricalEmptyDaily(date, at)) continue;
     findings.push({
       key: `${DAILY_PREFIX}${date}`, level: "now",

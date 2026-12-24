@@ -17,7 +17,7 @@ import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
 import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
 import { emit } from "../modules.ts";
-import { arrangeDaily, candidates, dailyEdition, dailyPicks, dailyWindow, EMPTY_DAILY_GRACE_MS, periodEntries, sectionEnOf, sectionOf, SECTION_ORDER, type Candidate, type EditionEntry } from "./edition.ts";
+import { arrangeDaily, candidates, dailyEdition, dailyPicks, dailyWindow, isHistoricalEmptyWindow, periodEntries, sectionEnOf, sectionOf, SECTION_ORDER, type Candidate, type EditionEntry } from "./edition.ts";
 
 export const REPORT_VERSION = promptVersion("report-period", "report-period-sections", "report-period-no-sections");
 
@@ -104,11 +104,11 @@ export async function composeDaily(date: string, reason?: string, now = new Date
   const { start, end } = dailyWindow(date);
   const edition = await dailyEdition(date, start, end);
   // Nothing judged in the window is a failure upstream, not a quiet day: a recent window fails and is
-  // caught up later. Once the window closed more than EMPTY_DAILY_GRACE_MS ago, nothing judged means
+  // caught up later. Once the window closed more than EMPTY_DAILY_GRACE_MS ago with no entries either,
   // judging did not run there (history): an automatic run skips it without publishing or backfilling,
   // while an explicit regeneration still reports the failure.
   if (edition.entries.length === 0 && edition.stats.judgedReports === 0) {
-    if (reason === undefined && now.getTime() - end.getTime() > EMPTY_DAILY_GRACE_MS) return null;
+    if (reason === undefined && isHistoricalEmptyWindow(edition, end, now)) return null;
     throw new Error(`daily ${date}: nothing judged in its window`);
   }
   const issue = arrangeDaily(edition.entries);

@@ -15,15 +15,16 @@ let n = 0;
 async function report(date: string) {
   await sql`INSERT INTO reports(kind,key,window_start,window_end,content,generated_at) VALUES('daily',${date},${new Date(at(date))},${new Date(at(date))},'{}',${new Date(at(date))})`;
 }
-/** A judged report inside `date`'s daily window, two hours before its cutoff. */
-async function judged(date: string) {
+/** An item inside `date`'s daily window, two hours before its cutoff. */
+async function entry(date: string, score: number | null) {
   const id = `daily-alert-${date}-${T}-${++n}`;
   const publishedAt = editionAt("daily", date, -2 * 3600);
   await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
     VALUES (${id}, ${SOURCE}, ${id}, ${`https://example.com/${id}`}, ${id}, ${publishedAt}, ${publishedAt})`;
   await sql`INSERT INTO publications (article_id, title, source_id, channel, url, discovered_at, timeline_at, sort_at, eligible, selected, visible_after, visibility, score)
-    VALUES (${id}, ${id}, ${SOURCE}, 'news', ${`https://example.com/${id}`}, ${publishedAt}, ${publishedAt}, ${publishedAt}, true, true, ${publishedAt}, 'public', 90)`;
+    VALUES (${id}, ${id}, ${SOURCE}, 'news', ${`https://example.com/${id}`}, ${publishedAt}, ${publishedAt}, ${publishedAt}, true, true, ${publishedAt}, 'public', ${score})`;
 }
+const judged = (date: string) => entry(date, 90);
 before(async () => {
   await getBoss();
   // Disabled so collection and source alerts stay out of these tests.
@@ -123,4 +124,22 @@ test("historical zero-judged windows stop missing alerts while recent ones stay 
     assert.ok(!next.open.includes(key(date)), `${date} stays closed on later checks`);
     assert.ok(!next.sent.some(k => k.startsWith(key(date))), `${date} is not reported again on later checks`);
   }
+});
+
+test("a historical window with entries but zero judged reports is still reported missing", async () => {
+  await entry("2026-10-01", null); // selected entry with no score: entries > 0, judged reports 0
+  const state = {
+    [key("2026-10-01")]: {
+      title: "2026-10-01 的日报还没生成",
+      since: new Date(at("2026-10-01", "10:30")).toISOString(),
+      sentAt: new Date(at("2026-10-01", "10:30")).toISOString(),
+    },
+  };
+  await sql`INSERT INTO settings(key,value) VALUES('alerts.state', ${sql.json(state)})`;
+  const now = at("2026-10-07");
+  const findings = await collectFindings(now);
+  assert.ok(daily(findings.map(f => f.key)).includes(key("2026-10-01")), "entries > 0 is not an empty window");
+  const result = await checkAlerts(now);
+  assert.ok(result.open.includes(key("2026-10-01")), "existing alert stays open");
+  assert.ok(result.sent.includes(key("2026-10-01")), "missing edition is reported again");
 });
