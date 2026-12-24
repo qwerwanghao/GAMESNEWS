@@ -45,7 +45,7 @@ import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
 import { extractLead, extractTail, type LeadResult } from "./lead.ts";
 import { mendWordingLocally, wordingProblems } from "./wording.ts";
-import { usesHybridPipeline, usesModelPipeline } from "./engine.ts";
+import { usesHarnessPipeline, usesHybridPipeline, usesModelPipeline } from "./engine.ts";
 import { rulePrefilter, ruleStructure, ruleWriting } from "./rules.ts";
 
 export { buildMaterial, loadAnalyzeInput, type AnalyzeInputArticle };
@@ -953,6 +953,7 @@ async function runHybridAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): P
 
 /** Runs the steps on the material as it is (or reuses their receipts) without writing business results. */
 export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun> {
+  if (usesHarnessPipeline()) throw harnessPipelineGuard();
   if (usesHybridPipeline()) return runHybridAnalysis(a, opts);
   if (!usesModelPipeline()) return runRuleAnalysis(a, opts);
   checkAnalysisRunning();
@@ -1045,11 +1046,61 @@ export interface AnalyzeResult {
   reused: boolean;
 }
 
+/** The analysis-stage harness runs from scripts/harness-editor.ts; the per-article job must not silently use rules/model. */
+export class HarnessPipelineGuardError extends Error {
+  constructor() {
+    super("GAMESNEWS_PIPELINE_ENGINE=harness: analysis runs through the editor harness (node --env-file=.env scripts/harness-editor.ts); content.analyze does not fall back to rules/model in this mode");
+  }
+}
+export function harnessPipelineGuard(): HarnessPipelineGuardError {
+  return new HarnessPipelineGuardError();
+}
+
+/**
+ * Writes one analysis row, completes its receipts, updates processing_state and handles the blocked
+ * republish in one transaction. Shared by analyzeArticle and the harness so the stored contract is
+ * identical.
+ */
+export async function commitAnalysisRecord(input: {
+  articleId: string;
+  inputRevision: number;
+  out: ReturnType<typeof normalizeAnalysis>;
+  detail: Record<string, unknown>;
+  receiptIds: number[];
+  origin: "model" | "rule";
+  model: string | null;
+  promptVersionUsed: string;
+  contentBlocked?: boolean;
+}): Promise<{ analysisId: number; stale: boolean; projectionCommitted: boolean }> {
+  return sql.begin(async (tx) => {
+    const [current] = await tx<{ revision: number }[]>`SELECT revision FROM articles WHERE id = ${input.articleId} FOR UPDATE`;
+    const stale = !current || current.revision !== input.inputRevision;
+    const evidence = stale && input.contentBlocked ? { ...input.detail, stale: true } : input.detail;
+    const [row] = await tx<{ id: number }[]>`
+      INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags,
+        subjects, title_zh, summary_zh, reason_zh, title_en, summary_en, reason_en, score, selected, output)
+      VALUES (${input.articleId}, ${input.inputRevision}, ${input.origin}, ${input.model}, ${input.promptVersionUsed}, ${input.receiptIds},
+        ${input.out.relevance}, ${input.out.category}, ${input.out.tags}, ${input.out.subjects}, ${input.out.titleZh}, ${input.out.summaryZh}, ${input.out.reasonZh},
+        ${input.out.titleEn}, ${input.out.summaryEn}, ${input.out.reasonEn}, ${input.out.score}, ${input.out.selected}, ${tx.json(evidence as never)})
+      RETURNING id`;
+    for (const id of input.receiptIds) await completeReceipt(tx, id);
+    if (!stale) {
+      await tx`UPDATE articles SET processing_state = ${input.out.relevance === "block" ? "blocked" : "analyzed"}, processing_error = NULL WHERE id = ${input.articleId}`;
+    }
+    if (!stale && input.contentBlocked) {
+      await republishTx(tx, input.articleId);
+      await tx`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL WHERE id = ${input.articleId}`;
+    }
+    return { analysisId: row!.id, stale, projectionCommitted: !stale && !!input.contentBlocked };
+  });
+}
+
 /**
  * Analyses the current revision and commits the judgement. A result computed for an older revision
  * is kept for traceability but never overwrites a newer input (stale = true).
  */
 export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Promise<AnalyzeResult | null> {
+  if (usesHarnessPipeline()) throw harnessPipelineGuard();
   if (config.freezeArticlesBefore) {
     const [article] = await sql<{ created_at: Date }[]>`SELECT created_at FROM articles WHERE id = ${articleId}`;
     if (!article || isFrozenArticle(article.created_at)) return null;
@@ -1079,32 +1130,18 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
     ...(w?.translationFallback ? { translationFallback: w.translationFallback } : {}),
     scope: out.scope, fact: out.fact,
   };
-  const committed = await sql.begin(async (tx) => {
-    const [current] = await tx<{ revision: number }[]>`SELECT revision FROM articles WHERE id = ${articleId} FOR UPDATE`;
-    const stale = !current || current.revision !== input.revision;
-    const evidence = stale && run.contentBlocked ? { ...detail, stale: true } : detail;
-    const hybrid = usesHybridPipeline();
-    const origin = usesModelPipeline() || hybrid ? "model" : "rule";
-    const model = usesModelPipeline() || hybrid
+  const committed = await commitAnalysisRecord({
+    articleId,
+    inputRevision: input.revision,
+    out,
+    detail,
+    receiptIds,
+    origin: (usesModelPipeline() || usesHybridPipeline()) ? "model" : "rule",
+    model: usesModelPipeline() || usesHybridPipeline()
       ? (w?.model ?? run.prefilter?.model ?? run.structure?.model ?? out.scoreModel ?? null)
-      : (out.scoreModel ?? null);
-    const promptVersionUsed = hybrid ? MERGED_PROMPT_VERSION : ANALYZE_PROMPT_VERSION;
-    const [row] = await tx<{ id: number }[]>`
-      INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags,
-        subjects, title_zh, summary_zh, reason_zh, title_en, summary_en, reason_en, score, selected, output)
-      VALUES (${articleId}, ${input.revision}, ${origin}, ${model}, ${promptVersionUsed}, ${receiptIds},
-        ${out.relevance}, ${out.category}, ${out.tags}, ${out.subjects}, ${out.titleZh}, ${out.summaryZh}, ${out.reasonZh},
-        ${out.titleEn}, ${out.summaryEn}, ${out.reasonEn}, ${out.score}, ${out.selected}, ${tx.json(evidence as never)})
-      RETURNING id`;
-    for (const id of receiptIds) await completeReceipt(tx, id);
-    if (!stale) {
-      await tx`UPDATE articles SET processing_state = ${out.relevance === "block" ? "blocked" : "analyzed"}, processing_error = NULL WHERE id = ${articleId}`;
-    }
-    if (!stale && run.contentBlocked) {
-      await republishTx(tx, articleId);
-      await tx`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL WHERE id = ${articleId}`;
-    }
-    return { analysisId: row!.id, stale, projectionCommitted: !stale && run.contentBlocked };
+      : (out.scoreModel ?? null),
+    promptVersionUsed: usesHybridPipeline() ? MERGED_PROMPT_VERSION : ANALYZE_PROMPT_VERSION,
+    contentBlocked: run.contentBlocked,
   });
   const reused = (run.prefilter?.reused ?? true) && (run.scores?.reused ?? true) && (w?.reused ?? true) && (run.structure?.reused ?? true);
   return { ...committed, output: out, receiptIds, reused };
