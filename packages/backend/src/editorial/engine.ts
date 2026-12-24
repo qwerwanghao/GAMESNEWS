@@ -1,11 +1,16 @@
 // Pipeline engine. Production defaults to the rule-based pipeline: deterministic prefilters,
 // structure, copy and grouping/digests, with a single compact selection-score model call.
 // `GAMESNEWS_PIPELINE_ENGINE=model` keeps the previous model-heavy pipeline as an explicit
-// rollback/evaluation lever; it is read at call time so tests and operators can opt in without a rebuild.
-export type PipelineEngine = "rules" | "model";
+// rollback/evaluation lever; `hybrid` merges score, structure and copy into one model call per
+// article while keeping model grouping/digests and rule card dedupe. It is read at call time so
+// tests and operators can opt in without a rebuild.
+export type PipelineEngine = "rules" | "model" | "hybrid";
 
 export function pipelineEngine(): PipelineEngine {
-  return process.env.GAMESNEWS_PIPELINE_ENGINE === "model" ? "model" : "rules";
+  const value = process.env.GAMESNEWS_PIPELINE_ENGINE;
+  return value === "model" || value === "hybrid" ? value : "rules";
 }
 
 export const usesModelPipeline = (): boolean => pipelineEngine() === "model";
+
+export const usesHybridPipeline = (): boolean => pipelineEngine() === "hybrid";

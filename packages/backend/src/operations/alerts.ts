@@ -70,6 +70,7 @@ const CHECKS: Check[] = [
   sourceFollowUps,
   baiduPushFailing,
   unknownOutcomes,
+  translationFallbackFindings,
   agentTransportFindings,
   waitingQueues,
   moduleFollowUps,
@@ -314,6 +315,26 @@ async function unknownOutcomes(): Promise<Finding[]> {
   }
   if (r!.deliveries > 0) out.push({ key: "deliveries.unknown", level: "later", title: `${r!.deliveries} 条内容群推送不确定是否送达`, detail: `核对${r!.targets ?? "内容群"}里有没有发出，再标记或补发` });
   return out;
+}
+
+/**
+ * Hybrid analyses whose reader copy failed validation and fell back to the original title/summary
+ * (marked in analyses.output). A follow-up: nothing is broken for readers and no extra model call
+ * was made, but a cluster of fallbacks means the merged prompt or model needs attention.
+ */
+async function translationFallbackFindings(now: number): Promise<Finding[]> {
+  const [r] = await sql<{ n: number; samples: string[] | null }[]>`
+    SELECT count(*)::int AS n,
+           (array_agg(article_id || '（' || left(coalesce(output->'translationFallback'->>'reason', ''), 80) || '）' ORDER BY created_at DESC))[1:5] AS samples
+    FROM analyses
+    WHERE created_at > ${new Date(now - DAY_MS)} AND output ? 'translationFallback'`;
+  if (!r || r.n === 0) return [];
+  return [{
+    key: "analysis.translationFallback",
+    level: "later",
+    title: `合并分析有 ${r.n} 篇文案校验回退`,
+    detail: `近 24 小时 ${r.n} 篇保留原标题与原始摘要，未额外调用模型；样本：${(r.samples ?? []).join("；")}`,
+  }];
 }
 
 /** Runnable jobs (deferred ones excluded) that have waited more than two hours. */
