@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-23T22:30",
+  "latestVersion": "2026-12-24T21:20",
   "releases": [
+    {
+      "date": "2026-12-24",
+      "time": "21:20",
+      "kind": "修复",
+      "title": "跳过历史空日报并停止重复告警",
+      "titleEn": "Skip historical empty daily windows and stop repeated missing-report alerts",
+      "body": [
+        "窗口结束后超过 48 小时且窗口内既没有条目也没有任何已评分报道的日期，定时补刊会跳过并视为成功，不再生成日报或每半小时重试失败；窗口结束不超过 48 小时，或窗口内已有条目（如补入条目）时，仍按原规则失败重试或照常出刊。日报缺失告警同步识别这类历史空窗，不再持续提醒，已有的此类告警会在下一次检查时自动关闭。"
+      ],
+      "bodyEn": [
+        "Daily dates whose window closed more than 48 hours ago with no entries and zero scored reports are skipped as successful by scheduled composition instead of publishing or retrying as failures every half hour; dates within 48 hours of closing, or windows with entries (such as fill-ins), still fail and retry or publish as before. Missing-daily alerts recognize these historical empty windows, stop reminding, and close existing alerts of this kind on the next check."
+      ]
+    },
     {
       "date": "2026-12-23",
       "time": "22:30",
