@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { beijingDate, beijingTime, beijingWeekday } from "@gamesnews/contracts/time";
 import { config } from "../../config.ts";
 import { sql } from "../../db.ts";
 import { extractArticleBody } from "../../content/article-body.ts";
@@ -34,10 +35,10 @@ export const PEAK_PRICES = { input: 2, output: 8, cached: 0.04 } as const;
 
 /** Peak pricing window: Beijing-time weekdays 09:00–12:00 and 14:00–18:00. */
 export function isPeakBeijing(ms: number): boolean {
-  const shifted = new Date(ms + 8 * 3600_000);
-  const day = shifted.getUTCDay();
-  if (day === 0 || day === 6) return false;
-  const minutes = shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
+  const weekday = beijingWeekday(beijingDate(ms), "en");
+  if (weekday === "Saturday" || weekday === "Sunday") return false;
+  const [hour = 0, minute = 0] = beijingTime(ms).split(":").map(Number);
+  const minutes = hour * 60 + minute;
   return (minutes >= 9 * 60 && minutes < 12 * 60) || (minutes >= 14 * 60 && minutes < 18 * 60);
 }
 

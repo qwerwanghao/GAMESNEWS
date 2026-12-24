@@ -7,6 +7,7 @@ import {
   CATEGORIES, DEFAULT_SUBTYPE_BY_CATEGORY, ENTITIES, ENTITY_TAGS, ITEM_TYPES, PLATFORM_TAGS, STRONG_SUBTYPE_OVERRIDES,
   SUBTYPE_TAGS, SUBTYPE_TO_CATEGORY, TAG_SYNONYMS, TOPIC_TAGS,
 } from "@gamesnews/industry/taxonomy";
+import { beijingDate } from "@gamesnews/contracts/time";
 import { resolveTaxonomy } from "../vocabulary.ts";
 import { mendWordingLocally, wordingProblems } from "../wording.ts";
 import { collapseWhitespace } from "../../lib/text.ts";
@@ -378,7 +379,7 @@ export function validateSubmission(payload: HarnessArticlePayload, rawArgs: unkn
           } else if (!explicitDates.includes(value)) {
             addError("fact.occurredAt", "invalid_date", `fact.occurredAt ${value} 未在材料正文中明确写出`, explicitDates.length ? `材料明确写出的完整日期：${explicitDates.join("、")}` : "材料没有明确写出的完整日期；来源发布时间不能当作事件发生日，请给 null。");
           } else if (payload.publishedAt) {
-            const publishedDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(payload.publishedAt));
+            const publishedDay = beijingDate(payload.publishedAt);
             if (value > publishedDay) {
               addError("fact.occurredAt", "invalid_date", `fact.occurredAt ${value} 晚于来源发布时间 ${publishedDay}，未来预定日期不算发生日`, "请给材料写出的当前动作发生日，或给 null。");
             } else occurredAt = value;
