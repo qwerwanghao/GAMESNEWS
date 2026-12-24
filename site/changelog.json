@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-24T21:35",
+  "latestVersion": "2026-12-25T00:22",
   "releases": [
+    {
+      "date": "2026-12-25",
+      "time": "00:22",
+      "kind": "优化",
+      "title": "新增编辑 Agent Harness 分析阶段（默认关闭，仅分析）",
+      "titleEn": "Add analysis-stage editor Agent harness (opt-in, analysis only)",
+      "body": [
+        "新增默认关闭的 GAMESNEWS_PIPELINE_ENGINE=harness 编辑 Agent Harness 分析阶段，入口为 scripts/harness-editor.ts（支持 limit、raw/计费预算、非高峰守门、dry-run、checkpoint、报告等）；harness 下 content.analyze 明确报错不静默回退，归组/综述仍用规则。固定前缀为压缩版 system prompt 与 4 个工具 schema（next_articles/submit_analysis/skip_article/finish）；输入为标题+清洗全文（≤20,000 字符，超长保留头 19,000+尾 800 并标注）+ 发布时间（ISO 与北京时间，非事件发生日）+ 来源/作者/链接/原帖/引用帖/实体提示，不发图片/视觉、旧分析和信源分数门槛；仅 harness 请求按请求关闭思考（thinking disabled 与 reasoning_effort none，max_tokens 默认 4096 不叠加 reasoning 额度），原生 tools 默认并支持 JSON 协议兜底；每次调用一条 harness_turn 回执，身份含合并 extra 与 promptVersion，usage 原样保存 cached/reasoning 与延迟。确定性校验覆盖 schema/长度/中文英文/枚举与 taxonomy 归一化、数字等价（含上轮 11 个误杀修复与假数字拒绝）、机构/品牌名身份守卫（Battlefield 不误判 EA、裸 Epic 允许 Epic Games Store）、引文逐字 grounding、occurredAt 仅材料明确日期且不拿发布时间顶替、scope/fact 冲突与本地禁用词替换。最多自修 2 次；回退 A：英文失败字段独立清空并写 translationFallback 标记+warn+告警，中文关键字段失败不写半成品/不发布并记 failed+harnessFailed 告警；上下文按篇裁剪、双口径预算、非高峰禁调用、checkpoint 幂等续跑、run lock 与同错两次止损。旧 rules/model/hybrid 与旧提示词不变，translate/feedback/embedding 移除沿用前分支；未做真实 30 篇 A/B（待排），仅做 2 次最小探测确认原生 tools、关思考与固定前缀缓存可用。"
+      ],
+      "bodyEn": [
+        "Adds the opt-in GAMESNEWS_PIPELINE_ENGINE=harness analysis-stage editor Agent harness, run by scripts/harness-editor.ts (limit, raw/billed budgets, off-peak gate, dry-run, checkpoint, report). Under harness, content.analyze fails explicitly instead of silently falling back; grouping and digests stay on the existing rule path. The fixed prefix is the compressed system prompt plus four tool schemas (next_articles/submit_analysis/skip_article/finish). Input is title + cleaned full text (up to 20,000 characters; longer keeps head 19,000 + tail 800 with a marker), publication time (ISO and Beijing display, explicitly not the event date), source/author/url/original and quoted posts/entity hints; no images or vision, old analyses, or source score thresholds. Only harness calls disable thinking per request (thinking disabled and reasoning_effort none; max_tokens default 4096 with no reasoning headroom); native tools are the default with a JSON protocol fallback. Every call writes one harness_turn receipt whose identity includes the merged extra and promptVersion; usage keeps cached/reasoning tokens and latency. Deterministic validation covers schema/length/Chinese and English/enums and taxonomy normalization, number equivalence (including the 11 previous false rejections and invented-number rejection), organisation/brand identity guard (Battlefield does not imply EA; bare Epic allows Epic Games Store), verbatim quote grounding, occurredAt only from explicit material dates (never publication time), scope/fact conflicts and local wording repair. Up to two repairs; fallback A clears only failing English fields with a translationFallback marker, warn log and alert, while failed Chinese key fields write no partial analysis and are not published (failed state plus harnessFailed alert). Per-article context pruning, dual raw/billed budgets, off-peak gate, checkpoint resume without duplicate payment, run lock and stop after two identical errors. Old rules/model/hybrid and prompts are unchanged; the translate/feedback/embedding retirement stays as in the previous branch. No real 30-article A/B yet; two minimal probes confirmed native tools, thinking disabled and fixed-prefix caching."
+      ]
+    },
     {
       "date": "2026-12-24",
       "time": "21:35",

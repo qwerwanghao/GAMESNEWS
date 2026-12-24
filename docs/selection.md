@@ -25,6 +25,7 @@
 - **未设置、`rules` 或其他值**：默认规则管线，行为不变。只有评分（需要评分的资料）和每周/月报总述按需调用模型；预筛、结构化、标题摘要、归组/去重、事件综述、措辞修正都用规则。
 - **`hybrid`**：规则预筛后，每篇资料只发一次合并模型调用，一次返回评分、分类/标签/主体/事实结构和中英文文案；其余边界如下。
 - **`model`**：回退旧模型管线（预筛、评分、结构化、理解/摘要、旧归组与复核、卡片模型比较、事件综述；单报道综述为确定性文案）。**已批准的变化**：全文翻译（`translate_body`/`translate_quoted`）、反馈噪音模型判断（`judge_feedback`）和付费向量召回已下线；`model` 引擎不再有向量召回，身份/卡片/讨论帖召回使用词面相似度（见下），配置了 embedding key 也不会调用。
+- **`harness`**：开启编辑 Agent Harness 分析阶段（默认关闭，仅分析；入口和边界见下），旧 `rules`/`hybrid`/`model` 行为不变。
 
 ### `hybrid` 合并分析的输入与取舍
 
@@ -47,6 +48,17 @@
 
 - 已披露降级：不发全文/首图/发布时间/来源/作者；低置信合并、重复事实合并、双根故事合并不做；`mend_wording` 本地规则；综合稿只按既有 `group_article` 批量判断处理提及；单报道综述也付费（换回模型质量）。
 - 未验证：没有真实模型 A/B 数据评估 `maxTokens=8192` 下的成功率、截断/空输出率和 token 成本；导语≤500 字+文末 250 字对长文中段条件的召回可能低于旧全文输入；`merged-analysis.md` 提示词尚未按人工标注样本重新校准门槛，切换默认值前应在 staging/影子环境抽样并复跑 `eval-selection`/SelectBench。
+
+### `harness` 编辑 Agent（仅分析阶段，默认关闭）
+
+`GAMESNEWS_PIPELINE_ENGINE=harness` 才启用 Harness 分析阶段，只覆盖分析（评分、分类/标签/主体/事实结构与中英文文案），不提供归组/综述工具，也不改变 `rules`/`hybrid`/`model`。入口是 CLI：`node --env-file=.env scripts/harness-editor.ts`（`--limit`、`--budget-raw`、`--budget-cny`、`--off-peak`、`--dry-run`、`--checkpoint`、`--report`、`--protocol native|json`、`--model`、`--max-repairs`、`--max-tokens`、`--retry-failed`、`--article`）。`harness` 下既有 `content.analyze` / `analyzeArticle` 会明确报错（`HarnessPipelineGuardError`），不会悄悄改用 `rules`/`hybrid`/`model`；归组/综述等阶段目前仍走既有规则路径，后续再按同一套工具模式扩展。
+
+- **固定前缀与模型请求**：system prompt（`industry/prompts/harness-editor.md`）+ 4 个工具 schema（`next_articles`、`submit_analysis`、`skip_article`、`finish`）固定字节放在请求最前，不放时间/动态内容；`promptVersion=harness-editor@<hash>+harness-tools@<hash>`。只对 harness 调用按请求关闭思考（在模型 preset 的 `extra` 后合并 `thinking:{"type":"disabled"}` 与 `reasoning_effort:"none"`，不改全局 `LLM_EXTRA_JSON`），`max_tokens` 默认 4096 且不叠加 `LLM_REASONING_TOKENS`。原生 tools 为默认协议；`--protocol json` 用同一 schema/校验器模拟 `{tool, arguments}` 工具循环。每次调用一条回执（`purpose=harness_turn`，`subject` 区分 `article:<id>@<revision>:harness:turn:<n>` 或 `harness:editor:turn:<n>`，身份含合并后的 extra 与 promptVersion），usage 原样保存（含 `cached_tokens`、`reasoning_tokens`）并记录延迟。模型步骤为 `HARNESS_MODEL`（后台“模型与评测”页的“编辑 Agent Harness”项）。
+- **输入**：标题 + 清洗后的全文（≤20,000 字符；超过时保留开头 19,000 + 结尾 800 并在中间标注未发送字数；无正文用 `excerpt`；`body_status=unconfirmed` 正文为空）+ 来源发布时间（ISO 与北京时间展示，明确不是事件发生日）+ 来源名称/类型/是否一手 + 作者/原文链接 + X 原帖/引用帖 + harness 预匹配的实体提示 `hints.matchedEntityIds`。**不发送**图片/不使用视觉、旧分析结果和信源分数门槛/分级。规则预筛 `BLOCK`、`waitsForPage`（先走既有正文抓取）和 `awaitsMaterial` 在 tool session 前处理，不会把文章推给模型。
+- **校验与归一化（确定性代码）**：`submit_analysis` 校验 schema/必填/类型/长度（`titleZh≤200`、`summaryZh≤190`、`titleEn≤260`、`summaryEn≤4000`、`tags≤5`、`platforms/topics≤2`、`subjects≤2`、`fact` 形状/长度与 02 一致）、中文强制与英文语言、`itemType/authorRole/category/subtype` 枚举与 taxonomy 归一化（合法同义词/派生给 warnings，非法给 errors）；数字等价归一化覆盖千分位/小数、万-亿-千-百-两-半、thousand/million/billion、英文月份↔数字月、零填充日期、百分比/分数/序数、区间端点、近似词与 1–3 位有效数字且 ±5% 内的标准四舍五入（只接受来自标题+全文+发布时间+原帖/引用的等价写法；新数值/新量级拒绝，并给出材料数字候选）；身份守卫只匹配机构/品牌名（EA 认 EA/Electronic Arts/艺电/EA Sports，不把 Battlefield/战地风云/Apex Legends 当公司；Epic 认 Epic Games/Epic Games Store，源中裸 Epic 词边界允许 Epic 主体），从完整输入提取允许实体，中英文独立校验；`fact.evidence`/`conditions[].quote` 必须逐字（去首尾空白）出现在所给材料中，否则 `quote_not_found`；`occurredAt` 只接受材料明确写出的完整日期，不能拿发布时间顶替、未来预定日期不算；`scope=composite/unknown` 时 `fact` 必须为 null；禁用词复用本地确定性替换/检测，替换成功给 warning，仍违规返回 `banned_wording`。
+- **自修与回退 A**：校验失败返回逐字段 errors，单篇最多自修 2 次（`--max-repairs`）。仍失败时：英文字段各自独立清空（不清中文、不把外文写入中文），写 `analyses.output.translationFallback {fields, reason}`、结构化 warn 日志，并产生 `analysis.translationFallback`（`later`）告警；中文关键字段 `titleZh`/`summaryZh` 失败则该篇不写半成品分析、不发布，标记 `processing_state=failed` 与 `harness:` 错误，写 warn 日志并产生 `analysis.harnessFailed`（`later`）告警；可选理由字段失败则留空并 warning。模型内容过滤沿用 `contentBlocked`（无读者文案、标记 blocked 并撤回公开投影）。请求/协议错误、同一错误累计两次会止损并结束本次运行。
+- **会话、预算、时段与断点**：常驻会话维护固定前缀 + 工具消息；每篇处理完（成功/跳过/失败）后丢弃该篇正文与修复对话，只留固定前缀 + 下一篇/短状态，原生 tool_calls 与 tool 结果成对完整。预算双口径：raw tokens（prompt/completion/cached/reasoning 分列，软上限 80% 停止取新篇、硬上限停止调用）与计费估算（空闲 输入 1/输出 4/缓存 0.02 元每百万；高峰 2/8/0.04；北京时间工作日 09–12、14–18 为高峰）。`--off-peak` 时高峰禁调用、跨 09:00 停止；`--dry-run` 不调用模型不写库不写 checkpoint；每篇成功/跳过/失败/规则 BLOCK 写 checkpoint，重启跳过已成功当前 revision 且不重复付费，`--retry-failed` 可重试失败文章；run lock 防止并发；运行报告汇总处理/跳过/失败/自修次数、raw/cached/未缓存/输出/推理 tokens、缓存命中率、估算费用与延迟 p50/p95。
+- **阶段范围与未验证项**：本阶段未实现归组/综述 harness 工具，`harness` 下归组/卡片/综述仍用既有规则路径；旧 `rules`/`model`/`hybrid` 行为、旧提示词不变，`translate`/`feedback`/`embedding` 的移除沿用上一分支。**未做真实 A/B（30 篇待排）**：new prompt 质量、数量/成本与评分校准尚无 A/B 数据；仅做过 2 次最小真实探测，确认原生 tools、role=tool 回填、`thinking:{"type":"disabled"}` + `reasoning_effort:"none"` 与固定前缀缓存可用（首次 prompt 3,732 / completion 38 / cached 0，第二次 prompt 3,794 / cached 3,712 / completion 62，无 reasoning tokens）。长期前缀缓存 TTL、配额档位与关思考后质量变化仍需 A/B 验证。
 
 每一步的提示词都在 `industry/prompts/`，改提示词不用改代码。提示词的版本就是它内容的哈希：改了提示词，之后的新资料按新版判断，已经判过的不会重算。
 
