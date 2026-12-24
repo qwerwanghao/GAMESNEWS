@@ -20,9 +20,12 @@ export interface CommitHarnessInput {
   reused: boolean;
   protocol: "native" | "json";
   repairsUsed: number;
+  /** Actual article source/backfill state, used by needsGrouping and grouping priority. */
+  participationMode: string;
+  historical: boolean;
 }
 
-function harnessRun(input: CommitHarnessInput): AnalysisRun {
+function harnessRun(input: CommitHarnessInput, receiptIds: number[]): AnalysisRun {
   const n = input.normalized;
   const writing: NonNullable<AnalysisRun["writing"]> = {
     kind: "understand",
@@ -37,13 +40,13 @@ function harnessRun(input: CommitHarnessInput): AnalysisRun {
     authorRole: n.authorRole,
     identityGuard: n.identityGuard,
     ...(n.translationFallback ? { translationFallback: n.translationFallback } : {}),
-    receiptIds: input.receiptIds,
+    receiptIds,
     reused: input.reused,
   };
   return {
     prefilter: { label: input.prefilter.label, reason: input.prefilter.reason, model: null, receiptId: null, reused: true },
     scores: input.threshold === null ? null : {
-      model: input.model, threshold: input.threshold, values: [n.attentionScore], receiptIds: input.receiptIds, reused: input.reused,
+      model: input.model, threshold: input.threshold, values: [n.attentionScore], receiptIds, reused: input.reused,
     },
     writing,
     structure: {
@@ -53,7 +56,7 @@ function harnessRun(input: CommitHarnessInput): AnalysisRun {
       scope: n.scope,
       fact: n.fact,
       model: input.model,
-      receiptId: input.receiptIds[input.receiptIds.length - 1] ?? null,
+      receiptId: receiptIds[receiptIds.length - 1] ?? null,
       reused: input.reused,
     },
   };
@@ -61,7 +64,8 @@ function harnessRun(input: CommitHarnessInput): AnalysisRun {
 
 /** Commits a validated harness analysis, then publishes and queues grouping like content.analyze. */
 export async function commitHarnessAnalysis(input: CommitHarnessInput): Promise<{ analysisId: number; stale: boolean; output: ReturnType<typeof normalizeAnalysis> }> {
-  const run = harnessRun(input);
+  const receiptIds = [...new Set(input.receiptIds)];
+  const run = harnessRun(input, receiptIds);
   const out = normalizeAnalysis(run);
   const w = run.writing!;
   const detail: Record<string, unknown> = {
@@ -83,7 +87,7 @@ export async function commitHarnessAnalysis(input: CommitHarnessInput): Promise<
     inputRevision: input.revision,
     out,
     detail,
-    receiptIds: input.receiptIds,
+    receiptIds,
     origin: "model",
     model: input.model,
     promptVersionUsed: HARNESS_PROMPT_VERSION,
@@ -96,8 +100,8 @@ export async function commitHarnessAnalysis(input: CommitHarnessInput): Promise<
   }
   if (!committed.stale) {
     await publishArticle(input.articleId);
-    if (needsGrouping({ participationMode: "editorial", historical: false, relevance: out.relevance })) {
-      await enqueue(QUEUES.group, { articleId: input.articleId }, { singletonKey: input.articleId, priority: groupingPriority({ signal: false, historical: false }) });
+    if (needsGrouping({ participationMode: input.participationMode, historical: input.historical, relevance: out.relevance })) {
+      await enqueue(QUEUES.group, { articleId: input.articleId }, { singletonKey: input.articleId, priority: groupingPriority({ signal: false, historical: input.historical }) });
     }
     await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
               WHERE id = ${input.articleId} AND revision = ${input.revision}`;

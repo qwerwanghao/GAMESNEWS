@@ -340,21 +340,23 @@ async function translationFallbackFindings(now: number): Promise<Finding[]> {
 }
 
 /**
- * Harness articles that failed after exhausting validation repairs: no partial analysis was written.
- * The rows stay `processing_state = 'failed'` with a `harness:` error until retried or manually fixed.
+ * Harness articles that failed after exhausting validation repairs, or were paused by the harness
+ * engine guard in content.analyze (kept new without consuming retries): no partial analysis was
+ * written. Rows stay failed/guard-marked until retried, fixed, or the engine is switched.
  */
 async function harnessFailedFindings(): Promise<Finding[]> {
   const [r] = await sql<{ n: number; samples: string[] | null }[]>`
     SELECT count(*)::int AS n,
            (array_agg(id || '（' || left(coalesce(processing_error, ''), 100) || '）' ORDER BY discovered_at DESC))[1:5] AS samples
     FROM articles
-    WHERE processing_state = 'failed' AND processing_error LIKE 'harness:%'`;
+    WHERE (processing_state = 'failed' AND (processing_error LIKE 'harness:%' OR processing_error LIKE 'GAMESNEWS_PIPELINE_ENGINE=harness:%'))
+       OR (processing_state = 'new' AND processing_error LIKE 'GAMESNEWS_PIPELINE_ENGINE=harness:%')`;
   if (!r || r.n === 0) return [];
   return [{
     key: "analysis.harnessFailed",
     level: "later",
-    title: `Harness 分析有 ${r.n} 篇失败`,
-    detail: `文章未写入半成品、未发布；需重跑或人工修正。样本：${(r.samples ?? []).join("；")}`,
+    title: `Harness 分析有 ${r.n} 篇未处理`,
+    detail: `失败文章未写入半成品、未发布；被引擎守卫暂停的文章保持 new 且不消耗重试次数，需要改用 scripts/harness-editor.ts 或切回旧引擎。样本：${(r.samples ?? []).join("；")}`,
   }];
 }
 

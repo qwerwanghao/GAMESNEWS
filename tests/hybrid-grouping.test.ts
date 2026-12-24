@@ -306,3 +306,63 @@ test("hybrid: story digest always calls the model, single- and multi-report; rul
     process.env.GAMESNEWS_PIPELINE_ENGINE = previous;
   }
 });
+
+test("harness: digests, grouping and consolidation make no model calls for single/multi reports", async () => {
+  const H1 = token(40);
+  const multiCopy = { zhTitle: `${H1}发布岁末更新`, zhSummary: `${H1}今日发布岁末更新并公布新内容。`, enTitle: `Harness ${latin(40)} releases year-end update`, enSummary: `Harness ${latin(40)} releases a year-end update today.`, score: 88 };
+  mergedCopies.set("HMULTI1", multiCopy);
+  mergedCopies.set("HMULTI2", multiCopy);
+  batchRelation = "UNRELATED";
+  const m1 = await article("HMULTI1");
+  await analyzeArticle(m1);
+  const g1 = await groupArticle(m1);
+  await release(m1);
+  batchRelation = "SAME_OCCURRENCE";
+  const m2 = await article("HMULTI2");
+  await analyzeArticle(m2);
+  const g2 = await groupArticle(m2);
+  assert.deepEqual([g2.verdict, g2.storyId], ["same-fact", g1.storyId]);
+
+  const S = token(42);
+  mergedCopies.set("HSINGLE", { zhTitle: `${S}发布新版本`, zhSummary: `${S}今日发布新版本，带来多项修复。`, enTitle: `Harness single ${latin(42)} releases patch`, enSummary: `Harness single ${latin(42)} releases a patch with fixes.`, score: 88 });
+  batchRelation = "UNRELATED";
+  const sId = await article("HSINGLE");
+  await analyzeArticle(sId);
+  const gs = await groupArticle(sId);
+
+  const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
+  try {
+    process.env.GAMESNEWS_PIPELINE_ENGINE = "harness";
+    const beforeDigest = digestCalls;
+    const multi = await composeStoryDigest(g1.storyId!);
+    assert.equal(multi.updated, true);
+    assert.equal(digestCalls, beforeDigest, "harness multi-report digest makes no model call");
+    const [multiStory] = await sql<{ digest: string; digest_en: string }[]>`SELECT digest, digest_en FROM stories WHERE id = ${g1.storyId!}`;
+    assert.ok(multiStory!.digest.includes("｜Hybrid grouping source："), "multi digest uses the dated-report template");
+    assert.ok(!multiStory!.digest.includes("综述"));
+    const single = await composeStoryDigest(gs.storyId!);
+    assert.equal(single.updated, true);
+    assert.equal(digestCalls, beforeDigest, "harness single-report digest makes no model call");
+    const [singleStory] = await sql<{ digest: string }[]>`SELECT digest FROM stories WHERE id = ${gs.storyId!}`;
+    assert.ok(singleStory!.digest.includes("今日发布新版本"));
+    assert.ok(!singleStory!.digest.includes("综述"));
+
+    // Rule grouping, card dedupe and consolidation under harness never reach a model.
+    process.env.GAMESNEWS_PIPELINE_ENGINE = "hybrid";
+    const R = token(44);
+    mergedCopies.set("HRULE", { zhTitle: `${R}公布新作`, zhSummary: `${R}今日公布新作，支持 PC 平台。`, enTitle: `Harness rule ${latin(44)} announces game`, enSummary: `Harness rule ${latin(44)} announces a new game for PC.`, score: 88 });
+    batchRelation = "UNRELATED";
+    const ruleId = await article("HRULE");
+    await analyzeArticle(ruleId);
+    process.env.GAMESNEWS_PIPELINE_ENGINE = "harness";
+    const beforeGroupBatch = batchCalls;
+    const beforeGroupPair = pairCalls;
+    const grouped = await groupArticle(ruleId);
+    assert.ok(grouped.verdict.length > 0);
+    assert.deepEqual(await consolidate([g1.storyId!, gs.storyId!]), []);
+    assert.equal(batchCalls, beforeGroupBatch, "no group_article call under harness");
+    assert.equal(pairCalls, beforeGroupPair, "no group_review/card/fact/story call under harness");
+  } finally {
+    process.env.GAMESNEWS_PIPELINE_ENGINE = previous;
+  }
+});

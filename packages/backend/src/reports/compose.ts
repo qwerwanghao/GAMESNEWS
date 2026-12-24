@@ -8,6 +8,7 @@ import { EDITION_TIMES, REPORTS, SITE } from "@gamesnews/site";
 import { PLAIN_TERMS, RELEASE } from "@gamesnews/industry/taxonomy";
 import { promptText, promptVersion } from "../editorial/prompts.ts";
 import { modelFor } from "../editorial/models.ts";
+import { pipelineEngine } from "../editorial/engine.ts";
 import { ENTITIES, entityNames, isRelease } from "../editorial/vocabulary.ts";
 import { addDays, beijingAt, beijingDate, beijingTime, isoWeekLabel, isoWeekRange, monthRange } from "@gamesnews/contracts/time";
 import { sql } from "../db.ts";
@@ -272,19 +273,21 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     .filter((g) => g.items.length > 0);
   const corpus = [`${startDate} ${endDateInclusive}`, ...top.map((e) => `${e.title} ${e.summary}`)].join("\n");
   const corpusEn = [`${startDate} ${endDateInclusive}`, ...top.map((e) => `${e.title} ${e.summary} ${e.titleEn ?? ""} ${e.summaryEn ?? ""}`)].join("\n");
-  const model = await modelFor("report");
+  const model = pipelineEngine() === "harness" ? null : await modelFor("report");
   let written: z.infer<typeof PeriodSchema> = { overview: "", sections: {}, overviewEn: "", sectionsEn: {} };
   let receiptId: number | null = null;
-  try {
-    const res = await chatJson({
-      model, purpose: `report_${kind}`, subject: `report:${kind}:${key}`, promptVersion: REPORT_VERSION,
-      ...periodPrompt(kind, startDate, endDateInclusive, groups), schema: PeriodSchema, temperature: 0.3, maxTokens: 4000,
-    });
-    written = res.data;
-    receiptId = res.receiptId;
-  } catch (error) {
-    if (shutdownSignal.signal.aborted) throw error;
-    console.error(JSON.stringify({ level: "warn", msg: "period writer failed; the issue goes out with its plain overview", report: `${kind}:${key}`, err: logError(error) }));
+  if (model !== null) {
+    try {
+      const res = await chatJson({
+        model, purpose: `report_${kind}`, subject: `report:${kind}:${key}`, promptVersion: REPORT_VERSION,
+        ...periodPrompt(kind, startDate, endDateInclusive, groups), schema: PeriodSchema, temperature: 0.3, maxTokens: 4000,
+      });
+      written = res.data;
+      receiptId = res.receiptId;
+    } catch (error) {
+      if (shutdownSignal.signal.aborted) throw error;
+      console.error(JSON.stringify({ level: "warn", msg: "period writer failed; the issue goes out with its plain overview", report: `${kind}:${key}`, err: logError(error) }));
+    }
   }
   const usable = (text: string | undefined, max: number) => {
     const fit = fitted(text ?? "", max);

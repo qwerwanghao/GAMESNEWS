@@ -14,6 +14,7 @@ import { upsertMaterial } from "@gamesnews/backend/content/materials";
 import { analyzeArticle } from "@gamesnews/backend/editorial/analyze";
 import { collectFindings } from "@gamesnews/backend/operations/alerts";
 import { getBoss, stopBoss } from "@gamesnews/backend/jobs/queue";
+import { processArticle } from "@gamesnews/backend/jobs/content";
 import { HARNESS_PROMPT_VERSION, HARNESS_SYSTEM, HARNESS_TOOLS } from "@gamesnews/backend/editorial/harness/tools";
 import { runHarness, type HarnessProtocol } from "@gamesnews/backend/editorial/harness/runner";
 import { chatTurn } from "@gamesnews/backend/providers/llm";
@@ -709,6 +710,93 @@ test("content.analyze is guarded when GAMESNEWS_PIPELINE_ENGINE=harness", async 
   await assert.rejects(() => analyzeArticle(id), /GAMESNEWS_PIPELINE_ENGINE=harness/);
   assert.equal(await analysisCount(id), 0);
   assert.equal((await state(id)).processing_state, "new");
+});
+
+test("worker content.analyze pauses under the harness guard without consuming attempts or marking failed", async () => {
+  const id = await makeArticle("worker-guard");
+  const logs: string[] = [];
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
+  try {
+    for (let pass = 0; pass < 3; pass += 1) {
+      const res = await processArticle(id);
+      assert.equal(res.state, "harness-guard");
+      assert.ok(res.retryAt && res.retryAt.getTime() > Date.now(), "backs off instead of retrying immediately");
+    }
+    const [row] = await sql<{ processing_state: string; processing_attempts: number; processing_error: string | null; processing_retry_at: Date | null }[]>`
+      SELECT processing_state, processing_attempts, processing_error, processing_retry_at FROM articles WHERE id = ${id}`;
+    assert.equal(row!.processing_state, "new", "not turned into an ordinary failed article");
+    assert.equal(row!.processing_attempts, 0, "guard is a configuration state, not an article attempt");
+    assert.match(row!.processing_error ?? "", /GAMESNEWS_PIPELINE_ENGINE=harness/);
+    assert.ok(row!.processing_retry_at && row!.processing_retry_at.getTime() > Date.now());
+    assert.equal(await analysisCount(id), 0);
+    assert.ok(logs.some((line) => line.includes("harness engine guard") && line.includes(id)), "structured error log");
+    const findings = await collectFindings(Date.now());
+    const finding = findings.find((f) => f.key === "analysis.harnessFailed");
+    assert.ok(finding, "guard-paused article is visible in findings");
+    assert.ok(finding.detail?.includes(id));
+  } finally {
+    console.error = originalError;
+  }
+});
+
+test("harness explicit --article respects editorial/freeze eligibility and reports skips", async () => {
+  const hotSource = `harness-hot-${T}`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at)
+    VALUES (${hotSource}, 'Harness hot signal', 'x_search', 'T2', 'hot_signal', '2100-01-01') ON CONFLICT (id) DO NOTHING`;
+  const hotId = (await upsertMaterial({
+    sourceId: hotSource, url: `https://example.com/${T}-hot-${++seq}`, title: "星海远征公布发售日期 hot", bodyText: BODY,
+    bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:00:00Z"),
+  } as never)).articleId;
+  meta.set(hotId, { id: hotId, revision: 1, marker: "hot" });
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision) });
+  const beforeHot = hits();
+  const hotReport = await runHarness({ articleIds: [hotId], limit: 5, checkpoint: checkpointFile("explicit-hot"), model: "default" }, { now: offlineNow });
+  assert.equal(hits(), beforeHot, "non-editorial explicit article makes no model call");
+  assert.equal(hotReport.counts.processed, 0);
+  assert.match(hotReport.articles.find((a) => a.articleId === hotId)?.reason ?? "", /^explicit_ineligible:participation_mode=hot_signal/);
+  assert.ok(hotReport.warnings.some((w) => w.includes("explicit article") && w.includes("hot_signal")));
+  assert.equal(await analysisCount(hotId), 0);
+
+  const frozenId = await makeArticle("explicit-frozen");
+  const previousFreeze = process.env.FREEZE_ARTICLES_BEFORE;
+  process.env.FREEZE_ARTICLES_BEFORE = new Date(Date.now() + 3_600_000).toISOString();
+  try {
+    useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision) });
+    const beforeFrozen = hits();
+    const frozenReport = await runHarness({ articleIds: [frozenId], limit: 5, checkpoint: checkpointFile("explicit-frozen"), model: "default" }, { now: offlineNow });
+    assert.equal(hits(), beforeFrozen, "frozen explicit article makes no model call");
+    assert.equal(frozenReport.counts.processed, 0);
+    assert.equal(frozenReport.articles.find((a) => a.articleId === frozenId)?.reason, "explicit_ineligible:frozen");
+    assert.ok(frozenReport.warnings.some((w) => w.includes("explicit article") && w.includes("frozen")));
+    assert.equal(await analysisCount(frozenId), 0);
+  } finally {
+    if (previousFreeze === undefined) delete process.env.FREEZE_ARTICLES_BEFORE;
+    else process.env.FREEZE_ARTICLES_BEFORE = previousFreeze;
+  }
+
+  const analyzedId = await makeArticle("explicit-analyzed");
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision) });
+  const first = await runHarness({ articleIds: [analyzedId], limit: 5, checkpoint: checkpointFile("explicit-analyzed"), model: "default" }, { now: offlineNow });
+  assert.equal(first.counts.processed, 1);
+  const hitsAfterFirst = hits();
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision) });
+  const again = await runHarness({ articleIds: [analyzedId], limit: 5, checkpoint: checkpointFile("explicit-analyzed"), model: "default" }, { now: offlineNow });
+  assert.equal(hits(), hitsAfterFirst, "already analysed explicit article is skipped without a model call");
+  assert.equal(again.turns.length, 0);
+  assert.equal(again.articles.find((a) => a.articleId === analyzedId)?.reason, "explicit_already_analyzed");
+  assert.ok(again.warnings.some((w) => w.includes("explicit article") && w.includes("already analysed")));
+  assert.equal(await analysisCount(analyzedId), 1);
+});
+
+test("harness grouping uses the article's actual historical flag", async () => {
+  const id = await makeArticle("historical-group", { backfill: "test", publishedAt: new Date("2026-06-01T00:00:00Z") });
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision) });
+  const report = await runHarness({ articleIds: [id], limit: 5, checkpoint: checkpointFile("historical-group"), model: "default" }, { now: offlineNow });
+  assert.equal(report.counts.processed, 1);
+  const [job] = await sql<{ priority: number }[]>`
+    SELECT priority FROM pgboss.job WHERE name = 'events.group' AND data->>'articleId' = ${id} ORDER BY created_on DESC LIMIT 1`;
+  assert.equal(Number(job?.priority), -2, "historical article gets history grouping priority");
 });
 
 test("chatTurn receipt identity includes merged per-call extra and preserves usage fields", async () => {

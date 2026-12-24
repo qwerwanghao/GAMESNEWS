@@ -14,6 +14,13 @@ export const HARNESS_BODY_LIMIT = 20_000;
 export const HARNESS_BODY_HEAD = 19_000;
 export const HARNESS_BODY_TAIL = 800;
 
+const TRUNCATION_MARKER_RE = /\n?【正文中间约 \d+ 字未发送】\n?/g;
+
+/** Removes our own truncation marker so its synthetic omitted-character count is not quoted or counted as source data. */
+export function stripHarnessTruncationMarker(text: string): string {
+  return text.replace(TRUNCATION_MARKER_RE, "\n").replace(/\n{3,}/g, "\n\n");
+}
+
 export interface HarnessQuotedPost {
   authorName?: string;
   handle?: string;
@@ -79,7 +86,6 @@ function cleanedBody(a: AnalyzeInputArticle): string {
     }
     return cleaned;
   }
-  if (!a.bodyText?.trim() && a.excerpt?.trim()) return cleanArticleTextForLLM(a.excerpt);
   return "";
 }
 
@@ -99,6 +105,8 @@ function publishedFields(a: AnalyzeInputArticle): { publishedAt: string | null; 
 export function buildHarnessPayload(a: AnalyzeInputArticle): HarnessArticlePayload {
   const rawBody = cleanedBody(a);
   const body = truncateBodyForHarness(rawBody);
+  const rawExcerpt = a.excerpt?.trim() ? cleanArticleTextForLLM(a.excerpt) : "";
+  const excerpt = rawExcerpt ? truncateBodyForHarness(rawExcerpt) : null;
   const quotedRaw = a.xPost?.quoted?.text ? String(a.xPost.quoted.text) : null;
   const quoted = quotedRaw !== null ? truncateBodyForHarness(cleanArticleTextForLLM(quotedRaw)) : null;
   const mainPost = a.xPost ? truncateBodyForHarness(cleanArticleTextForLLM(String(a.xPost.text ?? a.title))) : null;
@@ -120,11 +128,15 @@ export function buildHarnessPayload(a: AnalyzeInputArticle): HarnessArticlePaylo
       }
     : null;
   const published = publishedFields(a);
-  const bodyText = body.text || (a.excerpt?.trim() && a.bodyStatus !== "unconfirmed" ? cleanArticleTextForLLM(a.excerpt) : "");
+  // bodyText carries the cleaned full text, or the truncated excerpt when there is no body text.
+  // The excerpt field is sent only for an unconfirmed body fetch (bodyText empty), also truncated.
+  const excerptSent = a.bodyStatus === "unconfirmed" ? excerpt?.text ?? null : null;
+  const bodyText = body.text || (a.bodyStatus !== "unconfirmed" && excerpt ? excerpt.text : "");
+  const excerptTruncatedInBody = !body.text && a.bodyStatus !== "unconfirmed" && (excerpt?.truncated ?? false);
   const matchedEntityIds = allowedEntityIds({
     title: a.title,
     body: bodyText,
-    excerpt: a.excerpt,
+    excerpt: excerptSent,
     xPostText: mainPost?.text ?? null,
     quotedText: quoted?.text ?? null,
     sourceName: a.source.name,
@@ -144,10 +156,10 @@ export function buildHarnessPayload(a: AnalyzeInputArticle): HarnessArticlePaylo
     url: a.url,
     bodyStatus: a.bodyStatus ?? (body.text ? "ok" : "none"),
     bodyText,
-    bodyTruncated: body.truncated || (quoted?.truncated ?? false) || (mainPost?.truncated ?? false),
-    excerpt: a.excerpt?.trim() || null,
+    bodyTruncated: body.truncated || excerptTruncatedInBody || (excerptSent !== null && (excerpt?.truncated ?? false)) || (quoted?.truncated ?? false) || (mainPost?.truncated ?? false),
+    excerpt: excerptSent,
     xPost,
-    hints: { matchedEntityIds, charCount: Array.from(bodyText).length },
+    hints: { matchedEntityIds, charCount: Array.from(bodyText || excerptSent || "").length },
   };
 }
 
@@ -158,11 +170,13 @@ export function payloadMaterialText(payload: HarnessArticlePayload): string {
   const seen = new Set<string>();
   return parts
     .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+    .map((part) => stripHarnessTruncationMarker(part))
+    .filter((part) => part.trim().length > 0)
     .filter((part) => !seen.has(part) && (seen.add(part), true))
     .join("\n");
 }
 
-/** Input numbers may also come from the source publication time (never from old analysis or thresholds). */
+/** Input numbers may also come from the source publication time (never from old analysis or thresholds); the synthetic truncation marker is excluded. */
 export function payloadNumberSourceText(payload: HarnessArticlePayload): string {
   return [
     payloadMaterialText(payload),

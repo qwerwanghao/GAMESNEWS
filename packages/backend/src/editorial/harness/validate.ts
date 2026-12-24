@@ -508,9 +508,19 @@ export function validateSubmission(payload: HarnessArticlePayload, rawArgs: unkn
     { field: "titleEn", text: titleEn }, { field: "summaryEn", text: summaryEn },
     { field: "reasonZh", text: reasonZh }, { field: "reasonEn", text: reasonEn },
   ];
-  for (const violation of numberViolations(copyFields, numberSource)) {
+  const numberFields: Array<{ field: string; text: string | null | undefined }> = [
+    ...copyFields,
+    ...(fact ? [
+      { field: "fact.title", text: fact.title }, { field: "fact.titleEn", text: fact.titleEn },
+      { field: "fact.subject", text: fact.subject }, { field: "fact.action", text: fact.action },
+      { field: "fact.object", text: fact.object },
+    ] : []),
+  ];
+  for (const violation of numberViolations(numberFields, numberSource)) {
     const candidates = violation.candidates.length ? violation.candidates.join("、") : numberCandidateHint(numberSource);
-    const fieldLabel = violation.field === "titleZh" || violation.field === "reasonZh" ? "中文字段" : violation.field === "summaryZh" ? "中文字段" : "英文字段";
+    const fieldLabel = violation.field.startsWith("fact.")
+      ? "fact 字段"
+      : violation.field === "titleZh" || violation.field === "summaryZh" || violation.field === "reasonZh" ? "中文字段" : "英文字段";
     addError(
       violation.field,
       "number_not_in_source",
@@ -521,10 +531,15 @@ export function validateSubmission(payload: HarnessArticlePayload, rawArgs: unkn
 
   // Identity guard: only organisation/brand names that appear in the input are allowed.
   const identityUnsupported: Record<string, string[]> = {};
-  for (const [field, text] of [
+  const identityFields: Array<[string, string | null]> = [
     ["titleZh", titleZh], ["summaryZh", summaryZh], ["titleEn", titleEn], ["summaryEn", summaryEn],
     ["reasonZh", reasonZh], ["reasonEn", reasonEn],
-  ] as Array<[string, string | null]>) {
+    ...(fact ? [
+      ["fact.title", fact.title], ["fact.titleEn", fact.titleEn], ["fact.subject", fact.subject],
+      ["fact.action", fact.action], ["fact.object", fact.object],
+    ] as Array<[string, string | null]> : []),
+  ];
+  for (const [field, text] of identityFields) {
     if (!text) continue;
     const unsupported = unsupportedEntitiesIn(text, [...allowed]);
     if (unsupported.length) {

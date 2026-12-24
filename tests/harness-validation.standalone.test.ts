@@ -189,6 +189,31 @@ test("input payload bounds the full text at 20k with head/tail, includes time/so
   assert.equal(fallbackExcerpt.bodyText, "摘要用来作为正文");
 });
 
+test("input payload truncates excerpt and omits it when the body is present; synthetic truncation counts are not source numbers", () => {
+  const withBody = payloadOf({ excerpt: "UNSENT_EXCERPT_MARKER" });
+  assert.equal(withBody.excerpt, null, "excerpt is not sent alongside a body");
+  assert.equal(JSON.stringify(withBody).includes("UNSENT_EXCERPT_MARKER"), false);
+  assert.ok(withBody.bodyText.includes("星海远征今日公布发售日期"));
+
+  const longExcerpt = "长".repeat(25_000);
+  const bodyless = payloadOf({ bodyText: null, excerpt: longExcerpt, bodyStatus: "none" });
+  assert.equal(bodyless.bodyTruncated, true);
+  assert.equal(bodyless.excerpt, null);
+  assert.ok(bodyless.bodyText.includes("【正文中间约 5200 字未发送】"), "bodyless excerpt uses the same 20k truncation");
+  assert.ok(Array.from(bodyless.bodyText).length < 20_100);
+
+  const unconfirmed = payloadOf({ bodyText: null, excerpt: longExcerpt, bodyStatus: "unconfirmed" });
+  assert.equal(unconfirmed.bodyText, "");
+  assert.equal(unconfirmed.bodyTruncated, true);
+  assert.ok(unconfirmed.excerpt?.includes("【正文中间约 5200 字未发送】"));
+
+  const truncatedBody = payloadOf({ bodyText: `${"甲".repeat(19_000)}${"中".repeat(4_321)}${"乙".repeat(800)}` });
+  assert.ok(truncatedBody.bodyText.includes("【正文中间约 4321 字未发送】"));
+  assert.equal(payloadMaterialText(truncatedBody).includes("4321"), false, "the omission marker is not grounding material");
+  assert.equal(payloadNumberSourceText(truncatedBody).includes("4321"), false, "the omission marker is not a source number");
+  assert.ok(numberViolations([{ field: "summaryZh", text: "星海远征今日公布发售日期，正文约 4321 字。" }], [payloadNumberSourceText(truncatedBody)]).length > 0);
+});
+
 test("validation accepts a valid submission and derives tags/subject hints", () => {
   const payload = payloadOf();
   const r = validateSubmission(payload, { ...baseArgs(payload), subjects: [] });
@@ -277,6 +302,28 @@ test("validation number equivalence rejects a new value with the material's numb
   const error = bad.errors.find((e) => e.code === "number_not_in_source")!;
   assert.ok(error.message.includes("材料数字候选"));
   assert.ok(error.message.includes("30,222") || error.hint?.includes("千分位"));
+});
+
+test("validation guards fact title fields with number equivalence and organisation identity", () => {
+  const payload = payloadOf();
+  const args = baseArgs(payload, {
+    fact: {
+      ...baseArgs(payload).fact,
+      title: "Valve 公布新作",
+      titleEn: "Valve announces 88,888 copies",
+      subject: "Valve",
+      action: "公布",
+      object: "Valve 售价 88,888 元的产品",
+    },
+  });
+  const r = validateSubmission(payload, args);
+  assert.equal(r.ok, false);
+  assert.ok(hasError(r.errors, "fact.title", "entity_not_in_source"));
+  assert.ok(hasError(r.errors, "fact.subject", "entity_not_in_source"));
+  assert.ok(hasError(r.errors, "fact.titleEn", "entity_not_in_source"));
+  assert.ok(hasError(r.errors, "fact.object", "entity_not_in_source"));
+  assert.ok(hasError(r.errors, "fact.titleEn", "number_not_in_source"));
+  assert.ok(hasError(r.errors, "fact.object", "number_not_in_source"));
 });
 
 test("identity validation is per field and does not mix Chinese and English", () => {

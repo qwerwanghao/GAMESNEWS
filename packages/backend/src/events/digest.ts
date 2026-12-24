@@ -110,13 +110,13 @@ export async function composeStoryDigest(storyId: number, opts: { rewrite?: bool
   const latestEn = latestReport.title_en?.trim() || latestReport.original_title?.trim() || latestReport.title;
   // A withdrawal clears the public projection but retains its history. Restoring exactly the same
   // evidence reuses that digest through the normal version/input checks, without another model call.
-  // The rule pipeline assembles every digest from its public reports; the model pipeline keeps
-  // the deterministic single-report copy and calls the model only for multi-report stories.
+  // The rule and harness pipelines assemble every digest from their public reports; the model pipeline
+  // keeps the deterministic single-report copy and calls the model only for multi-report stories.
   // Hybrid calls the model for single- and multi-report stories alike (the old model-pipeline behavior).
   const engine = pipelineEngine();
   const res = !opts.rewrite && last?.inputs_hash === inputsHash
     ? { data: { title: "", digest: last.digest, titleEn: "", digestEn: last.digest_en ?? "" }, receiptId: last.receipt_id }
-    : engine === "rules"
+    : engine === "rules" || engine === "harness"
       ? { data: multiReportDigest(story.title, reports), receiptId: null }
       : engine === "model" && reports.length === 1
         ? { data: singleReportDigest(story.title, reports[0]!), receiptId: null }

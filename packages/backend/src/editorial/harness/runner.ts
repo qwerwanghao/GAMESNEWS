@@ -9,6 +9,7 @@ import { beijingDate, beijingTime, beijingWeekday } from "@gamesnews/contracts/t
 import { config } from "../../config.ts";
 import { sql } from "../../db.ts";
 import { extractArticleBody } from "../../content/article-body.ts";
+import { isHistorical } from "../../content/materials.ts";
 import { awaitsMaterial, selectionThreshold, waitsForPage } from "../analyze.ts";
 import type { AnalyzeInputArticle } from "../input.ts";
 import { loadAnalyzeInput } from "../input.ts";
@@ -202,6 +203,7 @@ export interface HarnessRunReport {
   articles: HarnessArticleRecord[];
   turns: HarnessTurnRecord[];
   errors: Array<{ kind: string; signature?: string; message: string }>;
+  warnings: string[];
   planned?: Array<{
     articleId: string; revision: number; title: string; bodyChars: number; bodyTruncated: boolean;
     matchedEntityIds: string[]; outcome: "ready" | "blocked" | "filtered"; reason?: string;
@@ -251,10 +253,31 @@ interface ActiveArticle {
   payload: HarnessArticlePayload;
   prefilter: { label: "PASS" | "UNKNOWN"; reason: string };
   threshold: number | null;
+  participationMode: string;
+  historical: boolean;
   submitAttempts: number;
   turnCount: number;
   receiptIds: number[];
   reused: boolean;
+}
+
+interface CandidateMeta {
+  participationMode: string;
+  createdAt: Date;
+  backfill: boolean;
+  publishedAt: Date | null;
+  discoveredAt: Date;
+  processingState: string;
+}
+
+async function loadCandidateMeta(id: string): Promise<CandidateMeta | null> {
+  const [row] = await sql<{ participation_mode: string; created_at: Date; backfill: boolean; published_at: Date | null; discovered_at: Date; processing_state: string }[]>`
+    SELECT s.participation_mode, a.created_at, a.backfill, a.published_at, a.discovered_at, a.processing_state
+    FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${id}`;
+  return row ? {
+    participationMode: row.participation_mode, createdAt: row.created_at, backfill: row.backfill,
+    publishedAt: row.published_at, discoveredAt: row.discovered_at, processingState: row.processing_state,
+  } : null;
 }
 
 interface ParsedToolCall {
@@ -362,14 +385,49 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   const errors: Array<{ kind: string; signature?: string; message: string }> = [];
   let handled = 0;
   let model = options.model ?? "";
+  const freezeCutoff = config.freezeArticlesBefore;
+  const explicitIds = new Set(options.articleIds ?? []);
+  const reportWarnings: string[] = [];
+  const warnExplicit = (message: string) => {
+    reportWarnings.push(message);
+    console.warn(JSON.stringify({ level: "warn", msg: "harness explicit --article", detail: message }));
+  };
+  const candidateIds = async (): Promise<string[]> => {
+    const ids = await selectCandidateIds(options);
+    if (options.articleIds?.length) {
+      if (ids.length > 500) {
+        warnExplicit(`explicit --article list has ${ids.length} entries; only the first 500 are processed`);
+        return ids.slice(0, 500);
+      }
+      return ids;
+    }
+    if (ids.length >= 500) reportWarnings.push("queue query reached its 500-article limit; rerun after this batch to continue");
+    return ids;
+  };
   if (dryRun) {
     // Planning only: no model resolution, no writes, no extraction.
     const planned: NonNullable<HarnessRunReport["planned"]> = [];
-    const ids = await selectCandidateIds(options);
+    const ids = await candidateIds();
     for (const id of ids) {
       if (planned.filter((p) => p.outcome === "ready").length >= limit) break;
       const input = await loadAnalyzeInput(id);
-      if (!input) continue;
+      if (!input) {
+        if (explicitIds.has(id)) warnExplicit(`explicit article ${id} does not exist`);
+        continue;
+      }
+      if (explicitIds.has(id)) {
+        const meta = await loadCandidateMeta(id);
+        if (!meta) continue;
+        const ineligible = meta.participationMode !== "editorial" ? `participation_mode=${meta.participationMode}`
+          : freezeCutoff && meta.createdAt < freezeCutoff ? "frozen" : null;
+        if (ineligible) {
+          warnExplicit(`explicit article ${id} skipped: ${ineligible}`);
+          planned.push({ articleId: input.id, revision: input.revision, title: input.title, bodyChars: 0, bodyTruncated: false, matchedEntityIds: [], outcome: "filtered", reason: `explicit_ineligible:${ineligible}` });
+          counts.filtered += 1;
+          continue;
+        }
+        if (meta.processingState !== "new") warnExplicit(`explicit article ${id} ignores processing_state=${meta.processingState}`);
+      }
       if (waitsForPage(input)) {
         planned.push({ articleId: input.id, revision: input.revision, title: input.title, bodyChars: 0, bodyTruncated: false, matchedEntityIds: [], outcome: "filtered", reason: "would_fetch_body" });
         counts.filtered += 1;
@@ -395,13 +453,13 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
     return {
       runId, dryRun: true, startedAt, finishedAt: new Date(nowMs()).toISOString(), stopReason: "dry_run",
       model: model || "dry-run", promptVersion: HARNESS_PROMPT_VERSION, protocol,
-      counts, usage: emptyUsage(), articles, turns, errors, planned,
+      counts, usage: emptyUsage(), articles, turns, errors, warnings: reportWarnings, planned,
     };
   }
 
   model = options.model ?? (await (deps.modelFor?.() ?? modelFor("harness")));
   const checkpoint = readCheckpoint(checkpointPath);
-  const queueIds = await selectCandidateIds(options);
+  const queueIds = await candidateIds();
   const reserved: ActiveArticle[] = [];
   const callTurn = deps.callTurn ?? ((turnOpts: ChatTurnOptions) => chatTurn(turnOpts));
 
@@ -492,10 +550,12 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
     persistCheckpoint(outcome, input.id, input.revision, extra.receiptIds ?? [], extra.reason);
   };
 
-  const makeActive = (input: AnalyzeInputArticle, prefilter: { label: "PASS" | "UNKNOWN"; reason: string }): ActiveArticle => ({
+  const makeActive = (input: AnalyzeInputArticle, prefilter: { label: "PASS" | "UNKNOWN"; reason: string }, participationMode: string, historical: boolean): ActiveArticle => ({
     input, payload: buildHarnessPayload(input), prefilter, threshold: selectionThreshold(input.source),
-    submitAttempts: 0, turnCount: 0, receiptIds: [], reused: true,
+    participationMode, historical, submitAttempts: 0, turnCount: 0, receiptIds: [], reused: true,
   });
+
+  const historicalOf = (meta: CandidateMeta) => isHistorical({ backfill: meta.backfill, published_at: meta.publishedAt, discovered_at: meta.discoveredAt });
 
   const takeNextArticle = async (): Promise<ActiveArticle | null> => {
     while (queueIds.length) {
@@ -505,20 +565,48 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
         return null;
       }
       const id = queueIds.shift()!;
+      const explicit = explicitIds.has(id);
       let input = await loadAnalyzeInput(id);
-      if (!input) continue;
+      if (!input) {
+        if (explicit) warnExplicit(`explicit article ${id} does not exist`);
+        continue;
+      }
+      let meta = await loadCandidateMeta(id);
+      if (!meta) continue;
+      const ineligible = meta.participationMode !== "editorial" ? `participation_mode=${meta.participationMode}`
+        : freezeCutoff && meta.createdAt < freezeCutoff ? "frozen" : null;
+      if (ineligible) {
+        if (explicit) {
+          warnExplicit(`explicit article ${id} skipped: ${ineligible}`);
+          recordFiltered(input, `explicit_ineligible:${ineligible}`);
+        }
+        continue;
+      }
+      if (explicit && meta.processingState !== "new") warnExplicit(`explicit article ${id} ignores processing_state=${meta.processingState}`);
       const alreadyAnalyzed = async (a: AnalyzeInputArticle): Promise<boolean> => {
         const [row] = await sql`SELECT 1 FROM analyses WHERE article_id = ${a.id} AND input_revision = ${a.revision} AND relevance IS NOT NULL LIMIT 1`;
         return !!row;
       };
-      if (await alreadyAnalyzed(input)) continue;
       const checkpointed = (a: AnalyzeInputArticle) => {
         const entry = checkpoint.articles[`${a.id}@${a.revision}`];
         if (!entry) return false;
         if (entry.state === "failed" && options.retryFailed) return false;
         return true;
       };
-      if (checkpointed(input)) continue;
+      if (await alreadyAnalyzed(input)) {
+        if (explicit) {
+          warnExplicit(`explicit article ${id} skipped: current revision already analysed`);
+          recordFiltered(input, "explicit_already_analyzed");
+        }
+        continue;
+      }
+      if (checkpointed(input)) {
+        if (explicit) {
+          warnExplicit(`explicit article ${id} skipped: checkpoint has ${input.id}@${input.revision}`);
+          recordFiltered(input, "explicit_checkpoint_skipped");
+        }
+        continue;
+      }
       if (waitsForPage(input)) {
         try {
           await extractBody(input.id);
@@ -529,8 +617,21 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
         const reloaded = await loadAnalyzeInput(id);
         if (!reloaded) continue;
         input = reloaded;
-        if (await alreadyAnalyzed(input)) continue;
-        if (checkpointed(input)) continue;
+        meta = (await loadCandidateMeta(id)) ?? meta;
+        if (await alreadyAnalyzed(input)) {
+          if (explicit) {
+            warnExplicit(`explicit article ${id} skipped: current revision already analysed`);
+            recordFiltered(input, "explicit_already_analyzed");
+          }
+          continue;
+        }
+        if (checkpointed(input)) {
+          if (explicit) {
+            warnExplicit(`explicit article ${id} skipped: checkpoint has ${input.id}@${input.revision}`);
+            recordFiltered(input, "explicit_checkpoint_skipped");
+          }
+          continue;
+        }
         if (waitsForPage(input)) {
           recordFiltered(input, "waits_for_page");
           continue;
@@ -546,7 +647,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
         recordHandled(input, "blocked", { reason: pre.reason, ...(res.stale ? { stale: true } : {}) });
         continue;
       }
-      return makeActive(input, { label: pre.label === "UNKNOWN" ? "UNKNOWN" : "PASS", reason: pre.reason });
+      return makeActive(input, { label: pre.label === "UNKNOWN" ? "UNKNOWN" : "PASS", reason: pre.reason }, meta.participationMode, historicalOf(meta));
     }
     return null;
   };
@@ -740,7 +841,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
         const committed = await commitHarnessAnalysis({
           articleId: target.input.id, revision: target.input.revision, normalized: finalized.normalized,
           prefilter: target.prefilter, threshold: target.threshold, model, receiptIds, reused: target.reused,
-          protocol, repairsUsed: maxRepairs,
+          protocol, repairsUsed: maxRepairs, participationMode: target.participationMode, historical: target.historical,
         });
         const fallback = finalized.normalized.translationFallback;
         recordHandled(target.input, "processed", {
@@ -767,7 +868,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       const committed = await commitHarnessAnalysis({
         articleId: target.input.id, revision: target.input.revision, normalized: validation.normalized!,
         prefilter: target.prefilter, threshold: target.threshold, model, receiptIds, reused: target.reused,
-        protocol, repairsUsed,
+        protocol, repairsUsed, participationMode: target.participationMode, historical: target.historical,
       });
       recordHandled(target.input, "processed", {
         repairsUsed, receiptIds, warnings: validation.normalized!.warnings,
@@ -977,7 +1078,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   const usage = usageSummary();
   const report: HarnessRunReport = {
     runId, dryRun: false, startedAt, finishedAt, stopReason, ...(stopMessage ? { stopMessage } : {}),
-    model, promptVersion: HARNESS_PROMPT_VERSION, protocol, counts, usage, articles, turns, errors,
+    model, promptVersion: HARNESS_PROMPT_VERSION, protocol, counts, usage, articles, turns, errors, warnings: reportWarnings,
   };
   if (options.reportPath) {
     mkdirSync(path.dirname(options.reportPath), { recursive: true });
