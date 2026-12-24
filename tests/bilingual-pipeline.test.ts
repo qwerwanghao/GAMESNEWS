@@ -277,7 +277,7 @@ test("bilingual AI pipeline, publication projection, dual-language search, repor
   const todayBase = beijingDate(now);
   const today = now < beijingAt(todayBase, EDITION_TIMES.daily) ? todayBase : beijingDate(new Date(now.getTime() + 86_400_000));
   const dailyOut = await composeDaily(today, "bilingual-test");
-  assert.ok(dailyOut.entries >= 1);
+  assert.ok(dailyOut && dailyOut.entries >= 1);
   const dailyReport = await loadReport("daily", today);
   assert.ok(dailyReport?.leadTitleEn?.includes("Black Myth: Wukong") || dailyReport?.leadTitleEn?.includes("Ghost of Yotei"));
   assert.ok(dailyReport?.sections?.some((s) => Boolean(s.labelEn) && s.items.some((it) => Boolean(it.titleEn))));

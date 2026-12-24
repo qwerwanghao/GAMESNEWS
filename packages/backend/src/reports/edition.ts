@@ -7,7 +7,8 @@
 // independent participants, first-hand), and the first one leads. Sections are the industry pack's
 // (industry/taxonomy.ts CATEGORIES). A thin issue's highlights are filled from the window's best reports it
 // left out (dailyPicks).
-import { addDays } from "@gamesnews/contracts/time";
+import { addDays, beijingAt } from "@gamesnews/contracts/time";
+import { EDITION_TIMES } from "@gamesnews/site";
 import { SECTION_LABELS_EN } from "@gamesnews/contracts/taxonomy";
 import { SELECTION } from "@gamesnews/industry/selection";
 import { CATEGORIES } from "@gamesnews/industry/taxonomy";
@@ -371,6 +372,25 @@ async function missedFacts(start: Date, end: Date): Promise<Array<{ key: string;
   return [...groupBy(rows, factKeyOf)]
     .filter(([, members]) => members.some((r) => representativePriority(r) < 3))
     .map(([key, members]) => ({ key, rows: members }));
+}
+
+/** The 24 hours a daily dated `date` covers: up to the site's edition time on that date (EDITION_TIMES). */
+export function dailyWindow(date: string): { start: Date; end: Date } {
+  const end = beijingAt(date, EDITION_TIMES.daily);
+  return { start: new Date(end.getTime() - 86400000), end };
+}
+
+/**
+ * How long after its window closes a daily with zero judged reports still fails and retries. Past this
+ * grace it is a historical empty window (judging was not running then): compose skips it instead of
+ * failing forever, and alerts stop reporting it missing.
+ */
+export const EMPTY_DAILY_GRACE_MS = 48 * 3600_000;
+
+/** Whether `date` is a historical empty window: closed beyond the grace and with zero judged reports. */
+export async function isHistoricalEmptyDaily(date: string, now: Date): Promise<boolean> {
+  const { start, end } = dailyWindow(date);
+  return now.getTime() - end.getTime() > EMPTY_DAILY_GRACE_MS && await judgedReports(start, end) === 0;
 }
 
 /** The window's public reports the editors scored: none means judging did not run there, not a quiet day. */

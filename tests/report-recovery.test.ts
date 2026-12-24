@@ -194,6 +194,37 @@ test("quiet first periods start at the site's first daily, while later missing d
   await assert.rejects(composeMonthly("2024-02"), /no daily entries/);
 });
 
+test("historical zero-judged daily windows are skipped as success without publishing or retrying", async () => {
+  // 03-12 and 03-13 closed more than 48 hours before 03-15 09:00, with nothing judged in their windows.
+  for (const date of ["2024-03-11", "2024-03-14", "2024-03-15"]) await daily(date);
+  const now = editionAt("daily", "2024-03-15", 3600);
+  const calls = provider.hits();
+  assert.deepEqual(await composeDueReports(now), { generated: [], failed: [] });
+  assert.equal(provider.hits(), calls, "a skipped empty window makes no model request");
+  assert.equal(await composeDaily("2024-03-12", undefined, now), null);
+  for (const date of ["2024-03-12", "2024-03-13"]) assert.equal(await report("daily", date), undefined);
+  assert.deepEqual(await composeDueReports(now), { generated: [], failed: [] }, "later runs skip it again without failing");
+});
+
+test("a zero-judged daily window within 48 hours still fails and retries", async () => {
+  // 03-12 closed 49 hours before 03-14 09:00 (skipped); 03-13 closed 25 hours before (still a failure).
+  for (const date of ["2024-03-11", "2024-03-14"]) await daily(date);
+  const now = editionAt("daily", "2024-03-14", 3600);
+  await assert.rejects(composeDueReports(now), /reports: daily:2024-03-13 failed/);
+  assert.equal(await report("daily", "2024-03-12"), undefined, "the older empty window was skipped");
+  assert.equal(await report("daily", "2024-03-13"), undefined);
+  await assert.rejects(composeDueReports(now), /reports: daily:2024-03-13 failed/, "the recent empty window is retried");
+});
+
+test("an older daily window with judged reports still composes normally", async () => {
+  const date = "2024-03-12";
+  const id = await item(date);
+  const written = await composeDaily(date, undefined, editionAt("daily", "2024-03-20", 3600));
+  assert.deepEqual(written, { key: date, entries: 1 });
+  const saved = (await report("daily", date))!.content as { sections: Array<{ items: Array<{ itemId: string }> }> };
+  assert.ok(saved.sections.some((s) => s.items.some((i) => i.itemId === id)));
+});
+
 test("the first failed daily with judged material survives the next cutoff without renumbering an existing issue", async () => {
   await item("2026-12-11");
   await item("2026-12-12");

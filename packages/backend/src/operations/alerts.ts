@@ -26,6 +26,7 @@ import { GROUPING_WARN_AFTER_MS, waitingSelectedNews } from "./grouping.ts";
 import { upstreamFindings } from "../media/upstream.ts";
 import { serverModules } from "../modules.ts";
 import { awaitingRelease, providerAccessRefused } from "../providers/receipts.ts";
+import { isHistoricalEmptyDaily } from "../reports/edition.ts";
 import { SOURCE_PROBLEMS, sourceHealth } from "../sources/health.ts";
 
 const REPEAT_MS: Record<Exclude<Level, "later">, number> = { now: 3600_000, today: 24 * 3600_000 };
@@ -496,19 +497,28 @@ async function dailyReportFindings(now: number, open: AlertState): Promise<Findi
   const overdue = [...dates].filter(date => now >= beijingAt(date, EDITION_TIMES.daily).getTime() + 2 * 3600_000).sort();
   if (!overdue.length) return [];
   const published = new Set((await sql<{ key: string }[]>`SELECT key FROM reports WHERE kind = 'daily' AND key IN ${sql(overdue)}`).map(r => r.key));
-  return overdue.filter(date => !published.has(date)).map(date => ({
-    key: `${DAILY_PREFIX}${date}`, level: "now",
-    title: `${date} 的日报还没生成`, impact: `读者看不到 ${date} 的日报`,
-    heals: "尚未补齐；需查看运行记录确认是否需要人工补做",
-    action: "把这条发给 AI 排查补跑",
-    detail: `reports daily ${date} 不存在；看 reports.compose 的运行记录`,
-  }));
+  const at = new Date(now);
+  const findings: Finding[] = [];
+  for (const date of overdue.filter(date => !published.has(date))) {
+    // A window that closed beyond the grace with nothing judged is history (judging did not run then);
+    // composeDaily skips it, so there is no missing edition to report.
+    if (await isHistoricalEmptyDaily(date, at)) continue;
+    findings.push({
+      key: `${DAILY_PREFIX}${date}`, level: "now",
+      title: `${date} 的日报还没生成`, impact: `读者看不到 ${date} 的日报`,
+      heals: "尚未补齐；需查看运行记录确认是否需要人工补做",
+      action: "把这条发给 AI 排查补跑",
+      detail: `reports daily ${date} 不存在；看 reports.compose 的运行记录`,
+    });
+  }
+  return findings;
 }
 
 /**
  * Announced editions this round did not find, because generation is paused or they fell out of the scan
  * window. Only an edition that exists has recovered (checkAlerts says so); one still missing stays open
  * quietly within the window, and past it is closed with one message instead of being reminded about forever.
+ * A historical empty window is closed quietly: compose skips it, so there is nothing to recover or backfill.
  */
 async function settleDailies(open: AlertState, found: Set<string>, now: number): Promise<{ missing: Set<string>; sent: string[] }> {
   const missing = new Set<string>();
@@ -516,9 +526,14 @@ async function settleDailies(open: AlertState, found: Set<string>, now: number):
   const dates = Object.keys(open).filter((key) => !found.has(key)).map(dailyDate).filter((date): date is string => !!date);
   if (!dates.length) return { missing, sent };
   const published = new Set((await sql<{ key: string }[]>`SELECT key FROM reports WHERE kind = 'daily' AND key IN ${sql(dates)}`).map((r) => r.key));
+  const at = new Date(now);
   for (const date of dates.filter((date) => !published.has(date))) {
     const key = `${DAILY_PREFIX}${date}`;
     if (date >= dailyScanFrom(now)) {
+      if (await isHistoricalEmptyDaily(date, at)) {
+        delete open[key];
+        continue;
+      }
       missing.add(key);
       continue;
     }
