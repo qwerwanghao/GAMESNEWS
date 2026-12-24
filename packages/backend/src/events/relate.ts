@@ -310,3 +310,20 @@ export function ruleTextSimilarity(
   // One or both summaries are missing: a title alone is not enough to merge different headlines.
   return Math.min(full, 0.5);
 }
+
+/** Card dedupe threshold on ruleTextSimilarity (zh or en text). */
+export const CARD_RULE_MIN_SIM = 0.84;
+
+/**
+ * Bilingual card similarity: the higher of the Chinese-title/summary and English-title/summary
+ * ruleTextSimilarity scores. Either language being missing fails that side's comparison (0).
+ */
+export function cardSimilarity(
+  a: { title: string; summary?: string | null; titleEn?: string | null; summaryEn?: string | null },
+  b: { title: string; summary?: string | null; titleEn?: string | null; summaryEn?: string | null },
+): number {
+  const zh = ruleTextSimilarity({ title: a.title, summary: a.summary }, { title: b.title, summary: b.summary });
+  const enA = a.titleEn?.trim(), enB = b.titleEn?.trim();
+  const en = enA && enB ? ruleTextSimilarity({ title: enA, summary: a.summaryEn }, { title: enB, summary: b.summaryEn }) : 0;
+  return Math.max(zh, en);
+}

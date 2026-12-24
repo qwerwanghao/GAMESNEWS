@@ -2,7 +2,7 @@
 // must not become "unrelated", and releasing an unknown receipt must resume the exact grouping job
 // that a native TimeoutError failed. Lost pending jobs, of reports and discussion posts alike, must
 // recover without reviving terminal failures or buying the same request indefinitely.
-import { embeddingsStub, gate, pointModels, stub, tag } from "./setup.ts";
+import { gate, pointModels, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -35,7 +35,6 @@ MODELS["test-group-primary"] = { ...MODELS["deepseek-flash"]!, key: "test-group-
 MODELS["test-group-backup"] = { ...MODELS["glm-5.3-flash"]!, key: "test-group-backup", fallbackFor: { group: "test-group-primary" } };
 process.env.GROUP_MODEL = "test-group-primary";
 process.env.GROUP_REVIEW_MODEL = "mimo-v2.6-flash";
-const embeddings = await embeddingsStub();
 let factId: number;
 
 async function report(suffix: string, composite = false) {
@@ -65,7 +64,7 @@ before(async () => {
   await sql`INSERT INTO fact_articles (fact_id,article_id,role) VALUES (${factId},${id},'primary')`;
   await groupArticle(id);
 });
-after(async () => { await provider.close(); await embeddings.close(); await stopBoss(); await closeDb(); });
+after(async () => { await provider.close(); await stopBoss(); await closeDb(); });
 
 test("missing and invalid identity answers cannot silently assert unrelated", () => {
   assert.equal(BatchSchema.safeParse({}).success, false);
@@ -208,7 +207,7 @@ const waits: Record<string, (attempt: () => Promise<unknown>) => Promise<void>> 
   },
   "a provider outage on primary and backup": async (attempt) => {
     const realFetch = globalThis.fetch;
-    globalThis.fetch = async (input, init) => [provider.url, embeddings.url].some((url) => String(input).startsWith(url))
+    globalThis.fetch = async (input, init) => String(input).startsWith(provider.url)
       ? new Response(JSON.stringify({ error: "overloaded" }), { status: 503, headers: { "content-type": "application/json" } })
       : realFetch(input, init);
     try { await assert.rejects(attempt(), /503/); }

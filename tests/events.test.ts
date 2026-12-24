@@ -2,7 +2,7 @@
 // revision keeps its membership without asking the model; an explicit regroup drops the automatic
 // membership at once and decides again; a story's root is its earliest fact that still holds reports;
 // two stories a report ties together merge only when both models see one story in their roots.
-import { embeddingsStub, gate, stub, tag } from "./setup.ts";
+import { gate, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -47,15 +47,14 @@ for (const name of ["DEEPSEEK", "XIAOMI_MIMO"]) {
   process.env[`${name}_BASE_URL`] = `${provider.url}/v1`;
   process.env[`${name}_API_KEY`] = "test-key";
 }
-const embeddings = await embeddingsStub();
 
 let storyId: number;
 let factId: number;
 
 /**
- * A text that shares no character with any other report of the run: the embeddings stub compares
- * character pairs, and sixteen random capitals shared enough pairs with an earlier test's report now
- * and then to be recalled. CJK Extension A, which no fixed text here uses, each character drawn once.
+ * A text that shares no character with any other report of the run: lexical recall compares character
+ * pairs, and sixteen random capitals shared enough pairs with an earlier test's report now and then
+ * to be recalled. CJK Extension A, which no fixed text here uses, each character drawn once.
  */
 const drawn = new Set<number>();
 function randomText() {
@@ -97,7 +96,6 @@ before(async () => {
 });
 after(async () => {
   await provider.close();
-  await embeddings.close();
   await stopBoss();
   await closeDb();
 });

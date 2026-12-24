@@ -16,7 +16,7 @@
 // call lets the duplicate out; a report an editor took out still merges facts; the owner's post and
 // article show twice, or the post goes while the article is not shown; an independent source loses
 // its card; a revision brings back a report that stayed out.
-import { embeddingsStub, stub, tag } from "./setup.ts";
+import { stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -63,7 +63,6 @@ for (const name of ["DEEPSEEK", "XIAOMI_MIMO"]) {
   process.env[`${name}_BASE_URL`] = `${provider.url}/v1`;
   process.env[`${name}_API_KEY`] = "test-key";
 }
-const embeddings = await embeddingsStub();
 before(async () => {
   await sql`INSERT INTO sources(id,name,kind,tier,participation_mode,next_fetch_at) VALUES
     (${sourceId},'News value','rss','T1','editorial','2100-01-01'),
@@ -71,7 +70,7 @@ before(async () => {
     (${ownPosts},'Owner posts','x_search','T1_5','editorial','2100-01-01')`;
   installModules([{ name: "test-owner", independentSelectedSources: [ownArticles], independentSelectedEchoes: { [ownPosts]: ownArticles } }]);
 });
-after(async () => { installModules([]); await provider.close(); await embeddings.close(); await stopBoss(); await closeDb(); });
+after(async () => { installModules([]); await provider.close(); await stopBoss(); await closeDb(); });
 let familyIndex = 0;
 const family = () => Array.from({ length: 24 }, (_, i) => String.fromCharCode(0x3400 + familyIndex * 30 + i)).join("") + (++familyIndex, "");
 async function report(text: string, scope = "single", selected = true, from = sourceId, publishedAt = new Date()) {
@@ -249,7 +248,8 @@ for (const addsValue of [false, true]) test(`a selected composite supplies readi
   await sql`UPDATE articles SET body_text=${text + "首发原文。" + "原文已披露的其他能力。".repeat(200) + "原文核心功能：可调参数、自动资源和多人联机"} WHERE id=${background}`;
   relation = "SAME_OCCURRENCE"; // Reading context must never be turned into an identity candidate.
   selection = { addsValue, reason: addsValue ? "给出原首发没有的新结果" : "重述综合首发已经披露的能力" };
-  const id = await report(text + (addsValue ? "独立新评测" : "单项再次讲解"));
+  // The suffix stays long enough that lexical card similarity stays below the card bar (no embeddings).
+  const id = await report(text + (addsValue ? "独立的新评测结果" : "单项再次讲解"));
   const calls = provider.hits();
   const result = await groupArticle(id);
   assert.equal((await state(id)).selected, addsValue);

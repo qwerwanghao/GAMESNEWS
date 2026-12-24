@@ -1,7 +1,7 @@
 // Event grouping. A report attaches to a fact, the same real-world occurrence, and
 // facts hang on a story, an occurrence with its direct developments. Recall (recall.ts): the same
-// title-and-summary embedding on both sides over the reports of the last 14 days (shared bigrams
-// without an embedding key), plus the same URL and the X post a post replies to or quotes.
+// title-and-summary lexical bigram similarity on both sides over the reports of the last 14 days,
+// plus the same URL and the X post a post replies to or quotes.
 // Identity: one four-way relation judgement over the candidate
 // facts with their representative reports fully described (relate.ts); a merge that is not obvious
 // from similarity is confirmed by a second vendor before it is written; a development attaches only
@@ -24,7 +24,6 @@ import { sql, type Db, type Tx } from "../db.ts";
 import { newShortId, newUuid } from "../lib/ids.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt, failedReceiptId, failureKind } from "../providers/receipts.ts";
-import { embeddingsAvailable } from "../providers/embeddings.ts";
 import { isHistorical, newsCondition } from "../content/materials.ts";
 import { isFrozenArticle } from "../config.ts";
 import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
@@ -32,22 +31,21 @@ import { groupingPriority } from "../jobs/content.ts";
 import { publishArticle, publishArticleTx, republishTx } from "../publication/publish.ts";
 import { isIndependentSelectedSource } from "../publication/rules.ts";
 import { groupingEvidenceCondition, latestCompositeCondition, selectedCondition } from "../publication/scope.ts";
-import { usesModelPipeline } from "../editorial/engine.ts";
-import { alreadyOnCard, echoesOnCard, factHasCard, foldsUnder, ownArticleOnCard, readerOf, retireCardTx, seenOnCard } from "./cards.ts";
+import { usesHybridPipeline, usesModelPipeline } from "../editorial/engine.ts";
+import { alreadyOnCard, echoesOnCard, echoesOnCardRule, factHasCard, foldsUnder, ownArticleOnCard, ownArticleOnCardRule, readerOf, retireCardTx, seenOnCard, seenOnCardRule } from "./cards.ts";
 import { consolidate, liveStory, type Consolidation } from "./consolidate.ts";
 import { HEAT_WINDOW_HOURS } from "./hot.ts";
 import { mergeFactInto, mergeStoryInto } from "./merge.ts";
-import { bestPerFact, candidateViews, cosine32, RECALL_DAYS, recallFacts, recallFactsByPosts, recallSelectedBackground, relatedPosts, vectorsFor, type Recalled, type CardRow } from "./recall.ts";
+import { bestPerFact, candidateViews, RECALL_DAYS, recallFacts, recallFactsByPosts, recallSelectedBackground, relatedPosts, type Recalled, type CardRow } from "./recall.ts";
 import {
   BATCH_SYSTEM, BATCH_PROMPT_VERSION, BatchSchema, PAIR_SYSTEM, PairSchema, RELATE_PROMPT_VERSION, SIGNAL_SYSTEM, SignalSchema, STORY_REVIEW_MIN_CONFIDENCE, TIE_MIN_CONFIDENCE,
-  batchUser, completeDecisions, firmlyTied, pairUser, reportText, ruleTextSimilarity, sameOccurrence, signalTarget, signalText, storyForDevelopment, verdictsByFact,
+  batchUser, completeDecisions, firmlyTied, lexicalSimilarity, pairUser, reportText, ruleTextSimilarity, sameOccurrence, signalTarget, signalText, storyForDevelopment, verdictsByFact, CARD_RULE_MIN_SIM,
   type CandidateView, type ReadingContext, type Relation, type ReportView, type SelectionValue, type Verdict,
 } from "./relate.ts";
 
 const RECALL_MIN_COSINE = 0.6;
 const RECALL_TOP_FACTS = 10;
-/** Rule grouping thresholds on symmetric full-text bigram Dice (no title shortcut, conservative). */
-const CARD_RULE_MIN_SIM = 0.84;
+/** Rule grouping threshold on symmetric full-text bigram Dice (no title shortcut, conservative). */
 const SIGNAL_RULE_MIN_SIM = 0.80;
 /** A merge with a candidate less similar than this is confirmed by the review model before it is written. */
 const CONFIRM_BELOW_COSINE = 0.85;
@@ -326,9 +324,10 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
     ? await sql.begin(async (tx) => { await lockCurrentRevision(tx, articleId, a.revision); return resetAutomatic(tx, articleId); })
     : [];
 
-  if (!usesModelPipeline()) {
+  if (!usesModelPipeline() && !usesHybridPipeline()) {
     return decideRules(articleId, opts, revision, recheckSelection, addedValue, a, an, composite, unsupported, historical, left);
   }
+  const hybrid = usesHybridPipeline();
   const reader = a.participation_mode === "editorial" ? await readerOf(articleId) : null;
   const independent = isIndependentSelectedSource(a.source_id);
   let replaces: { ids: string[]; title: string } | undefined;
@@ -340,14 +339,14 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
   const faceCards = async (selection: SelectionValue, ownFact: number | null = null): Promise<{ selection: SelectionValue; into?: CardRow }> => {
     if (!reader || !selection.addsValue) return { selection };
     if (independent) {
-      const echoes = await echoesOnCard(reader);
+      const echoes = hybrid ? await echoesOnCardRule(reader) : await echoesOnCard(reader);
       if (echoes.length) replaces = { ids: echoes.map((echo) => echo.article_id), title: reader.view.title };
       return { selection };
     }
-    const article = await ownArticleOnCard(reader);
+    const article = hybrid ? await ownArticleOnCardRule(reader) : await ownArticleOnCard(reader);
     if (article) return { selection: { addsValue: false, reason: alreadyOnCard(article.title) } };
     if (ownFact && await factHasCard(ownFact)) return { selection };
-    const card = await seenOnCard(reader, ownFact);
+    const card = hybrid ? await seenOnCardRule(reader, ownFact) : await seenOnCard(reader, ownFact);
     return card ? { selection: { addsValue: false, reason: alreadyOnCard(card.title) }, into: card } : { selection };
   };
 
@@ -468,6 +467,8 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
           factId = pick.factId;
           break;
         }
+        // Hybrid has no review model: a low-similarity merge is left unconfirmed (no false merge).
+        if (hybrid) continue;
         const review = await confirmMerge(articleId, query, pick);
         receipts.push(review.receiptId);
         if (review.relation === "SAME_OCCURRENCE") {
@@ -555,7 +556,7 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
 
   // When one report identifies multiple candidate facts as SAME_OCCURRENCE, confirm with the review
   // model and merge duplicate facts into the older one so they fold onto one card.
-  if (verdict === "same-fact" || verdict === "same-card" || verdict === "same-url") {
+  if (!hybrid && (verdict === "same-fact" || verdict === "same-card" || verdict === "same-url")) {
     let survivingFactId = written.factId!;
     let survivingReport = cands.find((c) => c.factId === survivingFactId)?.report ?? query;
     const duplicateCands = cands.filter(
@@ -598,6 +599,7 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
 
   // Other stories this report is firmly tied to: one story may have grown two roots. Best effort:
   // the report's own decision is written; a failed comparison is reported in the job's result.
+  // consolidate() refuses to run (and merge) outside the model engine, so hybrid makes no story calls.
   const tied = new Set<number>([written.storyId!]);
   for (const c of cands) if (firmlyTied(verdicts.get(c.factId)?.relation, verdicts.get(c.factId)?.confidence)) tied.add(c.storyId);
   if (tied.size > 1) {
@@ -846,19 +848,14 @@ async function reclaimWaiting(tweetId: string): Promise<number> {
  * already answered for this fact is left as it is.
  */
 async function rematchSignals(articleId: string, queryText: string, factId: number, minScore: number): Promise<number> {
-  if (!embeddingsAvailable()) return 0;
-  const mine = (await vectorsFor([{ id: articleId, text: queryText }])).get(articleId);
-  if (!mine) return 0;
   const posts = await sql<{ id: string; title: string; body_text: string | null }[]>`
     SELECT a.id, a.title, left(a.body_text, 300) AS body_text FROM articles a JOIN sources s ON s.id = a.source_id
     WHERE a.discovered_at > now() - make_interval(hours => ${HEAT_WINDOW_HOURS})
       AND coalesce(a.published_at, a.discovered_at) > now() - make_interval(hours => ${HEAT_WINDOW_HOURS}) AND ${unattachedSignal}
       AND NOT ${factId}::bigint = ANY(${answeredFacts(sql`a.id`)})`;
-  const vectors = await vectorsFor(posts.map((p) => ({ id: p.id, text: signalText(p) })));
   let close = 0;
   for (const p of posts) {
-    const v = vectors.get(p.id);
-    if (!v || cosine32(mine, v) < minScore) continue;
+    if (p.id === articleId || lexicalSimilarity(queryText, signalText(p)) < minScore) continue;
     // A post still waiting in the queue keeps that job (same key): it will meet the new evidence anyway.
     await enqueue(QUEUES.group, { articleId: p.id, signalOnly: true }, { singletonKey: p.id, priority: groupingPriority({ signal: true, historical: false }) });
     close += 1;
@@ -910,8 +907,6 @@ async function groupSignal(a: ArticleRow, source: { id: string; signal_group_id:
     const target = referenced[0]!;
     return write({ factId: target.fact_id, storyId: target.story_id }, "signal-native", [{ id: target.fact_id, score: 1, relation: "SAME_STORY", confidence: 1 }]);
   }
-  // Without embeddings nothing was compared: the earlier evidence stands.
-  if (!embeddingsAvailable()) return { verdict: "signal-unmatched" };
   const asCandidates = (recalled: Recalled[], verdicts?: Map<number, Verdict>): DecisionCandidate[] =>
     recalled.map((r) => ({ id: r.factId, score: Math.round(r.score * 1000) / 1000, relation: verdicts?.get(r.factId)?.relation, confidence: verdicts?.get(r.factId)?.confidence }));
   // The facts of the story the post counts for are judged again: an earlier "no" to one of them must

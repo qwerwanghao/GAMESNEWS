@@ -42,13 +42,6 @@ function extractMessages(rawBody: string): { system: string; user: string; urlHi
 
 const chatServer = await stub((_hit, req) => {
   stubCalls += 1;
-  if (req.url.includes("/embeddings")) {
-    const parsed = JSON.parse(req.body) as { input: string[] };
-    const vec = Array<number>(1024).fill(0);
-    vec[0] = 1;
-    return { data: parsed.input.map((_, index) => ({ index, embedding: vec })) };
-  }
-
   const { system, user } = extractMessages(req.body);
   let reply: unknown = {};
 
