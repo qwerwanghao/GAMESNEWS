@@ -2,12 +2,14 @@
 // prefilter, structure, content understanding and title/summary writing. They use only the
 // industry taxonomy, the source material and the existing copy guards, so they cost no tokens.
 import { CATEGORIES, DEFAULT_SUBTYPE_BY_CATEGORY, ENTITIES } from "@gamesnews/industry/taxonomy";
+import { beijingDate, beijingTime } from "@gamesnews/contracts/time";
 import { resolveTaxonomy } from "./vocabulary.ts";
 import {
   cleanArticleTextForLLM, compactAnswerFirstSummary, finalizeCopy, isShortTweetInput, looksZh, matchEntityIds,
-  needsShortTweetTranslation, translateInputOf, type IdentityGuard,
+  needsShortTweetTranslation, translateInputOf, type IdentityGuard, type TranslateInput,
 } from "./writing.ts";
 import { collapseWhitespace } from "../lib/text.ts";
+import { originalPostCopy } from "../content/posts.ts";
 import type { AnalyzeInputArticle } from "./input.ts";
 
 export interface RulePrefilter {
@@ -215,12 +217,66 @@ function boundedSummary(text: string, max = 190): string {
   return Array.from(compact).slice(0, max).join("");
 }
 
+/** Whether the rule score call should also return Chinese title/summary for this material. */
+export function ruleTranslationNeeded(a: AnalyzeInputArticle): boolean {
+  const t = translateInputOf(a);
+  // Existing X short-post display rules stay unchanged (Chinese verbatim, foreign original copy).
+  if (isShortTweetInput(t)) return false;
+  // Link-only/empty original posts keep their original post copy, not a model translation.
+  if (originalPostCopy(a.xPost, a.url)) return false;
+  if (t.text.trim().length < 20) return false;
+  const isX = t.sourceKind === "x_search";
+  const sourceText = isX ? collapseWhitespace(t.mainText || t.text || t.title) : collapseWhitespace(cleanArticleTextForLLM(t.text));
+  const rawTitle = collapseWhitespace(t.title) || Array.from(sourceText).slice(0, 200).join("");
+  return !!rawTitle && !looksZh(rawTitle);
+}
+
+const NUMERIC_TOKEN = /\d+(?:[.,]\d+)*/g;
+const numericTokens = (text: string) => text.match(NUMERIC_TOKEN)?.map((n) => n.replace(/[.,]/g, "")) ?? [];
+
+/** Every number in translated copy must come from the original title/lead/time (no newly invented facts). */
+function groundedNumbers(output: string, input: TranslateInput): boolean {
+  const publicationTime = input.publishedAt && Number.isFinite(input.publishedAt.getTime())
+    ? `${beijingDate(input.publishedAt)} ${beijingTime(input.publishedAt)}`
+    : "";
+  const source = [input.title, input.mainText ?? "", input.text.slice(0, 1_200), input.quotedText ?? "", input.publicationTime ?? "", publicationTime, input.publishedAt?.toISOString() ?? ""].join("\n");
+  const allowed = new Set(numericTokens(source));
+  return numericTokens(output).every((n) => allowed.has(n));
+}
+
+export interface RuleTranslation {
+  titleZh: string;
+  summaryZh: string;
+  identityGuard: IdentityGuard;
+}
+
+/**
+ * Validate and apply the existing bounds + identity guard to a Chinese copy returned by the
+ * score or backfill model. Returns null for missing/empty/non-Chinese/invalid output so callers
+ * fall back to the current original-text behavior without another retry call.
+ */
+export function normalizeRuleTranslation(input: TranslateInput, raw: { titleZh?: unknown; summaryZh?: unknown }): RuleTranslation | null {
+  if (typeof raw.titleZh !== "string" || typeof raw.summaryZh !== "string") return null;
+  const titleRaw = collapseWhitespace(raw.titleZh);
+  const summaryRaw = raw.summaryZh.trim().replace(/\s*\n+\s*/g, " ");
+  if (!titleRaw || !summaryRaw || !looksZh(titleRaw) || !looksZh(summaryRaw)) return null;
+  const short = isShortTweetInput(input);
+  const titleZh = Array.from(titleRaw).slice(0, 200).join("");
+  const summaryZh = short ? Array.from(summaryRaw).slice(0, 500).join("") : boundedSummary(summaryRaw);
+  const copy = finalizeCopy(input, { titleZh, summaryZh });
+  if (!copy.titleZh.trim() || !copy.summaryZh.trim() || !looksZh(copy.titleZh) || !looksZh(copy.summaryZh)) return null;
+  if (!copy.identityGuard || copy.identityGuard.outcome !== "pass") return null;
+  if (!groundedNumbers(`${copy.titleZh}\n${copy.summaryZh}`, input)) return null;
+  return { titleZh: copy.titleZh, summaryZh: copy.summaryZh, identityGuard: copy.identityGuard };
+}
+
 /**
  * Deterministic reader copy for every source: the original title and the lead of the available
- * text, with the existing identity guard and answer-first summary bounds. Foreign-language items
- * keep their original title/text (no translation model), Chinese items use the same source words.
+ * text, with the existing identity guard and answer-first summary bounds. In the rule pipeline,
+ * the foreign score call may carry a validated Chinese title/summary; otherwise foreign-language
+ * items keep their original title/text and Chinese items use the source words.
  */
-export function ruleWriting(a: AnalyzeInputArticle, opts: { near: boolean; category?: string | null; subtype?: string | null }): RuleWriting {
+export function ruleWriting(a: AnalyzeInputArticle, opts: { near: boolean; category?: string | null; subtype?: string | null; translation?: { titleZh?: unknown; summaryZh?: unknown } | null }): RuleWriting {
   const t = translateInputOf(a);
   const isX = t.sourceKind === "x_search";
   const short = isShortTweetInput(t);
@@ -234,17 +290,29 @@ export function ruleWriting(a: AnalyzeInputArticle, opts: { near: boolean; categ
     return { ...plain, kind: "none", titleZh: looksZh(t.title) ? t.title : "", summaryZh: "", titleEn: null, summaryEn: null, itemType: "industry_event", authorRole: "observer" };
   }
   const rawTitle = collapseWhitespace(t.title) || Array.from(sourceText).slice(0, 200).join("");
-  const titleZh = Array.from(rawTitle).slice(0, 200).join("");
+  const originalTitleZh = Array.from(rawTitle).slice(0, 200).join("");
   const rawSummary = Array.from(sourceText || rawTitle).slice(0, 600).join("");
-  const summaryZh = short ? Array.from(rawSummary).slice(0, 500).join("") : boundedSummary(rawSummary);
-  const titleEnRaw = !looksZh(titleZh) ? titleZh : "";
-  const summaryEnRaw = !looksZh(summaryZh) ? summaryZh.slice(0, 420) : "";
-  const copy = finalizeCopy(t, {
-    titleZh,
-    summaryZh,
+  const originalSummaryZh = short ? Array.from(rawSummary).slice(0, 500).join("") : boundedSummary(rawSummary);
+  const titleEnRaw = !looksZh(originalTitleZh) ? originalTitleZh : "";
+  const summaryEnRaw = !looksZh(originalSummaryZh) ? originalSummaryZh.slice(0, 420) : "";
+  let copy = finalizeCopy(t, {
+    titleZh: originalTitleZh,
+    summaryZh: originalSummaryZh,
     ...(titleEnRaw ? { titleEn: titleEnRaw } : {}),
     ...(summaryEnRaw ? { summaryEn: summaryEnRaw } : {}),
   });
+  const translated = !short && opts.translation ? normalizeRuleTranslation(t, opts.translation) : null;
+  if (translated) {
+    const withTranslation = finalizeCopy(t, {
+      titleZh: translated.titleZh,
+      summaryZh: translated.summaryZh,
+      ...(titleEnRaw ? { titleEn: titleEnRaw } : {}),
+      ...(summaryEnRaw ? { summaryEn: summaryEnRaw } : {}),
+    });
+    if (withTranslation.titleZh && withTranslation.summaryZh && withTranslation.identityGuard?.outcome === "pass" && looksZh(withTranslation.titleZh) && looksZh(withTranslation.summaryZh)) {
+      copy = withTranslation;
+    }
+  }
   const itemType = opts.subtype === "实用攻略" ? "guide_tutorial" : ITEM_TYPE_BY_CATEGORY[opts.category ?? ""] ?? "industry_event";
   return {
     ...plain,

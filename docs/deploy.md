@@ -431,7 +431,8 @@ docker compose logs -f --tail 100 api worker web
 
 ## 花多少钱
 
-- **模型**：默认规则管线只对需要评分的新资料调用一次精简的精选评分（`GAMESNEWS_PIPELINE_ENGINE` 未设或为 `rules`）：预筛、结构化、标题摘要、归组/去重和事件综述都由确定性代码完成，不调用模型；中文来源在英文页面、英文 RSS 与英文 API 中也回退显示中文原标题/导语（`titleEn`/`summaryEn` 为空，不调用翻译模型）；周报月报总述与精选全文翻译仍按旧配置按需调用（默认生产本批翻译 0 次）。设为 `model` 可回退旧的模型管线（预筛、结构化、理解/摘要、归组、综述都走模型），用于回滚或评测对比；回退后 token 用量会回到较高水位。`GAMESNEWS_PIPELINE_ENGINE` 已加入 `docker-compose.yml` 的 `backend-env` 白名单；改 `.env` 后必须重建容器才生效（restart 不刷新环境变量），例如回退：`docker compose up --no-start --no-deps --force-recreate --no-build worker`，再启动 worker（或等允许窗口/守卫启动），恢复规则模式同理。日报按规则编排，不调用模型。后台“模型与评测”页能看到每一步的调用次数和输入输出 token 数。
+- **模型**：默认规则管线只对需要评分的新资料调用一次精简的精选评分（`GAMESNEWS_PIPELINE_ENGINE` 未设或为 `rules`）：预筛、结构化、标题摘要、归组/去重和事件综述都由确定性代码完成，不调用模型；外文材料在这一次评分调用中顺带返回中文 `titleZh`/`summaryZh`（评分标准、门槛和输入不变，外文每次略增 prompt/completion tokens；中文材料仍只评分），校验失败回退原文且不重试；X 短帖保持原样展示。中文来源在英文页面、英文 RSS 与英文 API 中也回退显示中文原标题/导语（`titleEn`/`summaryEn` 为空，不调用翻译模型）；周报月报总述与精选全文翻译仍按旧配置按需调用（默认生产本批翻译 0 次）。设为 `model` 可回退旧的模型管线（预筛、结构化、理解/摘要、归组、综述都走模型），用于回滚或评测对比；回退后 token 用量会回到较高水位。`GAMESNEWS_PIPELINE_ENGINE` 已加入 `docker-compose.yml` 的 `backend-env` 白名单；改 `.env` 后必须重建容器才生效（restart 不刷新环境变量），例如回退：`docker compose up --no-start --no-deps --force-recreate --no-build worker`，再启动 worker（或等允许窗口/守卫启动），恢复规则模式同理。日报按规则编排，不调用模型。后台“模型与评测”页能看到每一步的调用次数和输入输出 token 数。
+- **历史外文补翻**：`scripts/backfill-rule-translations.ts` 只处理 `origin='rule'` 且已发布、`title_zh` 非中文的外文稿（跳过 X 短帖与纯链接原帖）。默认 `--dry-run` 不调用模型，输出篇数与 token 估算；`--apply [--limit n]` 用单次小调用补 `title_zh`/`summary_zh` 并重建发布投影（非法输出记 `invalid`、不覆写），需 `MODEL_CALLS_ENABLED=true`，由主管安排在空闲窗口执行；不改正文/评分/中文稿。
 - **付费采集**（X、公众号、Jina）：按请求计费，默认不启用，填了 key 才会用。
 - 所有付费服务都有每分钟、每小时、每天的调用上限（后台“设置 → 付费请求上限”），超过就暂停，不会一夜之间刷爆账单。填 0 表示立即停用这个服务。
 

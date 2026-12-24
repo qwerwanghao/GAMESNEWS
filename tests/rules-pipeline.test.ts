@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@gamesnews/backend/db";
 import { upsertMaterial } from "@gamesnews/backend/content/materials";
-import { analyzeArticle, RULE_SCORE_BODY_CHARS, selectionThreshold } from "@gamesnews/backend/editorial/analyze";
+import { analyzeArticle, RULE_SCORE_BODY_CHARS, SCORE_SYSTEM, SCORE_TRANSLATION_SYSTEM, selectionThreshold } from "@gamesnews/backend/editorial/analyze";
 import { groupArticle } from "@gamesnews/backend/events/group";
 import { composeStoryDigest, multiReportDigest } from "@gamesnews/backend/events/digest";
 import { ruleTextSimilarity, symmetricBigramSimilarity } from "@gamesnews/backend/events/relate";
@@ -35,7 +35,10 @@ const provider = await stub((_hit, req) => {
   const user = typeof last === "string" ? last : JSON.stringify(last);
   requests.push({ step: analysisStep(req.body), body, user });
   const score = user.includes("LOW_SCORE") ? T1 - 15 : T1 + 1;
-  return { id: `rule-stub-${requests.length}`, choices: [{ message: { content: JSON.stringify({ attentionScore: score }) } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } };
+  const translated = user.includes("NVIDIA announces RTX 6090")
+    ? { titleZh: "英伟达发布 RTX 6090 GPU", summaryZh: "英伟达今日发布 RTX 6090 GPU，带来新的 DLSS 功能。" }
+    : {};
+  return { id: `rule-stub-${requests.length}`, choices: [{ message: { content: JSON.stringify({ attentionScore: score, ...translated }) } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } };
 });
 pointModels(provider.url);
 
@@ -103,6 +106,7 @@ test("rules: Chinese article uses deterministic structure/copy and one compact s
   assert.equal(res!.output!.selected, true);
   assert.deepEqual(requests.map((r) => r.step), ["score"], "prefilter/structure/understand/summarize never call a model");
   assert.equal(requests[0]!.body.messages[0]!.role, "system");
+  assert.equal(requests[0]!.body.messages[0]!.content, SCORE_SYSTEM, "Chinese score keeps the score-only system prompt");
   assert.ok(requests[0]!.user.includes("正文节选"));
   assert.ok(!requests[0]!.user.includes(tail), "score sees only the compact lead");
   assert.ok(requests[0]!.user.length < RULE_SCORE_BODY_CHARS + 300);
@@ -123,7 +127,7 @@ test("rules: Chinese article uses deterministic structure/copy and one compact s
   assert.equal(r.reason_zh, null);
 });
 
-test("rules: foreign copy stays original, low score uses summarize path, no extra model calls", async () => {
+test("rules: foreign score call also returns Chinese copy; titleEn/summaryEn stay original, no extra calls", async () => {
   requests.length = 0;
   const id = (await upsertMaterial({
     sourceId: SOURCE, url: `https://example.com/en-${T}`, title: `NVIDIA announces RTX 6090 GPU launch`,
@@ -132,12 +136,15 @@ test("rules: foreign copy stays original, low score uses summarize path, no extr
   } as never)).articleId;
   const res = await analyzeArticle(id);
   assert.equal(res!.output!.selected, false);
-  assert.deepEqual(requests.map((r) => r.step), ["score"], "foreign articles no longer call summarize/understand");
+  assert.deepEqual(requests.map((r) => r.step), ["score"], "foreign articles still make only the single score call");
+  assert.equal(requests[0]!.body.messages[0]!.content, SCORE_TRANSLATION_SYSTEM);
+  assert.ok(requests[0]!.user.includes("正文节选") && requests[0]!.user.includes("RTX 6090"), "score input material stays title/time/lead");
   const r = await row(id);
   assert.equal(r.origin, "rule");
-  assert.equal(r.title_zh, "NVIDIA announces RTX 6090 GPU launch");
+  assert.equal(r.title_zh, "英伟达发布 RTX 6090 GPU");
+  assert.equal(r.summary_zh, "英伟达今日发布 RTX 6090 GPU，带来新的 DLSS 功能。");
   assert.equal(r.title_en, "NVIDIA announces RTX 6090 GPU launch");
-  assert.ok(r.summary_zh.startsWith("NVIDIA announced the RTX 6090 GPU"));
+  assert.ok(r.summary_en?.startsWith("NVIDIA announced the RTX 6090 GPU"));
   assert.ok(Array.from(r.summary_zh).length <= 190);
   assert.equal(r.output.writer, "summarize");
   assert.equal(r.category, "hardware");

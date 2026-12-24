@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-23T22:30",
+  "latestVersion": "2026-12-24T18:00",
   "releases": [
+    {
+      "date": "2026-12-24",
+      "time": "18:00",
+      "kind": "优化",
+      "title": "外文稿在评分调用中恢复中文标题与摘要",
+      "titleEn": "Restore Chinese titles and summaries for foreign articles in the score call",
+      "body": [
+        "规则管线下，外文稿（沿用 looksZh 判断）的那一次评分调用同时返回 attentionScore 与忠实的简体中文 titleZh/summaryZh（沿用现有长度上限、身份守卫与不新增原文数字的校验），评分标准、门槛与输入不变；中文稿仍只出分，titleEn/summaryEn 对外文稿保留原文。翻译字段缺失、非中文或不合规时回退当前原文行为，不额外重试；X 短帖保持原有原样展示规则不变。另提供一次性补翻脚本 scripts/backfill-rule-translations.ts（默认 --dry-run 只输出篇数与 token 估算；--apply 由主管安排在空闲窗口补历史已发布外文稿，不改变中文稿）。"
+      ],
+      "bodyEn": [
+        "Under the rule pipeline, the single score call for a foreign-language article (using looksZh) now also returns faithful Simplified Chinese titleZh/summaryZh, validated with the existing length caps, identity guard and a no-new-numbers check; scoring criteria, thresholds and input stay unchanged. Chinese-language material still outputs only the score, and titleEn/summaryEn keep the original text for foreign articles. Missing, non-Chinese or invalid translation falls back to the current original-text behavior without an extra retry; X short posts keep their existing original display rules. A one-off backfill script, scripts/backfill-rule-translations.ts, supports a read-only --dry-run count/token estimate and --apply for historical published foreign articles in an idle window without changing Chinese items."
+      ]
+    },
     {
       "date": "2026-12-23",
       "time": "22:30",

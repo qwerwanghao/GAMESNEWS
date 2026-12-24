@@ -45,13 +45,14 @@ import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
 import { wordingProblems } from "./wording.ts";
 import { usesModelPipeline } from "./engine.ts";
-import { rulePrefilter, ruleStructure, ruleWriting } from "./rules.ts";
+import { rulePrefilter, ruleStructure, ruleTranslationNeeded, ruleWriting } from "./rules.ts";
 
 export { buildMaterial, loadAnalyzeInput, type AnalyzeInputArticle };
 
 export const PROMPT_VERSIONS = {
   prefilter: promptVersion("prefilter"),
   score: promptVersion("selection-score"),
+  scoreTranslate: promptVersion("selection-score-translate"),
   understand: promptVersion("understand"),
   summarize: promptVersion("summarize-article", "summarize-article-empty", "summarize-short-post", "summarize-short-post-quoted", "summarize-long-post", "summarize-long-post-quoted", "identity-context"),
   structure: promptVersion("structure"),
@@ -85,8 +86,15 @@ const scoreCall = (model: string) => MODELS[model]?.scoreCall ?? { temperature: 
 
 /** The score prompt: the industry's taste (industry/prompts/selection-score.md). */
 export const SCORE_SYSTEM = promptText("selection-score");
+/** The foreign-material score prompt: the same scoring rubric plus the Chinese title/summary task. */
+export const SCORE_TRANSLATION_SYSTEM = promptText("selection-score-translate");
 
-export const ScoreSchema = z.object({ attentionScore: z.coerce.number().int().min(0).max(100) });
+/** Optional copy fields: only the foreign rule-pipeline score call asks for them; missing/invalid values are ignored. */
+export const ScoreSchema = z.object({
+  attentionScore: z.coerce.number().int().min(0).max(100),
+  titleZh: z.string().trim().optional().catch(""),
+  summaryZh: z.string().trim().optional().catch(""),
+});
 
 const SCORE_TIME = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
@@ -277,7 +285,7 @@ export interface AnalysisRun {
    * The score and the source's threshold it is held against; absent when the material is not scored.
    * `refused`: the model's content filter declined it, so it is not selected.
    */
-  scores: { model: string; threshold: number; values: number[]; receiptIds: number[]; reused: boolean; refused?: boolean } | null;
+  scores: { model: string; threshold: number; values: number[]; receiptIds: number[]; reused: boolean; refused?: boolean; translation?: { titleZh: string; summaryZh: string } | null } | null;
   /** The reader-facing copy: `understand` (selected, near-selected), `summarize`, `verbatim` (a Chinese short post), `none`. */
   writing: {
     kind: "understand" | "summarize" | "verbatim" | "none";
@@ -302,7 +310,7 @@ export function waitsForPage(a: AnalyzeInputArticle): boolean {
   return a.bodyStatus === "pending" && !a.bodyText && !a.xPost && pageFetchable(a.url, a.source.kind);
 }
 
-type StepOpts = { attemptTag?: string; scoreModel?: string; onAnswer?: ReceiptObserver };
+type StepOpts = { attemptTag?: string; scoreModel?: string; onAnswer?: ReceiptObserver; translateForeign?: boolean };
 type ReceiptObserver = (receiptId: number) => void;
 
 /** A stopping worker finishes the stage it is in, never starts the next. */
@@ -356,10 +364,13 @@ async function scoreRequests(a: AnalyzeInputArticle, opts: StepOpts) {
   const model = opts.scoreModel ?? (await modelFor("score"));
   const call = scoreCall(model);
   const input = usesModelPipeline() ? buildScoreInput(a) : buildRuleScoreInput(a);
+  const translate = !usesModelPipeline() && opts.translateForeign === true && ruleTranslationNeeded(a);
   return Array.from({ length: SCORE_CALLS }, (_, i) => ({
-    model, purpose: "score_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.score, system: SCORE_SYSTEM, user: input,
+    model, purpose: "score_article", subject: subjectOf(a),
+    promptVersion: translate ? PROMPT_VERSIONS.scoreTranslate : PROMPT_VERSIONS.score,
+    system: translate ? SCORE_TRANSLATION_SYSTEM : SCORE_SYSTEM, user: input,
     schema: ScoreSchema, temperature: call.temperature, maxTokens: call.maxTokens, timeoutMs: call.timeoutMs,
-    attemptTag: tagged(opts.attemptTag, `score-${i + 1}`),
+    attemptTag: tagged(opts.attemptTag, `score-${i + 1}`), translate,
   }));
 }
 
@@ -374,15 +385,18 @@ async function runScores(
   const values: number[] = [];
   const receiptIds: number[] = [];
   let reused = true;
+  let translation: { titleZh: string; summaryZh: string } | null = null;
   for (let i = 0; i < requests.length; i++) {
     if (i > 0) await beforeNext?.();
     checkAnalysisRunning();
     try {
-      const res = await chatJson(requests[i]!);
+      const { translate: translateExpected, ...request } = requests[i]!;
+      const res = await chatJson(request);
       onReceipt?.(res.receiptId);
       opts.onAnswer?.(res.receiptId);
       values.push(res.data.attentionScore);
       receiptIds.push(res.receiptId);
+      if (translateExpected) translation = { titleZh: res.data.titleZh ?? "", summaryZh: res.data.summaryZh ?? "" };
       reused &&= res.reused;
     } catch (error) {
       const receiptId = failedReceiptId(error);
@@ -392,7 +406,7 @@ async function runScores(
       throw error;
     }
   }
-  return { model, threshold, values, receiptIds, reused };
+  return { model, threshold, values, receiptIds, reused, ...(translation !== null ? { translation } : {}) };
 }
 
 /** The production score step; its threshold stays case-specific even when an evaluator shares model output. */
@@ -627,7 +641,7 @@ async function runRuleAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): Pro
   const threshold = selectionThreshold(a.source);
   let scores: AnalysisRun["scores"] = null;
   if (threshold !== null) {
-    const requests = await scoreRequests(a, opts);
+    const requests = await scoreRequests(a, { ...opts, translateForeign: true });
     await checkSavedAnalysis(subjectOf(a), requests, opts.onAnswer);
     scores = await runScores(requests, threshold, opts);
     if (scores?.refused) return { contentBlocked: true, prefilter: null, scores, structure: null, writing: null };
@@ -639,7 +653,7 @@ async function runRuleAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): Pro
   const near = scoresSelect(scores) || (sum !== null && sum > UNDERSTAND_FLOOR * SCORE_CALLS);
   const writing: NonNullable<AnalysisRun["writing"]> = original
     ? { kind: "verbatim", model: null, titleZh: original.title, summaryZh: original.summary ?? "", reasonZh: null, receiptIds: [], reused: true }
-    : ruleWriting(a, { near, category: structure.category, subtype: structureRule.subtype });
+    : ruleWriting(a, { near, category: structure.category, subtype: structureRule.subtype, translation: scores?.translation ?? null });
   opts.onAnswer && writing.receiptIds.forEach(opts.onAnswer);
   return { prefilter, scores, writing, structure };
 }
