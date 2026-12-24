@@ -72,6 +72,7 @@ const CHECKS: Check[] = [
   baiduPushFailing,
   unknownOutcomes,
   translationFallbackFindings,
+  harnessFailedFindings,
   agentTransportFindings,
   waitingQueues,
   moduleFollowUps,
@@ -319,9 +320,9 @@ async function unknownOutcomes(): Promise<Finding[]> {
 }
 
 /**
- * Hybrid analyses whose reader copy failed validation and fell back to the original title/summary
- * (marked in analyses.output). A follow-up: nothing is broken for readers and no extra model call
- * was made, but a cluster of fallbacks means the merged prompt or model needs attention.
+ * Analyses whose reader copy failed validation: hybrid falls back to the original title/summary,
+ * harness clears the failed English fields and keeps Chinese (fallback A). A follow-up: nothing
+ * extra was sent, but a cluster means the prompt or model needs attention.
  */
 async function translationFallbackFindings(now: number): Promise<Finding[]> {
   const [r] = await sql<{ n: number; samples: string[] | null }[]>`
@@ -333,8 +334,29 @@ async function translationFallbackFindings(now: number): Promise<Finding[]> {
   return [{
     key: "analysis.translationFallback",
     level: "later",
-    title: `合并分析有 ${r.n} 篇文案校验回退`,
-    detail: `近 24 小时 ${r.n} 篇保留原标题与原始摘要，未额外调用模型；样本：${(r.samples ?? []).join("；")}`,
+    title: `分析文案校验有 ${r.n} 篇回退`,
+    detail: `近 24 小时 ${r.n} 篇文案校验回退（hybrid 保留原标题与原始摘要；harness 清空失败英文字段并保留中文），未额外调用模型；样本：${(r.samples ?? []).join("；")}`,
+  }];
+}
+
+/**
+ * Harness articles that failed after exhausting validation repairs, or were paused by the harness
+ * engine guard in content.analyze (kept new without consuming retries): no partial analysis was
+ * written. Rows stay failed/guard-marked until retried, fixed, or the engine is switched.
+ */
+async function harnessFailedFindings(): Promise<Finding[]> {
+  const [r] = await sql<{ n: number; samples: string[] | null }[]>`
+    SELECT count(*)::int AS n,
+           (array_agg(id || '（' || left(coalesce(processing_error, ''), 100) || '）' ORDER BY discovered_at DESC))[1:5] AS samples
+    FROM articles
+    WHERE (processing_state = 'failed' AND (processing_error LIKE 'harness:%' OR processing_error LIKE 'GAMESNEWS_PIPELINE_ENGINE=harness:%'))
+       OR (processing_state = 'new' AND processing_error LIKE 'GAMESNEWS_PIPELINE_ENGINE=harness:%')`;
+  if (!r || r.n === 0) return [];
+  return [{
+    key: "analysis.harnessFailed",
+    level: "later",
+    title: `Harness 分析有 ${r.n} 篇未处理`,
+    detail: `失败文章未写入半成品、未发布；被引擎守卫暂停的文章保持 new 且不消耗重试次数，需要改用 scripts/harness-editor.ts 或切回旧引擎。样本：${(r.samples ?? []).join("；")}`,
   }];
 }
 

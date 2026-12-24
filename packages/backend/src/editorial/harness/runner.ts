@@ -1,0 +1,1107 @@
+// Analysis-stage editor harness: a persistent tool-calling session over a queue of articles.
+// Fixed prefix (system prompt + tool definitions, never dynamic), tool calls validated/committed by
+// deterministic code, at most 2 repairs per article, context pruned to prefix + next article/short
+// status, raw and billed budgets, off-peak gate, checkpoint/resume, run lock and report.
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { beijingDate, beijingTime, beijingWeekday } from "@gamesnews/contracts/time";
+import { config } from "../../config.ts";
+import { sql } from "../../db.ts";
+import { extractArticleBody } from "../../content/article-body.ts";
+import { isHistorical } from "../../content/materials.ts";
+import { awaitsMaterial, selectionThreshold, waitsForPage } from "../analyze.ts";
+import type { AnalyzeInputArticle } from "../input.ts";
+import { loadAnalyzeInput } from "../input.ts";
+import { modelFor } from "../models.ts";
+import { rulePrefilter } from "../rules.ts";
+import { chatTurn, extractJson, type ChatMessage, type ChatTurnOptions, type ChatTurnResult } from "../../providers/llm.ts";
+import { failureKind, isContentFilter } from "../../providers/receipts.ts";
+import {
+  buildHarnessPayload, payloadMaterialText, type HarnessArticlePayload,
+} from "./input.ts";
+import { HARNESS_PROMPT_VERSION, HARNESS_SYSTEM, HARNESS_TOOLS, jsonProtocolSystem } from "./tools.ts";
+import { validateSubmission, type FieldError } from "./validate.ts";
+import { commitHarnessAnalysis, commitHarnessBlock, commitHarnessContentBlocked, markHarnessArticleFailed, markHarnessArticleSkipped } from "./commit.ts";
+
+export type HarnessProtocol = "native" | "json";
+
+export const HARNESS_REQUEST_EXTRA = { thinking: { type: "disabled" }, reasoning_effort: "none" } as const;
+export const HARNESS_MAX_TOKENS = 4096;
+export const HARNESS_MAX_REPAIRS = 2;
+export const HARNESS_PROTOCOL_JSON_SYSTEM = jsonProtocolSystem();
+
+export const OFFLINE_PRICES = { input: 1, output: 4, cached: 0.02 } as const;
+export const PEAK_PRICES = { input: 2, output: 8, cached: 0.04 } as const;
+
+/** Peak pricing window: Beijing-time weekdays 09:00–12:00 and 14:00–18:00. */
+export function isPeakBeijing(ms: number): boolean {
+  const weekday = beijingWeekday(beijingDate(ms), "en");
+  if (weekday === "Saturday" || weekday === "Sunday") return false;
+  const [hour = 0, minute = 0] = beijingTime(ms).split(":").map(Number);
+  const minutes = hour * 60 + minute;
+  return (minutes >= 9 * 60 && minutes < 12 * 60) || (minutes >= 14 * 60 && minutes < 18 * 60);
+}
+
+export interface ParsedUsage {
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  reasoningTokens: number;
+}
+
+export function usageNumbers(usage: Record<string, unknown> | null | undefined): ParsedUsage {
+  const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : Number.isFinite(Number(value)) ? Number(value) : 0);
+  const details = (usage?.prompt_tokens_details ?? {}) as Record<string, unknown>;
+  const completionDetails = (usage?.completion_tokens_details ?? {}) as Record<string, unknown>;
+  return {
+    promptTokens: num(usage?.prompt_tokens),
+    completionTokens: num(usage?.completion_tokens),
+    cachedTokens: Math.max(0, num(details.cached_tokens ?? usage?.prompt_cache_hit_tokens)),
+    reasoningTokens: Math.max(0, num(completionDetails.reasoning_tokens ?? usage?.reasoning_tokens)),
+  };
+}
+
+export function estimateCostCny(usage: ParsedUsage, peak: boolean): number {
+  const prices = peak ? PEAK_PRICES : OFFLINE_PRICES;
+  const uncached = Math.max(0, usage.promptTokens - usage.cachedTokens);
+  return (uncached * prices.input + usage.cachedTokens * prices.cached + usage.completionTokens * prices.output) / 1_000_000;
+}
+
+export interface HarnessRunOptions {
+  /** Maximum handled articles (processed + skipped + failed + blocked), default 1. */
+  limit?: number;
+  budgetRaw?: number | null;
+  budgetCny?: number | null;
+  /** Refuse calls during Beijing weekday peak windows and stop when a window starts. */
+  offPeak?: boolean;
+  dryRun?: boolean;
+  checkpoint?: string;
+  reportPath?: string | null;
+  protocol?: HarnessProtocol;
+  maxRepairs?: number;
+  maxTokens?: number;
+  model?: string;
+  retryFailed?: boolean;
+  articleIds?: string[];
+  timeoutMs?: number;
+  maxTurns?: number;
+  lock?: boolean;
+}
+
+export interface HarnessDeps {
+  callTurn?: (opts: ChatTurnOptions) => Promise<ChatTurnResult>;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  extractBody?: (articleId: string) => Promise<string>;
+  modelFor?: () => Promise<string>;
+}
+
+export class HarnessRunLockedError extends Error {
+  constructor() {
+    super("another harness-editor run holds the lock (gamesnews.harness.editor)");
+  }
+}
+
+class StopLossError extends Error {
+  readonly reason: string;
+  constructor(reason: string, message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+class ContentFilterError extends Error {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+function protocolSignature(error: string): string {
+  if (error.startsWith("模型没有返回")) return "no_tool_calls";
+  if (error.startsWith("JSON 协议回复为空")) return "empty_content";
+  if (error.startsWith("JSON 协议解析失败")) return "json_parse";
+  if (error.startsWith("JSON 协议回复必须")) return "json_shape";
+  if (error.startsWith("JSON 协议缺少")) return "missing_tool";
+  return error.slice(0, 24);
+}
+
+export interface HarnessArticleRecord {
+  articleId: string;
+  revision: number;
+  outcome: "processed" | "skipped" | "failed" | "blocked" | "filtered";
+  reason?: string;
+  repairsUsed?: number;
+  receiptIds?: number[];
+  warnings?: string[];
+  translationFallback?: { fields: string[]; reason: string };
+  errors?: FieldError[];
+  stale?: boolean;
+}
+
+export interface HarnessTurnRecord {
+  turn: number;
+  articleId: string | null;
+  revision: number | null;
+  subject: string;
+  protocol: HarnessProtocol;
+  model: string;
+  receiptId: number;
+  reused: boolean;
+  finishReason: string | null;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  reasoningTokens: number;
+  rawTokens: number;
+  uncachedPromptTokens: number;
+  estimatedCostCny: number;
+  peak: boolean;
+  latencyMs: number;
+  toolCalls: string[];
+  validation: Array<{ tool: string; ok: boolean; error?: string; errorCodes?: string[]; repairsLeft?: number }>;
+  error?: string;
+}
+
+export interface HarnessUsageSummary {
+  calls: number;
+  reusedCalls: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  reasoningTokens: number;
+  uncachedPromptTokens: number;
+  rawTokens: number;
+  estimatedCostCny: number;
+  peakCalls: number;
+  offPeakCalls: number;
+  cacheHitRate: number;
+  latencyMs: { p50: number | null; p95: number | null };
+}
+
+export interface HarnessCounts {
+  processed: number;
+  skipped: number;
+  failed: number;
+  blocked: number;
+  filtered: number;
+  repairs: number;
+}
+
+export interface HarnessRunReport {
+  runId: string;
+  dryRun: boolean;
+  startedAt: string;
+  finishedAt: string;
+  stopReason: string;
+  stopMessage?: string;
+  model: string;
+  promptVersion: string;
+  protocol: HarnessProtocol;
+  counts: HarnessCounts;
+  usage: HarnessUsageSummary;
+  articles: HarnessArticleRecord[];
+  turns: HarnessTurnRecord[];
+  errors: Array<{ kind: string; signature?: string; message: string }>;
+  warnings: string[];
+  planned?: Array<{
+    articleId: string; revision: number; title: string; bodyChars: number; bodyTruncated: boolean;
+    matchedEntityIds: string[]; outcome: "ready" | "blocked" | "filtered"; reason?: string;
+  }>;
+}
+
+interface CheckpointArticle {
+  state: "processed" | "skipped" | "failed" | "blocked";
+  articleId: string;
+  revision: number;
+  at: string;
+  receiptIds: number[];
+  reason?: string;
+}
+
+interface HarnessCheckpoint {
+  version: 1;
+  updatedAt: string;
+  articles: Record<string, CheckpointArticle>;
+  runs: Array<{ runId: string; startedAt: string; finishedAt: string; stopReason: string; counts: HarnessCounts; estimatedCostCny: number }>;
+}
+
+function freshCheckpoint(): HarnessCheckpoint {
+  return { version: 1, updatedAt: new Date(0).toISOString(), articles: {}, runs: [] };
+}
+
+function readCheckpoint(file: string): HarnessCheckpoint {
+  if (!existsSync(file)) return freshCheckpoint();
+  const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<HarnessCheckpoint>;
+  if (!parsed || typeof parsed !== "object" || !parsed.articles || typeof parsed.articles !== "object") throw new Error(`invalid harness checkpoint: ${file}`);
+  return { version: 1, updatedAt: parsed.updatedAt ?? new Date(0).toISOString(), articles: parsed.articles, runs: Array.isArray(parsed.runs) ? parsed.runs : [] };
+}
+
+function writeCheckpointAtomic(file: string, checkpoint: HarnessCheckpoint): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(checkpoint, null, 2));
+  renameSync(tmp, file);
+}
+
+export function defaultCheckpointPath(): string {
+  return path.join(config.dataDir, "harness-editor-checkpoint.json");
+}
+
+interface ActiveArticle {
+  input: AnalyzeInputArticle;
+  payload: HarnessArticlePayload;
+  prefilter: { label: "PASS" | "UNKNOWN"; reason: string };
+  threshold: number | null;
+  participationMode: string;
+  historical: boolean;
+  submitAttempts: number;
+  turnCount: number;
+  receiptIds: number[];
+  reused: boolean;
+}
+
+interface CandidateMeta {
+  participationMode: string;
+  createdAt: Date;
+  backfill: boolean;
+  publishedAt: Date | null;
+  discoveredAt: Date;
+  processingState: string;
+}
+
+async function loadCandidateMeta(id: string): Promise<CandidateMeta | null> {
+  const [row] = await sql<{ participation_mode: string; created_at: Date; backfill: boolean; published_at: Date | null; discovered_at: Date; processing_state: string }[]>`
+    SELECT s.participation_mode, a.created_at, a.backfill, a.published_at, a.discovered_at, a.processing_state
+    FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${id}`;
+  return row ? {
+    participationMode: row.participation_mode, createdAt: row.created_at, backfill: row.backfill,
+    publishedAt: row.published_at, discoveredAt: row.discovered_at, processingState: row.processing_state,
+  } : null;
+}
+
+interface ParsedToolCall {
+  id: string;
+  name: string;
+  argumentsRaw: unknown;
+}
+
+interface ParsedTurn {
+  toolCalls: ParsedToolCall[];
+  error?: string;
+}
+
+/** Normalizes native tool_calls or the JSON protocol's {tool, arguments} content into one shape. */
+export function parseTurnOutput(result: ChatTurnResult, protocol: HarnessProtocol, turnIndex: number): ParsedTurn {
+  if (protocol === "native") {
+    if (!result.toolCalls.length) {
+      return { toolCalls: [], error: `模型没有返回 tool_calls（finish_reason=${result.finishReason ?? "null"}${result.content ? `，文本 ${result.content.length} 字` : ""}）` };
+    }
+    return { toolCalls: result.toolCalls.map((call) => ({ id: call.id, name: call.function.name, argumentsRaw: call.function.arguments })) };
+  }
+  const text = result.content.trim();
+  if (!text) return { toolCalls: [], error: "JSON 协议回复为空" };
+  let parsed: unknown;
+  try {
+    parsed = extractJson(text);
+  } catch (error) {
+    return { toolCalls: [], error: `JSON 协议解析失败：${error instanceof Error ? error.message : String(error)}` };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { toolCalls: [], error: "JSON 协议回复必须是对象 {tool, arguments}" };
+  const obj = parsed as Record<string, unknown>;
+  const tool = typeof obj.tool === "string" ? obj.tool : typeof obj.name === "string" ? obj.name : "";
+  if (!tool) return { toolCalls: [], error: "JSON 协议缺少 tool 字段" };
+  return { toolCalls: [{ id: `json_${turnIndex}_0`, name: tool, argumentsRaw: obj.arguments ?? {} }] };
+}
+
+function parseToolArguments(raw: unknown): { ok: true; args: Record<string, unknown> } | { ok: false; message: string } {
+  if (raw === undefined || raw === null) return { ok: true, args: {} };
+  if (typeof raw === "object" && !Array.isArray(raw)) return { ok: true, args: raw as Record<string, unknown> };
+  if (typeof raw === "string") {
+    const text = raw.trim();
+    if (!text) return { ok: true, args: {} };
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, message: "工具参数必须是 JSON 对象" };
+      return { ok: true, args: parsed as Record<string, unknown> };
+    } catch (error) {
+      return { ok: false, message: `工具参数不是合法 JSON：${error instanceof Error ? error.message : String(error)}` };
+    }
+  }
+  return { ok: false, message: "工具参数必须是 JSON 对象" };
+}
+
+function percentile(samples: number[], p: number): number | null {
+  if (!samples.length) return null;
+  const sorted = [...samples].sort((a, b) => a - b);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[index] ?? null;
+}
+
+async function selectCandidateIds(options: HarnessRunOptions): Promise<string[]> {
+  if (options.articleIds?.length) return [...options.articleIds];
+  const cutoff = config.freezeArticlesBefore;
+  const states = options.retryFailed ? ["new", "failed"] : ["new"];
+  const rows = await sql<{ id: string }[]>`
+    SELECT a.id FROM articles a JOIN sources s ON s.id = a.source_id
+    WHERE s.participation_mode = 'editorial'
+      AND (${cutoff}::timestamptz IS NULL OR a.created_at >= ${cutoff}::timestamptz)
+      AND a.processing_state IN ${sql(states)}
+      AND NOT EXISTS (
+        SELECT 1 FROM analyses an WHERE an.article_id = a.id AND an.input_revision = a.revision AND an.relevance IS NOT NULL
+      )
+    ORDER BY a.discovered_at DESC, a.id ASC
+    LIMIT 500`;
+  return rows.map((r) => r.id);
+}
+
+function nextArticlePrompt(payload: HarnessArticlePayload, counts: HarnessCounts, remaining: number): string {
+  return [
+    `当前活动文章如下（articleId=${payload.articleId}，revision=${payload.revision}）。请分析后直接调用 submit_analysis 提交；不要调用 next_articles。`,
+    JSON.stringify(payload),
+    `进度：已处理 ${counts.processed} 篇，跳过 ${counts.skipped} 篇，失败 ${counts.failed} 篇，剩余 ${remaining} 篇。`,
+  ].join("\n");
+}
+
+function finishPrompt(counts: HarnessCounts, remaining: number): string {
+  return `队列中没有更多可分析文章（剩余 ${remaining} 篇）。请调用 finish 结束本次运行。进度：已处理 ${counts.processed} 篇，跳过 ${counts.skipped} 篇，失败 ${counts.failed} 篇。`;
+}
+
+/** Runs the analysis-stage harness over the editorial queue. */
+export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessDeps = {}): Promise<HarnessRunReport> {
+  const nowMs = deps.now ?? Date.now;
+  const extractBody = deps.extractBody ?? extractArticleBody;
+  const protocol: HarnessProtocol = options.protocol ?? "native";
+  const limit = Math.max(1, options.limit ?? 1);
+  const maxRepairs = Math.max(0, options.maxRepairs ?? HARNESS_MAX_REPAIRS);
+  const maxTokens = Math.max(512, options.maxTokens ?? HARNESS_MAX_TOKENS);
+  const dryRun = options.dryRun === true;
+  const checkpointPath = options.checkpoint ?? defaultCheckpointPath();
+  const runId = randomUUID();
+  const startedAt = new Date(nowMs()).toISOString();
+  const counts: HarnessCounts = { processed: 0, skipped: 0, failed: 0, blocked: 0, filtered: 0, repairs: 0 };
+  const articles: HarnessArticleRecord[] = [];
+  const turns: HarnessTurnRecord[] = [];
+  const errors: Array<{ kind: string; signature?: string; message: string }> = [];
+  let handled = 0;
+  let model = options.model ?? "";
+  const freezeCutoff = config.freezeArticlesBefore;
+  const explicitIds = new Set(options.articleIds ?? []);
+  const reportWarnings: string[] = [];
+  const warnExplicit = (message: string) => {
+    reportWarnings.push(message);
+    console.warn(JSON.stringify({ level: "warn", msg: "harness explicit --article", detail: message }));
+  };
+  const candidateIds = async (): Promise<string[]> => {
+    const ids = await selectCandidateIds(options);
+    if (options.articleIds?.length) {
+      if (ids.length > 500) {
+        warnExplicit(`explicit --article list has ${ids.length} entries; only the first 500 are processed`);
+        return ids.slice(0, 500);
+      }
+      return ids;
+    }
+    if (ids.length >= 500) reportWarnings.push("queue query reached its 500-article limit; rerun after this batch to continue");
+    return ids;
+  };
+  if (dryRun) {
+    // Planning only: no model resolution, no writes, no extraction.
+    const planned: NonNullable<HarnessRunReport["planned"]> = [];
+    const ids = await candidateIds();
+    for (const id of ids) {
+      if (planned.filter((p) => p.outcome === "ready").length >= limit) break;
+      const input = await loadAnalyzeInput(id);
+      if (!input) {
+        if (explicitIds.has(id)) warnExplicit(`explicit article ${id} does not exist`);
+        continue;
+      }
+      if (explicitIds.has(id)) {
+        const meta = await loadCandidateMeta(id);
+        if (!meta) continue;
+        const ineligible = meta.participationMode !== "editorial" ? `participation_mode=${meta.participationMode}`
+          : freezeCutoff && meta.createdAt < freezeCutoff ? "frozen" : null;
+        if (ineligible) {
+          warnExplicit(`explicit article ${id} skipped: ${ineligible}`);
+          planned.push({ articleId: input.id, revision: input.revision, title: input.title, bodyChars: 0, bodyTruncated: false, matchedEntityIds: [], outcome: "filtered", reason: `explicit_ineligible:${ineligible}` });
+          counts.filtered += 1;
+          continue;
+        }
+        if (meta.processingState !== "new") warnExplicit(`explicit article ${id} ignores processing_state=${meta.processingState}`);
+      }
+      if (waitsForPage(input)) {
+        planned.push({ articleId: input.id, revision: input.revision, title: input.title, bodyChars: 0, bodyTruncated: false, matchedEntityIds: [], outcome: "filtered", reason: "would_fetch_body" });
+        counts.filtered += 1;
+        continue;
+      }
+      if (awaitsMaterial(input)) {
+        planned.push({ articleId: input.id, revision: input.revision, title: input.title, bodyChars: 0, bodyTruncated: false, matchedEntityIds: [], outcome: "filtered", reason: "awaits_material" });
+        counts.filtered += 1;
+        continue;
+      }
+      const pre = rulePrefilter(input);
+      if (pre.label === "BLOCK") {
+        planned.push({ articleId: input.id, revision: input.revision, title: input.title, bodyChars: 0, bodyTruncated: false, matchedEntityIds: [], outcome: "blocked", reason: pre.reason });
+        counts.blocked += 1;
+        continue;
+      }
+      const payload = buildHarnessPayload(input);
+      planned.push({
+        articleId: payload.articleId, revision: payload.revision, title: payload.title, bodyChars: payload.hints.charCount,
+        bodyTruncated: payload.bodyTruncated, matchedEntityIds: payload.hints.matchedEntityIds, outcome: "ready",
+      });
+    }
+    return {
+      runId, dryRun: true, startedAt, finishedAt: new Date(nowMs()).toISOString(), stopReason: "dry_run",
+      model: model || "dry-run", promptVersion: HARNESS_PROMPT_VERSION, protocol,
+      counts, usage: emptyUsage(), articles, turns, errors, warnings: reportWarnings, planned,
+    };
+  }
+
+  model = options.model ?? (await (deps.modelFor?.() ?? modelFor("harness")));
+  const checkpoint = readCheckpoint(checkpointPath);
+  const queueIds = await candidateIds();
+  const reserved: ActiveArticle[] = [];
+  const callTurn = deps.callTurn ?? ((turnOpts: ChatTurnOptions) => chatTurn(turnOpts));
+
+  let lock: { release: () => Promise<void> } | null = null;
+  if (options.lock !== false) {
+    const session = await sql.reserve();
+    const [row] = await session<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(hashtext('gamesnews.harness.editor')) AS locked`;
+    if (!row?.locked) {
+      session.release();
+      throw new HarnessRunLockedError();
+    }
+    lock = {
+      release: async () => {
+        try {
+          await session`SELECT pg_advisory_unlock(hashtext('gamesnews.harness.editor'))`;
+        } finally {
+          session.release();
+        }
+      },
+    };
+  }
+
+  const systemText = protocol === "json" ? HARNESS_PROTOCOL_JSON_SYSTEM : HARNESS_SYSTEM;
+  const initialUser = "请处理待分析文章队列：需要文章时调用 next_articles；分析完成后调用 submit_analysis；全部完成时调用 finish。";
+  const fixedMessages = (): ChatMessage[] => [{ role: "system", content: systemText }, { role: "user", content: initialUser }];
+  let messages: ChatMessage[] = fixedMessages();
+  let active: ActiveArticle | null = null;
+  let prefetched: ActiveArticle | null = null;
+  let stopReason = "";
+  let stopMessage: string | undefined;
+  let finishRequest: { reason: string; note?: string } | null = null;
+  let queueEmptyDelivered = false;
+  let turnCount = 0;
+  const maxTurns = Math.max(4, options.maxTurns ?? (limit * 8 + 20));
+  const errorCounts = new Map<string, number>();
+  const latencySamples: number[] = [];
+  const totals = { calls: 0, reusedCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, reasoningTokens: 0, estimatedCostCny: 0, peakCalls: 0, offPeakCalls: 0 };
+  const remainingInQueue = () => queueIds.length + reserved.length;
+
+  const rawTotal = () => totals.promptTokens + totals.completionTokens;
+  const hardBudgetExceeded = () =>
+    (options.budgetRaw != null && rawTotal() >= options.budgetRaw)
+    || (options.budgetCny != null && totals.estimatedCostCny >= options.budgetCny);
+  const softBudgetExceeded = () =>
+    (options.budgetRaw != null && rawTotal() >= options.budgetRaw * 0.8)
+    || (options.budgetCny != null && totals.estimatedCostCny >= options.budgetCny * 0.8);
+  const stopForTakingNew = (): string | null => {
+    if (hardBudgetExceeded()) return "budget_limit";
+    if (options.offPeak && isPeakBeijing(nowMs())) return "peak_hours";
+    if (handled >= limit) return "limit_reached";
+    if (softBudgetExceeded()) return "budget_soft_limit";
+    return null;
+  };
+  const stopBeforeCall = (): string | null => {
+    if (hardBudgetExceeded()) return "budget_limit";
+    if (options.offPeak && isPeakBeijing(nowMs())) return "peak_hours";
+    if (!active && handled >= limit) return "limit_reached";
+    if (!active && softBudgetExceeded()) return "budget_soft_limit";
+    return null;
+  };
+
+  const bumpError = (signature: string, kind: string, message: string): number => {
+    const count = (errorCounts.get(signature) ?? 0) + 1;
+    errorCounts.set(signature, count);
+    errors.push({ kind, signature, message });
+    return count;
+  };
+
+  const persistCheckpoint = (outcome: CheckpointArticle["state"], articleId: string, revision: number, receiptIds: number[], reason?: string) => {
+    checkpoint.articles[`${articleId}@${revision}`] = {
+      state: outcome, articleId, revision, at: new Date(nowMs()).toISOString(), receiptIds,
+      ...(reason ? { reason: reason.slice(0, 500) } : {}),
+    };
+    checkpoint.updatedAt = new Date(nowMs()).toISOString();
+    writeCheckpointAtomic(checkpointPath, checkpoint);
+  };
+
+  const recordFiltered = (input: AnalyzeInputArticle, reason: string) => {
+    counts.filtered += 1;
+    articles.push({ articleId: input.id, revision: input.revision, outcome: "filtered", reason });
+  };
+
+  const recordHandled = (input: AnalyzeInputArticle, outcome: "processed" | "skipped" | "failed" | "blocked", extra: Partial<HarnessArticleRecord> & { reason?: string }) => {
+    counts[outcome] += 1;
+    handled += 1;
+    const record: HarnessArticleRecord = { articleId: input.id, revision: input.revision, outcome, ...extra };
+    articles.push(record);
+    persistCheckpoint(outcome, input.id, input.revision, extra.receiptIds ?? [], extra.reason);
+  };
+
+  const makeActive = (input: AnalyzeInputArticle, prefilter: { label: "PASS" | "UNKNOWN"; reason: string }, participationMode: string, historical: boolean): ActiveArticle => ({
+    input, payload: buildHarnessPayload(input), prefilter, threshold: selectionThreshold(input.source),
+    participationMode, historical, submitAttempts: 0, turnCount: 0, receiptIds: [], reused: true,
+  });
+
+  const historicalOf = (meta: CandidateMeta) => isHistorical({ backfill: meta.backfill, published_at: meta.publishedAt, discovered_at: meta.discoveredAt });
+
+  const takeNextArticle = async (): Promise<ActiveArticle | null> => {
+    while (queueIds.length) {
+      const stop = stopForTakingNew();
+      if (stop) {
+        stopReason = stop;
+        return null;
+      }
+      const id = queueIds.shift()!;
+      const explicit = explicitIds.has(id);
+      let input = await loadAnalyzeInput(id);
+      if (!input) {
+        if (explicit) warnExplicit(`explicit article ${id} does not exist`);
+        continue;
+      }
+      let meta = await loadCandidateMeta(id);
+      if (!meta) continue;
+      const ineligible = meta.participationMode !== "editorial" ? `participation_mode=${meta.participationMode}`
+        : freezeCutoff && meta.createdAt < freezeCutoff ? "frozen" : null;
+      if (ineligible) {
+        if (explicit) {
+          warnExplicit(`explicit article ${id} skipped: ${ineligible}`);
+          recordFiltered(input, `explicit_ineligible:${ineligible}`);
+        }
+        continue;
+      }
+      if (explicit && meta.processingState !== "new") warnExplicit(`explicit article ${id} ignores processing_state=${meta.processingState}`);
+      const alreadyAnalyzed = async (a: AnalyzeInputArticle): Promise<boolean> => {
+        const [row] = await sql`SELECT 1 FROM analyses WHERE article_id = ${a.id} AND input_revision = ${a.revision} AND relevance IS NOT NULL LIMIT 1`;
+        return !!row;
+      };
+      const checkpointed = (a: AnalyzeInputArticle) => {
+        const entry = checkpoint.articles[`${a.id}@${a.revision}`];
+        if (!entry) return false;
+        if (entry.state === "failed" && options.retryFailed) return false;
+        return true;
+      };
+      if (await alreadyAnalyzed(input)) {
+        if (explicit) {
+          warnExplicit(`explicit article ${id} skipped: current revision already analysed`);
+          recordFiltered(input, "explicit_already_analyzed");
+        }
+        continue;
+      }
+      if (checkpointed(input)) {
+        if (explicit) {
+          warnExplicit(`explicit article ${id} skipped: checkpoint has ${input.id}@${input.revision}`);
+          recordFiltered(input, "explicit_checkpoint_skipped");
+        }
+        continue;
+      }
+      if (waitsForPage(input)) {
+        try {
+          await extractBody(input.id);
+        } catch {
+          recordFiltered(input, "body_extraction_failed");
+          continue;
+        }
+        const reloaded = await loadAnalyzeInput(id);
+        if (!reloaded) continue;
+        input = reloaded;
+        meta = (await loadCandidateMeta(id)) ?? meta;
+        if (await alreadyAnalyzed(input)) {
+          if (explicit) {
+            warnExplicit(`explicit article ${id} skipped: current revision already analysed`);
+            recordFiltered(input, "explicit_already_analyzed");
+          }
+          continue;
+        }
+        if (checkpointed(input)) {
+          if (explicit) {
+            warnExplicit(`explicit article ${id} skipped: checkpoint has ${input.id}@${input.revision}`);
+            recordFiltered(input, "explicit_checkpoint_skipped");
+          }
+          continue;
+        }
+        if (waitsForPage(input)) {
+          recordFiltered(input, "waits_for_page");
+          continue;
+        }
+      }
+      if (awaitsMaterial(input)) {
+        recordFiltered(input, "awaits_material");
+        continue;
+      }
+      const pre = rulePrefilter(input);
+      if (pre.label === "BLOCK") {
+        const res = await commitHarnessBlock({ articleId: input.id, revision: input.revision, prefilter: { label: "BLOCK", reason: pre.reason } });
+        recordHandled(input, "blocked", { reason: pre.reason, ...(res.stale ? { stale: true } : {}) });
+        continue;
+      }
+      return makeActive(input, { label: pre.label === "UNKNOWN" ? "UNKNOWN" : "PASS", reason: pre.reason }, meta.participationMode, historicalOf(meta));
+    }
+    return null;
+  };
+
+  const afterArticleCompleted = async (): Promise<{ nextArticle?: HarnessArticlePayload; noMore?: boolean; stop?: string }> => {
+    active = null;
+    const stop = stopForTakingNew();
+    if (stop) {
+      stopReason = stop;
+      return { stop };
+    }
+    if (reserved.length) {
+      active = reserved.shift()!;
+    } else {
+      active = await takeNextArticle();
+      if (stopReason) return { stop: stopReason };
+      if (!active) return { noMore: true };
+    }
+    return { nextArticle: active.payload };
+  };
+
+  const resetMessages = (reset: { nextArticle?: HarnessArticlePayload; noMore?: boolean }) => {
+    messages = fixedMessages();
+    if (reset.nextArticle) messages.push({ role: "user", content: nextArticlePrompt(reset.nextArticle, counts, remainingInQueue()) });
+    else messages.push({ role: "user", content: finishPrompt(counts, remainingInQueue()) });
+  };
+
+  const callWithStopLoss = async (turnOpts: ChatTurnOptions): Promise<ChatTurnResult> => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        return await callTurn(turnOpts);
+      } catch (error) {
+        lastError = error;
+        if (isContentFilter(error)) throw new ContentFilterError(error instanceof Error ? error.message : String(error));
+        const kind = failureKind(error);
+        const message = error instanceof Error ? error.message : String(error);
+        const signature = `api:${kind}:${message.slice(0, 140)}`;
+        const count = bumpError(signature, `api:${kind}`, message.slice(0, 500));
+        if (count >= 2) throw new StopLossError("same_error_twice", `同类模型调用失败累计两次：${message.slice(0, 200)}`);
+        // An unknown outcome may already be billed: never send it again.
+        if (kind === "unknown") throw new StopLossError("unknown_receipt", `付费请求结果未知，已停止以免重复付费：${message.slice(0, 200)}`);
+      }
+    }
+    throw lastError;
+  };
+
+  const recordTurnUsage = (result: ChatTurnResult, peak: boolean, record: Omit<HarnessTurnRecord, "promptTokens" | "completionTokens" | "cachedTokens" | "reasoningTokens" | "rawTokens" | "uncachedPromptTokens" | "estimatedCostCny" | "peak" | "latencyMs" | "reused" | "receiptId" | "model" | "finishReason" | "protocol">) => {
+    const usage = usageNumbers(result.usage);
+    const cost = estimateCostCny(usage, peak);
+    const charged = !result.reused;
+    if (charged) {
+      totals.calls += 1;
+      totals.promptTokens += usage.promptTokens;
+      totals.completionTokens += usage.completionTokens;
+      totals.cachedTokens += usage.cachedTokens;
+      totals.reasoningTokens += usage.reasoningTokens;
+      totals.estimatedCostCny += cost;
+      if (peak) totals.peakCalls += 1; else totals.offPeakCalls += 1;
+      latencySamples.push(result.latencyMs);
+    } else {
+      totals.reusedCalls += 1;
+    }
+    const turn: HarnessTurnRecord = {
+      ...record,
+      protocol,
+      model: result.model,
+      receiptId: result.receiptId,
+      reused: result.reused,
+      finishReason: result.finishReason,
+      promptTokens: usage.promptTokens,
+      completionTokens: usage.completionTokens,
+      cachedTokens: usage.cachedTokens,
+      reasoningTokens: usage.reasoningTokens,
+      rawTokens: usage.promptTokens + usage.completionTokens,
+      uncachedPromptTokens: Math.max(0, usage.promptTokens - usage.cachedTokens),
+      estimatedCostCny: charged ? cost : 0,
+      peak,
+      latencyMs: result.latencyMs,
+    };
+    turns.push(turn);
+    return turn;
+  };
+
+  const usageSummary = (): HarnessUsageSummary => {
+    const promptTokens = totals.promptTokens;
+    const rawTokens = promptTokens + totals.completionTokens;
+    return {
+      calls: totals.calls,
+      reusedCalls: totals.reusedCalls,
+      promptTokens,
+      completionTokens: totals.completionTokens,
+      cachedTokens: totals.cachedTokens,
+      reasoningTokens: totals.reasoningTokens,
+      uncachedPromptTokens: Math.max(0, promptTokens - totals.cachedTokens),
+      rawTokens,
+      estimatedCostCny: totals.estimatedCostCny,
+      peakCalls: totals.peakCalls,
+      offPeakCalls: totals.offPeakCalls,
+      cacheHitRate: promptTokens > 0 ? totals.cachedTokens / promptTokens : 0,
+      latencyMs: { p50: percentile(latencySamples, 50), p95: percentile(latencySamples, 95) },
+    };
+  };
+
+  const finishResult = (reason: string, note?: string) => ({
+    ok: true, reason, ...(note ? { note } : {}), counts: { ...counts }, usage: usageSummary(),
+  });
+
+  const executeTool = async (call: ParsedToolCall): Promise<{
+    result: Record<string, unknown>;
+    reset?: { nextArticle?: HarnessArticlePayload; noMore?: boolean; stop?: string };
+    finished?: { reason: string; note?: string };
+    validation?: { tool: string; ok: boolean; error?: string; errorCodes?: string[]; repairsLeft?: number };
+  }> => {
+    const parsedArgs = parseToolArguments(call.argumentsRaw);
+    if (!parsedArgs.ok) {
+      const count = bumpError(`invalid_arguments:${call.name}`, "invalid_arguments", parsedArgs.message);
+      const result = { ok: false, error: "invalid_arguments", message: parsedArgs.message, hint: "工具参数必须是合法 JSON 对象；检查引号与转义后重新调用。" };
+      if (count >= 2) { stopReason = "same_error_twice"; stopMessage = `工具参数连续无效：${call.name}`; }
+      return { result, validation: { tool: call.name, ok: false, error: "invalid_arguments" } };
+    }
+    const args = parsedArgs.args;
+    if (call.name === "next_articles") {
+      for (const key of Object.keys(args)) if (key !== "limit") return { result: { ok: false, error: "validation_failed", retryable: true, errors: [{ field: key, code: "schema_invalid", message: `next_articles 不认识的参数 ${key}`, hint: "next_articles 只接受 limit（1–3）。" }] } };
+      const rawLimit = args.limit ?? 1;
+      if (typeof rawLimit !== "number" || !Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 3) {
+        return { result: { ok: false, error: "validation_failed", retryable: true, errors: [{ field: "limit", code: "schema_invalid", message: "limit 必须是 1–3 的整数", hint: "limit 取 1、2 或 3，默认 1。" }] } };
+      }
+      if (active) {
+        return { result: { ok: true, remaining: remainingInQueue(), articles: [active.payload], activeArticleId: active.payload.articleId, note: "当前活动文章尚未提交，请先处理它。" } };
+      }
+      const batch: ActiveArticle[] = [];
+      if (prefetched) {
+        batch.push(prefetched);
+        prefetched = null;
+      }
+      while (batch.length < rawLimit) {
+        const next = await takeNextArticle();
+        if (!next) break;
+        batch.push(next);
+      }
+      if (!batch.length) {
+        queueEmptyDelivered = true;
+        return { result: { ok: true, remaining: 0, articles: [], queueEmpty: true } };
+      }
+      active = batch[0]!;
+      if (batch.length > 1) reserved.push(...batch.slice(1));
+      return { result: { ok: true, remaining: remainingInQueue(), articles: batch.map((a) => a.payload), activeArticleId: active.payload.articleId } };
+    }
+    if (call.name === "submit_analysis") {
+      if (!active) return { result: { ok: false, error: "no_active_article", message: "当前没有活动文章，请先调用 next_articles 获取文章。" }, validation: { tool: "submit_analysis", ok: false, error: "no_active_article" } };
+      const validation = validateSubmission(active.payload, args);
+      if (!validation.ok) {
+        active.submitAttempts += 1;
+        const repairsUsed = active.submitAttempts - 1;
+        const repairsLeft = Math.max(0, maxRepairs - repairsUsed);
+        if (repairsLeft > 0) {
+          counts.repairs += 1;
+          return {
+            result: {
+              ok: false, error: "validation_failed", retryable: true, activeArticleRemains: true,
+              articleId: active.payload.articleId, revision: active.payload.revision,
+              repairsUsed, repairsLeft, errors: validation.errors, warnings: validation.warnings,
+            },
+            validation: { tool: "submit_analysis", ok: false, error: "validation_failed", errorCodes: [...new Set(validation.errors.map((e) => e.code))], repairsLeft },
+          };
+        }
+        // Repairs exhausted: English fields may be cleared (fallback A); a failed Chinese key field fails the article.
+        const finalized = validateSubmission(active.payload, args, { finalizeFallback: true });
+        if (!finalized.ok || !finalized.normalized) {
+          const summary = `校验失败（自修 ${maxRepairs} 次后仍不通过）：${finalized.errors.slice(0, 4).map((e) => `${e.field}:${e.code}`).join("; ")}`;
+          const target = active;
+          await markHarnessArticleFailed(target.input.id, target.input.revision, summary);
+          recordHandled(target.input, "failed", { reason: summary, repairsUsed: maxRepairs, receiptIds: target.receiptIds.filter((id) => id > 0), errors: finalized.errors });
+          const reset = await afterArticleCompleted();
+          return {
+            result: {
+              ok: false, error: "validation_failed", retryable: false, failed: true, activeArticleRemains: false,
+              articleId: target.input.id, revision: target.input.revision,
+              repairsUsed: maxRepairs, repairsLeft: 0, errors: finalized.errors,
+              ...(reset.nextArticle ? { nextArticle: reset.nextArticle } : {}),
+              ...(reset.noMore ? { noMoreArticles: true } : {}),
+            },
+            reset,
+            validation: { tool: "submit_analysis", ok: false, error: "validation_failed", errorCodes: [...new Set(finalized.errors.map((e) => e.code))], repairsLeft: 0 },
+          };
+        }
+        // Fallback success.
+        const target = active;
+        const receiptIds = target.receiptIds.filter((id) => id > 0);
+        const committed = await commitHarnessAnalysis({
+          articleId: target.input.id, revision: target.input.revision, normalized: finalized.normalized,
+          prefilter: target.prefilter, threshold: target.threshold, model, receiptIds, reused: target.reused,
+          protocol, repairsUsed: maxRepairs, participationMode: target.participationMode, historical: target.historical,
+        });
+        const fallback = finalized.normalized.translationFallback;
+        recordHandled(target.input, "processed", {
+          repairsUsed: maxRepairs, receiptIds, warnings: finalized.normalized.warnings,
+          ...(fallback ? { translationFallback: fallback } : {}), ...(committed.stale ? { stale: true } : {}),
+        });
+        const reset = await afterArticleCompleted();
+        return {
+          result: {
+            ok: true, articleId: target.input.id, accepted: true,
+            normalized: { category: finalized.normalized.category, subtype: finalized.normalized.subtype, tags: finalized.normalized.tags, subjects: finalized.normalized.subjects },
+            warnings: finalized.normalized.warnings, repairsUsed: maxRepairs,
+            ...(fallback ? { translationFallback: fallback } : {}),
+            ...(reset.nextArticle ? { nextArticle: reset.nextArticle } : {}),
+            ...(reset.noMore ? { noMoreArticles: true } : {}),
+          },
+          reset,
+          validation: { tool: "submit_analysis", ok: true, repairsLeft: 0 },
+        };
+      }
+      const target = active;
+      const receiptIds = target.receiptIds.filter((id) => id > 0);
+      const repairsUsed = target.submitAttempts;
+      const committed = await commitHarnessAnalysis({
+        articleId: target.input.id, revision: target.input.revision, normalized: validation.normalized!,
+        prefilter: target.prefilter, threshold: target.threshold, model, receiptIds, reused: target.reused,
+        protocol, repairsUsed, participationMode: target.participationMode, historical: target.historical,
+      });
+      recordHandled(target.input, "processed", {
+        repairsUsed, receiptIds, warnings: validation.normalized!.warnings,
+        ...(committed.stale ? { stale: true } : {}),
+      });
+      const reset = await afterArticleCompleted();
+      return {
+        result: {
+          ok: true, articleId: target.input.id, accepted: true,
+          normalized: { category: validation.normalized!.category, subtype: validation.normalized!.subtype, tags: validation.normalized!.tags, subjects: validation.normalized!.subjects },
+          warnings: validation.normalized!.warnings, repairsUsed,
+          ...(reset.nextArticle ? { nextArticle: reset.nextArticle } : {}),
+          ...(reset.noMore ? { noMoreArticles: true } : {}),
+        },
+        reset,
+        validation: { tool: "submit_analysis", ok: true },
+      };
+    }
+    if (call.name === "skip_article") {
+      if (!active) return { result: { ok: false, error: "no_active_article", message: "当前没有活动文章，无法跳过。" }, validation: { tool: "skip_article", ok: false, error: "no_active_article" } };
+      const errors: FieldError[] = [];
+      for (const key of Object.keys(args)) if (!["articleId", "revision", "reason", "note"].includes(key)) errors.push({ field: key, code: "schema_invalid", message: `skip_article 不认识的字段 ${key}`, hint: "skip_article 只接受 articleId、revision、reason、note。" });
+      if (typeof args.articleId !== "string" || args.articleId !== active.payload.articleId || args.revision !== active.payload.revision) {
+        errors.push({ field: "articleId", code: "wrong_article", message: `只能跳过当前活动文章 articleId=${active.payload.articleId} revision=${active.payload.revision}`, hint: "使用 next_articles 返回的 articleId 与 revision。" });
+      }
+      const reasons = ["insufficient_material", "not_news", "duplicate_hint", "unsafe", "other"];
+      if (typeof args.reason !== "string" || !reasons.includes(args.reason)) errors.push({ field: "reason", code: "schema_invalid", message: `reason 必须是 ${reasons.join("/")} 之一`, hint: "从允许的 reason 枚举中选一个。" });
+      if (args.note !== undefined && (typeof args.note !== "string" || Array.from(args.note).length > 200)) errors.push({ field: "note", code: "length_exceeded", message: "note 必须是不超过 200 字的字符串", hint: "note 最长 200 字。" });
+      if (errors.length) return { result: { ok: false, error: "validation_failed", retryable: true, activeArticleRemains: true, errors }, validation: { tool: "skip_article", ok: false, error: "validation_failed", errorCodes: [...new Set(errors.map((e) => e.code))] } };
+      const target = active;
+      const reason = args.reason as string;
+      const note = typeof args.note === "string" ? args.note : undefined;
+      await markHarnessArticleSkipped(target.input.id, target.input.revision, reason, note);
+      recordHandled(target.input, "skipped", { reason: note ? `${reason}: ${note}` : reason, receiptIds: target.receiptIds.filter((id) => id > 0) });
+      const reset = await afterArticleCompleted();
+      return {
+        result: { ok: true, skipped: true, articleId: target.input.id, ...(reset.nextArticle ? { nextArticle: reset.nextArticle } : {}), ...(reset.noMore ? { noMoreArticles: true } : {}) },
+        reset,
+        validation: { tool: "skip_article", ok: true },
+      };
+    }
+    if (call.name === "finish") {
+      if (active) {
+        return { result: { ok: false, error: "article_active", message: "当前还有活动文章未提交；请先 submit_analysis 或 skip_article，再调用 finish。", activeArticleId: active.payload.articleId }, validation: { tool: "finish", ok: false, error: "article_active" } };
+      }
+      const errors: FieldError[] = [];
+      for (const key of Object.keys(args)) if (!["reason", "note"].includes(key)) errors.push({ field: key, code: "schema_invalid", message: `finish 不认识的字段 ${key}`, hint: "finish 只接受 reason、note。" });
+      const reasons = ["queue_empty", "budget_limit", "user_stop", "other"];
+      if (typeof args.reason !== "string" || !reasons.includes(args.reason)) errors.push({ field: "reason", code: "schema_invalid", message: `reason 必须是 ${reasons.join("/")} 之一`, hint: "从允许的 reason 枚举中选一个。" });
+      if (args.note !== undefined && (typeof args.note !== "string" || Array.from(args.note).length > 300)) errors.push({ field: "note", code: "length_exceeded", message: "note 必须是不超过 300 字的字符串", hint: "note 最长 300 字。" });
+      if (errors.length) return { result: { ok: false, error: "validation_failed", retryable: true, errors }, validation: { tool: "finish", ok: false, error: "validation_failed" } };
+      const reason = args.reason as string;
+      const note = typeof args.note === "string" ? args.note : undefined;
+      return { result: finishResult(reason, note), finished: { reason, note }, validation: { tool: "finish", ok: true } };
+    }
+    const count = bumpError(`unknown_tool:${call.name}`, "unknown_tool", `未知工具 ${call.name}`);
+    if (count >= 2) { stopReason = "same_error_twice"; stopMessage = `未知工具连续两次：${call.name}`; }
+    return {
+      result: { ok: false, error: "unknown_tool", message: `未知工具 ${call.name}`, hint: `可用工具：${HARNESS_TOOLS.map((t) => t.function.name).join("、")}` },
+      validation: { tool: call.name, ok: false, error: "unknown_tool" },
+    };
+  };
+
+  try {
+    if (!queueIds.length && !active) stopReason = "queue_empty";
+    // Resolve pre-checks (waitsForPage extraction, awaitsMaterial, rule BLOCK) before the model session:
+    // a queue with only blocked/waiting articles makes no model call at all. The first eligible article
+    // is prefetched so the model still starts by calling next_articles (which may request up to 3).
+    if (!stopReason && !active && !prefetched) {
+      prefetched = await takeNextArticle();
+      if (!prefetched && !stopReason) stopReason = "queue_empty";
+    }
+    while (!stopReason && !finishRequest) {
+      if (handled >= limit && !active) {
+        stopReason = "limit_reached";
+        break;
+      }
+      const turnStop = stopBeforeCall();
+      if (turnStop) {
+        stopReason = turnStop;
+        break;
+      }
+      if (turnCount >= maxTurns) {
+        stopReason = "max_turns";
+        stopMessage = `超过单次运行最大轮次 ${maxTurns}`;
+        break;
+      }
+      turnCount += 1;
+      const callStartedAt = nowMs();
+      const peak = isPeakBeijing(callStartedAt);
+      const activeAtCall = active as ActiveArticle | null;
+      const subject = activeAtCall
+        ? `article:${activeAtCall.payload.articleId}@${activeAtCall.payload.revision}:harness:turn:${activeAtCall.turnCount + 1}`
+        : `harness:editor:turn:${turnCount}`;
+      if (activeAtCall) activeAtCall.turnCount += 1;
+      const turnOpts: ChatTurnOptions = {
+        model, purpose: "harness_turn", subject, promptVersion: HARNESS_PROMPT_VERSION, messages,
+        ...(protocol === "native" ? { tools: HARNESS_TOOLS } : {}),
+        temperature: 0.2, maxTokens, omitReasoningHeadroom: true, extra: { ...HARNESS_REQUEST_EXTRA },
+        timeoutMs: options.timeoutMs ?? 120_000, json: protocol === "json",
+      };
+      let result: ChatTurnResult;
+      try {
+        result = await callWithStopLoss(turnOpts);
+      } catch (error) {
+        if (error instanceof ContentFilterError) {
+          if (activeAtCall) {
+            const target = activeAtCall;
+            await commitHarnessContentBlocked({
+              articleId: target.input.id, revision: target.input.revision, prefilter: target.prefilter,
+              model, receiptIds: target.receiptIds.filter((id) => id > 0),
+            });
+            recordHandled(target.input, "blocked", { reason: "content_filter", receiptIds: target.receiptIds.filter((id) => id > 0) });
+            const reset = await afterArticleCompleted();
+            if (reset.stop) {
+              stopReason = reset.stop;
+              break;
+            }
+            resetMessages(reset);
+            continue;
+          }
+          stopReason = "content_filter";
+          stopMessage = error.message;
+          break;
+        }
+        if (error instanceof StopLossError) {
+          stopReason = error.reason;
+          stopMessage = error.message;
+          break;
+        }
+        throw error;
+      }
+      if (activeAtCall) {
+        activeAtCall.receiptIds.push(result.receiptId);
+        activeAtCall.reused = activeAtCall.reused && result.reused;
+      }
+      const turnRecord = recordTurnUsage(result, peak, {
+        turn: turnCount, articleId: activeAtCall?.payload.articleId ?? null, revision: activeAtCall?.payload.revision ?? null,
+        subject, toolCalls: [], validation: [],
+      });
+      const parsed = parseTurnOutput(result, protocol, turnCount);
+      if (parsed.error) {
+        turnRecord.error = parsed.error;
+        const signature = `protocol:${protocolSignature(parsed.error)}`;
+        const count = bumpError(signature, "protocol", parsed.error);
+        if (count >= 2) {
+          stopReason = "same_error_twice";
+          stopMessage = `模型输出协议错误累计两次：${parsed.error}`;
+          break;
+        }
+        if (protocol === "native") messages = [...messages, { role: "assistant", content: result.content || "" }, { role: "user", content: `上一次回复没有有效工具调用（${parsed.error}）。请只调用提供的工具（next_articles / submit_analysis / skip_article / finish），不要输出普通文本。` }];
+        else messages = [...messages, { role: "assistant", content: result.content || "" }, { role: "user", content: `上一次回复不是合法工具调用 JSON（${parsed.error}）。请只输出一个 JSON 对象 {"tool":"...","arguments":{...}}。` }];
+        continue;
+      }
+      turnRecord.toolCalls = parsed.toolCalls.map((c) => c.name);
+      if (protocol === "native") {
+        messages = [...messages, { role: "assistant", content: result.message.content ?? null, tool_calls: result.toolCalls }];
+      } else {
+        messages = [...messages, { role: "assistant", content: result.content }];
+      }
+      let pendingReset: { nextArticle?: HarnessArticlePayload; noMore?: boolean; stop?: string } | null = null;
+      for (const toolCall of parsed.toolCalls) {
+        const outcome = await executeTool(toolCall);
+        if (outcome.validation) turnRecord.validation.push(outcome.validation);
+        if (protocol === "native") {
+          messages = [...messages, { role: "tool", tool_call_id: toolCall.id, name: toolCall.name, content: JSON.stringify(outcome.result) }];
+        } else {
+          messages = [...messages, { role: "user", content: `工具返回（${toolCall.name}）：\n${JSON.stringify(outcome.result)}` }];
+        }
+        if (outcome.reset) pendingReset = outcome.reset;
+        if (outcome.finished) {
+          finishRequest = { reason: outcome.finished.reason, ...(outcome.finished.note ? { note: outcome.finished.note } : {}) };
+          break;
+        }
+        if (stopReason) break;
+      }
+      if (finishRequest) break;
+      if (stopReason) break;
+      if (pendingReset) {
+        if (pendingReset.stop) {
+          stopReason = pendingReset.stop;
+          break;
+        }
+        resetMessages(pendingReset);
+      }
+      if (hardBudgetExceeded()) {
+        stopReason = "budget_limit";
+        break;
+      }
+    }
+  } finally {
+    if (lock) await lock.release().catch(() => {});
+  }
+
+  if (!stopReason) {
+    if (finishRequest) {
+      const r = finishRequest.reason;
+      stopReason = r === "queue_empty" ? "queue_empty" : r === "budget_limit" ? "budget_limit" : r === "user_stop" ? "user_stop" : "other";
+      if (finishRequest.note) stopMessage = finishRequest.note;
+    } else if (queueEmptyDelivered) {
+      stopReason = "queue_empty";
+    } else {
+      stopReason = "completed";
+    }
+  }
+  const finishedAt = new Date(nowMs()).toISOString();
+  const usage = usageSummary();
+  const report: HarnessRunReport = {
+    runId, dryRun: false, startedAt, finishedAt, stopReason, ...(stopMessage ? { stopMessage } : {}),
+    model, promptVersion: HARNESS_PROMPT_VERSION, protocol, counts, usage, articles, turns, errors, warnings: reportWarnings,
+  };
+  if (options.reportPath) {
+    mkdirSync(path.dirname(options.reportPath), { recursive: true });
+    writeFileSync(options.reportPath, JSON.stringify(report, null, 2));
+  }
+  // Record a compact run summary in the checkpoint (articles are already saved per outcome).
+  if (!dryRun) {
+    checkpoint.runs = [...checkpoint.runs.slice(-19), { runId, startedAt, finishedAt, stopReason, counts: { ...counts }, estimatedCostCny: usage.estimatedCostCny }];
+    checkpoint.updatedAt = finishedAt;
+    writeCheckpointAtomic(checkpointPath, checkpoint);
+  }
+  return report;
+}
+
+function emptyUsage(): HarnessUsageSummary {
+  return {
+    calls: 0, reusedCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, reasoningTokens: 0,
+    uncachedPromptTokens: 0, rawTokens: 0, estimatedCostCny: 0, peakCalls: 0, offPeakCalls: 0, cacheHitRate: 0,
+    latencyMs: { p50: null, p95: null },
+  };
+}
+
+// Exported for tests and diagnostics; keeps the number-source helper close to the runner.
+export function articleMaterialChars(payload: HarnessArticlePayload): number {
+  return Array.from(payloadMaterialText(payload)).length;
+}

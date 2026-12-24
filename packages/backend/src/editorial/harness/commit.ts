@@ -1,0 +1,196 @@
+// Persistence for the analysis harness: the same analyses contract and publication/grouping path as
+// the existing pipeline, with the harness promptVersion and per-turn receipt ids. Failed articles write
+// no partial analysis; skipped articles record a reason without reader copy.
+import { sql } from "../../db.ts";
+import { publishArticle } from "../../publication/publish.ts";
+import { enqueue, QUEUES } from "../../jobs/queue.ts";
+import { groupingPriority, needsGrouping } from "../../jobs/content.ts";
+import { ANALYZE_PROMPT_VERSION, commitAnalysisRecord, normalizeAnalysis, type AnalysisRun } from "../analyze.ts";
+import { HARNESS_PROMPT_VERSION } from "./tools.ts";
+import type { HarnessNormalizedAnalysis } from "./validate.ts";
+
+export interface CommitHarnessInput {
+  articleId: string;
+  revision: number;
+  normalized: HarnessNormalizedAnalysis;
+  prefilter: { label: "PASS" | "BLOCK" | "UNKNOWN"; reason: string };
+  threshold: number | null;
+  model: string;
+  receiptIds: number[];
+  reused: boolean;
+  protocol: "native" | "json";
+  repairsUsed: number;
+  /** Actual article source/backfill state, used by needsGrouping and grouping priority. */
+  participationMode: string;
+  historical: boolean;
+}
+
+function harnessRun(input: CommitHarnessInput, receiptIds: number[]): AnalysisRun {
+  const n = input.normalized;
+  const writing: NonNullable<AnalysisRun["writing"]> = {
+    kind: "understand",
+    model: input.model,
+    titleZh: n.titleZh,
+    summaryZh: n.summaryZh,
+    reasonZh: n.reasonZh,
+    titleEn: n.titleEn,
+    summaryEn: n.summaryEn,
+    reasonEn: n.reasonEn,
+    itemType: n.itemType,
+    authorRole: n.authorRole,
+    identityGuard: n.identityGuard,
+    ...(n.translationFallback ? { translationFallback: n.translationFallback } : {}),
+    receiptIds,
+    reused: input.reused,
+  };
+  return {
+    prefilter: { label: input.prefilter.label, reason: input.prefilter.reason, model: null, receiptId: null, reused: true },
+    scores: input.threshold === null ? null : {
+      model: input.model, threshold: input.threshold, values: [n.attentionScore], receiptIds, reused: input.reused,
+    },
+    writing,
+    structure: {
+      category: n.category as ReturnType<typeof normalizeAnalysis>["category"],
+      tags: n.tags,
+      subjects: n.subjects,
+      scope: n.scope,
+      fact: n.fact,
+      model: input.model,
+      receiptId: receiptIds[receiptIds.length - 1] ?? null,
+      reused: input.reused,
+    },
+  };
+}
+
+/** Commits a validated harness analysis, then publishes and queues grouping like content.analyze. */
+export async function commitHarnessAnalysis(input: CommitHarnessInput): Promise<{ analysisId: number; stale: boolean; output: ReturnType<typeof normalizeAnalysis> }> {
+  const receiptIds = [...new Set(input.receiptIds)];
+  const run = harnessRun(input, receiptIds);
+  const out = normalizeAnalysis(run);
+  const w = run.writing!;
+  const detail: Record<string, unknown> = {
+    prefilter: run.prefilter && { label: run.prefilter.label, reason: run.prefilter.reason },
+    scores: out.scores, scoreModel: out.scoreModel, threshold: out.threshold,
+    writer: w.kind, writerModel: w.model, itemType: w.itemType ?? null, authorRole: w.authorRole ?? null,
+    ...(w.identityGuard?.outcome === "fallback" ? { identityGuard: w.identityGuard } : {}),
+    ...(input.normalized.translationFallback ? { translationFallback: input.normalized.translationFallback } : {}),
+    scope: out.scope, fact: out.fact,
+    harness: {
+      promptVersion: HARNESS_PROMPT_VERSION,
+      protocol: input.protocol,
+      repairsUsed: input.repairsUsed,
+      warnings: input.normalized.warnings,
+    },
+  };
+  const committed = await commitAnalysisRecord({
+    articleId: input.articleId,
+    inputRevision: input.revision,
+    out,
+    detail,
+    receiptIds,
+    origin: "model",
+    model: input.model,
+    promptVersionUsed: HARNESS_PROMPT_VERSION,
+  });
+  if (input.normalized.translationFallback) {
+    console.error(JSON.stringify({
+      level: "warn", msg: "harness analysis translation fallback", articleId: input.articleId, revision: input.revision,
+      fields: input.normalized.translationFallback.fields, reason: input.normalized.translationFallback.reason,
+    }));
+  }
+  if (!committed.stale) {
+    await publishArticle(input.articleId);
+    if (needsGrouping({ participationMode: input.participationMode, historical: input.historical, relevance: out.relevance })) {
+      await enqueue(QUEUES.group, { articleId: input.articleId }, { singletonKey: input.articleId, priority: groupingPriority({ signal: false, historical: input.historical }) });
+    }
+    await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
+              WHERE id = ${input.articleId} AND revision = ${input.revision}`;
+  }
+  return { analysisId: committed.analysisId, stale: committed.stale, output: out };
+}
+
+/** Records a provider content-filter block: no reader copy, article blocked and withdrawn like contentBlocked. */
+export async function commitHarnessContentBlocked(input: {
+  articleId: string;
+  revision: number;
+  prefilter: { label: "PASS" | "UNKNOWN"; reason: string };
+  model: string;
+  receiptIds: number[];
+}): Promise<{ analysisId: number; stale: boolean }> {
+  const run: AnalysisRun = {
+    contentBlocked: true,
+    prefilter: { label: input.prefilter.label, reason: "content filter", model: null, receiptId: null, reused: true },
+    scores: null, writing: null, structure: null,
+  };
+  const out = normalizeAnalysis(run);
+  const detail = {
+    contentBlocked: true,
+    prefilter: { label: input.prefilter.label, reason: "content filter" },
+    scores: out.scores, scoreModel: out.scoreModel, threshold: out.threshold,
+    scope: out.scope, fact: out.fact,
+    harness: { promptVersion: HARNESS_PROMPT_VERSION, contentBlocked: true },
+  };
+  const committed = await commitAnalysisRecord({
+    articleId: input.articleId,
+    inputRevision: input.revision,
+    out,
+    detail,
+    receiptIds: input.receiptIds,
+    origin: "model",
+    model: input.model,
+    promptVersionUsed: HARNESS_PROMPT_VERSION,
+    contentBlocked: true,
+  });
+  if (!committed.stale) {
+    await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
+              WHERE id = ${input.articleId} AND revision = ${input.revision}`;
+  }
+  return { analysisId: committed.analysisId, stale: committed.stale };
+}
+
+/** Records a rule-prefilter BLOCK without any model call, matching the existing rule pipeline row. */
+export async function commitHarnessBlock(input: {
+  articleId: string;
+  revision: number;
+  prefilter: { label: "BLOCK"; reason: string };
+}): Promise<{ analysisId: number; stale: boolean }> {
+  const run: AnalysisRun = { prefilter: { ...input.prefilter, model: null, receiptId: null, reused: true }, scores: null, writing: null, structure: null };
+  const out = normalizeAnalysis(run);
+  const detail = {
+    prefilter: { label: input.prefilter.label, reason: input.prefilter.reason },
+    scores: out.scores, scoreModel: out.scoreModel, threshold: out.threshold, scope: out.scope, fact: out.fact,
+  };
+  const committed = await commitAnalysisRecord({
+    articleId: input.articleId,
+    inputRevision: input.revision,
+    out,
+    detail,
+    receiptIds: [],
+    origin: "rule",
+    model: null,
+    promptVersionUsed: ANALYZE_PROMPT_VERSION,
+  });
+  if (!committed.stale) {
+    await publishArticle(input.articleId);
+    await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
+              WHERE id = ${input.articleId} AND revision = ${input.revision}`;
+  }
+  return { analysisId: committed.analysisId, stale: committed.stale };
+}
+
+/** Marks a failed harness article without writing any analysis row (no half-finished content). */
+export async function markHarnessArticleFailed(articleId: string, revision: number, reason: string): Promise<void> {
+  const message = `harness: ${reason}`.slice(0, 500);
+  await sql`UPDATE articles SET processing_state = 'failed', processing_error = ${message},
+              processing_attempts = processing_attempts + 1, processing_retry_at = NULL, processing_queued_at = NULL
+            WHERE id = ${articleId} AND revision = ${revision}`;
+  console.error(JSON.stringify({ level: "warn", msg: "harness article failed", articleId, revision, reason: message }));
+}
+
+/** Records a model skip: no reader copy, no analysis row, the article is not selected again unless requeued. */
+export async function markHarnessArticleSkipped(articleId: string, revision: number, reason: string, note?: string): Promise<void> {
+  const message = `harness skipped: ${reason}${note ? ` — ${note}` : ""}`.slice(0, 500);
+  await sql`UPDATE articles SET processing_state = 'skipped', processing_error = ${message},
+              processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
+            WHERE id = ${articleId} AND revision = ${revision}`;
+}

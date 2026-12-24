@@ -286,3 +286,22 @@ for (const scenario of ["no failed run", "before cutoff", "next cutoff", "archiv
     assert.equal((await listReports("daily"))[0]?.issueNumber, 1);
   });
 }
+
+test("harness engine compiles weekly reports without a model call", async () => {
+  const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
+  process.env.GAMESNEWS_PIPELINE_ENGINE = "harness";
+  try {
+    await dailies("2024-02-05", "2024-02-11", ["2024-02-06"]);
+    const calls = provider.hits();
+    const out = await composeWeekly("2024-W06");
+    assert.ok(out && out.entries >= 1);
+    assert.equal(provider.hits(), calls, "harness weekly report makes no model call");
+    const [saved] = await sql<{ content: { overview?: unknown; generator?: { model?: unknown; written?: unknown } } }[]>`
+      SELECT content FROM reports WHERE kind = 'weekly' AND key = '2024-W06'`;
+    assert.equal(saved!.content.overview, null);
+    assert.deepEqual(saved!.content.generator && { model: saved!.content.generator.model, written: saved!.content.generator.written }, { model: null, written: false });
+  } finally {
+    if (previous === undefined) delete process.env.GAMESNEWS_PIPELINE_ENGINE;
+    else process.env.GAMESNEWS_PIPELINE_ENGINE = previous;
+  }
+});

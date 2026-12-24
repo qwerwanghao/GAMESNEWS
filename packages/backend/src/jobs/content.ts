@@ -9,7 +9,7 @@ import { config, isFrozenArticle } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { extractArticleBody } from "../content/article-body.ts";
 import { pageFetchable } from "../content/extract.ts";
-import { analyzeArticle } from "../editorial/analyze.ts";
+import { analyzeArticle, HarnessPipelineGuardError } from "../editorial/analyze.ts";
 import { isHistorical } from "../content/materials.ts";
 import { publishArticle } from "../publication/publish.ts";
 import { BudgetExceededError, failedReceiptId, failureKind } from "../providers/receipts.ts";
@@ -194,12 +194,25 @@ async function pauseForModels(articleId: string, revision: number, message: stri
   return { state: "paused", retryAt };
 }
 
+/** Harness mode keeps content.analyze off: it is a configuration state, not an article failure. */
+async function pauseForHarnessGuard(articleId: string, revision: number, message: string): Promise<{ state: string; retryAt: Date }> {
+  const retryAt = new Date(Date.now() + MODEL_OFF_RETRY_MINUTES * 60_000);
+  await sql`UPDATE articles SET processing_state = 'new', processing_error = ${message.slice(0, 500)}, processing_retry_at = ${retryAt}, processing_queued_at = NULL
+            WHERE id = ${articleId} AND revision = ${revision}`;
+  console.error(JSON.stringify({
+    level: "error", msg: "harness engine guard: content.analyze cannot run in GAMESNEWS_PIPELINE_ENGINE=harness; use scripts/harness-editor.ts or switch the engine",
+    articleId, revision, error: message.slice(0, 300),
+  }));
+  return { state: "harness-guard", retryAt };
+}
+
 /** Waits and retries for passing trouble; marks "failed" for refusals and exhausted retries. */
 async function afterFailure(articleId: string, revision: number, error: unknown): Promise<{ state: string; retryAt?: Date }> {
   // Let pg-boss retry this job after restart, reusing settled receipts. A deploy is not an article
   // failure and must neither consume processing_attempts nor turn an incomplete chain terminal.
   if (shutdownSignal.signal.aborted) throw error;
   const message = String(error instanceof Error ? error.message : error).slice(0, 500);
+  if (error instanceof HarnessPipelineGuardError) return pauseForHarnessGuard(articleId, revision, message);
   const kind = failureKind(error);
   // The switch, a model that is not configured or a service without a budget: nothing was sent and no
   // retry budget is spent. Only an operator action makes these pass, so the article keeps waiting.

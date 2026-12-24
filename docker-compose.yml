@@ -162,6 +162,7 @@ services:
       LLM_VISION:
       LLM_JSON_MODE:
       LLM_REASONING_TOKENS:
+      HARNESS_MODEL:
       MERGED_MODEL:
       PREFILTER_MODEL:
       SCORE_MODEL:
