@@ -6,6 +6,7 @@ import { config } from "@gamesnews/backend/config";
 import { closeDb } from "@gamesnews/backend/db";
 import { pipelineEngine } from "@gamesnews/backend/editorial/engine";
 import { defaultCheckpointPath, runHarness } from "@gamesnews/backend/editorial/harness/runner";
+import { BORDERLINE_DELTA } from "@gamesnews/backend/editorial/harness/scoring";
 import { stopBoss } from "@gamesnews/backend/jobs/queue";
 
 const USAGE = `用法：node --env-file=.env scripts/harness-editor.ts [选项]
@@ -21,29 +22,56 @@ const USAGE = `用法：node --env-file=.env scripts/harness-editor.ts [选项]
   --model <preset>       模型预设名（默认 HARNESS_MODEL / 模型页 / default）
   --max-repairs <n>      单篇最多自修次数（默认 2）
   --max-tokens <n>       请求 max_tokens（默认 4096，关闭思考不叠加 reasoning 额度）
+  --rescore-band <n>     临界带复评半宽（非负整数，默认 4，0 表示禁用临界带复评）
   --timeout-ms <n>       单次请求超时（毫秒，至少 1，默认 120000）
   --retry-failed         允许重试 checkpoint 与库中 failed 的文章
   --article <id,id>      只处理指定文章（逗号分隔，用于隔离验证；仍校验 editorial/冻结，状态或已分析跳过时写入报告与警告）`;
 
-const { values } = parseArgs({
+let values: ReturnType<typeof parseArgs<{
   options: {
-    limit: { type: "string", default: "1" },
-    "budget-raw": { type: "string" },
-    "budget-cny": { type: "string" },
-    "off-peak": { type: "boolean", default: false },
-    "dry-run": { type: "boolean", default: false },
-    checkpoint: { type: "string" },
-    report: { type: "string" },
-    protocol: { type: "string", default: "native" },
-    model: { type: "string" },
-    "max-repairs": { type: "string", default: "2" },
-    "max-tokens": { type: "string", default: "4096" },
-    "timeout-ms": { type: "string" },
-    "retry-failed": { type: "boolean", default: false },
-    article: { type: "string" },
-    help: { type: "boolean", default: false },
-  },
-});
+    limit: { type: "string"; default: "1" };
+    "budget-raw": { type: "string" };
+    "budget-cny": { type: "string" };
+    "off-peak": { type: "boolean"; default: false };
+    "dry-run": { type: "boolean"; default: false };
+    checkpoint: { type: "string" };
+    report: { type: "string" };
+    protocol: { type: "string"; default: "native" };
+    model: { type: "string" };
+    "max-repairs": { type: "string"; default: "2" };
+    "max-tokens": { type: "string"; default: "4096" };
+    "rescore-band": { type: "string"; default: string };
+    "timeout-ms": { type: "string" };
+    "retry-failed": { type: "boolean"; default: false };
+    article: { type: "string" };
+    help: { type: "boolean"; default: false };
+  };
+}>>["values"];
+try {
+  ({ values } = parseArgs({
+    options: {
+      limit: { type: "string", default: "1" },
+      "budget-raw": { type: "string" },
+      "budget-cny": { type: "string" },
+      "off-peak": { type: "boolean", default: false },
+      "dry-run": { type: "boolean", default: false },
+      checkpoint: { type: "string" },
+      report: { type: "string" },
+      protocol: { type: "string", default: "native" },
+      model: { type: "string" },
+      "max-repairs": { type: "string", default: "2" },
+      "max-tokens": { type: "string", default: "4096" },
+      "rescore-band": { type: "string", default: String(BORDERLINE_DELTA) },
+      "timeout-ms": { type: "string" },
+      "retry-failed": { type: "boolean", default: false },
+      article: { type: "string" },
+      help: { type: "boolean", default: false },
+    },
+  }));
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(2);
+}
 
 if (values.help) {
   console.log(USAGE);
@@ -52,6 +80,10 @@ if (values.help) {
 
 function positiveInt(name: string, raw: string | undefined, fallback?: number): number | undefined {
   if (raw === undefined) return fallback;
+  if (raw.trim() === "") {
+    console.error(`${name} 必须是非负整数`);
+    process.exit(2);
+  }
   const value = Number(raw);
   if (!Number.isInteger(value) || value < 0) {
     console.error(`${name} 必须是非负整数`);
@@ -74,6 +106,7 @@ const limit = positiveInt("--limit", values.limit, 1)!;
 if (limit < 1) { console.error("--limit 至少为 1"); process.exit(2); }
 const maxRepairs = positiveInt("--max-repairs", values["max-repairs"], 2)!;
 const maxTokens = positiveInt("--max-tokens", values["max-tokens"], 4096)!;
+const rescoreBand = positiveInt("--rescore-band", values["rescore-band"], BORDERLINE_DELTA)!;
 const timeoutMs = positiveInt("--timeout-ms", values["timeout-ms"]);
 if (timeoutMs !== undefined && timeoutMs < 1) { console.error("--timeout-ms 至少为 1"); process.exit(2); }
 const protocol = values.protocol === "json" ? "json" : values.protocol === "native" ? "native" : null;
@@ -90,7 +123,7 @@ if (pipelineEngine() !== "harness") {
 if (dryRun) {
   const report = await runHarness({
     limit, budgetRaw, budgetCny, offPeak: values["off-peak"] === true, dryRun: true, protocol,
-    maxRepairs, maxTokens, ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    maxRepairs, maxTokens, rescoreBand, ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(articleIds?.length ? { articleIds } : {}),
   });
   console.log(JSON.stringify(report, null, 2));
@@ -108,7 +141,7 @@ try {
     limit, budgetRaw, budgetCny, offPeak: values["off-peak"] === true, dryRun: false,
     checkpoint: values.checkpoint ?? defaultCheckpointPath(),
     reportPath: values.report ?? null,
-    protocol, maxRepairs, maxTokens,
+    protocol, maxRepairs, maxTokens, rescoreBand,
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(values.model ? { model: values.model } : {}),
     retryFailed: values["retry-failed"] === true,

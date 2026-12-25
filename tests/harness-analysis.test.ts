@@ -249,7 +249,7 @@ test("harness native tools: per-request thinking disabled, receipts/usage, commi
     articleIds: [id], limit: 5, checkpoint: checkpointFile("native"), model: "default",
   }, { now: offlineNow });
   assert.equal(report.stopReason, "queue_empty");
-  assert.deepEqual(report.counts, { processed: 1, skipped: 0, failed: 0, blocked: 0, filtered: 0, repairs: 0, borderlineRescores: 0 });
+  assert.deepEqual(report.counts, { processed: 1, skipped: 0, failed: 0, blocked: 0, filtered: 0, repairs: 0, borderlineRescores: 0, jsonRepairedArguments: 0 });
   assert.equal(report.turns.length, 3, "next_articles, submit_analysis, finish");
   assert.equal(hits() - before, 3);
 
@@ -310,7 +310,9 @@ test("harness native tools: per-request thinking disabled, receipts/usage, commi
   assert.equal(report.usage.rawTokens, 3300);
   assert.equal(report.usage.reasoningTokens, 0);
   assert.ok(report.usage.cacheHitRate > 0.5);
-  assert.equal(report.usage.fixedPrefixCacheHitRate, 0.9);
+  assert.equal(report.usage.overallCacheHitRate, report.usage.cacheHitRate);
+  assert.equal(report.usage.fixedPrefixTokens, 900);
+  assert.equal(report.usage.fixedPrefixCacheHitRate, 1);
   assert.equal(report.usage.firstPassAccepted, 1);
   assert.equal(report.usage.firstPassRate, 1);
   assert.equal(report.usage.borderlineRescores, 0);
@@ -852,9 +854,9 @@ test("chatTurn receipt identity includes merged per-call extra and preserves usa
   assert.equal(requests[1]!.body.max_tokens, 8096, "legacy call still adds reasoningTokens headroom");
 });
 
-test("harness borderline rescore: triggers within ±6 using cached base prefix, averages floor, records receipts & skips outside band", async () => {
+test("harness borderline rescore: triggers within ±4 using cached base prefix, respects rescoreBand=0/custom, averages floor & records receipts", async () => {
   const borderId = await makeArticle("borderline-hit");
-  // game_release weights [3,2,2,2,1]: first {6,6,6,7,6} = 18+12+12+14+6 = 62 (|62-60|=2 <= 6).
+  // game_release weights [3,2,2,2,1]: first {6,6,6,7,6} = 18+12+12+14+6 = 62 (|62-60|=2 <= 4).
   // rescore {7,6,6,7,6} = 21+12+12+14+6 = 65 -> floor((62+65)/2) = 63 >= 60 (selected).
   useScenario({
     protocol: "native",
@@ -894,6 +896,58 @@ test("harness borderline rescore: triggers within ±6 using cached base prefix, 
   assert.equal(r.output.harness.borderlineRescore.secondScore, 65);
   assert.equal(r.output.harness.borderlineRescore.finalScore, 63);
   assert.equal(r.receipt_ids.length, 2, "initial submit and rescore receipts are both linked");
+
+  // Default ±4 skips rescore at diff 5 (score 65 vs threshold 60: 7*3+6*2+6*2+7*2+6*1 = 65).
+  const outsideId = await makeArticle("borderline-outside");
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision, { dimensions: { sig: 7, nov: 6, cred: 6, reson: 7, act: 6 } }),
+  });
+  const outsideReport = await runHarness({ articleIds: [outsideId], limit: 5, checkpoint: checkpointFile("borderline-outside"), model: "default" }, { now: offlineNow });
+  assert.equal(outsideReport.counts.processed, 1);
+  assert.equal(outsideReport.counts.borderlineRescores, 0);
+  assert.equal(outsideReport.turns.length, 3, "no rescore turn at diff 5 with default ±4");
+  assert.equal(Number((await row(outsideId)).score), 65);
+
+  // rescoreBand=0 disables rescore even within ±4 (score 62 vs threshold 60).
+  const disabledId = await makeArticle("borderline-disabled");
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision, { dimensions: { sig: 6, nov: 6, cred: 6, reson: 7, act: 6 } }),
+  });
+  const disabledReport = await runHarness({ articleIds: [disabledId], limit: 5, rescoreBand: 0, checkpoint: checkpointFile("borderline-disabled"), model: "default" }, { now: offlineNow });
+  assert.equal(disabledReport.counts.processed, 1);
+  assert.equal(disabledReport.counts.borderlineRescores, 0);
+  assert.equal(disabledReport.turns.length, 3, "rescoreBand=0 disables rescore");
+  assert.equal(Number((await row(disabledId)).score), 62);
+
+  // Custom rescoreBand=2 triggers at diff 2 (score 62 vs 60) and skips at diff 3 (score 63 vs 60).
+  const customHitId = await makeArticle("borderline-custom-hit");
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision, { dimensions: { sig: 6, nov: 6, cred: 6, reson: 7, act: 6 } }),
+    custom: ({ lastToolName, toolResult, messages }) => {
+      const last = messages[messages.length - 1];
+      const lastText = typeof last?.content === "string" ? last.content : "";
+      if (lastToolName === "submit_rescore" && toolResult?.ok) return { tool: "finish", arguments: { reason: "queue_empty" } };
+      if (last?.role === "user" && lastText.includes("submit_rescore")) {
+        return { tool: "submit_rescore", arguments: { articleId: customHitId, revision: meta.get(customHitId)!.revision, dimensions: { sig: 6, nov: 6, cred: 6, reson: 7, act: 6 } } };
+      }
+      return undefined;
+    },
+  });
+  const customHitReport = await runHarness({ articleIds: [customHitId], limit: 5, rescoreBand: 2, checkpoint: checkpointFile("borderline-custom-hit"), model: "default" }, { now: offlineNow });
+  assert.equal(customHitReport.counts.borderlineRescores, 1);
+
+  const customSkipId = await makeArticle("borderline-custom-skip");
+  // {6,6,6,7,7} = 18+12+12+14+7 = 63 (diff 3 > 2).
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision, { dimensions: { sig: 6, nov: 6, cred: 6, reson: 7, act: 7 } }),
+  });
+  const customSkipReport = await runHarness({ articleIds: [customSkipId], limit: 5, rescoreBand: 2, checkpoint: checkpointFile("borderline-custom-skip"), model: "default" }, { now: offlineNow });
+  assert.equal(customSkipReport.counts.borderlineRescores, 0);
+  assert.equal(customSkipReport.turns.length, 3);
 
   // Graceful fallback when rescore fails twice: commits with single score instead of losing the article.
   const fbId = await makeArticle("borderline-fallback");
@@ -950,4 +1004,114 @@ test("harness malformed tool JSON recovery: concise retry hint, resets after suc
   assert.equal(report.counts.repairs, 0);
   assert.equal(report.usage.firstPassAccepted, 2);
   assert.equal(report.usage.firstPassRate, 1);
+});
+
+test("harness local JSON quote repair: accepts valid repaired submission with warn+counter and rejects repaired validation failures", async () => {
+  const quoteId = await makeArticle("json-repair-ok", {
+    bodyText: `${BODY} He said "Project X" arrives soon.`,
+  });
+  const goodArgs = validArgs(quoteId, meta.get(quoteId)!.revision, {
+    titleEn: 'Star Voyage reveals "Project X" release date',
+    fact: {
+      title: "星海远征公布发售日期",
+      titleEn: "Star Voyage announces release date",
+      subject: "星海远征",
+      action: "公布",
+      object: "发售日期",
+      occurredAt: "2026-03-05",
+      evidence: 'He said "Project X" arrives soon.',
+      conditions: [{ quote: "将于 2026 年 3 月 5 日发售" }],
+    },
+  });
+  const brokenGoodJson = JSON.stringify(goodArgs)
+    .replace('"titleEn":"Star Voyage reveals \\"Project X\\" release date"', '"titleEn":"Star Voyage reveals "Project X" release date"')
+    .replace('"evidence":"He said \\"Project X\\" arrives soon."', '"evidence":"He said "Project X" arrives soon."');
+  assert.throws(() => JSON.parse(brokenGoodJson));
+
+  useScenario({
+    protocol: "native",
+    argsFor: () => ({}),
+    custom: ({ lastToolName, toolResult }) => {
+      if (lastToolName === "next_articles" && toolResult?.articles?.[0]?.articleId === quoteId) {
+        return { tool: "submit_analysis", arguments: brokenGoodJson };
+      }
+      if (lastToolName === "submit_analysis" && toolResult?.ok) {
+        return { tool: "finish", arguments: { reason: "queue_empty" } };
+      }
+      return undefined;
+    },
+  });
+
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warns.push(args.map(String).join(" ")); };
+  try {
+    const report = await runHarness({ articleIds: [quoteId], limit: 5, checkpoint: checkpointFile("json-repair-ok"), model: "default" }, { now: offlineNow });
+    assert.equal(report.stopReason, "queue_empty");
+    assert.equal(report.counts.processed, 1);
+    assert.equal(report.counts.repairs, 0);
+    assert.equal(report.counts.jsonRepairedArguments, 1);
+    assert.equal(report.usage.jsonRepairedArguments, 1);
+    assert.ok(warns.some((line) => line.includes("harness tool arguments json repaired") && line.includes(quoteId)));
+    const r = await row(quoteId);
+    assert.equal(r.title_en, 'Star Voyage reveals "Project X" release date');
+  } finally {
+    console.warn = origWarn;
+  }
+
+  // Negative: unescaped quote JSON with a fabricated number fails full validation and does NOT increment jsonRepairedArguments.
+  const badId = await makeArticle("json-repair-bad", {
+    bodyText: `${BODY} He said "Project X" arrives soon.`,
+  });
+  const badArgs = validArgs(badId, meta.get(badId)!.revision, {
+    titleEn: 'Star Voyage reveals "Project X" release date',
+    summaryZh: "星海远征今日公布发售日期，售价 8 万日元。",
+  });
+  const brokenBadJson = JSON.stringify(badArgs)
+    .replace('"titleEn":"Star Voyage reveals \\"Project X\\" release date"', '"titleEn":"Star Voyage reveals "Project X" release date"');
+  assert.throws(() => JSON.parse(brokenBadJson));
+  useScenario({
+    protocol: "native",
+    argsFor: () => ({}),
+    custom: ({ lastToolName, toolResult }) => {
+      if (lastToolName === "next_articles" && toolResult?.articles?.[0]?.articleId === badId) {
+        return { tool: "submit_analysis", arguments: brokenBadJson };
+      }
+      if (lastToolName === "submit_analysis" && toolResult?.error === "invalid_arguments") {
+        return { tool: "submit_analysis", arguments: brokenBadJson };
+      }
+      return undefined;
+    },
+  });
+  const badReport = await runHarness({ articleIds: [badId], limit: 5, checkpoint: checkpointFile("json-repair-bad"), model: "default" }, { now: offlineNow });
+  assert.equal(badReport.stopReason, "same_error_twice");
+  assert.equal(badReport.counts.processed, 0);
+  assert.equal(badReport.counts.jsonRepairedArguments, 0);
+  assert.equal(badReport.usage.jsonRepairedArguments, 0);
+  assert.equal(await analysisCount(badId), 0);
+});
+
+test("harness fixedPrefixCacheHitRate stays accurate when large article bodies expand promptTokens", async () => {
+  const a = await makeArticle("cache-metric-a");
+  const b = await makeArticle("cache-metric-b");
+  const samples = [
+    { prompt_tokens: 5000, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 0 } },
+    { prompt_tokens: 8000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 4608 }, completion_tokens_details: { reasoning_tokens: 0 } },
+    { prompt_tokens: 12000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 4608 }, completion_tokens_details: { reasoning_tokens: 0 } },
+    { prompt_tokens: 9000, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 6000 }, completion_tokens_details: { reasoning_tokens: 0 } },
+  ];
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision),
+    usage: (turn) => samples[turn - 1] ?? samples[samples.length - 1]!,
+  });
+  const report = await runHarness({ articleIds: [a, b], limit: 5, checkpoint: checkpointFile("cache-metric"), model: "default" }, { now: offlineNow });
+  assert.equal(report.stopReason, "queue_empty");
+  assert.equal(report.counts.processed, 2);
+  assert.equal(report.turns.length, 4);
+  const expectedOverall = (4608 + 4608 + 6000) / (5000 + 8000 + 12000 + 9000);
+  assert.equal(report.usage.fixedPrefixTokens, 4608);
+  assert.equal(report.usage.fixedPrefixCacheHitRate, 1);
+  assert.ok(Math.abs(report.usage.cacheHitRate - expectedOverall) < 1e-12);
+  assert.equal(report.usage.overallCacheHitRate, report.usage.cacheHitRate);
 });

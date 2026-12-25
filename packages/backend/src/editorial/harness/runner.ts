@@ -22,7 +22,7 @@ import {
 } from "./input.ts";
 import { HARNESS_PROMPT_VERSION, HARNESS_SYSTEM, HARNESS_TOOLS, jsonProtocolSystem } from "./tools.ts";
 import { validateSubmission, type FieldError, type HarnessNormalizedAnalysis, type LengthTruncation, type NumberWarning } from "./validate.ts";
-import { aggregateBorderlineScores, computeAttentionScore, isBorderlineScore, validateDimensionsObject } from "./scoring.ts";
+import { aggregateBorderlineScores, BORDERLINE_DELTA, computeAttentionScore, isBorderlineScore, validateDimensionsObject } from "./scoring.ts";
 import { commitHarnessAnalysis, commitHarnessBlock, commitHarnessContentBlocked, markHarnessArticleFailed, markHarnessArticleSkipped, type BorderlineRescoreRecord } from "./commit.ts";
 
 export type HarnessProtocol = "native" | "json";
@@ -65,6 +65,32 @@ export function usageNumbers(usage: Record<string, unknown> | null | undefined):
   };
 }
 
+/**
+ * Measures fixed-prefix cache stability over charged turns with turn >= 2.
+ * - fixedPrefixTokens: the first valid cachedTokens > 0 observed in turn >= 2 (null if none).
+ * - fixedPrefixCacheHitRate: mean of min(cachedTokens, fixedPrefixTokens) / fixedPrefixTokens
+ *   across all charged turn >= 2 calls (0 when fixedPrefixTokens is null).
+ * Unlike overallCacheHitRate (cachedTokens / promptTokens across all turns), this is unaffected
+ * by large article bodies inflating the prompt token denominator.
+ */
+export function computeFixedPrefixCacheStats(postFirstCachedTokens: number[]): {
+  fixedPrefixTokens: number | null;
+  fixedPrefixCacheHitRate: number;
+} {
+  if (!postFirstCachedTokens.length) {
+    return { fixedPrefixTokens: null, fixedPrefixCacheHitRate: 0 };
+  }
+  const fixedPrefixTokens = postFirstCachedTokens.find((tokens) => tokens > 0) ?? null;
+  if (fixedPrefixTokens === null) {
+    return { fixedPrefixTokens: null, fixedPrefixCacheHitRate: 0 };
+  }
+  const sum = postFirstCachedTokens.reduce(
+    (acc, tokens) => acc + Math.min(Math.max(0, tokens), fixedPrefixTokens) / fixedPrefixTokens,
+    0,
+  );
+  return { fixedPrefixTokens, fixedPrefixCacheHitRate: sum / postFirstCachedTokens.length };
+}
+
 export function estimateCostCny(usage: ParsedUsage, peak: boolean): number {
   const prices = peak ? PEAK_PRICES : OFFLINE_PRICES;
   const uncached = Math.max(0, usage.promptTokens - usage.cachedTokens);
@@ -84,6 +110,8 @@ export interface HarnessRunOptions {
   protocol?: HarnessProtocol;
   maxRepairs?: number;
   maxTokens?: number;
+  /** Half-width of the borderline rescore band around threshold (default BORDERLINE_DELTA=4; 0 disables rescore). */
+  rescoreBand?: number;
   model?: string;
   retryFailed?: boolean;
   articleIds?: string[];
@@ -183,11 +211,18 @@ export interface HarnessUsageSummary {
   estimatedCostCny: number;
   peakCalls: number;
   offPeakCalls: number;
+  /** Overall cachedTokens / promptTokens across all charged turns (kept for backward compatibility). */
   cacheHitRate: number;
+  /** Alias of cacheHitRate: cachedTokens / promptTokens across the full prompts of all charged turns. */
+  overallCacheHitRate: number;
+  /** First valid cachedTokens > 0 observed in charged turn >= 2 calls (null if no cache hit occurred). */
+  fixedPrefixTokens: number | null;
+  /** Mean min(cachedTokens, fixedPrefixTokens) / fixedPrefixTokens over charged turn >= 2 calls. */
   fixedPrefixCacheHitRate: number;
   firstPassAccepted: number;
   firstPassRate: number;
   borderlineRescores: number;
+  jsonRepairedArguments: number;
   rawTokensPerArticle: number | null;
   rawTokensPerProcessed: number | null;
   latencyMs: { p50: number | null; p95: number | null };
@@ -201,6 +236,7 @@ export interface HarnessCounts {
   filtered: number;
   repairs: number;
   borderlineRescores: number;
+  jsonRepairedArguments: number;
 }
 
 export interface HarnessRunReport {
@@ -337,17 +373,316 @@ export function parseTurnOutput(result: ChatTurnResult, protocol: HarnessProtoco
   return { toolCalls: [{ id: `json_${turnIndex}_0`, name: tool, argumentsRaw: obj.arguments ?? {} }] };
 }
 
-function parseToolArguments(raw: unknown): { ok: true; args: Record<string, unknown> } | { ok: false; message: string } {
-  if (raw === undefined || raw === null) return { ok: true, args: {} };
-  if (typeof raw === "object" && !Array.isArray(raw)) return { ok: true, args: raw as Record<string, unknown> };
+type JsonRepairFrame =
+  | { kind: "object"; expect: "key_or_end" | "key" | "colon" | "value" | "comma_or_end" }
+  | { kind: "array"; expect: "value_or_end" | "value" | "comma_or_end" };
+
+/**
+ * Deterministic, single-purpose repair for JSON object strings whose string VALUES contain
+ * unescaped double quotes (e.g. English titles or verbatim quotes). Strictly rejects truncated
+ * input, unescaped control chars, trailing commas, missing colons/values, or non-object payloads.
+ */
+export function repairUnescapedJsonQuotes(raw: string): string | null {
+  const text = raw.trim();
+  if (!text.startsWith("{") || !text.endsWith("}")) return null;
+  const len = text.length;
+
+  const isWs = (ch: string) => ch === " " || ch === "\t" || ch === "\n" || ch === "\r";
+  const skipWs = (pos: number): number => {
+    let p = pos;
+    while (p < len && isWs(text[p]!)) p += 1;
+    return p;
+  };
+  const isValueStart = (ch: string | undefined): boolean =>
+    ch !== undefined && (ch === '"' || ch === "{" || ch === "[" || ch === "-" || (ch >= "0" && ch <= "9") || ch === "t" || ch === "f" || ch === "n");
+
+  const looksLikeObjectKeyAt = (pos: number): boolean => {
+    if (text[pos] !== '"') return false;
+    let p = pos + 1;
+    while (p < len) {
+      const ch = text[p]!;
+      const code = ch.charCodeAt(0);
+      if (code < 0x20) return false;
+      if (ch === "\\") {
+        if (p + 1 >= len) return false;
+        p += 2;
+        continue;
+      }
+      if (ch === '"') {
+        const after = skipWs(p + 1);
+        return text[after] === ":";
+      }
+      p += 1;
+    }
+    return false;
+  };
+
+  const canCloseContainer = (closeIdx: number, parentStack: JsonRepairFrame[]): boolean => {
+    const after = skipWs(closeIdx + 1);
+    if (parentStack.length === 0) return after === len;
+    const parent = parentStack[parentStack.length - 1]!;
+    const ch = text[after];
+    if (parent.kind === "object") {
+      if (ch === ",") return looksLikeObjectKeyAt(skipWs(after + 1));
+      if (ch === "}") return canCloseContainer(after, parentStack.slice(0, -1));
+      return false;
+    }
+    if (ch === ",") return isValueStart(text[skipWs(after + 1)]);
+    if (ch === "]") return canCloseContainer(after, parentStack.slice(0, -1));
+    return false;
+  };
+
+  const canCloseValueString = (quoteIdx: number, stack: JsonRepairFrame[]): boolean => {
+    const top = stack[stack.length - 1];
+    if (!top) return false;
+    const after = skipWs(quoteIdx + 1);
+    const ch = text[after];
+    if (top.kind === "object") {
+      if (ch === ",") return looksLikeObjectKeyAt(skipWs(after + 1));
+      if (ch === "}") return canCloseContainer(after, stack.slice(0, -1));
+      return false;
+    }
+    if (ch === ",") return isValueStart(text[skipWs(after + 1)]);
+    if (ch === "]") return canCloseContainer(after, stack.slice(0, -1));
+    return false;
+  };
+
+  const readNumber = (start: number): number => {
+    let p = start;
+    if (text[p] === "-") p += 1;
+    if (p >= len) return -1;
+    if (text[p] === "0") p += 1;
+    else if (text[p]! >= "1" && text[p]! <= "9") {
+      while (p < len && text[p]! >= "0" && text[p]! <= "9") p += 1;
+    } else return -1;
+    if (text[p] === ".") {
+      p += 1;
+      if (p >= len || text[p]! < "0" || text[p]! > "9") return -1;
+      while (p < len && text[p]! >= "0" && text[p]! <= "9") p += 1;
+    }
+    if (text[p] === "e" || text[p] === "E") {
+      p += 1;
+      if (text[p] === "+" || text[p] === "-") p += 1;
+      if (p >= len || text[p]! < "0" || text[p]! > "9") return -1;
+      while (p < len && text[p]! >= "0" && text[p]! <= "9") p += 1;
+    }
+    return p;
+  };
+
+  const afterValue = (stack: JsonRepairFrame[]) => {
+    const top = stack[stack.length - 1];
+    if (top) top.expect = "comma_or_end";
+  };
+
+  const stack: JsonRepairFrame[] = [];
+  let i = 0;
+  let out = "";
+  let escapedCount = 0;
+
+  while (i < len) {
+    i = skipWs(i);
+    if (i >= len) break;
+    const ch = text[i]!;
+
+    if (stack.length === 0) {
+      if (ch !== "{") return null;
+      stack.push({ kind: "object", expect: "key_or_end" });
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    const top = stack[stack.length - 1]!;
+    if (top.kind === "object") {
+      if (top.expect === "key_or_end" && ch === "}") {
+        stack.pop();
+        out += ch;
+        i += 1;
+        if (stack.length === 0) return skipWs(i) === len && escapedCount > 0 ? out : null;
+        afterValue(stack);
+        continue;
+      }
+      if (top.expect === "key_or_end" || top.expect === "key") {
+        if (ch !== '"') return null;
+        out += ch;
+        i += 1;
+        let closed = false;
+        while (i < len) {
+          const s = text[i]!;
+          if (s.charCodeAt(0) < 0x20) return null;
+          if (s === "\\") {
+            if (i + 1 >= len) return null;
+            out += text.slice(i, i + 2);
+            i += 2;
+            continue;
+          }
+          out += s;
+          i += 1;
+          if (s === '"') { closed = true; break; }
+        }
+        if (!closed) return null;
+        top.expect = "colon";
+        continue;
+      }
+      if (top.expect === "colon") {
+        if (ch !== ":") return null;
+        out += ch;
+        i += 1;
+        top.expect = "value";
+        continue;
+      }
+      if (top.expect === "comma_or_end") {
+        if (ch === ",") {
+          out += ch;
+          i += 1;
+          top.expect = "key";
+          continue;
+        }
+        if (ch === "}") {
+          stack.pop();
+          out += ch;
+          i += 1;
+          if (stack.length === 0) {
+            if (skipWs(i) !== len || escapedCount === 0) return null;
+            try {
+              const parsed = JSON.parse(out) as unknown;
+              return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? out : null;
+            } catch {
+              return null;
+            }
+          }
+          afterValue(stack);
+          continue;
+        }
+        return null;
+      }
+    } else {
+      if (top.expect === "value_or_end" && ch === "]") {
+        stack.pop();
+        out += ch;
+        i += 1;
+        if (stack.length === 0) return null;
+        afterValue(stack);
+        continue;
+      }
+      if (top.expect === "comma_or_end") {
+        if (ch === ",") {
+          out += ch;
+          i += 1;
+          top.expect = "value";
+          continue;
+        }
+        if (ch === "]") {
+          stack.pop();
+          out += ch;
+          i += 1;
+          if (stack.length === 0) return null;
+          afterValue(stack);
+          continue;
+        }
+        return null;
+      }
+    }
+
+    // Expecting a JSON value (for either object value or array element).
+    if (ch === "{") {
+      stack.push({ kind: "object", expect: "key_or_end" });
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "[") {
+      stack.push({ kind: "array", expect: "value_or_end" });
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      out += ch;
+      i += 1;
+      let closed = false;
+      while (i < len) {
+        const s = text[i]!;
+        if (s.charCodeAt(0) < 0x20) return null;
+        if (s === "\\") {
+          if (i + 1 >= len) return null;
+          out += text.slice(i, i + 2);
+          i += 2;
+          continue;
+        }
+        if (s === '"') {
+          if (canCloseValueString(i, stack)) {
+            out += s;
+            i += 1;
+            closed = true;
+            break;
+          }
+          out += '\\"';
+          escapedCount += 1;
+          i += 1;
+          continue;
+        }
+        out += s;
+        i += 1;
+      }
+      if (!closed) return null;
+      afterValue(stack);
+      continue;
+    }
+    if (text.startsWith("true", i)) {
+      out += "true";
+      i += 4;
+      afterValue(stack);
+      continue;
+    }
+    if (text.startsWith("false", i)) {
+      out += "false";
+      i += 5;
+      afterValue(stack);
+      continue;
+    }
+    if (text.startsWith("null", i)) {
+      out += "null";
+      i += 4;
+      afterValue(stack);
+      continue;
+    }
+    if (ch === "-" || (ch >= "0" && ch <= "9")) {
+      const end = readNumber(i);
+      if (end < 0) return null;
+      out += text.slice(i, end);
+      i = end;
+      afterValue(stack);
+      continue;
+    }
+    return null;
+  }
+
+  return null;
+}
+
+export function parseToolArguments(raw: unknown): { ok: true; args: Record<string, unknown>; repaired: boolean } | { ok: false; message: string } {
+  if (raw === undefined || raw === null) return { ok: true, args: {}, repaired: false };
+  if (typeof raw === "object" && !Array.isArray(raw)) return { ok: true, args: raw as Record<string, unknown>, repaired: false };
   if (typeof raw === "string") {
     const text = raw.trim();
-    if (!text) return { ok: true, args: {} };
+    if (!text) return { ok: true, args: {}, repaired: false };
     try {
       const parsed = JSON.parse(text) as unknown;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, message: "工具参数必须是 JSON 对象" };
-      return { ok: true, args: parsed as Record<string, unknown> };
+      return { ok: true, args: parsed as Record<string, unknown>, repaired: false };
     } catch (error) {
+      const repaired = repairUnescapedJsonQuotes(text);
+      if (repaired !== null) {
+        try {
+          const parsed = JSON.parse(repaired) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return { ok: true, args: parsed as Record<string, unknown>, repaired: true };
+          }
+        } catch {
+          // Fall through to the original JSON parse error message.
+        }
+      }
       return { ok: false, message: `工具参数不是合法 JSON：${error instanceof Error ? error.message : String(error)}` };
     }
   }
@@ -409,11 +744,15 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   const limit = Math.max(1, options.limit ?? 1);
   const maxRepairs = Math.max(0, options.maxRepairs ?? HARNESS_MAX_REPAIRS);
   const maxTokens = Math.max(512, options.maxTokens ?? HARNESS_MAX_TOKENS);
+  const rescoreBand = options.rescoreBand ?? BORDERLINE_DELTA;
+  if (!Number.isInteger(rescoreBand) || rescoreBand < 0) {
+    throw new Error("--rescore-band 必须是非负整数");
+  }
   const dryRun = options.dryRun === true;
   const checkpointPath = options.checkpoint ?? defaultCheckpointPath();
   const runId = randomUUID();
   const startedAt = new Date(nowMs()).toISOString();
-  const counts: HarnessCounts = { processed: 0, skipped: 0, failed: 0, blocked: 0, filtered: 0, repairs: 0, borderlineRescores: 0 };
+  const counts: HarnessCounts = { processed: 0, skipped: 0, failed: 0, blocked: 0, filtered: 0, repairs: 0, borderlineRescores: 0, jsonRepairedArguments: 0 };
   const articles: HarnessArticleRecord[] = [];
   const turns: HarnessTurnRecord[] = [];
   const errors: Array<{ kind: string; signature?: string; message: string }> = [];
@@ -534,8 +873,9 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   const totals = {
     calls: 0, reusedCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, reasoningTokens: 0,
     estimatedCostCny: 0, peakCalls: 0, offPeakCalls: 0,
-    postFirstPromptTokens: 0, postFirstCachedTokens: 0, firstPassAccepted: 0,
+    firstPassAccepted: 0,
   };
+  const postFirstCachedSamples: number[] = [];
   const remainingInQueue = () => queueIds.length + reserved.length;
 
   const rawTotal = () => totals.promptTokens + totals.completionTokens;
@@ -752,8 +1092,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       totals.estimatedCostCny += cost;
       if (peak) totals.peakCalls += 1; else totals.offPeakCalls += 1;
       if (record.turn >= 2) {
-        totals.postFirstPromptTokens += usage.promptTokens;
-        totals.postFirstCachedTokens += usage.cachedTokens;
+        postFirstCachedSamples.push(usage.cachedTokens);
       }
       latencySamples.push(result.latencyMs);
     } else {
@@ -784,6 +1123,8 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
     const promptTokens = totals.promptTokens;
     const rawTokens = promptTokens + totals.completionTokens;
     const evaluated = counts.processed + counts.failed;
+    const overallCacheHitRate = promptTokens > 0 ? totals.cachedTokens / promptTokens : 0;
+    const { fixedPrefixTokens, fixedPrefixCacheHitRate } = computeFixedPrefixCacheStats(postFirstCachedSamples);
     return {
       calls: totals.calls,
       reusedCalls: totals.reusedCalls,
@@ -796,11 +1137,14 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       estimatedCostCny: totals.estimatedCostCny,
       peakCalls: totals.peakCalls,
       offPeakCalls: totals.offPeakCalls,
-      cacheHitRate: promptTokens > 0 ? totals.cachedTokens / promptTokens : 0,
-      fixedPrefixCacheHitRate: totals.postFirstPromptTokens > 0 ? totals.postFirstCachedTokens / totals.postFirstPromptTokens : 0,
+      cacheHitRate: overallCacheHitRate,
+      overallCacheHitRate,
+      fixedPrefixTokens,
+      fixedPrefixCacheHitRate,
       firstPassAccepted: totals.firstPassAccepted,
       firstPassRate: evaluated > 0 ? totals.firstPassAccepted / evaluated : 0,
       borderlineRescores: counts.borderlineRescores,
+      jsonRepairedArguments: counts.jsonRepairedArguments,
       rawTokensPerArticle: handled > 0 ? rawTokens / handled : null,
       rawTokensPerProcessed: counts.processed > 0 ? rawTokens / counts.processed : null,
       latencyMs: { p50: percentile(latencySamples, 50), p95: percentile(latencySamples, 95) },
@@ -878,8 +1222,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
     finished?: { reason: string; note?: string };
     validation?: { tool: string; ok: boolean; error?: string; errorCodes?: string[]; repairsLeft?: number };
   }> => {
-    const parsedArgs = parseToolArguments(call.argumentsRaw);
-    if (!parsedArgs.ok) {
+    const handleInvalidArguments = async (message: string) => {
       if (active?.pendingRescore) {
         const pending = active.pendingRescore;
         console.warn(JSON.stringify({ level: "warn", msg: "harness rescore malformed args fallback", articleId: active.input.id, revision: active.input.revision }));
@@ -888,19 +1231,34 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       }
       const consecutive = (consecutiveMalformedByTool.get(call.name) ?? 0) + 1;
       consecutiveMalformedByTool.set(call.name, consecutive);
-      errors.push({ kind: "invalid_arguments", signature: `invalid_arguments:${call.name}`, message: parsedArgs.message });
+      errors.push({ kind: "invalid_arguments", signature: `invalid_arguments:${call.name}`, message });
       const targetHint = active ? `（articleId=${active.payload.articleId}，revision=${active.payload.revision}）` : "";
       const result = {
         ok: false,
         error: "invalid_arguments",
         retryable: true,
-        message: parsedArgs.message,
+        message,
         hint: `请重新调用 ${call.name}${targetHint} 并传入一个完整合法的 JSON 对象；注意转义文本中的英文引号（\\"）和换行（\\n），避免输出截断。`,
       };
       if (consecutive >= 2) { stopReason = "same_error_twice"; stopMessage = `工具参数连续无效：${call.name}`; }
       return { result, validation: { tool: call.name, ok: false, error: "invalid_arguments" } };
-    }
-    consecutiveMalformedByTool.set(call.name, 0);
+    };
+    const parsedArgs = parseToolArguments(call.argumentsRaw);
+    if (!parsedArgs.ok) return handleInvalidArguments(parsedArgs.message);
+    const repaired = parsedArgs.repaired;
+    const noteRepairedArguments = () => {
+      if (!repaired) return;
+      counts.jsonRepairedArguments += 1;
+      console.warn(JSON.stringify({
+        level: "warn",
+        msg: "harness tool arguments json repaired",
+        tool: call.name,
+        articleId: active?.input.id ?? null,
+        revision: active?.input.revision ?? null,
+      }));
+      consecutiveMalformedByTool.set(call.name, 0);
+    };
+    if (!repaired) consecutiveMalformedByTool.set(call.name, 0);
     const args = parsedArgs.args;
 
     if (active?.pendingRescore && call.name !== "submit_rescore") {
@@ -911,11 +1269,16 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
     }
 
     if (call.name === "next_articles") {
-      for (const key of Object.keys(args)) if (key !== "limit") return { result: { ok: false, error: "validation_failed", retryable: true, errors: [{ field: key, code: "schema_invalid", message: `next_articles 不认识的参数 ${key}`, hint: "next_articles 只接受 limit（1–3）。" }] } };
+      for (const key of Object.keys(args)) if (key !== "limit") {
+        if (repaired) return handleInvalidArguments(`工具参数修复后校验未通过：next_articles 不认识的参数 ${key}`);
+        return { result: { ok: false, error: "validation_failed", retryable: true, errors: [{ field: key, code: "schema_invalid", message: `next_articles 不认识的参数 ${key}`, hint: "next_articles 只接受 limit（1–3）。" }] } };
+      }
       const rawLimit = args.limit ?? 1;
       if (typeof rawLimit !== "number" || !Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 3) {
+        if (repaired) return handleInvalidArguments("工具参数修复后校验未通过：limit 必须是 1–3 的整数");
         return { result: { ok: false, error: "validation_failed", retryable: true, errors: [{ field: "limit", code: "schema_invalid", message: "limit 必须是 1–3 的整数", hint: "limit 取 1、2 或 3，默认 1。" }] } };
       }
+      noteRepairedArguments();
       if (active) {
         return { result: { ok: true, remaining: remainingInQueue(), articles: [active.payload], activeArticleId: active.payload.articleId, note: "当前活动文章尚未提交，请先处理它。" } };
       }
@@ -956,6 +1319,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       const dimsCheck = validateDimensionsObject(args.dimensions, "dimensions");
       if (!dimsCheck.ok) errList.push(...dimsCheck.errors);
       if (errList.length || !dimsCheck.ok) {
+        if (repaired) return handleInvalidArguments(`工具参数修复后校验未通过：${errList.slice(0, 4).map((e) => `${e.field}:${e.code}`).join("; ")}`);
         if (pending.attempts === 0) {
           pending.attempts += 1;
           return {
@@ -967,6 +1331,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
         const committed = await commitActive(active, pending.normalized, pending.repairsUsed);
         return { ...committed, validation: { tool: "submit_rescore", ok: false, error: "rescore_fallback" } };
       }
+      noteRepairedArguments();
       const firstScore = pending.normalized.attentionScore;
       const secondScore = computeAttentionScore(pending.normalized.itemType, dimsCheck.dimensions);
       const finalScore = aggregateBorderlineScores(firstScore, secondScore);
@@ -990,6 +1355,9 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       let acceptedRepairs = 0;
       const validation = validateSubmission(active.payload, args);
       if (!validation.ok) {
+        if (repaired) {
+          return handleInvalidArguments(`工具参数修复后校验未通过：${validation.errors.slice(0, 4).map((e) => `${e.field}:${e.code}`).join("; ")}`);
+        }
         active.submitAttempts += 1;
         const repairsUsed = active.submitAttempts - 1;
         const repairsLeft = Math.max(0, maxRepairs - repairsUsed);
@@ -1026,11 +1394,12 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
         acceptedNormalized = finalized.normalized;
         acceptedRepairs = maxRepairs;
       } else {
+        noteRepairedArguments();
         acceptedNormalized = validation.normalized!;
         acceptedRepairs = active.submitAttempts;
       }
 
-      if (active.threshold !== null && isBorderlineScore(acceptedNormalized.attentionScore, active.threshold)) {
+      if (active.threshold !== null && isBorderlineScore(acceptedNormalized.attentionScore, active.threshold, rescoreBand)) {
         active.pendingRescore = { normalized: acceptedNormalized, repairsUsed: acceptedRepairs, attempts: 0 };
         return {
           result: { ok: true, pendingRescore: true, articleId: active.payload.articleId, revision: active.payload.revision },
@@ -1055,7 +1424,11 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       const reasons = ["insufficient_material", "not_news", "duplicate_hint", "unsafe", "other"];
       if (typeof args.reason !== "string" || !reasons.includes(args.reason)) errors.push({ field: "reason", code: "schema_invalid", message: `reason 必须是 ${reasons.join("/")} 之一`, hint: "从允许的 reason 枚举中选一个。" });
       if (args.note !== undefined && (typeof args.note !== "string" || Array.from(args.note).length > 200)) errors.push({ field: "note", code: "length_exceeded", message: "note 必须是不超过 200 字的字符串", hint: "note 最长 200 字。" });
-      if (errors.length) return { result: { ok: false, error: "validation_failed", retryable: true, activeArticleRemains: true, errors }, validation: { tool: "skip_article", ok: false, error: "validation_failed", errorCodes: [...new Set(errors.map((e) => e.code))] } };
+      if (errors.length) {
+        if (repaired) return handleInvalidArguments(`工具参数修复后校验未通过：${errors.slice(0, 4).map((e) => `${e.field}:${e.code}`).join("; ")}`);
+        return { result: { ok: false, error: "validation_failed", retryable: true, activeArticleRemains: true, errors }, validation: { tool: "skip_article", ok: false, error: "validation_failed", errorCodes: [...new Set(errors.map((e) => e.code))] } };
+      }
+      noteRepairedArguments();
       const target = active;
       const reason = args.reason as string;
       const note = typeof args.note === "string" ? args.note : undefined;
@@ -1077,7 +1450,11 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       const reasons = ["queue_empty", "budget_limit", "user_stop", "other"];
       if (typeof args.reason !== "string" || !reasons.includes(args.reason)) errors.push({ field: "reason", code: "schema_invalid", message: `reason 必须是 ${reasons.join("/")} 之一`, hint: "从允许的 reason 枚举中选一个。" });
       if (args.note !== undefined && (typeof args.note !== "string" || Array.from(args.note).length > 300)) errors.push({ field: "note", code: "length_exceeded", message: "note 必须是不超过 300 字的字符串", hint: "note 最长 300 字。" });
-      if (errors.length) return { result: { ok: false, error: "validation_failed", retryable: true, errors }, validation: { tool: "finish", ok: false, error: "validation_failed" } };
+      if (errors.length) {
+        if (repaired) return handleInvalidArguments(`工具参数修复后校验未通过：${errors.slice(0, 4).map((e) => `${e.field}:${e.code}`).join("; ")}`);
+        return { result: { ok: false, error: "validation_failed", retryable: true, errors }, validation: { tool: "finish", ok: false, error: "validation_failed" } };
+      }
+      noteRepairedArguments();
       const reason = args.reason as string;
       const note = typeof args.note === "string" ? args.note : undefined;
       return { result: finishResult(reason, note), finished: { reason, note }, validation: { tool: "finish", ok: true } };
@@ -1280,8 +1657,9 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
 function emptyUsage(): HarnessUsageSummary {
   return {
     calls: 0, reusedCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, reasoningTokens: 0,
-    uncachedPromptTokens: 0, rawTokens: 0, estimatedCostCny: 0, peakCalls: 0, offPeakCalls: 0, cacheHitRate: 0,
-    fixedPrefixCacheHitRate: 0, firstPassAccepted: 0, firstPassRate: 0, borderlineRescores: 0,
+    uncachedPromptTokens: 0, rawTokens: 0, estimatedCostCny: 0, peakCalls: 0, offPeakCalls: 0,
+    cacheHitRate: 0, overallCacheHitRate: 0, fixedPrefixTokens: null, fixedPrefixCacheHitRate: 0,
+    firstPassAccepted: 0, firstPassRate: 0, borderlineRescores: 0, jsonRepairedArguments: 0,
     rawTokensPerArticle: null, rawTokensPerProcessed: null,
     latencyMs: { p50: null, p95: null },
   };

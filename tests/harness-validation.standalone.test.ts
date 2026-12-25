@@ -2,6 +2,7 @@
 // tightened identity guard, input payload, deterministic validation/fallback A, and runner helpers.
 import "./standalone.ts";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { pipelineEngine, usesHarnessPipeline, usesHybridPipeline, usesModelPipeline } from "@gamesnews/backend/editorial/engine";
@@ -19,7 +20,7 @@ import {
   validateDimensionsObject,
 } from "@gamesnews/backend/editorial/harness/scoring";
 import { deriveHarnessTaxonomy, safeTruncateByWidth, validateSubmission, visualWidth, type FieldError } from "@gamesnews/backend/editorial/harness/validate";
-import { estimateCostCny, isPeakBeijing, parseTurnOutput, usageNumbers } from "@gamesnews/backend/editorial/harness/runner";
+import { computeFixedPrefixCacheStats, estimateCostCny, isPeakBeijing, parseToolArguments, parseTurnOutput, repairUnescapedJsonQuotes, usageNumbers } from "@gamesnews/backend/editorial/harness/runner";
 import type { AnalyzeInputArticle } from "@gamesnews/backend/editorial/input";
 import { ITEM_TYPES, PLATFORM_TAGS, TOPIC_TAGS, SUBTYPE_TAGS, SUBTYPE_TO_CATEGORY, CATEGORIES, ENTITIES } from "@gamesnews/industry/taxonomy";
 import type { ChatTurnResult } from "@gamesnews/backend/providers/llm";
@@ -146,6 +147,9 @@ test("harness tools and prompt match the v2 CoT schema shape, rescore tool, and 
   assert.ok(!HARNESS_SYSTEM.includes(new Date().toISOString().slice(0, 10)), "fixed prompt carries no current date");
   // v2 prompt includes 4 confusable category boundaries, 5-dimension anchors, and 3-tier occurredAt rules, and omits the weight table / attentionScore.
   assert.ok(HARNESS_SYSTEM.includes("releases") && HARNESS_SYSTEM.includes("updates") && HARNESS_SYSTEM.includes("deals") && HARNESS_SYSTEM.includes("industry") && HARNESS_SYSTEM.includes("reviews"));
+  assert.ok(HARNESS_SYSTEM.includes("订阅阵容") && HARNESS_SYSTEM.includes("Game Pass") && HARNESS_SYSTEM.includes("PS Plus") && HARNESS_SYSTEM.includes("Netflix Games") && HARNESS_SYSTEM.includes("不归 `服务变更`"));
+  assert.ok(HARNESS_SYSTEM.includes("高管表态") && HARNESS_SYSTEM.includes("舆论风波") && HARNESS_SYSTEM.includes("行业动态"));
+  assert.ok(HARNESS_SYSTEM.includes("仅当事件本身") && HARNESS_SYSTEM.includes("专访回顾"));
   assert.ok(HARNESS_SYSTEM.includes("sig") && HARNESS_SYSTEM.includes("nov") && HARNESS_SYSTEM.includes("cred") && HARNESS_SYSTEM.includes("reson") && HARNESS_SYSTEM.includes("act"));
   assert.ok(HARNESS_SYSTEM.includes("occurredAt"));
   assert.ok(!HARNESS_SYSTEM.includes("权重：game_release"), "weight table removed from prompt");
@@ -231,9 +235,9 @@ test("taxonomy derivation maps all 22 subtypes uniquely to category and covers a
   }
 });
 
-test("five-dimension scoring weights, validation, borderline band ±6 and floor mean", () => {
+test("five-dimension scoring weights, validation, borderline band ±4 (configurable / disableable) and floor mean", () => {
   assert.equal(HARNESS_WEIGHT_VERSION, "v2-selection-score-2026");
-  assert.equal(BORDERLINE_DELTA, 6);
+  assert.equal(BORDERLINE_DELTA, 4);
   const d = { sig: 8, nov: 6, cred: 7, reson: 5, act: 4 };
   assert.equal(computeAttentionScore("game_release", d), 8 * 3 + 6 * 2 + 7 * 2 + 5 * 2 + 4 * 1);
   assert.equal(computeAttentionScore("game_update", d), 8 * 2 + 6 * 2 + 7 * 1 + 5 * 2 + 4 * 3);
@@ -247,13 +251,41 @@ test("five-dimension scoring weights, validation, borderline band ±6 and floor 
     assert.equal(computeAttentionScore(t, { sig: 0, nov: 0, cred: 0, reson: 0, act: 0 }), 0);
     assert.equal(computeAttentionScore(t, { sig: 10, nov: 10, cred: 10, reson: 10, act: 10 }), 100);
   }
-  assert.equal(isBorderlineScore(54, 60), true);
-  assert.equal(isBorderlineScore(66, 60), true);
-  assert.equal(isBorderlineScore(53, 60), false);
-  assert.equal(isBorderlineScore(67, 60), false);
+  // Default ±4 around threshold 64: 59 / 60 / 68 / 69.
+  assert.equal(isBorderlineScore(59, 64), false);
+  assert.equal(isBorderlineScore(60, 64), true);
+  assert.equal(isBorderlineScore(68, 64), true);
+  assert.equal(isBorderlineScore(69, 64), false);
+  // band=0 disables borderline rescore even at exact threshold.
+  assert.equal(isBorderlineScore(64, 64, 0), false);
+  assert.equal(isBorderlineScore(60, 60, 0), false);
+  // Custom band=2 around threshold 64.
+  assert.equal(isBorderlineScore(61, 64, 2), false);
+  assert.equal(isBorderlineScore(62, 64, 2), true);
+  assert.equal(isBorderlineScore(66, 64, 2), true);
+  assert.equal(isBorderlineScore(67, 64, 2), false);
   assert.equal(isBorderlineScore(60, null), false);
   assert.equal(aggregateBorderlineScores(63, 64), 63);
   assert.equal(aggregateBorderlineScores(63, 65), 64);
+
+  // CLI --rescore-band validation and help output.
+  const help = spawnSync(process.execPath, ["scripts/harness-editor.ts", "--help"], { encoding: "utf8" });
+  assert.equal(help.status, 0);
+  assert.ok(help.stdout.includes("--rescore-band"), "help should document --rescore-band");
+  for (const args of [
+    ["--rescore-band=-1"],
+    ["--rescore-band", "-1"],
+    ["--rescore-band", "abc"],
+    ["--rescore-band", "1.5"],
+    ["--rescore-band", ""],
+  ]) {
+    const res = spawnSync(process.execPath, ["scripts/harness-editor.ts", ...args], { encoding: "utf8" });
+    assert.equal(res.status, 2, `invalid ${JSON.stringify(args)} must exit 2, got ${res.status}`);
+    assert.ok(res.stderr.includes("--rescore-band"), `unexpected stderr for ${JSON.stringify(args)}: ${res.stderr}`);
+    if (args.length === 1 || args[1] !== "-1") {
+      assert.ok(res.stderr.includes("非负整数"), `unexpected stderr for ${JSON.stringify(args)}: ${res.stderr}`);
+    }
+  }
 
   assert.equal(validateDimensionsObject({ sig: 5, nov: 5, cred: 5, reson: 5, act: 5 }, "dimensions").ok, true);
   assert.equal(validateDimensionsObject({ sig: 5, nov: 5, cred: 5, reson: 5 }, "dimensions").ok, false);
@@ -760,4 +792,111 @@ test("runner helpers: peak windows, cost tiers, usage parsing and native/JSON tu
   assert.deepEqual(parseTurnOutput(jsonResult, "json", 2).toolCalls.map((c) => ({ id: c.id, name: c.name, args: c.argumentsRaw })), [{ id: "json_2_0", name: "submit_analysis", args: { articleId: "a" } }]);
   assert.ok(parseTurnOutput({ ...nativeResult, toolCalls: [] }, "native", 1).error);
   assert.ok(parseTurnOutput({ ...jsonResult, content: "not json" }, "json", 1).error);
+});
+
+test("tool JSON quote repair deterministically fixes unescaped inner quotes without loosening structure checks", () => {
+  // Already valid JSON with escaped quotes passes without repair.
+  const valid = parseToolArguments('{"titleEn":"Studio reveals \\"Project X\\"","revision":1}');
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.repaired, false);
+    assert.equal(valid.args.titleEn, 'Studio reveals "Project X"');
+  }
+
+  // Positive cases: unescaped quotes inside English titles, quotes before comma/colon, nested objects/arrays.
+  const cases: Array<{ raw: string; check: (args: Record<string, unknown>) => void }> = [
+    {
+      raw: '{"titleEn":"Studio reveals "Project X" release date","revision":1}',
+      check: (args) => assert.equal(args.titleEn, 'Studio reveals "Project X" release date'),
+    },
+    {
+      raw: '{"summaryEn":"Director said "yes", and fans cheered.","revision":1}',
+      check: (args) => assert.equal(args.summaryEn, 'Director said "yes", and fans cheered.'),
+    },
+    {
+      raw: '{"titleEn":"Game "Alpha": New Update","revision":1}',
+      check: (args) => assert.equal(args.titleEn, 'Game "Alpha": New Update'),
+    },
+    {
+      raw: '{"fact":{"evidence":"He said "ok"","conditions":[{"quote":"Use "beta", "alpha" flags"}]}}',
+      check: (args) => {
+        const fact = args.fact as { evidence: string; conditions: Array<{ quote: string }> };
+        assert.equal(fact.evidence, 'He said "ok"');
+        assert.equal(fact.conditions[0]!.quote, 'Use "beta", "alpha" flags');
+      },
+    },
+  ];
+  for (const c of cases) {
+    const parsed = parseToolArguments(c.raw);
+    assert.equal(parsed.ok, true, `expected repair success for: ${c.raw}`);
+    if (parsed.ok) {
+      assert.equal(parsed.repaired, true, `expected repaired=true for: ${c.raw}`);
+      c.check(parsed.args);
+    }
+  }
+
+  // Full submit_analysis JSON string with bare quotes in titleEn and fact.evidence passes validateSubmission.
+  const quotePayload = payloadOf({
+    bodyText: `${BODY} He said "Project X" arrives soon.`,
+  });
+  const base = baseArgs(quotePayload, {
+    titleEn: 'Star Voyage reveals "Project X" release date',
+    fact: {
+      ...baseArgs(quotePayload).fact,
+      evidence: 'He said "Project X" arrives soon.',
+    },
+  });
+  const brokenFull = JSON.stringify(base)
+    .replace('"titleEn":"Star Voyage reveals \\"Project X\\" release date"', '"titleEn":"Star Voyage reveals "Project X" release date"')
+    .replace('"evidence":"He said \\"Project X\\" arrives soon."', '"evidence":"He said "Project X" arrives soon."');
+  assert.throws(() => JSON.parse(brokenFull), "test fixture must be invalid raw JSON");
+  const parsedFull = parseToolArguments(brokenFull);
+  assert.equal(parsedFull.ok, true);
+  if (parsedFull.ok) {
+    assert.equal(parsedFull.repaired, true);
+    const validated = validateSubmission(quotePayload, parsedFull.args);
+    assert.equal(validated.ok, true, JSON.stringify(validated.errors));
+  }
+
+  // Negative cases: truncated, structurally malformed, or control-char JSON must still be rejected.
+  for (const bad of [
+    '{"articleId":"a","titleZh":"未闭合',
+    '{"articleId":"a","fact":{"title":"x"}',
+    '{"articleId":"a","revision":1,}',
+    '{"articleId":"a","revision":}',
+    '{"articleId":"a","titleZh":"line1\nline2"}',
+    "[1,2,3]",
+  ]) {
+    assert.equal(repairUnescapedJsonQuotes(bad), null, `should not repair: ${JSON.stringify(bad)}`);
+    assert.equal(parseToolArguments(bad).ok, false, `should reject: ${JSON.stringify(bad)}`);
+  }
+});
+
+test("computeFixedPrefixCacheStats measures stable prefix hits independently of growing prompt denominators", () => {
+  // Larger article bodies expand promptTokens on later turns; cachedTokens stays at or above the fixed prefix (4608).
+  assert.deepEqual(computeFixedPrefixCacheStats([4608, 7808, 4608]), {
+    fixedPrefixTokens: 4608,
+    fixedPrefixCacheHitRate: 1,
+  });
+
+  // Partial miss on turn 3 halves its prefix hit ratio -> mean(1, 0.5) = 0.75.
+  assert.deepEqual(computeFixedPrefixCacheStats([4608, 2304]), {
+    fixedPrefixTokens: 4608,
+    fixedPrefixCacheHitRate: 0.75,
+  });
+
+  // Turn 2 misses, turns 3 and 4 hit full prefix -> mean(0, 1, 1) = 2/3.
+  const delayed = computeFixedPrefixCacheStats([0, 4608, 4608]);
+  assert.equal(delayed.fixedPrefixTokens, 4608);
+  assert.ok(Math.abs(delayed.fixedPrefixCacheHitRate - 2 / 3) < 1e-12);
+
+  // No effective cache hits -> null prefix baseline and 0 rate.
+  assert.deepEqual(computeFixedPrefixCacheStats([0, 0]), {
+    fixedPrefixTokens: null,
+    fixedPrefixCacheHitRate: 0,
+  });
+  assert.deepEqual(computeFixedPrefixCacheStats([]), {
+    fixedPrefixTokens: null,
+    fixedPrefixCacheHitRate: 0,
+  });
 });

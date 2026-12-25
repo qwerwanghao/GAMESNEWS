@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-25T09:10",
+  "latestVersion": "2026-12-25T12:36",
   "releases": [
+    {
+      "date": "2026-12-25",
+      "time": "12:36",
+      "kind": "优化",
+      "title": "Harness v2 轻量收口（±4 临界带、边界微调、引号安全修复与前缀缓存口径）",
+      "titleEn": "Harness v2 lightweight polish (±4 borderline band, boundary refinements, quote repair, prefix cache metric)",
+      "body": [
+        "基于 Harness v2 A/B 诊断完成 4 项最小收口，GAMESNEWS_PIPELINE_ENGINE=harness 仍保持默认关闭，旧 rules/model/hybrid 引擎与旧提示词不变，无数据库迁移、无依赖变更。",
+        "1) 临界带复评半宽从 ±6 收窄为 ±4（默认），并在 scripts/harness-editor.ts 与 runner 选项中新增 --rescore-band <n>（非负整数，0 禁用，非法值退出 2）；2) 在 harness-editor.md 明确订阅库上下架（Game Pass/PS Plus/Netflix Games）归 订阅阵容（deals）、公司高管表态/裁员/营收/舆论风波归 行业动态（industry）且均不归 服务变更，并为 occurredAt 补充克制约束（仅随文发布/生效或有相对时间线索时才推算，纯评测/专访回顾/无发生日线索盘点仍填 null）；3) 工具参数 JSON 报语法错时增加确定性本地安全修复（仅转义字符串值内未转义双引号，拒绝截断/畸形/换行），修复后仍 100% 走完整校验门禁并记录 jsonRepairedArguments 与 warn 日志，失败则回退原精简重试与两次止损；4) 将缓存指标拆分为 fixedPrefixTokens（turn ≥ 2 首个有效 cachedTokens > 0）与 fixedPrefixCacheHitRate（min(cachedTokens, fixedPrefixTokens)/fixedPrefixTokens 均值），并保留 cacheHitRate 与同义 overallCacheHitRate 反映全 prompt 占比。本轮未跑真实模型 A/B。"
+      ],
+      "bodyEn": [
+        "Completes 4 minimal polish improvements for Harness v2 based on A/B diagnostics. GAMESNEWS_PIPELINE_ENGINE=harness remains default off; legacy rules/model/hybrid engines and prompts are unchanged, with no DB migrations or dependency changes.",
+        "1) Narrows the default borderline rescore half-width from ±6 to ±4 and adds --rescore-band <n> to scripts/harness-editor.ts and runner options (non-negative integer, 0 disables rescore, invalid values exit 2); 2) Clarifies in harness-editor.md that subscription catalog changes (Game Pass/PS Plus/Netflix Games) belong to 订阅阵容 (deals) and executive remarks/layoffs/revenue/controversies belong to 行业动态 (industry) rather than 服务变更, while tightening occurredAt restraint (only infer when published/effective with the article or backed by relative time cues; pure reviews/retrospective interviews/undated roundups stay null); 3) Adds deterministic local safe repair for unescaped double quotes inside JSON string values on tool-argument syntax errors (rejecting truncated/malformed/control-char JSON), still enforcing 100% of existing validation gates, logging a structured warning and counting jsonRepairedArguments, and falling back to the concise retry hint and two-strike stop-loss on failure; 4) Splits cache reporting into fixedPrefixTokens (first valid cachedTokens > 0 in charged turns >= 2) and fixedPrefixCacheHitRate (mean of min(cachedTokens, fixedPrefixTokens) / fixedPrefixTokens), while keeping cacheHitRate and overallCacheHitRate for full-prompt share. No real-model A/B was run in this polish."
+      ]
+    },
     {
       "date": "2026-12-25",
       "time": "09:10",
