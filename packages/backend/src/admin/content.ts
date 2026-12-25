@@ -24,6 +24,7 @@ import { computeHotRanking, storedHotRanking } from "../events/hot.ts";
 import { audit, auditHistory, Conflict } from "../audit.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { isFrozenArticle } from "../config.ts";
+import { usesHarnessPipeline } from "../editorial/engine.ts";
 
 interface PublicationDateMaterial {
   id: string;
@@ -340,7 +341,10 @@ export async function rerun(id: string, step: AdminRerun["step"], requestId: str
   z.string().regex(/^[\w-]{8,80}$/, "a stable request id is required").parse(requestId);
   if (step === "presentation") return refreshPresentation(id, options, requestId, actor);
   return sql.begin(async (tx) => {
-    const [a] = await tx<{ id: string; created_at: Date }[]>`SELECT id, created_at FROM articles WHERE id = ${id} FOR UPDATE`;
+    const [a] = await tx<{ id: string; revision: number; created_at: Date; participation_mode: string }[]>`
+      SELECT a.id, a.revision, a.created_at, s.participation_mode
+      FROM articles a JOIN sources s ON s.id = a.source_id
+      WHERE a.id = ${id} FOR UPDATE OF a`;
     if (!a) return null;
     if (isFrozenArticle(a.created_at)) throw new Conflict("该文章早于恢复冻结截点，已冻结，不可重跑");
     // Queue singleton keys expire when a job completes. The committed command remains in the audit.
@@ -348,6 +352,13 @@ export async function rerun(id: string, step: AdminRerun["step"], requestId: str
       SELECT after FROM audit_log WHERE subject = ${`content:${id}`} AND action = ${`content.rerun.${step}`}
         AND actor = ${actor} AND request_id = ${requestId} ORDER BY id DESC LIMIT 1`;
     if (prior) return { jobId: prior.after.jobId };
+    if (step === "analyze" && a.participation_mode === "editorial" && usesHarnessPipeline()) {
+      const [existing] = await tx`
+        SELECT 1 FROM analyses WHERE article_id = ${id} AND input_revision = ${a.revision} AND relevance IS NOT NULL LIMIT 1`;
+      if (existing) {
+        throw new Conflict("当前处于 GAMESNEWS_PIPELINE_ENGINE=harness 模式，该文章当前 revision 已有分析记录，Harness runner 会按同 revision 幂等跳过，不支持原地重评；如需修正请使用人工覆盖，或等待正文修订产生新 revision");
+      }
+    }
     let jobId: string | null;
     if (step === "group") jobId = await requestRegroup(id, requestId, tx);
     else {

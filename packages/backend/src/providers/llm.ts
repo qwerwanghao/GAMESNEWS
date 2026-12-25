@@ -6,6 +6,7 @@ import type { z } from "zod";
 import type { ModelPreset } from "@gamesnews/contracts/site-config";
 import { PRESETS } from "@gamesnews/site/models";
 import { config, credential } from "../config.ts";
+import { usesHarnessPipeline } from "../editorial/engine.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import {
   assertAccepted, checkAnalysisReceipts, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, ProviderRejectedError, receiptState, rejectReceivedResponse,
@@ -170,7 +171,14 @@ const FAILOVER_TIMEOUT_MS = 30_000;
  * besides the one release in operations/recover.ts, the other place where an unknown outcome is
  * followed by a second paid request.
  */
+export class HarnessNonTurnCallError extends Error {
+  constructor(purpose: string) {
+    super(`GAMESNEWS_PIPELINE_ENGINE=harness forbids non-harness_turn model call (purpose=${purpose})`);
+  }
+}
+
 export async function chatJson<S extends z.ZodType>(opts: ChatJsonOptions<S>): Promise<ChatJsonResult<z.infer<S>>> {
+  if (usesHarnessPipeline()) throw new HarnessNonTurnCallError(opts.purpose);
   if (!opts.fallbackModel) return chatOnce(opts);
   const backupOpts = { ...opts, model: opts.fallbackModel };
   const fallbackFor = logicalKeyFor(requestFor(opts, MODELS[opts.model]!).request);
@@ -347,6 +355,7 @@ function requestForTurn(opts: ChatTurnOptions, spec: ModelSpec) {
 }
 
 export async function chatTurn(opts: ChatTurnOptions): Promise<ChatTurnResult> {
+  if (usesHarnessPipeline() && opts.purpose !== "harness_turn") throw new HarnessNonTurnCallError(opts.purpose);
   const spec = MODELS[opts.model];
   if (!spec) throw new Error(`Unknown model ${opts.model}`);
   if (!config.modelCallsEnabled) throw new ModelUnavailableError("Model calls are disabled (MODEL_CALLS_ENABLED=false)");

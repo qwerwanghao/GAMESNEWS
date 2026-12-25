@@ -1,7 +1,16 @@
 // Cron-style schedules (Asia/Shanghai), the engine's and then the site's modules'. Each run is recorded in
 // job_runs; missed slots run once.
 import type { PgBoss } from "pg-boss";
-import { enqueue, ensureQueue, QUEUES, recordRun } from "@gamesnews/backend/jobs/queue";
+import { parseHarnessBatchConfig } from "@gamesnews/backend/config";
+import { pipelineEngine } from "@gamesnews/backend/editorial/engine";
+import {
+  HARNESS_IDLE_CRON,
+  HARNESS_QUEUE_EXPIRE_SECONDS,
+  HARNESS_SCHEDULE_NAME,
+  HARNESS_TWICE_CRON,
+  runHarnessScheduled,
+} from "@gamesnews/backend/editorial/harness/schedule";
+import { enqueue, ensureQueue, forgetQueue, QUEUES, recordRun } from "@gamesnews/backend/jobs/queue";
 import { serverModules, type Scheduled } from "@gamesnews/backend/modules";
 import { sweepUnprocessed } from "@gamesnews/backend/jobs/content";
 import { adaptIntervals, scheduleDueSources } from "@gamesnews/backend/sources/collect";
@@ -66,11 +75,32 @@ const ENGINE_SCHEDULES: Scheduled[] = [
   ...(collecting && dajialaConfigured() ? [{ name: "sources.mp-reconcile", cron: "*/15 * * * *", run: () => scheduleMpReconcile() }] : []),
 ];
 
+function harnessSchedule(): Scheduled[] {
+  if (pipelineEngine() !== "harness" || process.env.MODEL_CALLS_ENABLED !== "true") return [];
+  const parsed = parseHarnessBatchConfig();
+  if (!parsed.ok) {
+    console.error(JSON.stringify({
+      level: "error",
+      msg: "harness batch config invalid; content.harness schedule not registered",
+      errors: parsed.errors,
+    }));
+    return [];
+  }
+  if (parsed.config.mode === "off") return [];
+  return [{
+    name: HARNESS_SCHEDULE_NAME,
+    cron: parsed.config.mode === "twice" ? HARNESS_TWICE_CRON : HARNESS_IDLE_CRON,
+    missed: "skip",
+    queue: { policy: "singleton", retryLimit: 0, expireInSeconds: HARNESS_QUEUE_EXPIRE_SECONDS },
+    run: () => runHarnessScheduled(),
+  }];
+}
+
 export async function registerSchedules(boss: PgBoss) {
-  const schedules = [...ENGINE_SCHEDULES, ...serverModules().flatMap((m) => m.schedules ?? [])].filter((s) => s.when?.() ?? true);
+  const schedules = [...ENGINE_SCHEDULES, ...harnessSchedule(), ...serverModules().flatMap((m) => m.schedules ?? [])].filter((s) => s.when?.() ?? true);
   for (const s of schedules) {
     const queue = `cron.${s.name}`;
-    await ensureQueue(queue, { policy: "singleton", retryLimit: 1, expireInSeconds: 3600 });
+    await ensureQueue(queue, { policy: "singleton", retryLimit: 1, expireInSeconds: 3600, ...(s.queue ?? {}) });
     await boss.schedule(queue, s.cron, {}, { tz: "Asia/Shanghai", missed: s.missed ?? "skip" });
     // Schedules fire at minute boundaries; a 15 s pickup keeps them on time with a third of the polling.
     await boss.work(queue, { pollingIntervalSeconds: 15 }, async () => recordRun(s.name, s.run));
@@ -79,6 +109,9 @@ export async function registerSchedules(boss: PgBoss) {
   // already unscheduled. pg-boss deletes the queue's jobs and schedules; job_runs retains its audit.
   const current = new Set(schedules.map((s) => `cron.${s.name}`));
   for (const old of await boss.getQueues()) {
-    if (old.name.startsWith("cron.") && !current.has(old.name)) await boss.deleteQueue(old.name);
+    if (old.name.startsWith("cron.") && !current.has(old.name)) {
+      await boss.deleteQueue(old.name);
+      forgetQueue(old.name);
+    }
   }
 }

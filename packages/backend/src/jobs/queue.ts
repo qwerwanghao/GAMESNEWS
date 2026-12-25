@@ -123,6 +123,10 @@ export async function stopBoss(): Promise<void> {
   starting = null;
 }
 
+export function forgetQueue(name: string): void {
+  ensured.delete(name);
+}
+
 export async function ensureQueue(name: string, options: QueueOptions = QUEUE_OPTIONS[name as QueueName] ?? {}): Promise<void> {
   if (ensured.has(name)) return;
   const b = await getBoss();
@@ -195,7 +199,15 @@ export async function recordRun<T>(job: string, fn: () => Promise<T>): Promise<T
     await sql`UPDATE job_runs SET status = 'ok', finished_at = now(), detail = ${sql.json(detail as never)} || jsonb_build_object('owner', detail->'owner') WHERE id = ${row!.id} AND status = 'running'`;
     return result;
   } catch (error) {
-    await sql`UPDATE job_runs SET status = 'failed', finished_at = now(), error = ${String(error).slice(0, 4000)} WHERE id = ${row!.id} AND status = 'running'`;
+    const errDetail = error && typeof error === "object" && "detail" in error ? (error as { detail?: unknown }).detail : undefined;
+    if (errDetail && typeof errDetail === "object" && !Array.isArray(errDetail)) {
+      await sql`UPDATE job_runs SET status = 'failed', finished_at = now(),
+                  detail = ${sql.json(errDetail as never)} || jsonb_build_object('owner', detail->'owner'),
+                  error = ${String(error).slice(0, 4000)}
+                WHERE id = ${row!.id} AND status = 'running'`;
+    } else {
+      await sql`UPDATE job_runs SET status = 'failed', finished_at = now(), error = ${String(error).slice(0, 4000)} WHERE id = ${row!.id} AND status = 'running'`;
+    }
     throw error;
   }
 }

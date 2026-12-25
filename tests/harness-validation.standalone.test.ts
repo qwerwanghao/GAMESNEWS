@@ -26,7 +26,16 @@ import {
   evaluatePeakWindow,
   validateHolidayCalendar,
 } from "@gamesnews/backend/editorial/harness/calendar";
+import { parseHarnessBatchConfig } from "@gamesnews/backend/config";
 import { normalizeReceiptIds } from "@gamesnews/backend/editorial/harness/commit";
+import {
+  HARNESS_IDLE_CRON,
+  HARNESS_TWICE_CRON,
+  buildSanitizedJobSummary,
+  offPeakWindowId,
+  sanitizeHarnessError,
+  twiceSlotFor,
+} from "@gamesnews/backend/editorial/harness/schedule";
 import {
   HarnessInvalidInputError,
   computeFixedPrefixCacheStats,
@@ -1037,4 +1046,125 @@ test("strict --article validation and exitCodeForReport contract", () => {
   for (const reason of ["same_error_twice", "circuit_open", "auth_failed", "quota_exhausted", "missing_usage", "unknown_receipt", "model_unavailable", "service_budget_exhausted", "receipt_busy", "unusable_output", "max_turns"]) {
     assert.equal(exitCodeForReport({ stopReason: reason }), 1, reason);
   }
+});
+
+test("PR B harness batch env parsing, HARNESS_RESCORE_BAND=0, invalid rejection, and compose worker-only whitelist", () => {
+  const defaults = parseHarnessBatchConfig({});
+  assert.equal(defaults.ok, true);
+  if (defaults.ok) {
+    assert.deepEqual(defaults.config, {
+      mode: "off",
+      limit: 20,
+      budgetRaw: 250000,
+      budgetCny: 1.5,
+      rescoreBand: 4,
+    });
+  }
+
+  const zeroBand = parseHarnessBatchConfig({
+    HARNESS_BATCH_MODE: "idle",
+    HARNESS_BATCH_LIMIT: "12",
+    HARNESS_BUDGET_RAW: "100000",
+    HARNESS_BUDGET_CNY: "0.75",
+    HARNESS_RESCORE_BAND: "0",
+  });
+  assert.equal(zeroBand.ok, true);
+  if (zeroBand.ok) {
+    assert.equal(zeroBand.config.mode, "idle");
+    assert.equal(zeroBand.config.limit, 12);
+    assert.equal(zeroBand.config.budgetRaw, 100000);
+    assert.equal(zeroBand.config.budgetCny, 0.75);
+    assert.equal(zeroBand.config.rescoreBand, 0, "HARNESS_RESCORE_BAND=0 must not be swallowed");
+  }
+
+  for (const badEnv of [
+    { HARNESS_BATCH_MODE: "hourly" },
+    { HARNESS_BATCH_LIMIT: "0" },
+    { HARNESS_BATCH_LIMIT: "-1" },
+    { HARNESS_BATCH_LIMIT: "1.5" },
+    { HARNESS_BATCH_LIMIT: "abc" },
+    { HARNESS_BUDGET_RAW: "0" },
+    { HARNESS_BUDGET_RAW: "12.5" },
+    { HARNESS_BUDGET_CNY: "0" },
+    { HARNESS_BUDGET_CNY: "-1" },
+    { HARNESS_BUDGET_CNY: "NaN" },
+    { HARNESS_RESCORE_BAND: "-1" },
+    { HARNESS_RESCORE_BAND: "1.5" },
+    { HARNESS_RESCORE_BAND: "bad" },
+  ]) {
+    const res = parseHarnessBatchConfig(badEnv);
+    assert.equal(res.ok, false, `should reject ${JSON.stringify(badEnv)}`);
+  }
+
+  assert.equal(HARNESS_IDLE_CRON, "*/5 * * * *");
+  assert.equal(HARNESS_TWICE_CRON, "15 6,19 * * *");
+
+  const compose = readFileSync("docker-compose.yml", "utf8");
+  const backendSection = compose.slice(compose.indexOf("x-backend:"), compose.indexOf("services:"));
+  const apiSection = compose.slice(compose.indexOf("  api:"), compose.indexOf("  worker:"));
+  const workerSection = compose.slice(compose.indexOf("  worker:"), compose.indexOf("  web:"));
+  const webSection = compose.slice(compose.indexOf("  web:"), compose.indexOf("  caddy:"));
+  for (const key of ["HARNESS_BATCH_MODE", "HARNESS_BATCH_LIMIT", "HARNESS_BUDGET_RAW", "HARNESS_BUDGET_CNY", "HARNESS_RESCORE_BAND"]) {
+    assert.match(workerSection, new RegExp(`^\\s+${key}:\\s*$`, "m"), `worker must whitelist ${key}`);
+    assert.doesNotMatch(backendSection, new RegExp(`\\b${key}\\b`), `x-backend must not expose ${key}`);
+    assert.doesNotMatch(apiSection, new RegExp(`\\b${key}\\b`), `api must not expose ${key}`);
+    assert.doesNotMatch(webSection, new RegExp(`\\b${key}\\b`), `web must not expose ${key}`);
+  }
+});
+
+test("PR B twice slot windows, off-peak window IDs, and sanitized job summaries", () => {
+  // 2026-12-24 Thursday
+  assert.deepEqual(twiceSlotFor(Date.parse("2026-12-23T22:15:00Z")), {
+    date: "2026-12-24", slot: "morning", slotKey: "2026-12-24:morning",
+  });
+  assert.deepEqual(twiceSlotFor(Date.parse("2026-12-23T23:29:00Z")), {
+    date: "2026-12-24", slot: "morning", slotKey: "2026-12-24:morning",
+  });
+  assert.equal(twiceSlotFor(Date.parse("2026-12-23T23:30:00Z")), null, "07:30 is outside morning slot");
+  assert.equal(twiceSlotFor(Date.parse("2026-12-24T00:00:00Z")), null, "08:00 daily edition time is outside morning slot");
+  assert.deepEqual(twiceSlotFor(Date.parse("2026-12-24T11:15:00Z")), {
+    date: "2026-12-24", slot: "evening", slotKey: "2026-12-24:evening",
+  });
+  // Weekend & statutory holiday still use twice slots
+  assert.deepEqual(twiceSlotFor(Date.parse("2026-12-25T22:15:00Z")), {
+    date: "2026-12-26", slot: "morning", slotKey: "2026-12-26:morning",
+  });
+  assert.deepEqual(twiceSlotFor(Date.parse("2026-09-30T22:15:00Z")), {
+    date: "2026-10-01", slot: "morning", slotKey: "2026-10-01:morning",
+  });
+
+  // Off-peak window IDs
+  assert.equal(offPeakWindowId(Date.parse("2026-12-24T00:30:00Z")), "2026-12-24:offpeak-1"); // 08:30 workday
+  assert.equal(offPeakWindowId(Date.parse("2026-12-24T01:30:00Z")), null); // 09:30 peak
+  assert.equal(offPeakWindowId(Date.parse("2026-12-24T04:30:00Z")), "2026-12-24:offpeak-2"); // 12:30 workday
+  assert.equal(offPeakWindowId(Date.parse("2026-12-24T11:00:00Z")), "2026-12-24:offpeak-3"); // 19:00 workday
+  assert.equal(offPeakWindowId(Date.parse("2026-12-26T02:00:00Z")), "2026-12-26:offpeak-2"); // 10:00 Saturday
+
+  const redacted = sanitizeHarnessError("Authorization: Bearer secret-tok-123 sk-abcdef1234567890 api_key=mykey https://user:pass@example.com/v1");
+  assert.doesNotMatch(redacted, /secret-tok-123/);
+  assert.doesNotMatch(redacted, /sk-abcdef1234567890/);
+  assert.doesNotMatch(redacted, /mykey/);
+  assert.doesNotMatch(redacted, /user:pass/);
+
+  const summary = buildSanitizedJobSummary({
+    runId: "r-1",
+    mode: "idle",
+    slot: null,
+    engine: "harness",
+    promptVersion: "v2",
+    stopReason: "limit_reached",
+    counts: { processed: 1, skipped: 0, failed: 0, blocked: 0, filtered: 0, repairs: 0, borderlineRescores: 0, jsonRepairedArguments: 0 },
+    receiptIds: [5, 2, 5, 0, -1, 2, 8],
+    usage: {
+      calls: 2, reusedCalls: 0, missingUsageCalls: 0, promptTokens: 2000, completionTokens: 200,
+      cachedTokens: 900, reasoningTokens: 0, uncachedPromptTokens: 1100, rawTokens: 2200,
+      estimatedCostCny: 0.002, peakCalls: 0, offPeakCalls: 2, cacheHitRate: 0.45,
+      overallCacheHitRate: 0.45, fixedPrefixTokens: 900, fixedPrefixCacheHitRate: 1,
+      firstPassAccepted: 1, firstPassRate: 1, borderlineRescores: 0, jsonRepairedArguments: 0,
+      rawTokensPerArticle: 2200, rawTokensPerProcessed: 2200, latencyMs: { p50: 100, p95: 100 },
+    },
+  });
+  assert.deepEqual(summary.receiptIds, [5, 2, 8]);
+  assert.equal("articles" in (summary as unknown as Record<string, unknown>), false);
+  assert.equal("turns" in (summary as unknown as Record<string, unknown>), false);
 });

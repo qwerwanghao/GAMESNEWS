@@ -17,7 +17,7 @@ import { CATEGORY_KEYS } from "@gamesnews/contracts/taxonomy";
 import { CATEGORIES } from "@gamesnews/industry/taxonomy";
 import { SELECTION } from "@gamesnews/industry/selection";
 import { ITEM_COPY } from "@gamesnews/site";
-import { sql } from "../db.ts";
+import { sql, type Tx } from "../db.ts";
 import { config, isFrozenArticle } from "../config.ts";
 import { republishTx } from "../publication/publish.ts";
 import { chatJson, checkSavedAnalysis, MODELS, type ContentPart } from "../providers/llm.ts";
@@ -1071,6 +1071,8 @@ export async function commitAnalysisRecord(input: {
   model: string | null;
   promptVersionUsed: string;
   contentBlocked?: boolean;
+  /** Runs inside the same transaction when `!stale && !contentBlocked` (atomic projection/enqueue). */
+  afterCommitTx?: (tx: Tx) => Promise<void>;
 }): Promise<{ analysisId: number; stale: boolean; projectionCommitted: boolean }> {
   return sql.begin(async (tx) => {
     const [current] = await tx<{ revision: number }[]>`SELECT revision FROM articles WHERE id = ${input.articleId} FOR UPDATE`;
@@ -1090,8 +1092,10 @@ export async function commitAnalysisRecord(input: {
     if (!stale && input.contentBlocked) {
       await republishTx(tx, input.articleId);
       await tx`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL WHERE id = ${input.articleId}`;
+    } else if (!stale && input.afterCommitTx) {
+      await input.afterCommitTx(tx);
     }
-    return { analysisId: row!.id, stale, projectionCommitted: !stale && !!input.contentBlocked };
+    return { analysisId: row!.id, stale, projectionCommitted: !stale && (!!input.contentBlocked || !!input.afterCommitTx) };
   });
 }
 

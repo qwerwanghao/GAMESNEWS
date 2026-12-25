@@ -64,6 +64,8 @@ export const NORMAL_STOP_REASONS: ReadonlySet<string> = new Set([
   "budget_soft_limit",
   "budget_limit",
   "peak_hours",
+  "shutdown",
+  "batch_deadline",
   "user_stop",
   "other",
 ]);
@@ -192,10 +194,18 @@ export interface HarnessRunOptions {
   limit?: number;
   budgetRaw?: number | null;
   budgetCny?: number | null;
+  /** Cumulative raw tokens already consumed in the shared daily ledger before this run. */
+  priorBudgetRaw?: number;
+  /** Cumulative billed CNY already consumed in the shared daily ledger before this run. */
+  priorBudgetCny?: number;
   /** Refuse calls during Beijing peak windows (and safety margin) and stop when a window starts. */
   offPeak?: boolean;
   /** Minimum remaining off-peak milliseconds required before sending a request (default 30,000). */
   peakSafetyMarginMs?: number;
+  /** Graceful shutdown signal: stop dispatching new turns while letting in-flight requests persist receipts. */
+  signal?: AbortSignal;
+  /** Soft wall-clock deadline (epoch ms) to exit cleanly before queue expiry. */
+  deadlineMs?: number;
   dryRun?: boolean;
   checkpoint?: string;
   reportPath?: string | null;
@@ -217,6 +227,55 @@ export interface HarnessDeps {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   modelFor?: () => Promise<string>;
+  /** When an outer caller already holds `withHarnessLock`, pass its lock assertion here to skip re-acquiring. */
+  lockHeld?: () => Promise<void>;
+}
+
+/** Acquires the session-level advisory lock for the editor harness and holds it until `fn` settles. */
+export async function withHarnessLock<T>(fn: (assertLockHeld: () => Promise<void>) => Promise<T>): Promise<T> {
+  const session = await sql.reserve();
+  let lockHeld = false;
+  try {
+    const [lockRow] = await session<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(hashtext('gamesnews.harness.editor')) AS locked`;
+    if (!lockRow?.locked) {
+      throw new HarnessRunLockedError();
+    }
+    lockHeld = true;
+  } catch (error) {
+    session.release();
+    throw error;
+  }
+  const assertLockHeld = async (): Promise<void> => {
+    if (!lockHeld) throw new HarnessLockLostError();
+    const [heldRow] = await session<{ held: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM pg_locks
+        WHERE pid = pg_backend_pid()
+          AND locktype = 'advisory'
+          AND granted
+          AND objsubid = 1
+          AND classid = ((hashtext('gamesnews.harness.editor')::bigint >> 32) & x'ffffffff'::bigint)::oid
+          AND objid = (hashtext('gamesnews.harness.editor')::bigint & x'ffffffff'::bigint)::oid
+      ) AS held`;
+    if (!heldRow?.held) {
+      lockHeld = false;
+      throw new HarnessLockLostError();
+    }
+  };
+  try {
+    return await fn(assertLockHeld);
+  } finally {
+    try {
+      if (lockHeld) {
+        lockHeld = false;
+        await session`SELECT pg_advisory_unlock(hashtext('gamesnews.harness.editor'))`;
+      }
+    } catch {
+      // Session release below returns/closes the reserved connection.
+    } finally {
+      session.release();
+    }
+  }
 }
 
 export class HarnessInvalidInputError extends Error {
@@ -1114,47 +1173,8 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
 
   // Acquire the session-level advisory lock BEFORE reading checkpoint, resolving model, or selecting
   // candidates, and hold it until after the final report and checkpoint writes complete.
-  const session = await sql.reserve();
-  let lockHeld = false;
-  try {
-    const [lockRow] = await session<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(hashtext('gamesnews.harness.editor')) AS locked`;
-    if (!lockRow?.locked) {
-      throw new HarnessRunLockedError();
-    }
-    lockHeld = true;
-  } catch (error) {
-    session.release();
-    throw error;
-  }
-  const assertLockHeld = async (): Promise<void> => {
-    if (!lockHeld) throw new HarnessLockLostError();
-    const [heldRow] = await session<{ held: boolean }[]>`
-      SELECT EXISTS (
-        SELECT 1 FROM pg_locks
-        WHERE pid = pg_backend_pid()
-          AND locktype = 'advisory'
-          AND granted
-          AND objsubid = 1
-          AND classid = ((hashtext('gamesnews.harness.editor')::bigint >> 32) & x'ffffffff'::bigint)::oid
-          AND objid = (hashtext('gamesnews.harness.editor')::bigint & x'ffffffff'::bigint)::oid
-      ) AS held`;
-    if (!heldRow?.held) {
-      lockHeld = false;
-      throw new HarnessLockLostError();
-    }
-  };
-  const releaseLock = async (): Promise<void> => {
-    try {
-      if (lockHeld) {
-        lockHeld = false;
-        await session`SELECT pg_advisory_unlock(hashtext('gamesnews.harness.editor'))`;
-      }
-    } catch {
-      // Session release below returns/closes the reserved connection.
-    } finally {
-      session.release();
-    }
-  };
+  // Outer callers (schedule.ts) may already hold the lock and pass deps.lockHeld.
+  const runBody = async (assertLockHeld: () => Promise<void>): Promise<HarnessRunReport> => {
 
   let checkpoint: HarnessCheckpoint;
   const reserved: ActiveArticle[] = [];
@@ -1185,13 +1205,21 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   const postFirstCachedSamples: number[] = [];
   const remainingInQueue = () => (pager.hasPending() ? 1 : 0) + reserved.length;
 
-  const rawTotal = () => totals.promptTokens + totals.completionTokens;
+  const priorBudgetRaw = Math.max(0, options.priorBudgetRaw ?? 0);
+  const priorBudgetCny = Math.max(0, options.priorBudgetCny ?? 0);
+  const rawTotal = () => priorBudgetRaw + totals.promptTokens + totals.completionTokens;
+  const cnyTotal = () => priorBudgetCny + totals.estimatedCostCny;
   const hardBudgetExceeded = () =>
     (options.budgetRaw != null && rawTotal() >= options.budgetRaw)
-    || (options.budgetCny != null && totals.estimatedCostCny >= options.budgetCny);
+    || (options.budgetCny != null && cnyTotal() >= options.budgetCny);
   const softBudgetExceeded = () =>
     (options.budgetRaw != null && rawTotal() >= options.budgetRaw * 0.8)
-    || (options.budgetCny != null && totals.estimatedCostCny >= options.budgetCny * 0.8);
+    || (options.budgetCny != null && cnyTotal() >= options.budgetCny * 0.8);
+  const checkLifecycleStop = (): string | null => {
+    if (options.signal?.aborted) return "shutdown";
+    if (options.deadlineMs !== undefined && nowMs() >= options.deadlineMs) return "batch_deadline";
+    return null;
+  };
   const checkOffPeakNow = (): string | null => {
     const gate = evaluateOffPeakGate(nowMs(), peakSafetyMarginMs);
     notePeakStatus(gate.status);
@@ -1200,6 +1228,8 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   };
   const stopForTakingNew = (): string | null => {
     if (missingUsageStop) return "missing_usage";
+    const lifecycleStop = checkLifecycleStop();
+    if (lifecycleStop) return lifecycleStop;
     if (hardBudgetExceeded()) return "budget_limit";
     if (checkOffPeakNow()) return "peak_hours";
     if (handled >= limit) return "limit_reached";
@@ -1208,6 +1238,8 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   };
   const stopBeforeCall = (): string | null => {
     if (missingUsageStop) return "missing_usage";
+    const lifecycleStop = checkLifecycleStop();
+    if (lifecycleStop) return lifecycleStop;
     if (hardBudgetExceeded()) return "budget_limit";
     if (checkOffPeakNow()) return "peak_hours";
     if (!active && handled >= limit) return "limit_reached";
@@ -1342,7 +1374,12 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       if (pre.label === "BLOCK") {
         await assertLockHeld();
         const res = await commitHarnessBlock({ articleId: input.id, revision: input.revision, prefilter: { label: "BLOCK", reason: pre.reason } });
-        recordHandled(input, "blocked", { reason: pre.reason, ...(res.stale ? { stale: true } : {}) });
+        if (res.stale) {
+          counts.filtered += 1;
+          articles.push({ articleId: input.id, revision: input.revision, outcome: "filtered", reason: "stale_revision", stale: true });
+        } else {
+          recordHandled(input, "blocked", { reason: pre.reason });
+        }
         continue;
       }
       return makeActive(input, { label: pre.label === "UNKNOWN" ? "UNKNOWN" : "PASS", reason: pre.reason }, meta.participationMode, historicalOf(meta));
@@ -1380,6 +1417,10 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await assertLockHeld();
+      const lifecycleStop = checkLifecycleStop();
+      if (lifecycleStop) {
+        throw new StopLossError(lifecycleStop, lifecycleStop === "shutdown" ? "收到停机信号，停止发送新请求" : "达到单批运行时限，停止发送新请求");
+      }
       if (hardBudgetExceeded()) {
         throw new StopLossError("budget_limit", "达到预算硬上限，停止发送新请求");
       }
@@ -1546,8 +1587,33 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
     });
     const scores = scoreValues?.length ? scoreValues : [normalized.attentionScore];
     const finalScore = scores.length >= 2 ? aggregateBorderlineScores(scores[0]!, scores[1]!) : scores[0]!;
-    if (repairsUsed === 0) totals.firstPassAccepted += 1;
     const fallback = normalized.translationFallback;
+    if (committed.stale) {
+      counts.filtered += 1;
+      articles.push({
+        articleId: target.input.id,
+        revision: target.input.revision,
+        outcome: "filtered",
+        reason: "stale_revision",
+        repairsUsed,
+        receiptIds,
+        stale: true,
+      });
+      target.pendingRescore = null;
+      const reset = await afterArticleCompleted();
+      return {
+        result: {
+          ok: true,
+          articleId: target.input.id,
+          accepted: false,
+          stale: true,
+          ...(reset.nextArticle ? { nextArticle: reset.nextArticle } : {}),
+          ...(reset.noMore ? { noMoreArticles: true } : {}),
+        },
+        reset,
+      };
+    }
+    if (repairsUsed === 0) totals.firstPassAccepted += 1;
     recordHandled(target.input, "processed", {
       repairsUsed,
       receiptIds,
@@ -1558,7 +1624,6 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       scores,
       finalScore: target.threshold === null ? null : finalScore,
       borderlineRescored: Boolean(borderlineRescore),
-      ...(committed.stale ? { stale: true } : {}),
     });
     target.pendingRescore = null;
     const reset = await afterArticleCompleted();
@@ -1747,7 +1812,12 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
           const target = active;
           await assertLockHeld();
           const failRes = await markHarnessArticleFailed(target.input.id, target.input.revision, summary);
-          recordHandled(target.input, "failed", { reason: summary, repairsUsed: maxRepairs, receiptIds: normalizeReceiptIds(target.receiptIds), errors: finalized.errors, ...(failRes.stale ? { stale: true } : {}) });
+          if (failRes.stale) {
+            counts.filtered += 1;
+            articles.push({ articleId: target.input.id, revision: target.input.revision, outcome: "filtered", reason: "stale_revision", repairsUsed: maxRepairs, receiptIds: normalizeReceiptIds(target.receiptIds), stale: true });
+          } else {
+            recordHandled(target.input, "failed", { reason: summary, repairsUsed: maxRepairs, receiptIds: normalizeReceiptIds(target.receiptIds), errors: finalized.errors });
+          }
           const reset = await afterArticleCompleted();
           return {
             result: {
@@ -1808,7 +1878,12 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       const note = typeof args.note === "string" ? args.note : undefined;
       await assertLockHeld();
       const skipRes = await markHarnessArticleSkipped(target.input.id, target.input.revision, reason, note);
-      recordHandled(target.input, "skipped", { reason: note ? `${reason}: ${note}` : reason, receiptIds: normalizeReceiptIds(target.receiptIds), ...(skipRes.stale ? { stale: true } : {}) });
+      if (skipRes.stale) {
+        counts.filtered += 1;
+        articles.push({ articleId: target.input.id, revision: target.input.revision, outcome: "filtered", reason: "stale_revision", receiptIds: normalizeReceiptIds(target.receiptIds), stale: true });
+      } else {
+        recordHandled(target.input, "skipped", { reason: note ? `${reason}: ${note}` : reason, receiptIds: normalizeReceiptIds(target.receiptIds) });
+      }
       const reset = await afterArticleCompleted();
       return {
         result: { ok: true, skipped: true, articleId: target.input.id, ...(reset.nextArticle ? { nextArticle: reset.nextArticle } : {}), ...(reset.noMore ? { noMoreArticles: true } : {}) },
@@ -1843,18 +1918,17 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   };
 
   let report: HarnessRunReport;
-  try {
-    model = options.model ?? (await (deps.modelFor?.() ?? modelFor("harness")));
-    checkpoint = readCheckpoint(checkpointPath);
-    if (!pager.hasPending() && !active) stopReason = "queue_empty";
-    // Resolve pre-checks (waitsForPage skip, awaitsMaterial, rule BLOCK) before the model session:
-    // a queue with only blocked/waiting articles makes no model call at all. The first eligible article
-    // is prefetched so the model still starts by calling next_articles (which may request up to 3).
-    if (!stopReason && !active && !prefetched) {
-      prefetched = await takeNextArticle();
-      if (!prefetched && !stopReason) stopReason = "queue_empty";
-    }
-    while (!stopReason && !finishRequest) {
+  model = options.model ?? (await (deps.modelFor?.() ?? modelFor("harness")));
+  checkpoint = readCheckpoint(checkpointPath);
+  if (!pager.hasPending() && !active) stopReason = "queue_empty";
+  // Resolve pre-checks (waitsForPage skip, awaitsMaterial, rule BLOCK) before the model session:
+  // a queue with only blocked/waiting articles makes no model call at all. The first eligible article
+  // is prefetched so the model still starts by calling next_articles (which may request up to 3).
+  if (!stopReason && !active && !prefetched) {
+    prefetched = await takeNextArticle();
+    if (!prefetched && !stopReason) stopReason = "queue_empty";
+  }
+  while (!stopReason && !finishRequest) {
       if (handled >= limit && !active) {
         stopReason = "limit_reached";
         break;
@@ -1911,11 +1985,16 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
             const target = activeAtCall;
             const cleanIds = normalizeReceiptIds(target.receiptIds);
             await assertLockHeld();
-            await commitHarnessContentBlocked({
+            const blkRes = await commitHarnessContentBlocked({
               articleId: target.input.id, revision: target.input.revision, prefilter: target.prefilter,
               model, receiptIds: cleanIds,
             });
-            recordHandled(target.input, "blocked", { reason: "content_filter", receiptIds: cleanIds });
+            if (blkRes.stale) {
+              counts.filtered += 1;
+              articles.push({ articleId: target.input.id, revision: target.input.revision, outcome: "filtered", reason: "stale_revision", receiptIds: cleanIds, stale: true });
+            } else {
+              recordHandled(target.input, "blocked", { reason: "content_filter", receiptIds: cleanIds });
+            }
             const reset = await afterArticleCompleted();
             if (reset.stop) {
               stopReason = reset.stop;
@@ -2048,10 +2127,9 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
     checkpoint.runs = [...checkpoint.runs.slice(-19), { runId, startedAt, finishedAt, stopReason, counts: { ...counts }, estimatedCostCny: usage.estimatedCostCny }];
     checkpoint.updatedAt = finishedAt;
     writeCheckpointAtomic(checkpointPath, checkpoint);
-  } finally {
-    await releaseLock();
-  }
-  return report;
+    return report;
+  };
+  return deps.lockHeld ? runBody(deps.lockHeld) : withHarnessLock(runBody);
 }
 
 function emptyUsage(): HarnessUsageSummary {
