@@ -6,13 +6,22 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { pipelineEngine, usesHarnessPipeline, usesHybridPipeline, usesModelPipeline } from "@gamesnews/backend/editorial/engine";
 import { HARNESS_PROMPT_VERSION, HARNESS_SYSTEM, HARNESS_TOOLS, jsonProtocolSystem } from "@gamesnews/backend/editorial/harness/tools";
-import { extractExplicitDates, extractNumberTokens, numberViolations } from "@gamesnews/backend/editorial/harness/numbers";
+import { extractExplicitDates, evaluateNumbers, numberViolations, stripIsoMilliseconds } from "@gamesnews/backend/editorial/harness/numbers";
 import { allowedEntityIds, matchBrandEntities, unsupportedEntitiesIn } from "@gamesnews/backend/editorial/harness/identity";
 import { buildHarnessPayload, truncateBodyForHarness, payloadMaterialText, payloadNumberSourceText, type HarnessArticlePayload } from "@gamesnews/backend/editorial/harness/input";
-import { validateSubmission, type FieldError } from "@gamesnews/backend/editorial/harness/validate";
+import {
+  BORDERLINE_DELTA,
+  HARNESS_WEIGHT_VERSION,
+  ITEM_TYPE_WEIGHTS,
+  aggregateBorderlineScores,
+  computeAttentionScore,
+  isBorderlineScore,
+  validateDimensionsObject,
+} from "@gamesnews/backend/editorial/harness/scoring";
+import { deriveHarnessTaxonomy, safeTruncateByWidth, validateSubmission, visualWidth, type FieldError } from "@gamesnews/backend/editorial/harness/validate";
 import { estimateCostCny, isPeakBeijing, parseTurnOutput, usageNumbers } from "@gamesnews/backend/editorial/harness/runner";
 import type { AnalyzeInputArticle } from "@gamesnews/backend/editorial/input";
-import { ITEM_TYPES, PLATFORM_TAGS, TOPIC_TAGS, SUBTYPE_TAGS, CATEGORIES, ENTITIES } from "@gamesnews/industry/taxonomy";
+import { ITEM_TYPES, PLATFORM_TAGS, TOPIC_TAGS, SUBTYPE_TAGS, SUBTYPE_TO_CATEGORY, CATEGORIES, ENTITIES } from "@gamesnews/industry/taxonomy";
 import type { ChatTurnResult } from "@gamesnews/backend/providers/llm";
 
 const BODY = "星海远征今日公布发售日期，将于 2026 年 3 月 5 日发售，售价 30,222 日元。2 million 玩家预约。";
@@ -32,18 +41,32 @@ function payloadOf(overrides: Partial<AnalyzeInputArticle> = {}): HarnessArticle
 
 function baseArgs(payload: HarnessArticlePayload, overrides: Record<string, unknown> = {}) {
   return {
-    articleId: payload.articleId, revision: payload.revision, attentionScore: 88, itemType: "game_release",
-    category: "releases", subtype: "新作公布", platforms: ["PC", "主机"], topics: ["跨平台"], tags: ["新作公布"],
-    subjects: [], scope: "single",
+    articleId: payload.articleId,
+    revision: payload.revision,
+    scope: "single",
     fact: {
-      title: "星海远征公布发售日期", titleEn: "Star Voyage announces release date", subject: "星海远征", action: "公布",
-      object: "发售日期", occurredAt: "2026-03-05", evidence: "星海远征今日公布发售日期",
+      title: "星海远征公布发售日期",
+      titleEn: "Star Voyage announces release date",
+      subject: "星海远征",
+      action: "公布",
+      object: "发售日期",
+      occurredAt: "2026-03-05",
+      evidence: "星海远征今日公布发售日期",
       conditions: [{ quote: "将于 2026 年 3 月 5 日发售" }],
     },
-    authorRole: "observer", titleZh: "星海远征公布发售日期", titleEn: "Star Voyage announces release date",
+    itemType: "game_release",
+    subtype: "新作公布",
+    dimensions: { sig: 9, nov: 9, cred: 9, reson: 8, act: 9 },
+    platforms: ["PC", "主机"],
+    topics: ["跨平台"],
+    subjects: [],
+    authorRole: "observer",
+    titleZh: "星海远征公布发售日期",
     summaryZh: "星海远征今日公布发售日期，将于 2026 年 3 月 5 日发售，售价约 3 万日元。",
+    reasonZh: "发售日期明确，适合关注新作的玩家。",
+    titleEn: "Star Voyage announces release date",
     summaryEn: "Star Voyage will launch on March 5, 2026 for about 30,000 yen.",
-    reasonZh: "发售日期明确，适合关注新作的玩家。", reasonEn: "A confirmed release date useful for players following the game.",
+    reasonEn: "A confirmed release date useful for players following the game.",
     ...overrides,
   };
 }
@@ -77,64 +100,227 @@ test("engine switch: default and unknown stay rules; model, hybrid and harness k
   }
 });
 
-test("harness tools and prompt match the approved schema shape and fixed-prefix version", () => {
-  assert.deepEqual(HARNESS_TOOLS.map((t) => t.function.name), ["next_articles", "submit_analysis", "skip_article", "finish"]);
+test("harness tools and prompt match the v2 CoT schema shape, rescore tool, and fixed-prefix version", () => {
+  assert.deepEqual(HARNESS_TOOLS.map((t) => t.function.name), ["next_articles", "submit_analysis", "submit_rescore", "skip_article", "finish"]);
   const submit = HARNESS_TOOLS.find((t) => t.function.name === "submit_analysis")!.function.parameters as {
     properties: Record<string, any>; required: string[]; additionalProperties: boolean;
   };
-  assert.deepEqual(submit.required, [
-    "articleId", "revision", "attentionScore", "itemType", "category", "subtype", "platforms", "topics", "tags",
-    "subjects", "scope", "fact", "authorRole", "titleZh", "titleEn", "summaryZh", "summaryEn", "reasonZh", "reasonEn",
-  ]);
+  const expectedOrder = [
+    "articleId", "revision", "scope", "fact", "itemType", "subtype", "dimensions",
+    "platforms", "topics", "subjects", "authorRole",
+    "titleZh", "summaryZh", "reasonZh", "titleEn", "summaryEn", "reasonEn",
+  ];
+  assert.deepEqual(Object.keys(submit.properties), expectedOrder);
+  assert.deepEqual(submit.required, expectedOrder);
+  assert.equal("tags" in submit.properties, false, "tags must be derived by code, not output by model");
+  assert.equal("category" in submit.properties, false, "category must be derived from subtype");
+  assert.equal("attentionScore" in submit.properties, false, "attentionScore must be computed from dimensions");
   assert.equal(submit.additionalProperties, false);
   assert.deepEqual(submit.properties.itemType.enum, [...ITEM_TYPES]);
-  assert.deepEqual(submit.properties.category.enum, CATEGORIES.map((c) => c.key));
   assert.deepEqual(submit.properties.subtype.enum, [...SUBTYPE_TAGS]);
   assert.deepEqual(submit.properties.platforms.items.enum, [...PLATFORM_TAGS]);
   assert.deepEqual(submit.properties.topics.items.enum, [...TOPIC_TAGS]);
   assert.deepEqual(submit.properties.subjects.items.enum, Object.keys(ENTITIES));
+  assert.deepEqual(Object.keys(submit.properties.dimensions.properties), ["sig", "nov", "cred", "reson", "act"]);
+  assert.deepEqual(submit.properties.dimensions.required, ["sig", "nov", "cred", "reson", "act"]);
+  assert.equal(submit.properties.dimensions.additionalProperties, false);
   assert.equal(submit.properties.titleZh.maxLength, 200);
-  assert.equal(submit.properties.summaryZh.maxLength, 190);
+  assert.equal(submit.properties.summaryZh.maxLength, 500);
   assert.equal(submit.properties.titleEn.maxLength, 260);
   assert.equal(submit.properties.summaryEn.maxLength, 4000);
-  assert.equal(submit.properties.fact.properties.title.maxLength, 30);
+  assert.equal(submit.properties.fact.properties.title.maxLength, 80);
   assert.equal(submit.properties.fact.properties.evidence.maxLength, 600);
   assert.equal(submit.properties.fact.properties.conditions.maxItems, 4);
   assert.equal(submit.properties.fact.properties.conditions.items.properties.quote.maxLength, 400);
+
+  const rescore = HARNESS_TOOLS.find((t) => t.function.name === "submit_rescore")!.function.parameters as {
+    properties: Record<string, any>; required: string[]; additionalProperties: boolean;
+  };
+  assert.deepEqual(Object.keys(rescore.properties), ["articleId", "revision", "dimensions"]);
+  assert.deepEqual(rescore.required, ["articleId", "revision", "dimensions"]);
+  assert.equal(rescore.additionalProperties, false);
+
   assert.match(HARNESS_PROMPT_VERSION, /^harness-editor@[a-f0-9]{10}\+harness-tools@[a-f0-9]{10}$/);
   assert.ok(HARNESS_SYSTEM.startsWith("你是 GAMESNEWS 的编辑。"));
-  assert.equal(Array.from(HARNESS_SYSTEM).length, 3139);
   assert.equal(HARNESS_SYSTEM, readFileSync(new URL("../industry/prompts/harness-editor.md", import.meta.url), "utf8"));
   assert.ok(!HARNESS_SYSTEM.includes(new Date().toISOString().slice(0, 10)), "fixed prompt carries no current date");
+  // v2 prompt includes 4 confusable category boundaries, 5-dimension anchors, and 3-tier occurredAt rules, and omits the weight table / attentionScore.
+  assert.ok(HARNESS_SYSTEM.includes("releases") && HARNESS_SYSTEM.includes("updates") && HARNESS_SYSTEM.includes("deals") && HARNESS_SYSTEM.includes("industry") && HARNESS_SYSTEM.includes("reviews"));
+  assert.ok(HARNESS_SYSTEM.includes("sig") && HARNESS_SYSTEM.includes("nov") && HARNESS_SYSTEM.includes("cred") && HARNESS_SYSTEM.includes("reson") && HARNESS_SYSTEM.includes("act"));
+  assert.ok(HARNESS_SYSTEM.includes("occurredAt"));
+  assert.ok(!HARNESS_SYSTEM.includes("权重：game_release"), "weight table removed from prompt");
+  assert.ok(!HARNESS_SYSTEM.includes("attentionScore"), "attentionScore removed from prompt");
   // The old prompts stay in place.
   for (const name of ["merged-analysis", "selection-score", "structure", "understand", "summarize-article", "mend-wording"]) {
     assert.ok(readFileSync(new URL(`../industry/prompts/${name}.md`, import.meta.url), "utf8").length > 200, name);
   }
   const jsonSystem = jsonProtocolSystem();
-  assert.ok(jsonSystem.includes(HARNESS_SYSTEM) && jsonSystem.includes("submit_analysis"));
+  assert.ok(jsonSystem.includes(HARNESS_SYSTEM) && jsonSystem.includes("submit_analysis") && jsonSystem.includes("submit_rescore"));
 });
 
-test("number equivalence covers the 11 previous false rejections and still rejects invented values", () => {
+test("taxonomy derivation maps all 22 subtypes uniquely to category and covers all 29 old baseline tags including Steam", () => {
+  // All 22 subtypes uniquely map to their owning category.
+  assert.equal(SUBTYPE_TAGS.length, 22);
+  const seen = new Set<string>();
+  for (const cat of CATEGORIES) {
+    for (const sub of cat.subtypes) {
+      assert.equal(seen.has(sub), false, `duplicate subtype ${sub}`);
+      seen.add(sub);
+      assert.equal(SUBTYPE_TO_CATEGORY[sub], cat.key);
+      const derived = deriveHarnessTaxonomy({ subtype: sub, platforms: [], topics: [], subjects: [], scope: "single" });
+      assert.equal(derived.category, cat.key);
+      assert.deepEqual(derived.tags, [sub]);
+    }
+  }
+
+  // valve -> Steam derivation and deterministic ordering/dedupe/max-5/omission rules.
+  const steamCase = deriveHarnessTaxonomy({
+    subtype: "服务变更",
+    platforms: ["PC", "PC"],
+    topics: [],
+    subjects: ["valve", "valve"],
+    scope: "single",
+  });
+  assert.equal(steamCase.category, "updates");
+  assert.deepEqual(steamCase.subjects, ["valve"]);
+  assert.deepEqual(steamCase.tags, ["服务变更", "Steam", "PC"]);
+
+  // Deals omits 附带优惠; hardware omits 硬件外设; composite caps subjects to 1.
+  const dealsOmit = deriveHarnessTaxonomy({ subtype: "折扣促销", platforms: ["PC"], topics: ["附带优惠", "RPG"], subjects: ["valve", "capcom"], scope: "single" });
+  assert.equal(dealsOmit.category, "deals");
+  assert.deepEqual(dealsOmit.tags, ["折扣促销", "Steam", "卡普空", "RPG", "PC"]);
+  const hwOmit = deriveHarnessTaxonomy({ subtype: "硬件新品", platforms: ["PC"], topics: ["硬件外设"], subjects: ["nvidia"], scope: "single" });
+  assert.equal(hwOmit.category, "hardware");
+  assert.deepEqual(hwOmit.tags, ["硬件新品", "NVIDIA", "PC"]);
+  const compCap = deriveHarnessTaxonomy({ subtype: "行业动态", platforms: ["PC"], topics: [], subjects: ["valve", "capcom"], scope: "composite" });
+  assert.deepEqual(compCap.subjects, ["valve"]);
+
+  // Canonical stable ordering regardless of input order.
+  const orderA = deriveHarnessTaxonomy({ subtype: "版本更新", platforms: ["主机", "PC"], topics: ["多人联机", "动作游戏"], subjects: ["capcom", "valve"], scope: "single" });
+  const orderB = deriveHarnessTaxonomy({ subtype: "版本更新", platforms: ["PC", "主机"], topics: ["动作游戏", "多人联机"], subjects: ["valve", "capcom"], scope: "single" });
+  assert.deepEqual(orderA.tags, orderB.tags);
+  assert.deepEqual(orderA.subjects, orderB.subjects);
+
+  // Every single one of the 29 unique tags from the 30-article old baseline is deterministically derivable.
+  const OLD_BASELINE_29_TAGS = [
+    "DLC/资料片", "Epic Games", "PC", "RPG", "Steam", "VR", "专访", "主机", "动作游戏",
+    "卡普空", "多人联机", "手游", "政策监管", "新作公布", "暴雪", "服务变更", "测试/试玩",
+    "深度分析", "版本更新", "独立游戏", "硬件新品", "策略游戏", "网易游戏", "腾讯游戏",
+    "行业动态", "订阅阵容", "跨平台", "附带优惠", "限时免费",
+  ];
+  const produced = new Set<string>();
+  const samples: Array<{ subtype: string; platforms: string[]; topics: string[]; subjects: string[] }> = [
+    { subtype: "DLC/资料片", platforms: ["PC"], topics: ["动作游戏", "RPG"], subjects: ["epic"] },
+    { subtype: "专访", platforms: ["VR"], topics: ["多人联机", "独立游戏"], subjects: ["valve"] },
+    { subtype: "政策监管", platforms: ["手游"], topics: ["策略游戏", "跨平台"], subjects: ["capcom"] },
+    { subtype: "新作公布", platforms: [], topics: ["附带优惠"], subjects: ["blizzard"] },
+    { subtype: "服务变更", platforms: [], topics: [], subjects: ["netease"] },
+    { subtype: "测试/试玩", platforms: [], topics: [], subjects: ["tencent"] },
+    { subtype: "深度分析", platforms: ["主机"], topics: [], subjects: [] },
+    { subtype: "版本更新", platforms: [], topics: [], subjects: [] },
+    { subtype: "硬件新品", platforms: [], topics: [], subjects: [] },
+    { subtype: "行业动态", platforms: [], topics: [], subjects: [] },
+    { subtype: "订阅阵容", platforms: [], topics: [], subjects: [] },
+    { subtype: "限时免费", platforms: [], topics: [], subjects: [] },
+  ];
+  for (const s of samples) {
+    for (const tag of deriveHarnessTaxonomy({ ...s, scope: "single" }).tags) produced.add(tag);
+  }
+  for (const tag of OLD_BASELINE_29_TAGS) {
+    assert.ok(produced.has(tag), `old baseline tag ${tag} must be deterministically derivable`);
+  }
+});
+
+test("five-dimension scoring weights, validation, borderline band ±6 and floor mean", () => {
+  assert.equal(HARNESS_WEIGHT_VERSION, "v2-selection-score-2026");
+  assert.equal(BORDERLINE_DELTA, 6);
+  const d = { sig: 8, nov: 6, cred: 7, reson: 5, act: 4 };
+  assert.equal(computeAttentionScore("game_release", d), 8 * 3 + 6 * 2 + 7 * 2 + 5 * 2 + 4 * 1);
+  assert.equal(computeAttentionScore("game_update", d), 8 * 2 + 6 * 2 + 7 * 1 + 5 * 2 + 4 * 3);
+  assert.equal(computeAttentionScore("game_deal", d), 8 * 1 + 6 * 2 + 7 * 2 + 5 * 2 + 4 * 3);
+  assert.equal(computeAttentionScore("hardware_platform", d), 8 * 2 + 6 * 2 + 7 * 2 + 5 * 2 + 4 * 2);
+  assert.equal(computeAttentionScore("industry_event", d), 8 * 3 + 6 * 1 + 7 * 2 + 5 * 4 + 4 * 0);
+  assert.equal(computeAttentionScore("review_analysis", d), 8 * 2 + 6 * 3 + 7 * 1 + 5 * 3 + 4 * 1);
+  assert.equal(computeAttentionScore("guide_tutorial", d), 8 * 1 + 6 * 1 + 7 * 1 + 5 * 3 + 4 * 4);
+  for (const t of ITEM_TYPES) {
+    assert.equal(ITEM_TYPE_WEIGHTS[t].reduce((a, b) => a + b, 0), 10, t);
+    assert.equal(computeAttentionScore(t, { sig: 0, nov: 0, cred: 0, reson: 0, act: 0 }), 0);
+    assert.equal(computeAttentionScore(t, { sig: 10, nov: 10, cred: 10, reson: 10, act: 10 }), 100);
+  }
+  assert.equal(isBorderlineScore(54, 60), true);
+  assert.equal(isBorderlineScore(66, 60), true);
+  assert.equal(isBorderlineScore(53, 60), false);
+  assert.equal(isBorderlineScore(67, 60), false);
+  assert.equal(isBorderlineScore(60, null), false);
+  assert.equal(aggregateBorderlineScores(63, 64), 63);
+  assert.equal(aggregateBorderlineScores(63, 65), 64);
+
+  assert.equal(validateDimensionsObject({ sig: 5, nov: 5, cred: 5, reson: 5, act: 5 }, "dimensions").ok, true);
+  assert.equal(validateDimensionsObject({ sig: 5, nov: 5, cred: 5, reson: 5 }, "dimensions").ok, false);
+  assert.equal(validateDimensionsObject({ sig: 11, nov: 5, cred: 5, reson: 5, act: 5 }, "dimensions").ok, false);
+  assert.equal(validateDimensionsObject({ sig: -1, nov: 5, cred: 5, reson: 5, act: 5 }, "dimensions").ok, false);
+  assert.equal(validateDimensionsObject({ sig: 5.5, nov: 5, cred: 5, reson: 5, act: 5 }, "dimensions").ok, false);
+  assert.equal(validateDimensionsObject({ sig: 5, nov: 5, cred: 5, reson: 5, act: 5, extra: 1 }, "dimensions").ok, false);
+});
+
+test("number equivalence covers round-1 false rejections, ISO ms noise, Tier-2 soft warnings, and rejects fabricated Tier-1 values", () => {
   const pairs: Array<[string, string]> = [
     ["December", "12月"], ["February", "2月"], ["January", "1月"], ["April 6", "06"], ["April 6", "4月6日"],
     ["30,222", "3万"], ["30 million", "3000万"], ["117,000", "11.7万"], ["100,000–200,000", "10万–20万"],
     ["24,000", "2.4万"], ["2 million", "200万"], ["20 million", "2000万"],
     ["2026-03-05", "2026年3月5日"], ["50%", "百分之五十"], ["50%", "1/2"], ["2nd", "第二"], ["十二月", "December"],
     ["三千万", "30 million"], ["两万", "20,000"], ["半小时", "0.5 小时"],
+    // Round-1 false positives:
+    ["《十五区：星落何处》", "District 15"],
+    ["sold over 6m copies", "销量超过 600 万份"],
+    ["planned for the first half of next year", "计划明年上半年发售"],
+    ["six months", "半年内"],
+    ["three months", "三个月"],
+    ["three months", "3个月"],
+    ["three reviews", "三条评测"],
+    ["导演高桥淳", "Director Jun Takahashi"],
+    ["007 新情报", "007 First Light"],
+    ["Players may join today", "May join today"],
+    ["开发商 Second Dinner 公布", "Second Dinner announces"],
+    ["海贼王联动", "One Piece collaboration"],
+    ["2k players", "2000 名玩家"],
+    ["1.5b revenue", "15 亿营收"],
   ];
   for (const [source, output] of pairs) {
-    const violations = numberViolations([{ field: "copy", text: output }], [source]);
-    assert.equal(violations.length, 0, `${source} should be equivalent to ${output}: ${JSON.stringify(extractNumberTokens(output))}`);
+    const res = evaluateNumbers([{ field: "copy", text: output }], [source]);
+    assert.equal(res.hard.length, 0, `${source} should not trigger Tier-1 error for ${output}: ${JSON.stringify(res.hard)}`);
   }
+
+  // ISO timestamp milliseconds are stripped from source before extracting numbers.
+  assert.equal(stripIsoMilliseconds("2026-12-23T01:02:03.014Z"), "2026-12-23T01:02:03Z");
+  const isoSource = "publishedAt: 2026-12-23T01:02:03.014Z";
+  assert.ok(numberViolations([{ field: "summaryZh", text: "共 14 名玩家" }], [isoSource]).length > 0, ".014Z must not leak 14");
+  assert.equal(numberViolations([{ field: "summaryZh", text: "2026 年 12 月 23 日发布" }], [isoSource]).length, 0);
+
+  // Tier-1 fabricated values are strictly blocked.
   for (const [source, output] of [
     ["30,222", "5万"], ["30,222", "3.5万"], ["30,222", "3.2万"], ["100,000–200,000", "15万"],
     ["December", "11月"], ["50%", "50"], ["2 million", "3000万"], ["24,000", "4.2万"],
+    ["游戏即将推出", "售价 $79.99"], ["游戏即将推出", "售价 ¥398"],
+    ["sold 2 million copies", "sold 8 million copies"],
+    ["sold 2 million copies", "销量 500 万份"],
+    ["sold 2 million copies", "five million copies"],
+    ["announced in 2026", "2028年发售"],
+    ["announced in 2026", "launching in 2029"],
+    ["discount available", "45% off"],
+    ["discount available", "百分之六十折扣"],
+    ["December 2026", "May 15, 2026"],
   ] as Array<[string, string]>) {
     assert.ok(numberViolations([{ field: "copy", text: output }], [source]).length > 0, `${output} is not derivable from ${source}`);
   }
   const violation = numberViolations([{ field: "summaryZh", text: "售价 5 万日元" }], ["售价 30,222 日元"])[0]!;
   assert.ok(violation.token.raw.includes("5"));
   assert.ok(violation.candidates.includes("30,222"));
+
+  // Tier-2 soft warnings: unmatched small Chinese numerals with unit warn without blocking.
+  const softRes = evaluateNumbers([{ field: "summaryZh", text: "玩家可体验两款模式。" }], ["玩家可体验多种模式。"]);
+  assert.equal(softRes.hard.length, 0, "small Chinese numeral with unit must not hard-block");
+  assert.ok(softRes.soft.length >= 1, "unmatched small Chinese numeral emits Tier-2 soft warning");
   assert.deepEqual(extractExplicitDates("将于 2026 年 3 月 5 日发售；March 5, 2026；2026-03-05"), ["2026-03-05"]);
 });
 
@@ -172,7 +358,7 @@ test("input payload bounds the full text at 20k with head/tail, includes time/so
   assert.equal(p.excerpt, "只有摘要材料");
   assert.equal(p.publishedAt, "2026-12-23T01:00:00.000Z");
   assert.ok(p.publishedAtText?.includes("北京时间"));
-  assert.ok(p.publishedAtNote.includes("不是事件发生日"));
+  assert.ok(p.publishedAtNote.includes("fact.occurredAt") && p.publishedAtNote.includes("纯未来预定日不算发生日"));
   assert.equal(JSON.stringify(p).includes("hidden.jpg"), false);
   assert.equal(JSON.stringify(p).includes("tier"), false);
 
@@ -214,30 +400,34 @@ test("input payload truncates excerpt and omits it when the body is present; syn
   assert.ok(numberViolations([{ field: "summaryZh", text: "星海远征今日公布发售日期，正文约 4321 字。" }], [payloadNumberSourceText(truncatedBody)]).length > 0);
 });
 
-test("validation accepts a valid submission and derives tags/subject hints", () => {
+test("validation accepts a valid submission and derives category, tags, score and subject hints", () => {
   const payload = payloadOf();
   const r = validateSubmission(payload, { ...baseArgs(payload), subjects: [] });
   assert.equal(r.ok, true, JSON.stringify(r.errors));
   assert.equal(r.errors.length, 0);
+  assert.equal(r.normalized!.category, "releases");
+  assert.equal(r.normalized!.attentionScore, 88);
+  assert.deepEqual(r.normalized!.dimensions, { sig: 9, nov: 9, cred: 9, reson: 8, act: 9 });
   assert.deepEqual(r.normalized!.tags, ["新作公布", "跨平台", "PC", "主机"]);
   assert.deepEqual(r.normalized!.fact!.conditions, [{ text: "将于 2026 年 3 月 5 日发售", quote: "将于 2026 年 3 月 5 日发售" }]);
   assert.equal(r.normalized!.titleZh, "星海远征公布发售日期");
-  assert.ok(r.warnings.some((w) => w.includes("tags")));
 });
 
-test("validation checks schema, required fields, lengths, language and enums", () => {
+test("validation checks schema, required fields, visual-width lengths, language and enums", () => {
   const payload = payloadOf();
   const args = baseArgs(payload);
   const extra = validateSubmission(payload, { ...args, extraField: 1 });
   assert.ok(hasError(extra.errors, "extraField", "schema_invalid"));
+  const removedTags = validateSubmission(payload, { ...args, tags: ["新作公布"] });
+  assert.ok(hasError(removedTags.errors, "tags", "schema_invalid"));
 
   const missing = validateSubmission(payload, Object.fromEntries(Object.entries(args).filter(([k]) => k !== "summaryZh")));
   assert.ok(hasError(missing.errors, "summaryZh", "missing_field"));
 
   const lengths = validateSubmission(payload, {
     ...args,
-    titleZh: "中".repeat(201), summaryZh: "中".repeat(191), titleEn: "A".repeat(261), summaryEn: "A".repeat(4001),
-    platforms: ["PC", "主机", "掌机"], topics: ["跨平台", "RPG", "独立游戏"], tags: ["新作公布", "PC", "主机", "跨平台", "RPG", "VR"],
+    titleZh: "中".repeat(201), summaryZh: "中".repeat(251), titleEn: "A".repeat(261), summaryEn: "A".repeat(4001),
+    platforms: ["PC", "主机", "掌机"], topics: ["跨平台", "RPG", "独立游戏"],
     subjects: ["capcom", "ea", "valve"], reasonZh: "中".repeat(401), reasonEn: "a".repeat(501),
   });
   assert.ok(hasError(lengths.errors, "titleZh", "length_exceeded"));
@@ -246,7 +436,6 @@ test("validation checks schema, required fields, lengths, language and enums", (
   assert.ok(hasError(lengths.errors, "summaryEn", "length_exceeded"));
   assert.ok(hasError(lengths.errors, "platforms", "length_exceeded"));
   assert.ok(hasError(lengths.errors, "topics", "length_exceeded"));
-  assert.ok(hasError(lengths.errors, "tags", "length_exceeded"));
   assert.ok(hasError(lengths.errors, "subjects", "length_exceeded"));
 
   const language = validateSubmission(payload, {
@@ -258,23 +447,97 @@ test("validation checks schema, required fields, lengths, language and enums", (
   assert.ok(hasError(language.errors, "summaryEn", "unsupported_language"));
 
   const enums = validateSubmission(payload, {
-    ...args, itemType: "bad", category: "bad", subtype: "bad", authorRole: "bad", scope: "bad",
-    platforms: ["PlayStation"], topics: ["不存在题材"], tags: ["不存在的标签"], subjects: ["unknown-company"],
+    ...args, itemType: "bad", subtype: "bad", authorRole: "bad", scope: "bad",
+    platforms: ["PlayStation"], topics: ["不存在题材"], subjects: ["unknown-company"],
   });
-  for (const field of ["itemType", "category", "subtype", "authorRole", "platforms[0]", "topics[0]", "tags[0]", "subjects[0]"]) {
+  for (const field of ["itemType", "subtype", "authorRole", "platforms[0]", "topics[0]", "subjects[0]"]) {
     assert.ok(enums.errors.some((e) => e.field === field && e.code === "invalid_taxonomy"), field);
   }
   assert.ok(hasError(enums.errors, "scope", "schema_invalid"));
 });
 
-test("validation normalises taxonomy synonyms, derives tags and checks subjects against the material", () => {
+test("visual width gating: soft/hard zones, exact excess feedback and sentence-boundary fallback truncation", () => {
+  // 9 CJK/full-width chars (《》日本延期至月日) + 24 ASCII chars (ARIA BLUE I. Natsuoto, 2, 25) = 9 + 12 = 21.
+  assert.equal(visualWidth("《ARIA BLUE I. Natsuoto》日本延期至2月25日"), 21);
+  assert.equal(visualWidth("中文AB12"), 4);
+
+  const payload = payloadOf();
+  // Round-1 title that failed at 31 chars is only 21 visual width -> passes with 0 warnings.
+  const ariaTitle = "《ARIA BLUE I. Natsuoto》日本延期至2月25日";
+  const ariaPayload = payloadOf({ bodyText: `${BODY} 《ARIA BLUE I. Natsuoto》日本延期至2月25日。` });
+  const aria = validateSubmission(ariaPayload, baseArgs(ariaPayload, { fact: { ...baseArgs(ariaPayload).fact, title: ariaTitle } }));
+  assert.equal(aria.ok, true, JSON.stringify(aria.errors));
+  assert.equal(aria.warnings.some((w) => w.includes("fact.title")), false);
+
+  // summaryZh: 190 -> ok, no warning; 210 -> ok, soft warning; 260 -> error with exact excess width.
+  const s190 = `星海远征今日公布发售日期。${"文".repeat(177)}`;
+  assert.equal(visualWidth(s190), 190);
+  const r190 = validateSubmission(payload, baseArgs(payload, { summaryZh: s190 }));
+  assert.equal(r190.ok, true, JSON.stringify(r190.errors));
+  assert.equal(r190.warnings.some((w) => w.includes("summaryZh")), false);
+
+  const s210 = `星海远征今日公布发售日期。${"文".repeat(197)}`;
+  assert.equal(visualWidth(s210), 210);
+  const r210 = validateSubmission(payload, baseArgs(payload, { summaryZh: s210 }));
+  assert.equal(r210.ok, true, JSON.stringify(r210.errors));
+  assert.ok(r210.warnings.some((w) => w.includes("summaryZh") && w.includes("210")));
+
+  const s260 = `星海远征今日公布发售日期。${"文".repeat(247)}`;
+  const r260 = validateSubmission(payload, baseArgs(payload, { summaryZh: s260 }));
+  assert.equal(r260.ok, false);
+  const sErr = r260.errors.find((e) => e.field === "summaryZh" && e.code === "length_exceeded")!;
+  assert.ok(sErr.message.includes("10"), `error should report exact excess width 10: ${sErr.message}`);
+  assert.ok(sErr.hint?.includes("250"), `hint should include target cap: ${sErr.hint}`);
+
+  // finalizeFallback truncates slightly-over summaryZh at sentence boundary (width 270 <= 320).
+  const s270 = `${"星海远征今日公布发售日期。".repeat(20)}${"文".repeat(10)}`;
+  assert.equal(visualWidth(s270), 270);
+  const rTrunc = validateSubmission(payload, baseArgs(payload, { summaryZh: s270 }), { finalizeFallback: true });
+  assert.equal(rTrunc.ok, true, JSON.stringify(rTrunc.errors));
+  assert.ok(visualWidth(rTrunc.normalized!.summaryZh) <= 250);
+  assert.ok(rTrunc.normalized!.summaryZh.endsWith("。"));
+  assert.ok(rTrunc.normalized!.lengthTruncated?.some((x) => x.field === "summaryZh"));
+
+  // Far over fallback cap (>320) still fails.
+  const s500 = `星海远征今日公布发售日期。${"文".repeat(487)}`;
+  const r500 = validateSubmission(payload, baseArgs(payload, { summaryZh: s500 }), { finalizeFallback: true });
+  assert.equal(r500.ok, false);
+  assert.ok(hasError(r500.errors, "summaryZh", "length_exceeded"));
+
+  // fact.title: 30 ok, 36 soft warn, 46 reject, 48 fallback truncate, 70 reject.
+  const ft36 = "星海远征".repeat(9);
+  const rFt36 = validateSubmission(payload, baseArgs(payload, { fact: { ...baseArgs(payload).fact, title: ft36 } }));
+  assert.equal(rFt36.ok, true);
+  assert.ok(rFt36.warnings.some((w) => w.includes("fact.title")));
+
+  const ft46 = "星海".repeat(23);
+  const rFt46 = validateSubmission(payload, baseArgs(payload, { fact: { ...baseArgs(payload).fact, title: ft46 } }));
+  assert.equal(rFt46.ok, false);
+  assert.ok(hasError(rFt46.errors, "fact.title", "length_exceeded"));
+
+  const ft48 = `星海远征公布发售日期，${"新".repeat(37)}`;
+  const rFt48 = validateSubmission(payload, baseArgs(payload, { fact: { ...baseArgs(payload).fact, title: ft48 } }), { finalizeFallback: true });
+  assert.equal(rFt48.ok, true, JSON.stringify(rFt48.errors));
+  assert.ok(visualWidth(rFt48.normalized!.fact!.title) <= 42);
+  assert.ok(rFt48.normalized!.lengthTruncated?.some((x) => x.field === "fact.title"));
+
+  const ft70 = "星".repeat(70);
+  const rFt70 = validateSubmission(payload, baseArgs(payload, { fact: { ...baseArgs(payload).fact, title: ft70 } }), { finalizeFallback: true });
+  assert.equal(rFt70.ok, false);
+  assert.ok(hasError(rFt70.errors, "fact.title", "length_exceeded"));
+
+  assert.ok(visualWidth(safeTruncateByWidth("星海远征公布发售日期。补充说明。", 12, "sentence")) <= 12);
+});
+
+test("validation normalises taxonomy synonyms, derives category & tags and checks subjects against the material", () => {
   const payload = payloadOf({ title: "Capcom 公布新作", bodyText: `Capcom 今日公布新作《怪物猎人》情报。${BODY}` });
   const args = baseArgs(payload, {
-    tags: ["发售", "Capcom", "PC"], platforms: ["pc"], topics: ["折扣"], subjects: ["Capcom"],
-    category: "releases", subtype: "发售",
+    platforms: ["pc"], topics: ["折扣"], subjects: ["Capcom"],
+    subtype: "发售",
   });
   const r = validateSubmission(payload, args);
   assert.equal(r.ok, true, JSON.stringify(r.errors));
+  assert.equal(r.normalized!.category, "releases");
   assert.equal(r.normalized!.subtype, "游戏发售");
   assert.deepEqual(r.normalized!.subjects, ["capcom"]);
   assert.deepEqual(r.normalized!.platforms, ["PC"]);
@@ -287,10 +550,9 @@ test("validation normalises taxonomy synonyms, derives tags and checks subjects 
   const fabricated = validateSubmission(payload, baseArgs(payload, { subjects: ["ea"] }));
   assert.ok(hasError(fabricated.errors, "subjects[0]", "entity_not_in_source"));
 
-  const mismatch = validateSubmission(payload, baseArgs(payload, { category: "releases", subtype: "评测实测" }));
-  assert.equal(mismatch.ok, true);
-  assert.equal(mismatch.normalized!.category, "reviews");
-  assert.ok(mismatch.warnings.some((w) => w.includes("强细分标签")));
+  const review = validateSubmission(payload, baseArgs(payload, { subtype: "评测实测" }));
+  assert.equal(review.ok, true);
+  assert.equal(review.normalized!.category, "reviews");
 });
 
 test("validation number equivalence rejects a new value with the material's number candidates", () => {
@@ -354,7 +616,7 @@ test("identity validation is per field and does not mix Chinese and English", ()
   assert.equal(epic.ok, true, JSON.stringify(epic.errors));
 });
 
-test("quote grounding requires verbatim excerpts; occurredAt must be an explicit material date", () => {
+test("quote grounding requires verbatim excerpts; occurredAt allows plausible inference and rejects impossible dates", () => {
   const payload = payloadOf();
   const badQuote = validateSubmission(payload, baseArgs(payload, {
     fact: {
@@ -366,17 +628,47 @@ test("quote grounding requires verbatim excerpts; occurredAt must be an explicit
   assert.ok(hasError(badQuote.errors, "fact.conditions[0].quote", "quote_not_found"));
   assert.equal(badQuote.ok, false, "quotes are rejected, not silently dropped");
 
+  // Plausible occurredAt cases (publishedAt = 2026-12-23T01:00:00Z = 2026-12-23 09:00 Beijing).
   const noDate = payloadOf({ bodyText: "星海远征今日公布发售日期。" });
-  const dateConflict = validateSubmission(noDate, baseArgs(noDate, {
-    fact: { ...baseArgs(noDate).fact, occurredAt: "2026-12-23", evidence: "星海远征今日公布发售日期", conditions: [] },
+  for (const okDate of ["2026-12-23", "2026-12-22", "2026-12-24", "2026-12-17", null]) {
+    const res = validateSubmission(noDate, baseArgs(noDate, {
+      fact: { ...baseArgs(noDate).fact, occurredAt: okDate, evidence: "星海远征今日公布发售日期", conditions: [] },
+      titleZh: "星海远征公布发售日期", summaryZh: "星海远征今日公布发售日期。",
+    }));
+    assert.equal(res.errors.some((e) => e.field === "fact.occurredAt"), false, `occurredAt=${okDate} should pass: ${JSON.stringify(res.errors)}`);
+  }
+
+  // Cross-year relative date (within 14 days of Jan 3 publish date) passes without explicit 2025.
+  const janPayload = payloadOf({ publishedAt: new Date("2026-01-03T01:00:00Z"), bodyText: "星海远征上周公布新消息。" });
+  const crossYear = validateSubmission(janPayload, baseArgs(janPayload, {
+    fact: { ...baseArgs(janPayload).fact, occurredAt: "2025-12-30", evidence: "星海远征上周公布新消息", conditions: [] },
+    titleZh: "星海远征公布新消息", summaryZh: "星海远征上周公布新消息。",
+  }));
+  assert.equal(crossYear.errors.some((e) => e.field === "fact.occurredAt"), false);
+
+  // Historical year WITH material basis passes; WITHOUT material basis fails.
+  const histWithBasis = payloadOf({ bodyText: "星海远征曾在 2024 年开启测试。" });
+  const histOk = validateSubmission(histWithBasis, baseArgs(histWithBasis, {
+    fact: { ...baseArgs(histWithBasis).fact, occurredAt: "2024-06-15", evidence: "星海远征曾在 2024 年开启测试", conditions: [] },
+    titleZh: "星海远征开启测试", summaryZh: "星海远征曾在 2024 年开启测试。",
+  }));
+  assert.equal(histOk.errors.some((e) => e.field === "fact.occurredAt"), false);
+
+  const histNoBasis = validateSubmission(noDate, baseArgs(noDate, {
+    fact: { ...baseArgs(noDate).fact, occurredAt: "2024-06-15", evidence: "星海远征今日公布发售日期", conditions: [] },
     titleZh: "星海远征公布发售日期", summaryZh: "星海远征今日公布发售日期。",
   }));
-  assert.ok(hasError(dateConflict.errors, "fact.occurredAt", "invalid_date"), "publication time must not stand in for occurredAt");
+  assert.ok(hasError(histNoBasis.errors, "fact.occurredAt", "invalid_date"));
 
+  // Future dates (> publishedDay + 1) and invalid formats/calendar days are rejected.
   const badFormat = validateSubmission(payload, baseArgs(payload, { fact: { ...baseArgs(payload).fact, occurredAt: "2026/03/05" } }));
   assert.ok(hasError(badFormat.errors, "fact.occurredAt", "invalid_date"));
-  const future = validateSubmission(payload, baseArgs(payload, { fact: { ...baseArgs(payload).fact, occurredAt: "2026-12-24" } }));
-  assert.ok(hasError(future.errors, "fact.occurredAt", "invalid_date"), "future date is not an occurrence date");
+  const badCal = validateSubmission(payload, baseArgs(payload, { fact: { ...baseArgs(payload).fact, occurredAt: "2026-02-30" } }));
+  assert.ok(hasError(badCal.errors, "fact.occurredAt", "invalid_date"));
+  const future2 = validateSubmission(payload, baseArgs(payload, { fact: { ...baseArgs(payload).fact, occurredAt: "2026-12-25" } }));
+  assert.ok(hasError(future2.errors, "fact.occurredAt", "invalid_date"), "+2 days is future");
+  const futureYear = validateSubmission(payload, baseArgs(payload, { fact: { ...baseArgs(payload).fact, occurredAt: "2027-03-01" } }));
+  assert.ok(hasError(futureYear.errors, "fact.occurredAt", "invalid_date"));
 
   const composite = validateSubmission(payload, baseArgs(payload, { scope: "composite", fact: baseArgs(payload).fact }));
   assert.ok(hasError(composite.errors, "fact", "scope_fact_conflict"));

@@ -149,7 +149,7 @@ export function buildHarnessPayload(a: AnalyzeInputArticle): HarnessArticlePaylo
     title: collapseWhitespace(a.title),
     publishedAt: published.publishedAt,
     publishedAtText: published.publishedAtText,
-    publishedAtNote: "来源发布时间（仅供判断时效，不是事件发生日，不可当作 occurredAt）",
+    publishedAtNote: "来源发布时间（北京时间；正文有显式/缺年日期、相对时间或随文生效的官方公告/发售/限免时，可据此推算 fact.occurredAt；纯未来预定日不算发生日，无明确时间点的纯评测/盘点留空 null）",
     publicationTime: a.publicationTime ?? null,
     source: { name: a.source.name, kind: a.source.kind, firstParty: a.source.firstParty },
     author: a.xPost?.authorName ? String(a.xPost.authorName) : a.author,

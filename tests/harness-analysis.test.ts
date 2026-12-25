@@ -155,17 +155,32 @@ const offlineNow = () => OFFLINE_CLOCK;
 
 function validArgs(articleId: string, revision: number, overrides: Record<string, unknown> = {}) {
   return {
-    articleId, revision, attentionScore: 88, itemType: "game_release", category: "releases", subtype: "新作公布",
-    platforms: ["PC", "主机"], topics: ["跨平台"], tags: ["新作公布"], subjects: [], scope: "single",
+    articleId,
+    revision,
+    scope: "single",
     fact: {
-      title: "星海远征公布发售日期", titleEn: "Star Voyage announces release date", subject: "星海远征", action: "公布",
-      object: "发售日期", occurredAt: "2026-03-05", evidence: "星海远征今日公布发售日期",
+      title: "星海远征公布发售日期",
+      titleEn: "Star Voyage announces release date",
+      subject: "星海远征",
+      action: "公布",
+      object: "发售日期",
+      occurredAt: "2026-03-05",
+      evidence: "星海远征今日公布发售日期",
       conditions: [{ quote: "将于 2026 年 3 月 5 日发售" }],
     },
-    authorRole: "observer", titleZh: "星海远征公布发售日期", titleEn: "Star Voyage announces release date",
+    itemType: "game_release",
+    subtype: "新作公布",
+    dimensions: { sig: 9, nov: 9, cred: 9, reson: 8, act: 9 },
+    platforms: ["PC", "主机"],
+    topics: ["跨平台"],
+    subjects: [],
+    authorRole: "observer",
+    titleZh: "星海远征公布发售日期",
     summaryZh: "星海远征今日公布发售日期，将于 2026 年 3 月 5 日发售，售价约 3 万日元。",
+    reasonZh: "发售日期明确，适合关注新作的玩家。",
+    titleEn: "Star Voyage announces release date",
     summaryEn: "Star Voyage will launch on March 5, 2026 for about 30,000 yen.",
-    reasonZh: "发售日期明确，适合关注新作的玩家。", reasonEn: "A confirmed release date useful for players following the game.",
+    reasonEn: "A confirmed release date useful for players following the game.",
     ...overrides,
   };
 }
@@ -234,7 +249,7 @@ test("harness native tools: per-request thinking disabled, receipts/usage, commi
     articleIds: [id], limit: 5, checkpoint: checkpointFile("native"), model: "default",
   }, { now: offlineNow });
   assert.equal(report.stopReason, "queue_empty");
-  assert.deepEqual(report.counts, { processed: 1, skipped: 0, failed: 0, blocked: 0, filtered: 0, repairs: 0 });
+  assert.deepEqual(report.counts, { processed: 1, skipped: 0, failed: 0, blocked: 0, filtered: 0, repairs: 0, borderlineRescores: 0 });
   assert.equal(report.turns.length, 3, "next_articles, submit_analysis, finish");
   assert.equal(hits() - before, 3);
 
@@ -265,6 +280,8 @@ test("harness native tools: per-request thinking disabled, receipts/usage, commi
   assert.equal(r.output.harness.protocol, "native");
   assert.equal(r.output.harness.repairsUsed, 0);
   assert.equal(r.output.harness.promptVersion, HARNESS_PROMPT_VERSION);
+  assert.deepEqual(r.output.harness.dimensions, { sig: 9, nov: 9, cred: 9, reson: 8, act: 9 });
+  assert.deepEqual(r.output.scores, [88]);
   assert.ok(r.tags.includes("新作公布"));
   assert.ok(r.receipt_ids.length >= 1);
   const [receipt] = await sql<{ id: number; purpose: string; subject: string; status: string; model: string; usage: Record<string, any>; request: Record<string, any>; latency: number | null }[]>`
@@ -293,6 +310,12 @@ test("harness native tools: per-request thinking disabled, receipts/usage, commi
   assert.equal(report.usage.rawTokens, 3300);
   assert.equal(report.usage.reasoningTokens, 0);
   assert.ok(report.usage.cacheHitRate > 0.5);
+  assert.equal(report.usage.fixedPrefixCacheHitRate, 0.9);
+  assert.equal(report.usage.firstPassAccepted, 1);
+  assert.equal(report.usage.firstPassRate, 1);
+  assert.equal(report.usage.borderlineRescores, 0);
+  assert.equal(report.usage.rawTokensPerArticle, 3300);
+  assert.equal(report.usage.rawTokensPerProcessed, 3300);
   assert.ok(report.usage.estimatedCostCny > 0);
   assert.ok(report.usage.latencyMs.p50 !== null && report.usage.latencyMs.p95 !== null);
   assert.deepEqual(report.turns.map((t) => t.finishReason), ["tool_calls", "tool_calls", "tool_calls"]);
@@ -827,4 +850,104 @@ test("chatTurn receipt identity includes merged per-call extra and preserves usa
   assert.deepEqual(requests[1]!.body.thinking, { type: "enabled" });
   assert.equal(requests[1]!.body.reasoning_effort, "low");
   assert.equal(requests[1]!.body.max_tokens, 8096, "legacy call still adds reasoningTokens headroom");
+});
+
+test("harness borderline rescore: triggers within ±6 using cached base prefix, averages floor, records receipts & skips outside band", async () => {
+  const borderId = await makeArticle("borderline-hit");
+  // game_release weights [3,2,2,2,1]: first {6,6,6,7,6} = 18+12+12+14+6 = 62 (|62-60|=2 <= 6).
+  // rescore {7,6,6,7,6} = 21+12+12+14+6 = 65 -> floor((62+65)/2) = 63 >= 60 (selected).
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision, { dimensions: { sig: 6, nov: 6, cred: 6, reson: 7, act: 6 } }),
+    custom: ({ turn, lastToolName, toolResult, messages }) => {
+      const last = messages[messages.length - 1];
+      const lastText = typeof last?.content === "string" ? last.content : "";
+      if (lastToolName === "submit_rescore" && toolResult?.ok) {
+        return { tool: "finish", arguments: { reason: "queue_empty" } };
+      }
+      if (last?.role === "user" && lastText.includes("submit_rescore")) {
+        assert.equal(messages.some((m) => m.role === "tool" && JSON.stringify(m.content).includes("accepted")), false, "rescore reuses base prefix without first submit");
+        return {
+          tool: "submit_rescore",
+          arguments: { articleId: borderId, revision: meta.get(borderId)!.revision, dimensions: { sig: 7, nov: 6, cred: 6, reson: 7, act: 6 } },
+        };
+      }
+      void turn;
+      return undefined;
+    },
+  });
+  const report = await runHarness({ articleIds: [borderId], limit: 5, checkpoint: checkpointFile("borderline-hit"), model: "default" }, { now: offlineNow });
+  assert.equal(report.counts.processed, 1);
+  assert.equal(report.counts.borderlineRescores, 1);
+  assert.equal(report.usage.borderlineRescores, 1);
+  assert.equal(report.turns.length, 4, "next_articles, submit_analysis, submit_rescore, finish");
+  const rescoreReq = requests[2]!.body;
+  assert.equal(rescoreReq.max_tokens, 512);
+  assert.equal(rescoreReq.messages[0].content, HARNESS_SYSTEM);
+  assert.match(report.turns[2]!.subject, /:harness:rescore$/);
+
+  const r = await row(borderId);
+  assert.equal(Number(r.score), 63);
+  assert.equal(r.selected, true);
+  assert.deepEqual(r.output.scores, [62, 65]);
+  assert.equal(r.output.harness.borderlineRescore.firstScore, 62);
+  assert.equal(r.output.harness.borderlineRescore.secondScore, 65);
+  assert.equal(r.output.harness.borderlineRescore.finalScore, 63);
+  assert.equal(r.receipt_ids.length, 2, "initial submit and rescore receipts are both linked");
+
+  // Graceful fallback when rescore fails twice: commits with single score instead of losing the article.
+  const fbId = await makeArticle("borderline-fallback");
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision, { dimensions: { sig: 6, nov: 6, cred: 6, reson: 7, act: 6 } }),
+    custom: ({ messages }) => {
+      const last = messages[messages.length - 1];
+      const lastText = typeof last?.content === "string" ? last.content : "";
+      if (last?.role === "user" && lastText.includes("submit_rescore")) {
+        return { tool: "submit_rescore", arguments: { articleId: fbId, revision: 1, dimensions: { sig: 99 } } };
+      }
+      if (last?.role === "tool" && lastText.includes("validation_failed") && lastText.includes("dimensions")) {
+        return { tool: "submit_rescore", arguments: { articleId: fbId, revision: 1, dimensions: { sig: 99 } } };
+      }
+      return undefined;
+    },
+  });
+  const fbReport = await runHarness({ articleIds: [fbId], limit: 5, checkpoint: checkpointFile("borderline-fb"), model: "default" }, { now: offlineNow });
+  assert.equal(fbReport.counts.processed, 1);
+  assert.equal(fbReport.counts.borderlineRescores, 0);
+  const fbRow = await row(fbId);
+  assert.equal(Number(fbRow.score), 62);
+  assert.deepEqual(fbRow.output.scores, [62]);
+});
+
+test("harness malformed tool JSON recovery: concise retry hint, resets after success, tracks firstPassRate", async () => {
+  const a = await makeArticle("malformed-1");
+  const b = await makeArticle("malformed-2");
+  let sawFirstMalformed = false;
+  let sawSecondMalformed = false;
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision),
+    custom: ({ lastToolName, toolResult, promptArticle }) => {
+      if (lastToolName === "next_articles" && toolResult?.articles?.[0]?.articleId === a && !sawFirstMalformed) {
+        sawFirstMalformed = true;
+        return { tool: "submit_analysis", arguments: '{"articleId":"' + a + '","titleZh":"未闭合' };
+      }
+      if (promptArticle?.id === b && !sawSecondMalformed) {
+        sawSecondMalformed = true;
+        return { tool: "submit_analysis", arguments: '{"articleId":"' + b + '","titleZh":"再次未闭合' };
+      }
+      if (lastToolName === "submit_analysis" && toolResult?.error === "invalid_arguments") {
+        assert.ok(String(toolResult.hint).includes("转义") || String(toolResult.hint).includes('\\"'), `hint should guide JSON escaping: ${toolResult.hint}`);
+        assert.ok(String(toolResult.hint).includes(promptArticle?.id ?? a) || String(toolResult.message).includes("JSON"));
+      }
+      return undefined;
+    },
+  });
+  const report = await runHarness({ articleIds: [a, b], limit: 5, checkpoint: checkpointFile("malformed"), model: "default" }, { now: offlineNow });
+  assert.equal(report.stopReason, "queue_empty");
+  assert.equal(report.counts.processed, 2, "isolated malformed JSON on two different articles both recover");
+  assert.equal(report.counts.repairs, 0);
+  assert.equal(report.usage.firstPassAccepted, 2);
+  assert.equal(report.usage.firstPassRate, 1);
 });

@@ -1,13 +1,25 @@
-// Persistence for the analysis harness: the same analyses contract and publication/grouping path as
-// the existing pipeline, with the harness promptVersion and per-turn receipt ids. Failed articles write
-// no partial analysis; skipped articles record a reason without reader copy.
+// Persistence for the v2 analysis harness: preserves the analyses contract and publication/grouping
+// path without modifying analyze.ts (SCORE_CALLS=1). For borderline two-score evaluations, passes the
+// floored mean to normalizeAnalysis() while storing both raw scores, five-dimension audit data,
+// borderline rescore metadata, Tier-2 number warnings, and fallback truncation markers in analyses.output.
 import { sql } from "../../db.ts";
 import { publishArticle } from "../../publication/publish.ts";
 import { enqueue, QUEUES } from "../../jobs/queue.ts";
 import { groupingPriority, needsGrouping } from "../../jobs/content.ts";
 import { ANALYZE_PROMPT_VERSION, commitAnalysisRecord, normalizeAnalysis, type AnalysisRun } from "../analyze.ts";
 import { HARNESS_PROMPT_VERSION } from "./tools.ts";
+import { aggregateBorderlineScores, type HarnessDimensions } from "./scoring.ts";
 import type { HarnessNormalizedAnalysis } from "./validate.ts";
+
+export interface BorderlineRescoreRecord {
+  firstScore: number;
+  secondScore: number;
+  finalScore: number;
+  threshold: number;
+  secondDimensions: HarnessDimensions;
+  receiptId: number;
+  reused: boolean;
+}
 
 export interface CommitHarnessInput {
   articleId: string;
@@ -23,9 +35,11 @@ export interface CommitHarnessInput {
   /** Actual article source/backfill state, used by needsGrouping and grouping priority. */
   participationMode: string;
   historical: boolean;
+  scoreValues?: number[];
+  borderlineRescore?: BorderlineRescoreRecord;
 }
 
-function harnessRun(input: CommitHarnessInput, receiptIds: number[]): AnalysisRun {
+function harnessRun(input: CommitHarnessInput, receiptIds: number[], finalScore: number): AnalysisRun {
   const n = input.normalized;
   const writing: NonNullable<AnalysisRun["writing"]> = {
     kind: "understand",
@@ -46,7 +60,7 @@ function harnessRun(input: CommitHarnessInput, receiptIds: number[]): AnalysisRu
   return {
     prefilter: { label: input.prefilter.label, reason: input.prefilter.reason, model: null, receiptId: null, reused: true },
     scores: input.threshold === null ? null : {
-      model: input.model, threshold: input.threshold, values: [n.attentionScore], receiptIds, reused: input.reused,
+      model: input.model, threshold: input.threshold, values: [finalScore], receiptIds, reused: input.reused,
     },
     writing,
     structure: {
@@ -65,21 +79,36 @@ function harnessRun(input: CommitHarnessInput, receiptIds: number[]): AnalysisRu
 /** Commits a validated harness analysis, then publishes and queues grouping like content.analyze. */
 export async function commitHarnessAnalysis(input: CommitHarnessInput): Promise<{ analysisId: number; stale: boolean; output: ReturnType<typeof normalizeAnalysis> }> {
   const receiptIds = [...new Set(input.receiptIds)];
-  const run = harnessRun(input, receiptIds);
+  const n = input.normalized;
+  const scoreValues = input.scoreValues?.length ? input.scoreValues : [n.attentionScore];
+  const finalScore = scoreValues.length >= 2 ? aggregateBorderlineScores(scoreValues[0]!, scoreValues[1]!) : scoreValues[0]!;
+  const run = harnessRun(input, receiptIds, finalScore);
   const out = normalizeAnalysis(run);
   const w = run.writing!;
+  const storedScores = input.threshold === null ? null : scoreValues;
   const detail: Record<string, unknown> = {
     prefilter: run.prefilter && { label: run.prefilter.label, reason: run.prefilter.reason },
-    scores: out.scores, scoreModel: out.scoreModel, threshold: out.threshold,
-    writer: w.kind, writerModel: w.model, itemType: w.itemType ?? null, authorRole: w.authorRole ?? null,
+    scores: storedScores,
+    scoreModel: out.scoreModel,
+    threshold: out.threshold,
+    writer: w.kind,
+    writerModel: w.model,
+    itemType: w.itemType ?? null,
+    authorRole: w.authorRole ?? null,
     ...(w.identityGuard?.outcome === "fallback" ? { identityGuard: w.identityGuard } : {}),
-    ...(input.normalized.translationFallback ? { translationFallback: input.normalized.translationFallback } : {}),
-    scope: out.scope, fact: out.fact,
+    ...(n.translationFallback ? { translationFallback: n.translationFallback } : {}),
+    scope: out.scope,
+    fact: out.fact,
     harness: {
       promptVersion: HARNESS_PROMPT_VERSION,
       protocol: input.protocol,
       repairsUsed: input.repairsUsed,
-      warnings: input.normalized.warnings,
+      warnings: n.warnings,
+      dimensions: n.dimensions,
+      scoreWeights: n.scoreWeights,
+      ...(input.borderlineRescore ? { borderlineRescore: input.borderlineRescore } : {}),
+      ...(n.numberWarnings?.length ? { numberWarnings: n.numberWarnings } : {}),
+      ...(n.lengthTruncated?.length ? { lengthTruncated: n.lengthTruncated } : {}),
     },
   };
   const committed = await commitAnalysisRecord({
@@ -92,10 +121,22 @@ export async function commitHarnessAnalysis(input: CommitHarnessInput): Promise<
     model: input.model,
     promptVersionUsed: HARNESS_PROMPT_VERSION,
   });
-  if (input.normalized.translationFallback) {
+  if (n.translationFallback) {
     console.error(JSON.stringify({
       level: "warn", msg: "harness analysis translation fallback", articleId: input.articleId, revision: input.revision,
-      fields: input.normalized.translationFallback.fields, reason: input.normalized.translationFallback.reason,
+      fields: n.translationFallback.fields, reason: n.translationFallback.reason,
+    }));
+  }
+  if (n.numberWarnings?.length) {
+    console.warn(JSON.stringify({
+      level: "warn", msg: "harness number tier2 soft warning", articleId: input.articleId, revision: input.revision,
+      warnings: n.numberWarnings,
+    }));
+  }
+  if (n.lengthTruncated?.length) {
+    console.warn(JSON.stringify({
+      level: "warn", msg: "harness length safe truncation fallback", articleId: input.articleId, revision: input.revision,
+      truncated: n.lengthTruncated,
     }));
   }
   if (!committed.stale) {
@@ -106,7 +147,7 @@ export async function commitHarnessAnalysis(input: CommitHarnessInput): Promise<
     await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
               WHERE id = ${input.articleId} AND revision = ${input.revision}`;
   }
-  return { analysisId: committed.analysisId, stale: committed.stale, output: out };
+  return { analysisId: committed.analysisId, stale: committed.stale, output: { ...out, scores: storedScores } };
 }
 
 /** Records a provider content-filter block: no reader copy, article blocked and withdrawn like contentBlocked. */

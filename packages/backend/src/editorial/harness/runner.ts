@@ -21,13 +21,16 @@ import {
   buildHarnessPayload, payloadMaterialText, type HarnessArticlePayload,
 } from "./input.ts";
 import { HARNESS_PROMPT_VERSION, HARNESS_SYSTEM, HARNESS_TOOLS, jsonProtocolSystem } from "./tools.ts";
-import { validateSubmission, type FieldError } from "./validate.ts";
-import { commitHarnessAnalysis, commitHarnessBlock, commitHarnessContentBlocked, markHarnessArticleFailed, markHarnessArticleSkipped } from "./commit.ts";
+import { validateSubmission, type FieldError, type HarnessNormalizedAnalysis, type LengthTruncation, type NumberWarning } from "./validate.ts";
+import { aggregateBorderlineScores, computeAttentionScore, isBorderlineScore, validateDimensionsObject } from "./scoring.ts";
+import { commitHarnessAnalysis, commitHarnessBlock, commitHarnessContentBlocked, markHarnessArticleFailed, markHarnessArticleSkipped, type BorderlineRescoreRecord } from "./commit.ts";
 
 export type HarnessProtocol = "native" | "json";
 
 export const HARNESS_REQUEST_EXTRA = { thinking: { type: "disabled" }, reasoning_effort: "none" } as const;
 export const HARNESS_MAX_TOKENS = 4096;
+// chatTurn enforces a 512 minimum floor; submit_rescore only emits { articleId, revision, dimensions } (<100 tokens, thinking disabled).
+export const HARNESS_RESCORE_MAX_TOKENS = 512;
 export const HARNESS_MAX_REPAIRS = 2;
 export const HARNESS_PROTOCOL_JSON_SYSTEM = jsonProtocolSystem();
 
@@ -135,6 +138,11 @@ export interface HarnessArticleRecord {
   receiptIds?: number[];
   warnings?: string[];
   translationFallback?: { fields: string[]; reason: string };
+  numberWarnings?: NumberWarning[];
+  lengthTruncated?: LengthTruncation[];
+  scores?: number[];
+  finalScore?: number | null;
+  borderlineRescored?: boolean;
   errors?: FieldError[];
   stale?: boolean;
 }
@@ -176,6 +184,12 @@ export interface HarnessUsageSummary {
   peakCalls: number;
   offPeakCalls: number;
   cacheHitRate: number;
+  fixedPrefixCacheHitRate: number;
+  firstPassAccepted: number;
+  firstPassRate: number;
+  borderlineRescores: number;
+  rawTokensPerArticle: number | null;
+  rawTokensPerProcessed: number | null;
   latencyMs: { p50: number | null; p95: number | null };
 }
 
@@ -186,6 +200,7 @@ export interface HarnessCounts {
   blocked: number;
   filtered: number;
   repairs: number;
+  borderlineRescores: number;
 }
 
 export interface HarnessRunReport {
@@ -248,6 +263,12 @@ export function defaultCheckpointPath(): string {
   return path.join(config.dataDir, "harness-editor-checkpoint.json");
 }
 
+interface PendingRescore {
+  normalized: HarnessNormalizedAnalysis;
+  repairsUsed: number;
+  attempts: number;
+}
+
 interface ActiveArticle {
   input: AnalyzeInputArticle;
   payload: HarnessArticlePayload;
@@ -259,6 +280,8 @@ interface ActiveArticle {
   turnCount: number;
   receiptIds: number[];
   reused: boolean;
+  baseMessages: ChatMessage[] | null;
+  pendingRescore: PendingRescore | null;
 }
 
 interface CandidateMeta {
@@ -367,6 +390,17 @@ function finishPrompt(counts: HarnessCounts, remaining: number): string {
   return `队列中没有更多可分析文章（剩余 ${remaining} 篇）。请调用 finish 结束本次运行。进度：已处理 ${counts.processed} 篇，跳过 ${counts.skipped} 篇，失败 ${counts.failed} 篇。`;
 }
 
+function borderlineRescorePrompt(payload: HarnessArticlePayload): string {
+  return [
+    `请对当前文章（articleId=${payload.articleId}，revision=${payload.revision}）做一次独立的轻量五维复评。`,
+    "不要重写标题、摘要或事实；只调用 submit_rescore，严格依据材料证据独立给出 sig、nov、cred、reson、act 五个 0–10 整数分。",
+  ].join("\n");
+}
+
+function snapshotMessages(messages: ChatMessage[]): ChatMessage[] {
+  return messages.map((m) => (m.tool_calls ? { ...m, tool_calls: m.tool_calls.map((c) => ({ ...c, function: { ...c.function } })) } : { ...m }));
+}
+
 /** Runs the analysis-stage harness over the editorial queue. */
 export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessDeps = {}): Promise<HarnessRunReport> {
   const nowMs = deps.now ?? Date.now;
@@ -379,7 +413,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   const checkpointPath = options.checkpoint ?? defaultCheckpointPath();
   const runId = randomUUID();
   const startedAt = new Date(nowMs()).toISOString();
-  const counts: HarnessCounts = { processed: 0, skipped: 0, failed: 0, blocked: 0, filtered: 0, repairs: 0 };
+  const counts: HarnessCounts = { processed: 0, skipped: 0, failed: 0, blocked: 0, filtered: 0, repairs: 0, borderlineRescores: 0 };
   const articles: HarnessArticleRecord[] = [];
   const turns: HarnessTurnRecord[] = [];
   const errors: Array<{ kind: string; signature?: string; message: string }> = [];
@@ -495,8 +529,13 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   let turnCount = 0;
   const maxTurns = Math.max(4, options.maxTurns ?? (limit * 8 + 20));
   const errorCounts = new Map<string, number>();
+  const consecutiveMalformedByTool = new Map<string, number>();
   const latencySamples: number[] = [];
-  const totals = { calls: 0, reusedCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, reasoningTokens: 0, estimatedCostCny: 0, peakCalls: 0, offPeakCalls: 0 };
+  const totals = {
+    calls: 0, reusedCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, reasoningTokens: 0,
+    estimatedCostCny: 0, peakCalls: 0, offPeakCalls: 0,
+    postFirstPromptTokens: 0, postFirstCachedTokens: 0, firstPassAccepted: 0,
+  };
   const remainingInQueue = () => queueIds.length + reserved.length;
 
   const rawTotal = () => totals.promptTokens + totals.completionTokens;
@@ -553,6 +592,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   const makeActive = (input: AnalyzeInputArticle, prefilter: { label: "PASS" | "UNKNOWN"; reason: string }, participationMode: string, historical: boolean): ActiveArticle => ({
     input, payload: buildHarnessPayload(input), prefilter, threshold: selectionThreshold(input.source),
     participationMode, historical, submitAttempts: 0, turnCount: 0, receiptIds: [], reused: true,
+    baseMessages: null, pendingRescore: null,
   });
 
   const historicalOf = (meta: CandidateMeta) => isHistorical({ backfill: meta.backfill, published_at: meta.publishedAt, discovered_at: meta.discoveredAt });
@@ -671,8 +711,12 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
 
   const resetMessages = (reset: { nextArticle?: HarnessArticlePayload; noMore?: boolean }) => {
     messages = fixedMessages();
-    if (reset.nextArticle) messages.push({ role: "user", content: nextArticlePrompt(reset.nextArticle, counts, remainingInQueue()) });
-    else messages.push({ role: "user", content: finishPrompt(counts, remainingInQueue()) });
+    if (reset.nextArticle) {
+      messages.push({ role: "user", content: nextArticlePrompt(reset.nextArticle, counts, remainingInQueue()) });
+      if (active) active.baseMessages = snapshotMessages(messages);
+    } else {
+      messages.push({ role: "user", content: finishPrompt(counts, remainingInQueue()) });
+    }
   };
 
   const callWithStopLoss = async (turnOpts: ChatTurnOptions): Promise<ChatTurnResult> => {
@@ -707,6 +751,10 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       totals.reasoningTokens += usage.reasoningTokens;
       totals.estimatedCostCny += cost;
       if (peak) totals.peakCalls += 1; else totals.offPeakCalls += 1;
+      if (record.turn >= 2) {
+        totals.postFirstPromptTokens += usage.promptTokens;
+        totals.postFirstCachedTokens += usage.cachedTokens;
+      }
       latencySamples.push(result.latencyMs);
     } else {
       totals.reusedCalls += 1;
@@ -735,6 +783,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   const usageSummary = (): HarnessUsageSummary => {
     const promptTokens = totals.promptTokens;
     const rawTokens = promptTokens + totals.completionTokens;
+    const evaluated = counts.processed + counts.failed;
     return {
       calls: totals.calls,
       reusedCalls: totals.reusedCalls,
@@ -748,7 +797,72 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       peakCalls: totals.peakCalls,
       offPeakCalls: totals.offPeakCalls,
       cacheHitRate: promptTokens > 0 ? totals.cachedTokens / promptTokens : 0,
+      fixedPrefixCacheHitRate: totals.postFirstPromptTokens > 0 ? totals.postFirstCachedTokens / totals.postFirstPromptTokens : 0,
+      firstPassAccepted: totals.firstPassAccepted,
+      firstPassRate: evaluated > 0 ? totals.firstPassAccepted / evaluated : 0,
+      borderlineRescores: counts.borderlineRescores,
+      rawTokensPerArticle: handled > 0 ? rawTokens / handled : null,
+      rawTokensPerProcessed: counts.processed > 0 ? rawTokens / counts.processed : null,
       latencyMs: { p50: percentile(latencySamples, 50), p95: percentile(latencySamples, 95) },
+    };
+  };
+
+  const commitActive = async (
+    target: ActiveArticle,
+    normalized: HarnessNormalizedAnalysis,
+    repairsUsed: number,
+    scoreValues?: number[],
+    borderlineRescore?: BorderlineRescoreRecord,
+  ) => {
+    const receiptIds = target.receiptIds.filter((id) => id > 0);
+    const committed = await commitHarnessAnalysis({
+      articleId: target.input.id,
+      revision: target.input.revision,
+      normalized,
+      prefilter: target.prefilter,
+      threshold: target.threshold,
+      model,
+      receiptIds,
+      reused: target.reused,
+      protocol,
+      repairsUsed,
+      participationMode: target.participationMode,
+      historical: target.historical,
+      ...(scoreValues ? { scoreValues } : {}),
+      ...(borderlineRescore ? { borderlineRescore } : {}),
+    });
+    const scores = scoreValues?.length ? scoreValues : [normalized.attentionScore];
+    const finalScore = scores.length >= 2 ? aggregateBorderlineScores(scores[0]!, scores[1]!) : scores[0]!;
+    if (repairsUsed === 0) totals.firstPassAccepted += 1;
+    const fallback = normalized.translationFallback;
+    recordHandled(target.input, "processed", {
+      repairsUsed,
+      receiptIds,
+      warnings: normalized.warnings,
+      ...(fallback ? { translationFallback: fallback } : {}),
+      ...(normalized.numberWarnings?.length ? { numberWarnings: normalized.numberWarnings } : {}),
+      ...(normalized.lengthTruncated?.length ? { lengthTruncated: normalized.lengthTruncated } : {}),
+      scores,
+      finalScore: target.threshold === null ? null : finalScore,
+      borderlineRescored: Boolean(borderlineRescore),
+      ...(committed.stale ? { stale: true } : {}),
+    });
+    target.pendingRescore = null;
+    const reset = await afterArticleCompleted();
+    return {
+      result: {
+        ok: true,
+        articleId: target.input.id,
+        accepted: true,
+        normalized: { category: normalized.category, subtype: normalized.subtype, tags: normalized.tags, subjects: normalized.subjects, score: finalScore },
+        warnings: normalized.warnings,
+        repairsUsed,
+        ...(fallback ? { translationFallback: fallback } : {}),
+        ...(borderlineRescore ? { borderlineRescore: { firstScore: borderlineRescore.firstScore, secondScore: borderlineRescore.secondScore, finalScore: borderlineRescore.finalScore } } : {}),
+        ...(reset.nextArticle ? { nextArticle: reset.nextArticle } : {}),
+        ...(reset.noMore ? { noMoreArticles: true } : {}),
+      },
+      reset,
     };
   };
 
@@ -756,20 +870,46 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
     ok: true, reason, ...(note ? { note } : {}), counts: { ...counts }, usage: usageSummary(),
   });
 
-  const executeTool = async (call: ParsedToolCall): Promise<{
+  const executeTool = async (call: ParsedToolCall, rescoreMeta?: { receiptId: number; reused: boolean }): Promise<{
     result: Record<string, unknown>;
     reset?: { nextArticle?: HarnessArticlePayload; noMore?: boolean; stop?: string };
+    rescore?: boolean;
+    snapshotBase?: boolean;
     finished?: { reason: string; note?: string };
     validation?: { tool: string; ok: boolean; error?: string; errorCodes?: string[]; repairsLeft?: number };
   }> => {
     const parsedArgs = parseToolArguments(call.argumentsRaw);
     if (!parsedArgs.ok) {
-      const count = bumpError(`invalid_arguments:${call.name}`, "invalid_arguments", parsedArgs.message);
-      const result = { ok: false, error: "invalid_arguments", message: parsedArgs.message, hint: "工具参数必须是合法 JSON 对象；检查引号与转义后重新调用。" };
-      if (count >= 2) { stopReason = "same_error_twice"; stopMessage = `工具参数连续无效：${call.name}`; }
+      if (active?.pendingRescore) {
+        const pending = active.pendingRescore;
+        console.warn(JSON.stringify({ level: "warn", msg: "harness rescore malformed args fallback", articleId: active.input.id, revision: active.input.revision }));
+        const committed = await commitActive(active, pending.normalized, pending.repairsUsed);
+        return { ...committed, validation: { tool: call.name, ok: false, error: "rescore_fallback" } };
+      }
+      const consecutive = (consecutiveMalformedByTool.get(call.name) ?? 0) + 1;
+      consecutiveMalformedByTool.set(call.name, consecutive);
+      errors.push({ kind: "invalid_arguments", signature: `invalid_arguments:${call.name}`, message: parsedArgs.message });
+      const targetHint = active ? `（articleId=${active.payload.articleId}，revision=${active.payload.revision}）` : "";
+      const result = {
+        ok: false,
+        error: "invalid_arguments",
+        retryable: true,
+        message: parsedArgs.message,
+        hint: `请重新调用 ${call.name}${targetHint} 并传入一个完整合法的 JSON 对象；注意转义文本中的英文引号（\\"）和换行（\\n），避免输出截断。`,
+      };
+      if (consecutive >= 2) { stopReason = "same_error_twice"; stopMessage = `工具参数连续无效：${call.name}`; }
       return { result, validation: { tool: call.name, ok: false, error: "invalid_arguments" } };
     }
+    consecutiveMalformedByTool.set(call.name, 0);
     const args = parsedArgs.args;
+
+    if (active?.pendingRescore && call.name !== "submit_rescore") {
+      const pending = active.pendingRescore;
+      console.warn(JSON.stringify({ level: "warn", msg: "harness rescore unexpected tool fallback", articleId: active.input.id, tool: call.name }));
+      const committed = await commitActive(active, pending.normalized, pending.repairsUsed);
+      return { ...committed, validation: { tool: call.name, ok: false, error: "rescore_fallback" } };
+    }
+
     if (call.name === "next_articles") {
       for (const key of Object.keys(args)) if (key !== "limit") return { result: { ok: false, error: "validation_failed", retryable: true, errors: [{ field: key, code: "schema_invalid", message: `next_articles 不认识的参数 ${key}`, hint: "next_articles 只接受 limit（1–3）。" }] } };
       const rawLimit = args.limit ?? 1;
@@ -795,10 +935,59 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       }
       active = batch[0]!;
       if (batch.length > 1) reserved.push(...batch.slice(1));
-      return { result: { ok: true, remaining: remainingInQueue(), articles: batch.map((a) => a.payload), activeArticleId: active.payload.articleId } };
+      return {
+        result: { ok: true, remaining: remainingInQueue(), articles: batch.map((a) => a.payload), activeArticleId: active.payload.articleId },
+        snapshotBase: true,
+      };
     }
+
+    if (call.name === "submit_rescore") {
+      if (!active || !active.pendingRescore) {
+        return {
+          result: { ok: false, error: "no_pending_rescore", message: "当前没有等待复评的临界带文章。" },
+          validation: { tool: "submit_rescore", ok: false, error: "no_pending_rescore" },
+        };
+      }
+      const pending = active.pendingRescore;
+      const errList: FieldError[] = [];
+      if (args.articleId !== active.payload.articleId || args.revision !== active.payload.revision) {
+        errList.push({ field: "articleId", code: "wrong_article", message: `复评文章与当前待复评文章不一致：期望 ${active.payload.articleId}@${active.payload.revision}` });
+      }
+      const dimsCheck = validateDimensionsObject(args.dimensions, "dimensions");
+      if (!dimsCheck.ok) errList.push(...dimsCheck.errors);
+      if (errList.length || !dimsCheck.ok) {
+        if (pending.attempts === 0) {
+          pending.attempts += 1;
+          return {
+            result: { ok: false, error: "validation_failed", retryable: true, errors: errList },
+            validation: { tool: "submit_rescore", ok: false, error: "validation_failed", errorCodes: [...new Set(errList.map((e) => e.code))], repairsLeft: 0 },
+          };
+        }
+        console.warn(JSON.stringify({ level: "warn", msg: "harness rescore failed twice fallback", articleId: active.input.id, revision: active.input.revision }));
+        const committed = await commitActive(active, pending.normalized, pending.repairsUsed);
+        return { ...committed, validation: { tool: "submit_rescore", ok: false, error: "rescore_fallback" } };
+      }
+      const firstScore = pending.normalized.attentionScore;
+      const secondScore = computeAttentionScore(pending.normalized.itemType, dimsCheck.dimensions);
+      const finalScore = aggregateBorderlineScores(firstScore, secondScore);
+      counts.borderlineRescores += 1;
+      const borderRecord: BorderlineRescoreRecord = {
+        firstScore,
+        secondScore,
+        finalScore,
+        threshold: active.threshold!,
+        secondDimensions: dimsCheck.dimensions,
+        receiptId: rescoreMeta?.receiptId ?? 0,
+        reused: rescoreMeta?.reused ?? false,
+      };
+      const committed = await commitActive(active, pending.normalized, pending.repairsUsed, [firstScore, secondScore], borderRecord);
+      return { ...committed, validation: { tool: "submit_rescore", ok: true } };
+    }
+
     if (call.name === "submit_analysis") {
       if (!active) return { result: { ok: false, error: "no_active_article", message: "当前没有活动文章，请先调用 next_articles 获取文章。" }, validation: { tool: "submit_analysis", ok: false, error: "no_active_article" } };
+      let acceptedNormalized: HarnessNormalizedAnalysis | null = null;
+      let acceptedRepairs = 0;
       const validation = validateSubmission(active.payload, args);
       if (!validation.ok) {
         active.submitAttempts += 1;
@@ -815,7 +1004,6 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
             validation: { tool: "submit_analysis", ok: false, error: "validation_failed", errorCodes: [...new Set(validation.errors.map((e) => e.code))], repairsLeft },
           };
         }
-        // Repairs exhausted: English fields may be cleared (fallback A); a failed Chinese key field fails the article.
         const finalized = validateSubmission(active.payload, args, { finalizeFallback: true });
         if (!finalized.ok || !finalized.normalized) {
           const summary = `校验失败（自修 ${maxRepairs} 次后仍不通过）：${finalized.errors.slice(0, 4).map((e) => `${e.field}:${e.code}`).join("; ")}`;
@@ -835,56 +1023,26 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
             validation: { tool: "submit_analysis", ok: false, error: "validation_failed", errorCodes: [...new Set(finalized.errors.map((e) => e.code))], repairsLeft: 0 },
           };
         }
-        // Fallback success.
-        const target = active;
-        const receiptIds = target.receiptIds.filter((id) => id > 0);
-        const committed = await commitHarnessAnalysis({
-          articleId: target.input.id, revision: target.input.revision, normalized: finalized.normalized,
-          prefilter: target.prefilter, threshold: target.threshold, model, receiptIds, reused: target.reused,
-          protocol, repairsUsed: maxRepairs, participationMode: target.participationMode, historical: target.historical,
-        });
-        const fallback = finalized.normalized.translationFallback;
-        recordHandled(target.input, "processed", {
-          repairsUsed: maxRepairs, receiptIds, warnings: finalized.normalized.warnings,
-          ...(fallback ? { translationFallback: fallback } : {}), ...(committed.stale ? { stale: true } : {}),
-        });
-        const reset = await afterArticleCompleted();
+        acceptedNormalized = finalized.normalized;
+        acceptedRepairs = maxRepairs;
+      } else {
+        acceptedNormalized = validation.normalized!;
+        acceptedRepairs = active.submitAttempts;
+      }
+
+      if (active.threshold !== null && isBorderlineScore(acceptedNormalized.attentionScore, active.threshold)) {
+        active.pendingRescore = { normalized: acceptedNormalized, repairsUsed: acceptedRepairs, attempts: 0 };
         return {
-          result: {
-            ok: true, articleId: target.input.id, accepted: true,
-            normalized: { category: finalized.normalized.category, subtype: finalized.normalized.subtype, tags: finalized.normalized.tags, subjects: finalized.normalized.subjects },
-            warnings: finalized.normalized.warnings, repairsUsed: maxRepairs,
-            ...(fallback ? { translationFallback: fallback } : {}),
-            ...(reset.nextArticle ? { nextArticle: reset.nextArticle } : {}),
-            ...(reset.noMore ? { noMoreArticles: true } : {}),
-          },
-          reset,
-          validation: { tool: "submit_analysis", ok: true, repairsLeft: 0 },
+          result: { ok: true, pendingRescore: true, articleId: active.payload.articleId, revision: active.payload.revision },
+          rescore: true,
+          validation: { tool: "submit_analysis", ok: true, ...(acceptedRepairs === maxRepairs && !validation.ok ? { repairsLeft: 0 } : {}) },
         };
       }
-      const target = active;
-      const receiptIds = target.receiptIds.filter((id) => id > 0);
-      const repairsUsed = target.submitAttempts;
-      const committed = await commitHarnessAnalysis({
-        articleId: target.input.id, revision: target.input.revision, normalized: validation.normalized!,
-        prefilter: target.prefilter, threshold: target.threshold, model, receiptIds, reused: target.reused,
-        protocol, repairsUsed, participationMode: target.participationMode, historical: target.historical,
-      });
-      recordHandled(target.input, "processed", {
-        repairsUsed, receiptIds, warnings: validation.normalized!.warnings,
-        ...(committed.stale ? { stale: true } : {}),
-      });
-      const reset = await afterArticleCompleted();
+
+      const committed = await commitActive(active, acceptedNormalized, acceptedRepairs);
       return {
-        result: {
-          ok: true, articleId: target.input.id, accepted: true,
-          normalized: { category: validation.normalized!.category, subtype: validation.normalized!.subtype, tags: validation.normalized!.tags, subjects: validation.normalized!.subjects },
-          warnings: validation.normalized!.warnings, repairsUsed,
-          ...(reset.nextArticle ? { nextArticle: reset.nextArticle } : {}),
-          ...(reset.noMore ? { noMoreArticles: true } : {}),
-        },
-        reset,
-        validation: { tool: "submit_analysis", ok: true },
+        ...committed,
+        validation: { tool: "submit_analysis", ok: true, ...(acceptedRepairs === maxRepairs && !validation.ok ? { repairsLeft: 0 } : {}) },
       };
     }
     if (call.name === "skip_article") {
@@ -960,14 +1118,20 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       const callStartedAt = nowMs();
       const peak = isPeakBeijing(callStartedAt);
       const activeAtCall = active as ActiveArticle | null;
+      const isRescoreTurn = Boolean(activeAtCall?.pendingRescore);
       const subject = activeAtCall
-        ? `article:${activeAtCall.payload.articleId}@${activeAtCall.payload.revision}:harness:turn:${activeAtCall.turnCount + 1}`
+        ? isRescoreTurn
+          ? `article:${activeAtCall.payload.articleId}@${activeAtCall.payload.revision}:harness:rescore${activeAtCall.pendingRescore!.attempts > 0 ? `:retry:${activeAtCall.pendingRescore!.attempts}` : ""}`
+          : `article:${activeAtCall.payload.articleId}@${activeAtCall.payload.revision}:harness:turn:${activeAtCall.turnCount + 1}`
         : `harness:editor:turn:${turnCount}`;
-      if (activeAtCall) activeAtCall.turnCount += 1;
+      if (activeAtCall && !isRescoreTurn) activeAtCall.turnCount += 1;
       const turnOpts: ChatTurnOptions = {
         model, purpose: "harness_turn", subject, promptVersion: HARNESS_PROMPT_VERSION, messages,
         ...(protocol === "native" ? { tools: HARNESS_TOOLS } : {}),
-        temperature: 0.2, maxTokens, omitReasoningHeadroom: true, extra: { ...HARNESS_REQUEST_EXTRA },
+        temperature: 0.2,
+        maxTokens: isRescoreTurn ? HARNESS_RESCORE_MAX_TOKENS : maxTokens,
+        omitReasoningHeadroom: true,
+        extra: { ...HARNESS_REQUEST_EXTRA },
         timeoutMs: options.timeoutMs ?? 120_000, json: protocol === "json",
       };
       let result: ChatTurnResult;
@@ -1011,6 +1175,14 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       });
       const parsed = parseTurnOutput(result, protocol, turnCount);
       if (parsed.error) {
+        if (activeAtCall?.pendingRescore) {
+          const pending = activeAtCall.pendingRescore;
+          console.warn(JSON.stringify({ level: "warn", msg: "harness rescore protocol error fallback", articleId: activeAtCall.input.id, error: parsed.error }));
+          const committed = await commitActive(activeAtCall, pending.normalized, pending.repairsUsed);
+          if (committed.reset.stop) { stopReason = committed.reset.stop; break; }
+          resetMessages(committed.reset);
+          continue;
+        }
         turnRecord.error = parsed.error;
         const signature = `protocol:${protocolSignature(parsed.error)}`;
         const count = bumpError(signature, "protocol", parsed.error);
@@ -1019,7 +1191,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
           stopMessage = `模型输出协议错误累计两次：${parsed.error}`;
           break;
         }
-        if (protocol === "native") messages = [...messages, { role: "assistant", content: result.content || "" }, { role: "user", content: `上一次回复没有有效工具调用（${parsed.error}）。请只调用提供的工具（next_articles / submit_analysis / skip_article / finish），不要输出普通文本。` }];
+        if (protocol === "native") messages = [...messages, { role: "assistant", content: result.content || "" }, { role: "user", content: `上一次回复没有有效工具调用（${parsed.error}）。请只调用提供的工具（next_articles / submit_analysis / submit_rescore / skip_article / finish），不要输出普通文本。` }];
         else messages = [...messages, { role: "assistant", content: result.content || "" }, { role: "user", content: `上一次回复不是合法工具调用 JSON（${parsed.error}）。请只输出一个 JSON 对象 {"tool":"...","arguments":{...}}。` }];
         continue;
       }
@@ -1030,14 +1202,18 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
         messages = [...messages, { role: "assistant", content: result.content }];
       }
       let pendingReset: { nextArticle?: HarnessArticlePayload; noMore?: boolean; stop?: string } | null = null;
+      let enterRescore = false;
       for (const toolCall of parsed.toolCalls) {
-        const outcome = await executeTool(toolCall);
+        const outcome = await executeTool(toolCall, { receiptId: result.receiptId, reused: result.reused });
         if (outcome.validation) turnRecord.validation.push(outcome.validation);
         if (protocol === "native") {
           messages = [...messages, { role: "tool", tool_call_id: toolCall.id, name: toolCall.name, content: JSON.stringify(outcome.result) }];
         } else {
           messages = [...messages, { role: "user", content: `工具返回（${toolCall.name}）：\n${JSON.stringify(outcome.result)}` }];
         }
+        const currentAfter = active as ActiveArticle | null;
+        if (outcome.snapshotBase && currentAfter) currentAfter.baseMessages = snapshotMessages(messages);
+        if (outcome.rescore) enterRescore = true;
         if (outcome.reset) pendingReset = outcome.reset;
         if (outcome.finished) {
           finishRequest = { reason: outcome.finished.reason, ...(outcome.finished.note ? { note: outcome.finished.note } : {}) };
@@ -1047,6 +1223,14 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       }
       if (finishRequest) break;
       if (stopReason) break;
+      const currentAfterLoop = active as ActiveArticle | null;
+      if (enterRescore && currentAfterLoop?.pendingRescore) {
+        messages = [
+          ...(currentAfterLoop.baseMessages ? snapshotMessages(currentAfterLoop.baseMessages) : fixedMessages()),
+          { role: "user", content: borderlineRescorePrompt(currentAfterLoop.payload) },
+        ];
+        continue;
+      }
       if (pendingReset) {
         if (pendingReset.stop) {
           stopReason = pendingReset.stop;
@@ -1097,6 +1281,8 @@ function emptyUsage(): HarnessUsageSummary {
   return {
     calls: 0, reusedCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, reasoningTokens: 0,
     uncachedPromptTokens: 0, rawTokens: 0, estimatedCostCny: 0, peakCalls: 0, offPeakCalls: 0, cacheHitRate: 0,
+    fixedPrefixCacheHitRate: 0, firstPassAccepted: 0, firstPassRate: 0, borderlineRescores: 0,
+    rawTokensPerArticle: null, rawTokensPerProcessed: null,
     latencyMs: { p50: null, p95: null },
   };
 }
