@@ -52,11 +52,14 @@ after(async () => {
   await closeDb();
 });
 
+const FRESH_BASE = Date.now() - 3_600_000;
+const freshAt = (offsetMin = 0) => new Date(FRESH_BASE + offsetMin * 60_000);
+
 const article = async (sourceId: string, marker: string, extra: Record<string, unknown> = {}) =>
   (await upsertMaterial({
     sourceId, url: `https://example.com/${marker}-${T}`, title: `${marker} 星海远征 登陆 PC 与主机`,
     bodyText: `${marker} 星海远征 是一款新作，今天公布发售日期并开启测试。后续内容说明玩法、平台和价格。`,
-    bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:00:00Z"), ...extra,
+    bodyStatus: "ok", via: "fetch", publishedAt: freshAt(0), ...extra,
   } as never)).articleId;
 
 const row = async (id: string) =>
@@ -103,7 +106,7 @@ test("rules: Chinese article uses deterministic structure/copy and one compact s
   const body = "星海远征今日公布发售日期并开启测试，支持 PC 与主机跨平台联机。".repeat(8) + "补充：".repeat(700) + tail;
   const id = (await upsertMaterial({
     sourceId: SOURCE, url: `https://example.com/zh-${T}`, title: `星海远征 公布发售日 登陆 PC 与主机`,
-    bodyText: body, bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:00:00Z"),
+    bodyText: body, bodyStatus: "ok", via: "fetch", publishedAt: freshAt(0),
   } as never)).articleId;
   const res = await analyzeArticle(id);
   assert.equal(res!.output!.selected, true);
@@ -134,7 +137,7 @@ test("rules: foreign copy stays original, low score uses summarize path, no extr
   const id = (await upsertMaterial({
     sourceId: SOURCE, url: `https://example.com/en-${T}`, title: `NVIDIA announces RTX 6090 GPU launch`,
     bodyText: `NVIDIA announced the RTX 6090 GPU today with new DLSS features. LOW_SCORE pricing and availability follow.`,
-    bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:00:00Z"),
+    bodyStatus: "ok", via: "fetch", publishedAt: freshAt(0),
   } as never)).articleId;
   const res = await analyzeArticle(id);
   assert.equal(res!.output!.selected, false);
@@ -193,7 +196,7 @@ test("rules: grouping and digests are deterministic, same URL/card rules still l
   const second = (await upsertMaterial({
     sourceId: SOURCE, url: `https://example.com/group-other-${T}`, title: `GROUP 星海远征 登陆 PC 与主机`,
     bodyText: `GROUP 星海远征 是一款新作，今天公布发售日期并开启测试。后续内容说明玩法、平台和价格。`,
-    bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:05:00Z"),
+    bodyStatus: "ok", via: "fetch", publishedAt: freshAt(5),
   } as never)).articleId;
   await analyzeArticle(second);
   const joined = await groupArticle(second);
@@ -262,7 +265,7 @@ test("rules: composite, negative duplicate-title, same-url and signal rules beha
   requests.length = 0;
   const composite = (await upsertMaterial({
     sourceId: SOURCE, url: `https://example.com/composite-${T}`, title: "每周汇总：本周游戏发售与更新盘点",
-    bodyText: "本周多款游戏发售，另有版本更新公告和折扣汇总。", bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:00:00Z"),
+    bodyText: "本周多款游戏发售，另有版本更新公告和折扣汇总。", bodyStatus: "ok", via: "fetch", publishedAt: freshAt(0),
   } as never)).articleId;
   const compAnalysis = await analyzeArticle(composite);
   assert.equal(compAnalysis!.output!.scope, "composite");
@@ -278,7 +281,7 @@ test("rules: composite, negative duplicate-title, same-url and signal rules beha
   const baseGroup = await groupArticle(base);
   const duplicate = (await upsertMaterial({
     sourceId: SOURCE, url: `https://example.com/dup-different-summary-${T}`, title: `DUP 星海远征 登陆 PC 与主机`,
-    bodyText: "完全不同的事件：某工作室宣布裁员重组并发布财报。", bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:05:00Z"),
+    bodyText: "完全不同的事件：某工作室宣布裁员重组并发布财报。", bodyStatus: "ok", via: "fetch", publishedAt: freshAt(5),
   } as never)).articleId;
   await analyzeArticle(duplicate);
   const dupGroup = await groupArticle(duplicate);
@@ -289,7 +292,7 @@ test("rules: composite, negative duplicate-title, same-url and signal rules beha
   // Same URL: still joins the existing fact/story.
   const sameUrlId = (await upsertMaterial({
     sourceId: SOURCE, identityKey: `custom-same-url-${T}`, url: `https://example.com/DUP-${T}`, title: "同一链接的另一条记录",
-    bodyText: "同一链接的内容，用于核对同网址归组的完整说明文字。", bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:06:00Z"),
+    bodyText: "同一链接的内容，用于核对同网址归组的完整说明文字。", bodyStatus: "ok", via: "fetch", publishedAt: freshAt(6),
   } as never)).articleId;
   await analyzeArticle(sameUrlId);
   const sameUrlGroup = await groupArticle(sameUrlId);
@@ -300,12 +303,12 @@ test("rules: composite, negative duplicate-title, same-url and signal rules beha
   // Signals: generic post stays unmatched; a clear duplicate attaches to the report's story without a model.
   const genericSignal = (await upsertMaterial({
     sourceId: SIGNAL_SOURCE, url: `https://x.com/test/status/generic-${T}`, title: "今天天气不错，随便聊聊。",
-    bodyText: "今天天气不错，随便聊聊。", bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:07:00Z"),
+    bodyText: "今天天气不错，随便聊聊。", bodyStatus: "ok", via: "fetch", publishedAt: freshAt(7),
   } as never)).articleId;
   assert.equal((await groupArticle(genericSignal, { signalOnly: true })).verdict, "signal-unmatched");
   const matchingSignal = (await upsertMaterial({
     sourceId: SIGNAL_SOURCE, url: `https://x.com/test/status/match-${T}`, title: `DUP 星海远征 登陆 PC 与主机`,
-    bodyText: `DUP 星海远征 是一款新作，今天公布发售日期并开启测试。后续内容说明玩法、平台和价格。`, bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:08:00Z"),
+    bodyText: `DUP 星海远征 是一款新作，今天公布发售日期并开启测试。后续内容说明玩法、平台和价格。`, bodyStatus: "ok", via: "fetch", publishedAt: freshAt(8),
   } as never)).articleId;
   const matched = await groupArticle(matchingSignal, { signalOnly: true });
   assert.equal(matched.verdict, "signal");
@@ -317,7 +320,7 @@ test("rules: X short Chinese stays verbatim; foreign short post keeps original t
   requests.length = 0;
   const zhText = `今天把智能体接进了工作流，效果不错。#r${T}`;
   const zhId = (await upsertMaterial({
-    sourceId: X_SOURCE, url: `https://x.com/test/status/zh-${T}`, title: zhText, via: "fetch", publishedAt: new Date("2026-12-23T01:00:00Z"),
+    sourceId: X_SOURCE, url: `https://x.com/test/status/zh-${T}`, title: zhText, via: "fetch", publishedAt: freshAt(0),
     xPost: { tweetId: `zh-${T}`, authorName: "测试", handle: "test", text: zhText },
   } as never)).articleId;
   await analyzeArticle(zhId);
@@ -328,7 +331,7 @@ test("rules: X short Chinese stays verbatim; foreign short post keeps original t
   requests.length = 0;
   const enText = "Just shipped a small update for our game today.";
   const enId = (await upsertMaterial({
-    sourceId: X_SOURCE, url: `https://x.com/test/status/en-${T}`, title: enText, via: "fetch", publishedAt: new Date("2026-12-23T01:01:00Z"),
+    sourceId: X_SOURCE, url: `https://x.com/test/status/en-${T}`, title: enText, via: "fetch", publishedAt: freshAt(1),
     xPost: { tweetId: `en-${T}`, authorName: "Test", handle: "test", text: enText },
   } as never)).articleId;
   await analyzeArticle(enId);

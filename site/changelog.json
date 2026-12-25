@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-25T00:22",
+  "latestVersion": "2026-12-25T09:10",
   "releases": [
+    {
+      "date": "2026-12-25",
+      "time": "09:10",
+      "kind": "优化",
+      "title": "重构编辑 Agent Harness 分析阶段 v2（默认关闭，未跑真实 A/B）",
+      "titleEn": "Refactor analysis-stage editor Agent harness v2 (opt-in, A/B pending)",
+      "body": [
+        "基于上一轮 A/B 诊断完成编辑 Agent Harness 分析阶段 6 项架构重构，GAMESNEWS_PIPELINE_ENGINE=harness 仍保持默认关闭，旧 rules/model/hybrid 引擎、旧提示词与数据库结构不变，无新增迁移。",
+        "1) 标签与分类单一真源派生：从 submit_analysis 移除 tags 与 category，代码从 subtype 唯一派生 category 并由 resolveTaxonomy() 确定性派生 tags（含 valve→Steam，上限 5、去重稳定排序），提示词补回 4 组易混类目边界；2) 五维代码算分与临界带轻量双评：参数按先事实→后分类→再五维→再文案重排形成零思考推理链，代码按 itemType 权重计算总分并保存五维审计数据，仅 |score-threshold|≤6 临界带复用缓存前缀调用轻量 submit_rescore（max_tokens=512，实际输出 <100 tokens，不重写文案）取 floor 均值并记录双分与回执；3) 数字防编造分级门禁：源端剥离 ISO 时间戳毫秒并宽解析完整中英文数词、缩写（6m/2k/1.5b）与时间换算，输出端停止误杀孤立英文词（First/Second/May/March/Jun 等），小量纲中文数词仅记 Tier-2 软告警不阻断；4) CJK 视觉宽度门禁：summaryZh 软 190/硬 250（兜底 320）、fact.title 软 30/硬 42（兜底 60），超硬限精确反馈超出宽度，2 次自修后微超走句界安全裁剪兜底；5) fact.occurredAt 支持三层合理推算并复用共享北京时间函数校验；6) 运行报告补充固定前缀缓存命中率、首轮通过率、临界带二评次数与单篇 raw tokens，畸形工具 JSON 按工具连续计数并给出精简转义提示重试。本轮未跑 v2 真实 30 篇 A/B。"
+      ],
+      "bodyEn": [
+        "Refactors the opt-in analysis-stage editor Agent harness (v2) with 6 architectural improvements based on round-1 A/B diagnostics. GAMESNEWS_PIPELINE_ENGINE=harness remains default off; legacy rules/model/hybrid engines, legacy prompts and database schema are unchanged (no migrations).",
+        "1) Single-source category/tag derivation: removes tags and category from submit_analysis, derives category uniquely from subtype and tags deterministically via resolveTaxonomy() (including valve->Steam, deduplicated, stable order, max 5), and adds 4 confusable category boundaries to the prompt; 2) Five-dimension code scoring & borderline rescore: reorders submit_analysis fields into a fact-first zero-thinking chain, computes 0-100 score deterministically from itemType weights, stores 5D audit data, and runs a lightweight cached-prefix submit_rescore (max_tokens=512, actual output <100 tokens, no copy rewrite) only when |score-threshold|<=6 (floored mean, both scores and receipt recorded, graceful single-score fallback); 3) Tiered number verification: strips ISO timestamp milliseconds on source side, widens Chinese/English numerals, shorthands (6m/2k/1.5b) and time conversions, stops hard-blocking isolated English words (First/Second/May/March/Jun), and logs unmatched small unitized Chinese numerals as Tier-2 soft warnings; 4) CJK visual-width gating: summaryZh soft 190 / hard 250 (fallback 320) and fact.title soft 30 / hard 42 (fallback 60) with exact excess feedback and sentence-boundary safe truncation after 2 repairs; 5) Three-tier fact.occurredAt plausibility validation reusing shared Beijing time helpers; 6) Adds fixed-prefix cache hit rate, first-pass rate, borderline rescore count, and per-article raw tokens to run reports plus concise malformed-JSON retry hints. No real 30-article v2 A/B has been run yet."
+      ]
+    },
     {
       "date": "2026-12-25",
       "time": "00:22",
