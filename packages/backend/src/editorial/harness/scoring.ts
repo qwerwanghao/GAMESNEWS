@@ -3,7 +3,7 @@
 import type { ITEM_TYPES } from "@gamesnews/industry/taxonomy";
 
 export const HARNESS_WEIGHT_VERSION = "v2-selection-score-2026";
-export const BORDERLINE_DELTA = 6;
+export const BORDERLINE_DELTA = 4;
 export const DIMENSION_KEYS = ["sig", "nov", "cred", "reson", "act"] as const;
 
 export type DimensionKey = (typeof DIMENSION_KEYS)[number];
@@ -45,8 +45,8 @@ export function computeAttentionScore(itemType: string, d: HarnessDimensions): n
   return Math.max(0, Math.min(100, Math.round(raw)));
 }
 
-export function isBorderlineScore(score: number, threshold: number | null): boolean {
-  return threshold !== null && Math.abs(score - threshold) <= BORDERLINE_DELTA;
+export function isBorderlineScore(score: number, threshold: number | null, band = BORDERLINE_DELTA): boolean {
+  return threshold !== null && band > 0 && Math.abs(score - threshold) <= band;
 }
 
 export function aggregateBorderlineScores(first: number, second: number): number {
