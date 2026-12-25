@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-25T12:36",
+  "latestVersion": "2026-12-25T18:12",
   "releases": [
+    {
+      "date": "2026-12-25",
+      "time": "18:12",
+      "kind": "优化",
+      "title": "Harness 生产安全底座（PR A：节假日峰窗、全流程锁、单路熔断、止损、缺 usage 兜底与翻页校验）",
+      "titleEn": "Harness production safety base (PR A: holiday calendar, full-run lock, single-path circuit, stop-loss, fail-closed usage, keyset pagination)",
+      "body": [
+        "完成 GAMESNEWS Harness 生产安全底座（PR A）7 项加固；GAMESNEWS_PIPELINE_ENGINE=harness 仍保持默认关闭，旧 rules/model/hybrid 引擎与旧提示词不变（仅 operations/recover.ts 跨模式排除 harness_turn），无数据库迁移、无新增 npm 依赖、无新增环境变量，不包含 PR B 的 worker 批循环与 compose 新配置。",
+        "1) 新增离线中国法定节假日/调休表 calendar.ts（2026 年数据依据国务院办公厅国办发明电〔2025〕7号，2025-11-04；加载校验坏表拒启；未知年份保守全天避峰告警），并在每一次真实网络请求发送前（含重试、修复、临界带复评、finish）重查峰窗与 30 秒安全余量；2) 会话级 advisory lock 提前至读 checkpoint 与选候选前并延后至终报和 checkpoint 落盘后释放，关键路径校验持锁状态（丢锁终止，锁冲突退出码 2 且不污染 checkpoint）；3) chatTurn 接入既有 providers/circuit.ts 熔断器并严格保持单路无备用回退（缓存命中与本地拒绝不清熔断）；4) callWithStopLoss 对熔断、off、budget、busy、unknown、401/403 鉴权、额度耗尽、不可用输出立即止损，仅瞬断同键退避重试一次并重过门禁，operations/recover.ts 30 分钟自动放行查询跨模式排除 harness_turn；5) 真实计费调用缺失或非法 usage（缺失/负值/非整数/cached>prompt）按输入 UTF-8 上界 + 实际 max_tokens 与最坏无缓存高峰费率计费并保守停批（missing_usage），receiptIds 在 runner/commit/checkpoint/报告统一保序正安全整数去重；6) 候选筛选补齐 processing_retry_at 并改 (discovered_at, id) 键集翻页，harness runner 不再同步直连 extractArticleBody（记 filtered: waits_for_page），--article 严格拒绝空串/空项/重复 ID/>500 条并支持 id@revision 与运行中版本核对；7) scripts/harness-editor.ts 退出码规范为 0（正常/预期停止）、1（异常止损）、2（参数/锁冲突/开关未开）。本轮未发起真实外部模型调用，未运行真实 A/B。"
+      ],
+      "bodyEn": [
+        "Completes the 7-item GAMESNEWS Harness production safety base (PR A). GAMESNEWS_PIPELINE_ENGINE=harness remains default off; legacy rules/model/hybrid engines and prompts are unchanged (except operations/recover.ts excluding harness_turn across all modes). No database migrations, no new npm dependencies, no new env vars, and no PR B worker batch loop or compose config.",
+        "1) Adds offline China statutory holiday & makeup-workday calendar (calendar.ts; 2026 verified against State Council notice 国办发明电〔2025〕7号 issued 2025-11-04; strict load-time validation; conservative peak blocking + warnings for unknown years) and re-checks the peak gate plus 30s safety margin before every outbound request (including retries, repairs, borderline rescore, and finish); 2) Extends the session advisory lock from before checkpoint/candidate reads until after final report and checkpoint writes, asserting lock ownership at critical points (exit 2 on lock conflict without touching checkpoint); 3) Integrates existing providers/circuit.ts into chatTurn strictly single-path with no fallback model (cached reuse and local rejections never clear the circuit); 4) Makes callWithStopLoss stop immediately on circuit_open, off, budget, busy, unknown, 401/403 auth, quota exhaustion, and unusable output, retrying only transient outages once after backoff with full gate re-checks, while operations/recover.ts excludes harness_turn from automatic unknown-receipt release across all modes; 5) Replaces zero-cost missing/invalid usage on charged turns (missing/negative/non-integer/cached>prompt) with conservative UTF-8 upper-bound + max_tokens billing at worst-case uncached peak rates and stops the batch (missing_usage), and deduplicates receiptIds preserving order across runner/commit/checkpoint/report; 6) Adds processing_retry_at filtering and (discovered_at, id) keyset pagination to candidate scanning, removes synchronous extractArticleBody calls from the runner (skipping as filtered: waits_for_page), strictly validates --article (no empty/duplicates/>500) with id@revision and mid-run revision checks; 7) Standardizes scripts/harness-editor.ts exit codes (0 normal/expected stop, 1 abnormal stop-loss, 2 invalid args/lock conflict/engine or flag off). Zero real external model calls and no A/B run."
+      ]
+    },
     {
       "date": "2026-12-25",
       "time": "12:36",

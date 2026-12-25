@@ -5,7 +5,8 @@
 import { Reply, stub, tag } from "./setup.ts";
 process.env.GAMESNEWS_PIPELINE_ENGINE = "harness";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
@@ -16,8 +17,10 @@ import { collectFindings } from "@gamesnews/backend/operations/alerts";
 import { getBoss, stopBoss } from "@gamesnews/backend/jobs/queue";
 import { processArticle } from "@gamesnews/backend/jobs/content";
 import { HARNESS_PROMPT_VERSION, HARNESS_SYSTEM, HARNESS_TOOLS } from "@gamesnews/backend/editorial/harness/tools";
-import { runHarness, type HarnessProtocol } from "@gamesnews/backend/editorial/harness/runner";
+import { HarnessInvalidInputError, runHarness, type HarnessProtocol } from "@gamesnews/backend/editorial/harness/runner";
 import { chatTurn } from "@gamesnews/backend/providers/llm";
+import { CircuitOpenError } from "@gamesnews/backend/providers/circuit";
+import { config } from "@gamesnews/backend/config";
 
 const T = tag();
 const SOURCE = `harness-source-${T}`;
@@ -228,9 +231,10 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  // Each test starts with no cached model answers and no leftover unprocessed articles from an
-  // earlier test that stopped early; within-test reuse still works.
+  // Each test starts with no cached model answers, clean circuit state, and no leftover unprocessed
+  // articles from an earlier test that stopped early; within-test reuse still works.
   await sql`DELETE FROM receipts`;
+  await sql`DELETE FROM settings WHERE key LIKE 'model.circuit.%'`;
   await sql`UPDATE articles SET processing_state = 'skipped', processing_error = 'test cleanup' WHERE processing_state = 'new'`;
   scenario = null;
   attempts = new Map();
@@ -699,21 +703,17 @@ test("harness pre-checks rule BLOCK, awaitsMaterial and waitsForPage before the 
 
   const pending = await makeArticle("pending-body", { title: "星海远征公布发售日期 pending", bodyText: null, excerpt: null, bodyStatus: "pending" });
   assert.equal((await state(pending)).processing_state, "new");
-  const extracted: string[] = [];
   useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision) });
   const beforePending = hits();
   const pendingReport = await runHarness({ articleIds: [pending], limit: 5, checkpoint: checkpointFile("precheck-pending"), model: "default" }, {
     now: offlineNow,
-    extractBody: async (articleId) => {
-      extracted.push(articleId);
-      await sql`UPDATE articles SET body_text = ${BODY}, body_status = 'ok' WHERE id = ${articleId}`;
-      return "ok";
-    },
   });
-  assert.deepEqual(extracted, [pending], "waitsForPage extraction runs before the model");
-  assert.equal(pendingReport.counts.processed, 1);
-  assert.ok(hits() > beforePending);
-  assert.equal((await row(pending)).title_zh, "星海远征公布发售日期");
+  assert.equal(hits(), beforePending, "waitsForPage makes no model call");
+  assert.equal(pendingReport.counts.filtered, 1);
+  assert.equal(pendingReport.counts.processed, 0);
+  assert.equal(pendingReport.articles.find((a) => a.articleId === pending)?.reason, "waits_for_page");
+  assert.equal((await sql<{ body_status: string }[]>`SELECT body_status FROM articles WHERE id = ${pending}`)[0]!.body_status, "pending", "runner must not extract body synchronously");
+  assert.equal((await state(pending)).processing_state, "new");
 });
 
 test("harness dry-run plans without model calls or database/checkpoint writes", async () => {
@@ -1114,4 +1114,419 @@ test("harness fixedPrefixCacheHitRate stays accurate when large article bodies e
   assert.equal(report.usage.fixedPrefixCacheHitRate, 1);
   assert.ok(Math.abs(report.usage.cacheHitRate - expectedOverall) < 1e-12);
   assert.equal(report.usage.overallCacheHitRate, report.usage.cacheHitRate);
+});
+
+test("harness all-path peak guard intercepts retry backoff, submit_rescore, finish, and warns on unknown year", async () => {
+  // 1) Crosses peak window during retry backoff sleep after a transient 503.
+  const retryId = await makeArticle("peak-retry");
+  let retryClock = Date.parse("2026-12-24T00:59:10Z"); // 08:59:10 Beijing (allowed)
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision),
+    errorStatus: { status: 503, body: { error: "temporary" } },
+  });
+  const beforeRetry = hits();
+  const retryReport = await runHarness({ articleIds: [retryId], limit: 3, offPeak: true, checkpoint: checkpointFile("peak-retry"), model: "default" }, {
+    now: () => retryClock,
+    sleep: async () => { retryClock = Date.parse("2026-12-24T00:59:45Z"); }, // 08:59:45 Beijing (within 30s margin!)
+  });
+  assert.equal(retryReport.stopReason, "peak_hours");
+  assert.equal(hits() - beforeRetry, 1, "retry after backoff must stop at peak guard without sending 2nd request");
+
+  // 2) Crosses peak window before submit_rescore.
+  const rescoreId = await makeArticle("peak-rescore");
+  let rescoreClock = Date.parse("2026-12-24T00:59:00Z"); // 08:59:00 Beijing
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision, { dimensions: { sig: 6, nov: 6, cred: 6, reson: 7, act: 6 } }),
+    custom: ({ lastToolName, toolResult }) => {
+      if (lastToolName === "next_articles" && toolResult?.articles?.[0]?.articleId === rescoreId) {
+        rescoreClock = Date.parse("2026-12-24T01:00:05Z"); // 09:00:05 right before submit_rescore
+      }
+      return undefined;
+    },
+  });
+  const beforeRescore = hits();
+  const rescoreReport = await runHarness({ articleIds: [rescoreId], limit: 3, offPeak: true, checkpoint: checkpointFile("peak-rescore"), model: "default" }, {
+    now: () => rescoreClock,
+  });
+  assert.equal(rescoreReport.stopReason, "peak_hours");
+  assert.equal(hits() - beforeRescore, 2, "next_articles + submit_analysis sent; submit_rescore blocked by peak guard");
+
+  // 3) Crosses peak window before finish (after submit_analysis is received and committed).
+  await sql`DELETE FROM receipts`;
+  const finishId = await makeArticle("peak-finish");
+  let finishClock = Date.parse("2026-12-24T00:59:00Z");
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision),
+    onTurn: (turn) => {
+      if (turn === 2) {
+        finishClock = Date.parse("2026-12-24T01:00:05Z"); // crosses 09:00 right as submit_analysis runs
+      }
+    },
+  });
+  const beforeFinish = hits();
+  const finishReport = await runHarness({ articleIds: [finishId], limit: 3, offPeak: true, checkpoint: checkpointFile("peak-finish"), model: "default" }, {
+    now: () => finishClock,
+  });
+  assert.equal(finishReport.stopReason, "peak_hours");
+  assert.equal(finishReport.counts.processed, 1);
+  assert.equal(hits() - beforeFinish, 2, "finish call blocked after entering peak hours");
+
+  // 4) Unknown year (2027) conservative mode emits warning and blocks Saturday 10:00 Beijing.
+  const unknownId = await makeArticle("peak-unknown-year");
+  const unknownReport = await runHarness({ articleIds: [unknownId], limit: 3, offPeak: true, checkpoint: checkpointFile("peak-unknown"), model: "default" }, {
+    now: () => Date.parse("2027-01-02T02:00:00Z"), // Saturday 10:00 Beijing in unconfigured year 2027
+  });
+  assert.equal(unknownReport.stopReason, "peak_hours");
+  assert.ok(unknownReport.warnings.some((w) => w.includes("2027")));
+});
+
+test("chatTurn integrates circuit breaker (open / cached does not clear / half-open probe) and stays strictly single-path", async () => {
+  const baseMsg = [{ role: "system" as const, content: HARNESS_SYSTEM }, { role: "user" as const, content: `circuit-${T}` }];
+  const before = hits();
+  // First seed a valid cached receipt to verify reusing it later cannot clear an open circuit.
+  useScenario({ protocol: "native", argsFor: () => ({}), custom: () => ({ tool: "finish", arguments: { reason: "queue_empty" } }) });
+  const cached = await chatTurn({ model: "default", purpose: "harness_turn", subject: `circuit-seed:${T}`, promptVersion: "v1", messages: baseMsg, json: false });
+  assert.equal(cached.reused, false);
+  const afterSeed = hits();
+
+  useScenario({ protocol: "native", argsFor: () => ({}), errorStatus: { status: 503, body: { error: "down" } } });
+  for (let i = 0; i < 10; i += 1) {
+    await assert.rejects(
+      () => chatTurn({ model: "default", purpose: "harness_turn", subject: `circuit-fail:${T}:${i}`, promptVersion: "v1", messages: [{ role: "user", content: `f-${T}-${i}` }], json: false }),
+    );
+  }
+  assert.equal(hits() - afterSeed, 10);
+  const [circuitRow] = await sql<{ value: { openUntil: number } }[]>`SELECT value FROM settings WHERE key = 'model.circuit.llm'`;
+  assert.ok((circuitRow?.value?.openUntil ?? 0) > Date.now(), "10 transport failures must open model.circuit.llm");
+
+  // Reusing cached answer must NOT clear open circuit.
+  const reused = await chatTurn({ model: "default", purpose: "harness_turn", subject: `circuit-seed:${T}`, promptVersion: "v1", messages: baseMsg, json: false });
+  assert.equal(reused.reused, true);
+  const [stillOpen] = await sql<{ value: { openUntil: number } }[]>`SELECT value FROM settings WHERE key = 'model.circuit.llm'`;
+  assert.ok((stillOpen?.value?.openUntil ?? 0) > Date.now(), "cached reuse must not clear open circuit");
+
+  // Next distinct call fails immediately with CircuitOpenError without hitting provider or reserving receipt.
+  const hitsWhenOpen = hits();
+  await assert.rejects(
+    () => chatTurn({ model: "default", purpose: "harness_turn", subject: `circuit-blocked:${T}`, promptVersion: "v1", messages: [{ role: "user", content: `blocked-${T}` }], json: false }),
+    CircuitOpenError,
+  );
+  assert.equal(hits(), hitsWhenOpen, "open circuit makes 0 HTTP requests");
+  assert.equal((await sql`SELECT 1 FROM receipts WHERE subject = ${`circuit-blocked:${T}`}`).length, 0);
+
+  // Half-open probe after cooldown closes circuit on success.
+  await sql`UPDATE settings SET value = jsonb_set(value, '{openUntil}', ${sql.json(Date.now() - 1)}) WHERE key = 'model.circuit.llm'`;
+  useScenario({ protocol: "native", argsFor: () => ({}), custom: () => ({ tool: "finish", arguments: { reason: "queue_empty" } }) });
+  const probe = await chatTurn({ model: "default", purpose: "harness_turn", subject: `circuit-probe:${T}`, promptVersion: "v1", messages: [{ role: "user", content: `probe-${T}` }], json: false });
+  assert.equal(probe.model, "default", "strictly single-path: stays on default model");
+  const [closedRow] = await sql<{ value: { openUntil: number; failures: number } }[]>`SELECT value FROM settings WHERE key = 'model.circuit.llm'`;
+  assert.equal(closedRow?.value?.openUntil, 0);
+  assert.equal(closedRow?.value?.failures, 0);
+  assert.ok(hits() > before);
+});
+
+test("callWithStopLoss stops immediately on off/budget/busy/circuit/unknown/auth/quota/unusable and retries transient outage once", async () => {
+  const id = await makeArticle("stoploss-matrix");
+  const cases: Array<{ name: string; expectedReason: string; expectedHits: number; run: () => Promise<import("@gamesnews/backend/editorial/harness/runner").HarnessRunReport> }> = [
+    {
+      name: "off",
+      expectedReason: "model_unavailable",
+      expectedHits: 0,
+      run: async () => {
+        const prev = config.modelCallsEnabled;
+        config.modelCallsEnabled = false;
+        try { return await runHarness({ articleIds: [id], limit: 2, checkpoint: checkpointFile("sl-off"), model: "default" }, { now: offlineNow }); }
+        finally { config.modelCallsEnabled = prev; }
+      },
+    },
+    {
+      name: "budget",
+      expectedReason: "service_budget_exhausted",
+      expectedHits: 0,
+      run: async () => {
+        await sql`UPDATE budgets SET per_day = 0 WHERE service = 'llm'`;
+        try { return await runHarness({ articleIds: [id], limit: 2, checkpoint: checkpointFile("sl-budget"), model: "default" }, { now: offlineNow }); }
+        finally { await sql`UPDATE budgets SET per_day = 10000 WHERE service = 'llm'`; }
+      },
+    },
+    {
+      name: "circuit_open",
+      expectedReason: "circuit_open",
+      expectedHits: 0,
+      run: async () => {
+        await sql`INSERT INTO settings (key, value, updated_by) VALUES ('model.circuit.llm', ${sql.json({ failures: 10, firstFailureAt: Date.now(), openUntil: Date.now() + 60_000, probe: null, probeUntil: 0 })}, 'test')
+          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+        return runHarness({ articleIds: [id], limit: 2, checkpoint: checkpointFile("sl-circuit"), model: "default" }, { now: offlineNow });
+      },
+    },
+    {
+      name: "auth_401",
+      expectedReason: "auth_failed",
+      expectedHits: 1,
+      run: async () => {
+        useScenario({ protocol: "native", argsFor: () => ({}), errorStatus: { status: 401, body: { error: { code: "invalid_api_key", message: "bad key" } } } });
+        return runHarness({ articleIds: [id], limit: 2, checkpoint: checkpointFile("sl-401"), model: "default" }, { now: offlineNow });
+      },
+    },
+    {
+      name: "quota_402",
+      expectedReason: "quota_exhausted",
+      expectedHits: 1,
+      run: async () => {
+        useScenario({ protocol: "native", argsFor: () => ({}), errorStatus: { status: 402, body: { error: { message: "insufficient balance" } } } });
+        return runHarness({ articleIds: [id], limit: 2, checkpoint: checkpointFile("sl-402"), model: "default" }, { now: offlineNow });
+      },
+    },
+    {
+      name: "unusable_output",
+      expectedReason: "unusable_output",
+      expectedHits: 1,
+      run: async () => {
+        useScenario({ protocol: "native", argsFor: () => ({}), custom: () => ({ httpError: { status: 200, body: "not-json" } }) });
+        return runHarness({ articleIds: [id], limit: 2, checkpoint: checkpointFile("sl-unusable"), model: "default" }, { now: offlineNow });
+      },
+    },
+    {
+      name: "unknown_timeout",
+      expectedReason: "unknown_receipt",
+      expectedHits: 0,
+      run: async () => runHarness({ articleIds: [id], limit: 2, timeoutMs: 25, checkpoint: checkpointFile("sl-unknown"), model: "default" }, {
+        now: offlineNow,
+        callTurn: async () => { throw new (await import("@gamesnews/backend/providers/receipts")).ReceiptUnknownError(999, "timeout"); },
+      }),
+    },
+    {
+      name: "busy_receipt",
+      expectedReason: "receipt_busy",
+      expectedHits: 0,
+      run: async () => runHarness({ articleIds: [id], limit: 2, checkpoint: checkpointFile("sl-busy"), model: "default" }, {
+        now: offlineNow,
+        callTurn: async () => { throw new (await import("@gamesnews/backend/providers/receipts")).ReceiptBusyError("in flight"); },
+      }),
+    },
+  ];
+  for (const c of cases) {
+    await sql`DELETE FROM receipts`;
+    await sql`DELETE FROM settings WHERE key LIKE 'model.circuit.%' OR key LIKE 'provider.stop.%'`;
+    const before = hits();
+    const report = await c.run();
+    assert.equal(report.stopReason, c.expectedReason, `${c.name} stopReason`);
+    assert.equal(hits() - before, c.expectedHits, `${c.name} HTTP hits`);
+    if (c.name === "unknown_timeout") assert.equal(report.errors.length, 1);
+  }
+
+  // Transient 503 with varying error text normalizes to the same signature and stops after 2 hits.
+  await sql`DELETE FROM receipts`;
+  await sql`DELETE FROM settings WHERE key LIKE 'model.circuit.%' OR key LIKE 'provider.stop.%'`;
+  let n = 0;
+  useScenario({
+    protocol: "native",
+    argsFor: () => ({}),
+    custom: () => {
+      n += 1;
+      return { httpError: { status: 503, body: { error: { code: "overloaded", message: `req-${n}-${Date.now()}` } } } };
+    },
+  });
+  const beforeOutage = hits();
+  const outageReport = await runHarness({ articleIds: [id], limit: 2, checkpoint: checkpointFile("sl-outage"), model: "default" }, {
+    now: offlineNow,
+    sleep: async () => {},
+  });
+  assert.equal(outageReport.stopReason, "same_error_twice");
+  assert.equal(hits() - beforeOutage, 2);
+});
+
+test("missing or invalid usage applies conservative upper-bound billing and stops batch; reused turn does not trigger", async () => {
+  const cases: Array<{ name: string; usage: unknown }> = [
+    { name: "null", usage: null },
+    { name: "negative", usage: { prompt_tokens: -5, completion_tokens: 10 } },
+    { name: "float", usage: { prompt_tokens: 100.5, completion_tokens: 10 } },
+    { name: "cached_gt_prompt", usage: { prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 150 } } },
+  ];
+  for (const c of cases) {
+    await sql`DELETE FROM receipts`;
+    const id = await makeArticle(`missing-usage-${c.name}`);
+    const nextId = await makeArticle(`missing-usage-next-${c.name}`);
+    useScenario({
+      protocol: "native",
+      argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision),
+      usage: () => c.usage as Record<string, unknown>,
+    });
+    const before = hits();
+    const warns: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => { warns.push(args.map(String).join(" ")); };
+    try {
+      const report = await runHarness({ articleIds: [id, nextId], limit: 5, checkpoint: checkpointFile(`mu-${c.name}`), model: "default" }, { now: offlineNow });
+      assert.equal(report.stopReason, "missing_usage", c.name);
+      assert.equal(report.usage.missingUsageCalls, 1, c.name);
+      assert.ok(report.usage.rawTokens > 0, `${c.name} must bill conservative non-zero rawTokens`);
+      assert.ok(report.usage.estimatedCostCny > 0, `${c.name} must bill conservative non-zero CNY`);
+      assert.equal(report.turns[0]?.usageEstimated, true, c.name);
+      assert.equal(hits() - before, 1, `${c.name} must stop batch without further model calls`);
+      assert.ok(warns.some((w) => w.includes("missingUsage")), c.name);
+    } finally {
+      console.warn = origWarn;
+    }
+    await sql`UPDATE articles SET processing_state = 'skipped', processing_error = 'test cleanup' WHERE id IN ${sql([id, nextId])}`;
+  }
+
+  // Reused turn with missing usage must NOT trigger missing_usage stop-loss.
+  const reuseId = await makeArticle("missing-usage-reused");
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision) });
+  const reusedReport = await runHarness({ articleIds: [reuseId], limit: 2, checkpoint: checkpointFile("mu-reused"), model: "default" }, {
+    now: offlineNow,
+    callTurn: async () => ({
+      receiptId: 12, reused: true, model: "default", usage: null, latencyMs: 0, finishReason: "tool_calls", content: "",
+      toolCalls: [{ id: "c1", type: "function", function: { name: "finish", arguments: '{"reason":"queue_empty"}' } }],
+      message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "finish", arguments: '{"reason":"queue_empty"}' } }] },
+    }),
+  });
+  assert.equal(reusedReport.stopReason, "queue_empty");
+  assert.equal(reusedReport.usage.missingUsageCalls, 0);
+});
+
+test("receiptIds are deduplicated preserving order across report, checkpoint, and DB", async () => {
+  const id = await makeArticle("dedup-receipts");
+  let callNum = 0;
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision) });
+  const cp = checkpointFile("dedup-receipts");
+  const report = await runHarness({ articleIds: [id], limit: 2, checkpoint: cp, model: "default" }, {
+    now: offlineNow,
+    callTurn: async () => {
+      callNum += 1;
+      const usage = { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 0 } };
+      if (callNum === 1) {
+        const tc = { id: "c1", type: "function" as const, function: { name: "next_articles", arguments: '{"limit":1}' } };
+        return { receiptId: 10, reused: false, model: "default", usage, latencyMs: 1, finishReason: "tool_calls", content: "", toolCalls: [tc], message: { role: "assistant", content: null, tool_calls: [tc] } };
+      }
+      if (callNum === 2) {
+        const tc = { id: "c2", type: "function" as const, function: { name: "submit_analysis", arguments: JSON.stringify(validArgs(id, 1, { summaryZh: "Star Voyage foreign" })) } };
+        return { receiptId: 42, reused: false, model: "default", usage, latencyMs: 1, finishReason: "tool_calls", content: "", toolCalls: [tc], message: { role: "assistant", content: null, tool_calls: [tc] } };
+      }
+      if (callNum === 3) {
+        const tc = { id: "c3", type: "function" as const, function: { name: "submit_analysis", arguments: JSON.stringify(validArgs(id, 1)) } };
+        return { receiptId: 42, reused: false, model: "default", usage, latencyMs: 1, finishReason: "tool_calls", content: "", toolCalls: [tc], message: { role: "assistant", content: null, tool_calls: [tc] } };
+      }
+      const tc = { id: "c4", type: "function" as const, function: { name: "finish", arguments: '{"reason":"queue_empty"}' } };
+      return { receiptId: 99, reused: false, model: "default", usage, latencyMs: 1, finishReason: "tool_calls", content: "", toolCalls: [tc], message: { role: "assistant", content: null, tool_calls: [tc] } };
+    },
+  });
+  assert.equal(report.counts.processed, 1);
+  assert.deepEqual(report.articles[0]?.receiptIds, [42]);
+  const savedCp = JSON.parse(readFileSync(cp, "utf8")) as { articles: Record<string, { receiptIds: number[] }> };
+  assert.deepEqual(savedCp.articles[`${id}@1`]?.receiptIds, [42]);
+  assert.deepEqual((await row(id)).receipt_ids, [42]);
+});
+
+test("candidate keyset pagination scans beyond 500 articles and honors processing_retry_at", async () => {
+  // Insert 505 newer articles that await material (filtered out) plus 1 older eligible article and 1 backed-off article.
+  const olderEligible = await makeArticle("page-eligible");
+  await sql`UPDATE articles SET discovered_at = '2026-12-01T00:00:00Z' WHERE id = ${olderEligible}`;
+  const backedOff = await makeArticle("page-backoff");
+  await sql`UPDATE articles SET discovered_at = '2026-12-24T00:00:00Z', processing_retry_at = now() + interval '1 hour' WHERE id = ${backedOff}`;
+  const dueRetry = await makeArticle("page-due-retry");
+  await sql`UPDATE articles SET discovered_at = '2026-12-23T00:00:00Z', processing_retry_at = now() - interval '1 minute' WHERE id = ${dueRetry}`;
+
+  const values = Array.from({ length: 505 }, (_, i) => ({
+    id: `bulk-${T}-${i}`,
+    source_id: SOURCE,
+    identity_key: `bulk-${T}-${i}`,
+    url: `https://example.com/${T}-bulk-${i}`,
+    title: `只有标题 ${i}`,
+    body_text: null,
+    excerpt: null,
+    body_status: "none",
+    discovered_at: new Date("2026-12-22T00:00:00Z"),
+    timeline_at: new Date("2026-12-22T00:00:00Z"),
+    processing_state: "new",
+  }));
+  await sql`INSERT INTO articles ${sql(values)}`;
+
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision) });
+  const report = await runHarness({ limit: 5, checkpoint: checkpointFile("keyset-page"), model: "default" }, { now: offlineNow });
+  const processed = report.articles.filter((a) => a.outcome === "processed").map((a) => a.articleId);
+  assert.ok(processed.includes(dueRetry), "due processing_retry_at article must be picked up");
+  assert.ok(processed.includes(olderEligible), "article behind >500 filtered rows must not starve");
+  assert.ok(!processed.includes(backedOff), "future processing_retry_at article must be skipped");
+});
+
+test("explicit --article rejects invalid lists, checks @revision, and aborts on mid-run revision bump", async () => {
+  const id = await makeArticle("rev-check");
+  await assert.rejects(() => runHarness({ articleIds: [], limit: 1 }), HarnessInvalidInputError);
+  await assert.rejects(() => runHarness({ articleIds: [id, id], limit: 1 }), HarnessInvalidInputError);
+  await assert.rejects(() => runHarness({ articleIds: Array.from({ length: 501 }, (_, i) => `x-${i}`), limit: 1 }), HarnessInvalidInputError);
+
+  const beforeMismatch = hits();
+  const mismatchReport = await runHarness({ articleIds: [`${id}@99`], limit: 1, checkpoint: checkpointFile("rev-mismatch"), model: "default" }, { now: offlineNow });
+  assert.equal(hits(), beforeMismatch);
+  assert.equal(mismatchReport.counts.processed, 0);
+  assert.equal(mismatchReport.articles.find((a) => a.articleId === id)?.reason, "explicit_revision_mismatch");
+
+  // Mid-run revision bump between next_articles and submit_analysis stops writing stale result.
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, 1),
+  });
+  let bumped = false;
+  const origCall = async (opts: Parameters<typeof chatTurn>[0]) => {
+    if (!bumped && opts.subject.includes(":turn:1")) {
+      bumped = true;
+      await sql`UPDATE articles SET revision = 2 WHERE id = ${id}`;
+    }
+    return chatTurn(opts);
+  };
+  const bumpReport = await runHarness({ articleIds: [`${id}@1`], limit: 1, checkpoint: checkpointFile("rev-bump"), model: "default" }, {
+    now: offlineNow,
+    callTurn: origCall,
+  });
+  assert.equal(bumpReport.counts.processed, 0);
+  assert.equal(bumpReport.articles.find((a) => a.articleId === id)?.reason, "revision_changed");
+  assert.equal(await analysisCount(id), 0);
+});
+
+test("CLI exit codes: lock conflict exits 2 without modifying checkpoint; abnormal stop exits 1; normal exits 0", async () => {
+  const runCli = (args: string[], env: NodeJS.ProcessEnv) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, ["scripts/harness-editor.ts", ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+      child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  const id = await makeArticle("cli-exit");
+  const cp = checkpointFile("cli-lock");
+  const sentinel = JSON.stringify({ version: 1, updatedAt: "2026-01-01T00:00:00.000Z", articles: {}, runs: [] });
+  writeFileSync(cp, sentinel);
+
+  const cliEnv = { ...process.env, GAMESNEWS_PIPELINE_ENGINE: "harness", MODEL_CALLS_ENABLED: "true" };
+  const blocker = await sql.reserve();
+  await blocker`SELECT pg_advisory_lock(hashtext('gamesnews.harness.editor'))`;
+  try {
+    const lockedRes = await runCli([`--article=${id}`, "--limit=1", `--checkpoint=${cp}`], cliEnv);
+    assert.equal(lockedRes.status, 2, `lock conflict must exit 2, got ${lockedRes.status}: ${lockedRes.stderr}`);
+    assert.equal(readFileSync(cp, "utf8"), sentinel, "lock conflict must not touch checkpoint");
+  } finally {
+    await blocker`SELECT pg_advisory_unlock(hashtext('gamesnews.harness.editor'))`;
+    blocker.release();
+  }
+
+  const authReportPath = checkpointFile("cli-auth-report");
+  useScenario({ protocol: "native", argsFor: () => ({}), errorStatus: { status: 401, body: { error: { code: "invalid_api_key", message: "bad" } } } });
+  const authRes = await runCli([`--article=${id}`, "--limit=1", `--checkpoint=${checkpointFile("cli-auth")}`, `--report=${authReportPath}`], cliEnv);
+  assert.equal(authRes.status, 1, `auth_failed stop-loss must exit 1, got ${authRes.status}: ${authRes.stderr}`);
+  assert.equal(JSON.parse(readFileSync(authReportPath, "utf8")).stopReason, "auth_failed");
+
+  await sql`DELETE FROM receipts`;
+  const okReportPath = checkpointFile("cli-ok-report");
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, 1) });
+  const okRes = await runCli([`--article=${id}`, "--limit=1", `--checkpoint=${checkpointFile("cli-ok")}`, `--report=${okReportPath}`], cliEnv);
+  assert.equal(okRes.status, 0, `normal run must exit 0, got ${okRes.status}: ${okRes.stderr}`);
+  const okReport = JSON.parse(readFileSync(okReportPath, "utf8"));
+  assert.equal(okReport.stopReason, "limit_reached");
+  assert.equal(okReport.counts.processed, 1);
 });

@@ -5,7 +5,14 @@ import { parseArgs } from "node:util";
 import { config } from "@gamesnews/backend/config";
 import { closeDb } from "@gamesnews/backend/db";
 import { pipelineEngine } from "@gamesnews/backend/editorial/engine";
-import { defaultCheckpointPath, runHarness } from "@gamesnews/backend/editorial/harness/runner";
+import {
+  HarnessInvalidInputError,
+  HarnessRunLockedError,
+  defaultCheckpointPath,
+  exitCodeForReport,
+  parseArticleSpecList,
+  runHarness,
+} from "@gamesnews/backend/editorial/harness/runner";
 import { BORDERLINE_DELTA } from "@gamesnews/backend/editorial/harness/scoring";
 import { stopBoss } from "@gamesnews/backend/jobs/queue";
 
@@ -25,7 +32,8 @@ const USAGE = `用法：node --env-file=.env scripts/harness-editor.ts [选项]
   --rescore-band <n>     临界带复评半宽（非负整数，默认 4，0 表示禁用临界带复评）
   --timeout-ms <n>       单次请求超时（毫秒，至少 1，默认 120000）
   --retry-failed         允许重试 checkpoint 与库中 failed 的文章
-  --article <id,id>      只处理指定文章（逗号分隔，用于隔离验证；仍校验 editorial/冻结，状态或已分析跳过时写入报告与警告）`;
+  --article <id[@rev],…> 只处理指定文章（逗号分隔，禁止空串/重复/>500 条；支持 @rev 版本校验）
+退出码：0 正常完成或预期停止（如到达限额/预算/峰窗）；1 运行异常或非正常止损（熔断/鉴权/额度/缺 usage/连续同类失败等）；2 参数错误、锁冲突、引擎或开关未开启。`;
 
 let values: ReturnType<typeof parseArgs<{
   options: {
@@ -114,21 +122,36 @@ if (!protocol) { console.error("--protocol 只能是 native 或 json"); process.
 const budgetRaw = nonNegative("--budget-raw", values["budget-raw"]);
 const budgetCny = nonNegative("--budget-cny", values["budget-cny"]);
 const dryRun = values["dry-run"] === true;
-const articleIds = values.article?.split(",").map((s) => s.trim()).filter(Boolean);
+let articleSpecs: string[] | undefined;
+if (values.article !== undefined) {
+  try {
+    const parsed = parseArticleSpecList(values.article);
+    articleSpecs = parsed.map((s) => (s.expectedRevision !== undefined ? `${s.id}@${s.expectedRevision}` : s.id));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(2);
+  }
+}
 
 if (pipelineEngine() !== "harness") {
   console.error("GAMESNEWS_PIPELINE_ENGINE 不是 harness；请设置 GAMESNEWS_PIPELINE_ENGINE=harness 后再运行（旧管线在 content.analyze 中运行）。");
   process.exit(2);
 }
 if (dryRun) {
-  const report = await runHarness({
-    limit, budgetRaw, budgetCny, offPeak: values["off-peak"] === true, dryRun: true, protocol,
-    maxRepairs, maxTokens, rescoreBand, ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-    ...(articleIds?.length ? { articleIds } : {}),
-  });
-  console.log(JSON.stringify(report, null, 2));
-  await closeDb();
-  process.exit(0);
+  try {
+    const report = await runHarness({
+      limit, budgetRaw, budgetCny, offPeak: values["off-peak"] === true, dryRun: true, protocol,
+      maxRepairs, maxTokens, rescoreBand, ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(articleSpecs ? { articleIds: articleSpecs } : {}),
+    });
+    console.log(JSON.stringify(report, null, 2));
+    await closeDb();
+    process.exit(0);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    await closeDb().catch(() => {});
+    process.exit(error instanceof HarnessInvalidInputError ? 2 : 1);
+  }
 }
 if (!config.modelCallsEnabled) {
   console.error("MODEL_CALLS_ENABLED 不是 true；真实运行需要打开模型调用开关（或使用 --dry-run）。");
@@ -145,13 +168,14 @@ try {
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(values.model ? { model: values.model } : {}),
     retryFailed: values["retry-failed"] === true,
-    ...(articleIds?.length ? { articleIds } : {}),
+    ...(articleSpecs ? { articleIds: articleSpecs } : {}),
   });
   console.log(JSON.stringify(report, null, 2));
   if (values.report) console.error(`报告已写入 ${values.report}`);
+  exitCode = exitCodeForReport(report);
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
-  exitCode = 1;
+  exitCode = error instanceof HarnessRunLockedError || error instanceof HarnessInvalidInputError ? 2 : 1;
 } finally {
   await stopBoss().catch(() => {});
   await closeDb().catch(() => {});

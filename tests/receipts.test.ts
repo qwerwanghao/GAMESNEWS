@@ -613,3 +613,25 @@ test("MiniMax 422 new_sensitive is a final content refusal and is not sent again
   const [row] = await sql`SELECT status, attempts FROM receipts WHERE service='llm' AND purpose='group_article' AND subject=${req.subject} ORDER BY id DESC LIMIT 1`;
   assert.deepEqual([row?.status, row?.attempts], ["failed", 1]);
 });
+
+test("autoReleaseUnknownReceipts excludes harness_turn across all pipeline engine modes", async () => {
+  const prevEngine = process.env.GAMESNEWS_PIPELINE_ENGINE;
+  try {
+    for (const mode of ["rules", "model", "hybrid", "harness"] as const) {
+      process.env.GAMESNEWS_PIPELINE_ENGINE = mode;
+      const key = `harness-unknown-${mode}-${tag()}`;
+      const nonHarnessKey = `normal-unknown-${mode}-${tag()}`;
+      await sql`INSERT INTO receipts (logical_key, service, purpose, subject, status, updated_at)
+        VALUES (${key}, 'llm', 'harness_turn', ${`article:${key}@1:harness:turn:1`}, 'unknown', now() - interval '35 minutes'),
+               (${nonHarnessKey}, 'llm', 'score_article', ${`article:${nonHarnessKey}@1`}, 'unknown', now() - interval '35 minutes')`;
+      await autoReleaseUnknownReceipts();
+      const [hRow] = await sql<{ status: string }[]>`SELECT status FROM receipts WHERE logical_key = ${key}`;
+      const [nRow] = await sql<{ status: string }[]>`SELECT status FROM receipts WHERE logical_key = ${nonHarnessKey}`;
+      assert.equal(hRow?.status, "unknown", `${mode}: harness_turn unknown receipt must stay unknown`);
+      assert.equal(nRow?.status, "failed", `${mode}: non-harness unknown receipt must still auto-release`);
+    }
+  } finally {
+    if (prevEngine === undefined) delete process.env.GAMESNEWS_PIPELINE_ENGINE;
+    else process.env.GAMESNEWS_PIPELINE_ENGINE = prevEngine;
+  }
+});

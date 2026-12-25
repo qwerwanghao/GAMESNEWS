@@ -76,9 +76,23 @@ function harnessRun(input: CommitHarnessInput, receiptIds: number[], finalScore:
   };
 }
 
+/** Order-preserving deduplication keeping only positive safe integer receipt IDs. */
+export function normalizeReceiptIds(ids: readonly unknown[] | null | undefined): number[] {
+  if (!ids?.length) return [];
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const id of ids) {
+    if (typeof id === "number" && Number.isSafeInteger(id) && id > 0 && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
 /** Commits a validated harness analysis, then publishes and queues grouping like content.analyze. */
 export async function commitHarnessAnalysis(input: CommitHarnessInput): Promise<{ analysisId: number; stale: boolean; output: ReturnType<typeof normalizeAnalysis> }> {
-  const receiptIds = [...new Set(input.receiptIds)];
+  const receiptIds = normalizeReceiptIds(input.receiptIds);
   const n = input.normalized;
   const scoreValues = input.scoreValues?.length ? input.scoreValues : [n.attentionScore];
   const finalScore = scoreValues.length >= 2 ? aggregateBorderlineScores(scoreValues[0]!, scoreValues[1]!) : scoreValues[0]!;
@@ -171,12 +185,13 @@ export async function commitHarnessContentBlocked(input: {
     scope: out.scope, fact: out.fact,
     harness: { promptVersion: HARNESS_PROMPT_VERSION, contentBlocked: true },
   };
+  const receiptIds = normalizeReceiptIds(input.receiptIds);
   const committed = await commitAnalysisRecord({
     articleId: input.articleId,
     inputRevision: input.revision,
     out,
     detail,
-    receiptIds: input.receiptIds,
+    receiptIds,
     origin: "model",
     model: input.model,
     promptVersionUsed: HARNESS_PROMPT_VERSION,
@@ -220,18 +235,21 @@ export async function commitHarnessBlock(input: {
 }
 
 /** Marks a failed harness article without writing any analysis row (no half-finished content). */
-export async function markHarnessArticleFailed(articleId: string, revision: number, reason: string): Promise<void> {
+export async function markHarnessArticleFailed(articleId: string, revision: number, reason: string): Promise<{ stale: boolean }> {
   const message = `harness: ${reason}`.slice(0, 500);
-  await sql`UPDATE articles SET processing_state = 'failed', processing_error = ${message},
+  const [updated] = await sql<{ id: string }[]>`UPDATE articles SET processing_state = 'failed', processing_error = ${message},
               processing_attempts = processing_attempts + 1, processing_retry_at = NULL, processing_queued_at = NULL
-            WHERE id = ${articleId} AND revision = ${revision}`;
-  console.error(JSON.stringify({ level: "warn", msg: "harness article failed", articleId, revision, reason: message }));
+            WHERE id = ${articleId} AND revision = ${revision} RETURNING id`;
+  const stale = !updated;
+  console.error(JSON.stringify({ level: "warn", msg: "harness article failed", articleId, revision, stale, reason: message }));
+  return { stale };
 }
 
 /** Records a model skip: no reader copy, no analysis row, the article is not selected again unless requeued. */
-export async function markHarnessArticleSkipped(articleId: string, revision: number, reason: string, note?: string): Promise<void> {
+export async function markHarnessArticleSkipped(articleId: string, revision: number, reason: string, note?: string): Promise<{ stale: boolean }> {
   const message = `harness skipped: ${reason}${note ? ` — ${note}` : ""}`.slice(0, 500);
-  await sql`UPDATE articles SET processing_state = 'skipped', processing_error = ${message},
+  const [updated] = await sql<{ id: string }[]>`UPDATE articles SET processing_state = 'skipped', processing_error = ${message},
               processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
-            WHERE id = ${articleId} AND revision = ${revision}`;
+            WHERE id = ${articleId} AND revision = ${revision} RETURNING id`;
+  return { stale: !updated };
 }

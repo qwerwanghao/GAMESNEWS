@@ -356,6 +356,7 @@ export async function chatTurn(opts: ChatTurnOptions): Promise<ChatTurnResult> {
 
   const { request, temperature, maxTokens, extra } = requestForTurn(opts, spec);
   const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
+  let permit: CircuitPermit;
   const body: Record<string, unknown> = {
     model: spec.model,
     messages: opts.messages,
@@ -368,37 +369,46 @@ export async function chatTurn(opts: ChatTurnOptions): Promise<ChatTurnResult> {
     ...(extra ?? {}),
   };
 
-  const receipt = await paidRequest(request, async () => {
-    const started = performance.now();
-    let res: Response;
-    let text: string;
-    try {
-      res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      text = await res.text();
-      assertAccepted(spec.service, res.status, text);
-    } catch (error) {
-      throw isConnectFailure(error) ? new ProviderRejectedError(`connect failed: ${String(error)}`, null, true) : error;
-    }
-    let json: Record<string, unknown>;
-    try {
-      json = JSON.parse(text);
-      if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("Expected a response object");
-    } catch {
-      json = { unparsable: text.slice(0, 20000) };
-    }
-    const usage = (json.usage as Record<string, unknown> | undefined) ?? null;
-    return {
-      response: { ...json, _latencyMs: Math.round(performance.now() - started) },
-      requestId: (json.id as string | undefined) ?? res.headers.get("x-request-id"),
-      usage,
-      cost: null,
-    };
-  });
+  // Strictly single-path: no backup/fallbackModel switching. Reuses circuit.ts inside paidRequest's
+  // beforeRequest hook so cached answers and local/budget refusals never touch or clear the circuit.
+  const receipt = await paidRequest(
+    request,
+    async () => {
+      const started = performance.now();
+      let res: Response;
+      let text: string;
+      try {
+        res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        text = await res.text();
+        assertAccepted(spec.service, res.status, text);
+      } catch (error) {
+        const failure = isConnectFailure(error) ? new ProviderRejectedError(`connect failed: ${String(error)}`, null, true) : error;
+        await recordModelHealth(spec.service, permit!, failureKind(failure) !== "refused");
+        throw failure;
+      }
+      await recordModelHealth(spec.service, permit!, false);
+      let json: Record<string, unknown>;
+      try {
+        json = JSON.parse(text);
+        if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("Expected a response object");
+      } catch {
+        json = { unparsable: text.slice(0, 20000) };
+      }
+      const usage = (json.usage as Record<string, unknown> | undefined) ?? null;
+      return {
+        response: { ...json, _latencyMs: Math.round(performance.now() - started) },
+        requestId: (json.id as string | undefined) ?? res.headers.get("x-request-id"),
+        usage,
+        cost: null,
+      };
+    },
+    async (tx) => { permit = await enterModelCircuit(tx, spec.service, timeoutMs); },
+  );
 
   const response = receipt.response as {
     choices?: Array<{ message?: { content?: unknown; tool_calls?: unknown }; finish_reason?: string }>;
