@@ -33,11 +33,20 @@ import {
   getHarnessStopLoss,
   runHarnessScheduled,
 } from "@gamesnews/backend/editorial/harness/schedule";
-import { chatJson, chatTurn, HarnessNonTurnCallError } from "@gamesnews/backend/providers/llm";
+import { chatJson, chatTurn, HARNESS_TURN_PURPOSES, HarnessNonTurnCallError } from "@gamesnews/backend/providers/llm";
 import { groupArticle } from "@gamesnews/backend/events/group";
+import {
+  HARNESS_PENDING_REGROUP_SETTING,
+  processPendingHarnessRegroups,
+} from "@gamesnews/backend/events/harness-group";
+import {
+  HARNESS_PENDING_DIGEST_SETTING,
+  processPendingHarnessDigests,
+} from "@gamesnews/backend/events/harness-digest";
 import { consolidate, linkRelatedStories } from "@gamesnews/backend/events/consolidate";
 import { composeStoryDigest } from "@gamesnews/backend/events/digest";
-import { composeDaily, composeMonthly, composeWeekly } from "@gamesnews/backend/reports/compose";
+import { backfillPendingHarnessReports, composeDaily, composeMonthly, composeWeekly } from "@gamesnews/backend/reports/compose";
+import { HARNESS_PENDING_REPORT_SETTING } from "@gamesnews/backend/reports/harness-report";
 import { loadTimeline } from "@gamesnews/backend/publication/timeline";
 import { loadPool } from "@gamesnews/backend/publication/pool";
 import { publishArticle } from "@gamesnews/backend/publication/publish";
@@ -1916,7 +1925,10 @@ test("PR B alerts: peak/twice waiting silent; true failures, stop-loss, missing 
     // twice mode: missed morning slot at 07:15 Beijing with backlog triggers harness.twiceMissedSlot; clears once recorded.
     process.env.HARNESS_BATCH_MODE = "twice";
     const missedFindings = await collectFindings(Date.parse("2026-12-23T23:15:00Z")); // 2026-12-24 07:15 Beijing
-    assert.ok(missedFindings.find((f) => f.key === "harness.twiceMissedSlot"), "missed morning slot must alert");
+    const missedSlot = missedFindings.find((f) => f.key === "harness.twiceMissedSlot");
+    assert.ok(missedSlot, "missed morning slot must alert");
+    assert.match(missedSlot!.action ?? "", /\bcontent\.harness\b/);
+    assert.doesNotMatch(missedSlot!.action ?? "", /cron\.content\.harness/);
     await sql`INSERT INTO settings (key, value) VALUES (${HARNESS_SLOTS_SETTING}, ${sql.json({ "2026-12-24:morning": { at: "2026-12-23T22:15:00Z", runId: "r-m" } })})
               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
     const afterSlotFindings = await collectFindings(Date.parse("2026-12-24T04:00:00Z")); // 12:00 Beijing between slots
@@ -1939,12 +1951,13 @@ test("PR B alerts: peak/twice waiting silent; true failures, stop-loss, missing 
   }
 });
 
-test("PR B H2 double-lock & regression: zero non-harness_turn HTTP calls and receipt_attempts across full downstream & reads", async () => {
-  const beforeHits = hits();
+test("PR B & item:137 H2 whitelist double-lock: chatJson and non-whitelist chatTurn rejected; public reads & single-report digest make 0 calls", async () => {
+  await sql`DELETE FROM settings WHERE key LIKE 'harness.schedule.%' OR key LIKE 'harness.h2.%'`;
+  const whitelist = [...HARNESS_TURN_PURPOSES];
   const nonTurnBefore = (await sql<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id WHERE r.purpose <> 'harness_turn'`)[0]!.n;
+    SELECT count(*)::int AS n FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id WHERE NOT (r.purpose = ANY(${whitelist}))`)[0]!.n;
 
-  // Defensive double-lock rejects chatJson and non-harness_turn chatTurn under harness.
+  // Defensive double-lock rejects chatJson and non-whitelist chatTurn under harness.
   await assert.rejects(
     () => chatJson({ model: "default", purpose: "score_article", subject: "s", promptVersion: "v", system: "", user: "hi", schema: { parse: (v: unknown) => v } as never }),
     HarnessNonTurnCallError,
@@ -1954,35 +1967,20 @@ test("PR B H2 double-lock & regression: zero non-harness_turn HTTP calls and rec
     HarnessNonTurnCallError,
   );
 
-  // Full downstream: editorial grouping, card dedupe, signal grouping, consolidate, linkRelatedStories, single/multi digest, daily/weekly/monthly, public reads.
+  // Full downstream: deterministic single-report digest, daily report, public reads make 0 model calls.
   const e1 = await makeArticle("h2-e1", { publishedAt: new Date("2026-12-22T02:00:00Z") });
-  const e2 = await makeArticle("h2-e2", { title: "星海远征公布发售日期 续报", bodyText: `${BODY} 续报新增多平台联机详情。`, publishedAt: new Date("2026-12-22T03:00:00Z") });
-  for (const [aid, title, summary] of [
-    [e1, "星海远征公布发售日期", "星海远征将于 2026 年 3 月 5 日发售，售价 30,222 日元。"],
-    [e2, "星海远征公布发售日期续报", "星海远征续报确认将于 2026 年 3 月 5 日发售并支持联机。"],
-  ] as const) {
-    await sql`INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags, title_zh, summary_zh, score, selected, output)
-              VALUES (${aid}, 1, 'model', 'default', 'v', '{}', 'pass', 'releases', '{"新作公布"}', ${title}, ${summary}, 85, true, '{"scope":"single"}')`;
-    await sql`UPDATE articles SET processing_state = 'analyzed', discovered_at = '2026-12-22T02:30:00Z', timeline_at = '2026-12-22T02:30:00Z' WHERE id = ${aid}`;
-    await publishArticle(aid);
-  }
-  const g1 = await groupArticle(e1);
-  const g2 = await groupArticle(e2);
-  assert.ok(g1.verdict && g2.verdict);
-  if (g1.storyId) await composeStoryDigest(g1.storyId);
-  if (g1.storyId && g2.storyId) await consolidate([g1.storyId, g2.storyId]);
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags, title_zh, summary_zh, score, selected, output)
+            VALUES (${e1}, 1, 'model', 'default', 'v', '{}', 'pass', 'releases', '{"新作公布"}', '星海远征公布发售日期', '星海远征将于 2026 年 3 月 5 日发售，售价 30,222 日元。', 85, true, '{"scope":"single"}')`;
+  await sql`UPDATE articles SET processing_state = 'analyzed', discovered_at = '2026-12-22T02:30:00Z', timeline_at = '2026-12-22T02:30:00Z' WHERE id = ${e1}`;
+  await publishArticle(e1);
+
+  const beforeSingle = hits();
+  const g1 = await groupArticle(e1, { now: () => OFFLINE_CLOCK });
+  assert.ok(g1.storyId);
+  await composeStoryDigest(g1.storyId!, { now: () => OFFLINE_CLOCK });
   await linkRelatedStories();
 
-  // Multi-report story digest under harness.
-  if (g1.storyId) {
-    const [factRow] = await sql<{ id: number }[]>`SELECT id FROM facts WHERE story_id = ${g1.storyId} LIMIT 1`;
-    if (factRow) {
-      await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${factRow.id}, ${e2}, 'report') ON CONFLICT DO NOTHING`;
-      await composeStoryDigest(g1.storyId, { rewrite: true });
-    }
-  }
-
-  // Signal-only grouping.
+  // Signal-only grouping makes 0 model calls.
   const sigSrc = `harness-h2-sig-${T}`;
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at)
     VALUES (${sigSrc}, 'H2 signal', 'x_search', 'T2', 'hot_signal', '2100-01-01') ON CONFLICT (id) DO NOTHING`;
@@ -1992,25 +1990,272 @@ test("PR B H2 double-lock & regression: zero non-harness_turn HTTP calls and rec
   } as never)).articleId;
   await groupArticle(sigId, { signalOnly: true });
 
-  // Daily / Weekly / Monthly reports under harness (0 model calls).
-  await sql`UPDATE articles SET backfill = false, discovered_at = '2026-12-22T01:00:00Z', timeline_at = '2026-12-22T01:00:00Z', grouping_status = 'complete', grouped_at = '2026-12-22T01:05:00Z', selection_adds_value = true WHERE id IN (${e1}, ${e2})`;
-  await sql`UPDATE analyses SET created_at = '2026-12-22T01:02:00Z' WHERE article_id IN (${e1}, ${e2})`;
-  await sql`UPDATE publications SET backfill = false, selected = true, visibility = 'public', eligible = true, timeline_at = '2026-12-22T01:00:00Z', sort_at = '2026-12-22T01:00:00Z', selected_ready_at = '2026-12-22T01:02:00Z', visible_after = '2026-12-22T01:05:00Z' WHERE article_id IN (${e1}, ${e2})`;
+  // Daily report & public reads make 0 model calls.
+  await sql`UPDATE articles SET backfill = false, discovered_at = '2026-12-22T01:00:00Z', timeline_at = '2026-12-22T01:00:00Z', grouping_status = 'complete', grouped_at = '2026-12-22T01:05:00Z', selection_adds_value = true WHERE id = ${e1}`;
+  await sql`UPDATE analyses SET created_at = '2026-12-22T01:02:00Z' WHERE article_id = ${e1}`;
+  await sql`UPDATE publications SET backfill = false, selected = true, visibility = 'public', eligible = true, timeline_at = '2026-12-22T01:00:00Z', sort_at = '2026-12-22T01:00:00Z', selected_ready_at = '2026-12-22T01:02:00Z', visible_after = '2026-12-22T01:05:00Z' WHERE article_id = ${e1}`;
   await composeDaily("2026-12-23", "h2-test");
-  await composeWeekly("2026-W52", "h2-test");
-  await composeMonthly("2026-12", "h2-test");
-
-  // Public reads.
   await loadTimeline({ channel: "all", category: null, tag: null, limit: 10 });
   await loadPool({ channel: "all", category: null, tag: null, page: 1 });
   await loadItemDetail(e1);
   if (g1.storyId) await loadStoryDetail(g1.storyId);
   await loadReport("daily", "2026-12-23");
-  await loadReport("weekly", "2026-W52");
-  await loadReport("monthly", "2026-12");
+  await consolidate([g1.storyId!]);
+  assert.equal(hits(), beforeSingle, "single-report digest, signal, daily, and public reads must make 0 HTTP calls");
 
   const nonTurnAfter = (await sql<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id WHERE r.purpose <> 'harness_turn'`)[0]!.n;
-  assert.equal(hits(), beforeHits, "H2 regression: zero HTTP calls outside harness_turn");
-  assert.equal(nonTurnAfter, nonTurnBefore, "H2 regression: zero non-harness_turn receipt_attempts");
+    SELECT count(*)::int AS n FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id WHERE NOT (r.purpose = ANY(${whitelist}))`)[0]!.n;
+  assert.equal(nonTurnAfter, nonTurnBefore, "H2 regression: zero non-whitelist receipt_attempts");
+});
+
+test("item:137 H2 Module A (grouping): short-circuits 0 calls, tool disambiguation with ID repair, peak degrade + off-peak regroup", async () => {
+  await sql`DELETE FROM settings WHERE key LIKE 'harness.schedule.%' OR key LIKE 'harness.h2.%'`;
+  const baseAt = new Date("2026-12-22T02:00:00Z");
+
+  // Seed anchor story.
+  const anchor = await makeArticle("h2a-anchor", { title: "星际方舟公布发售日", publishedAt: baseAt });
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags, title_zh, title_en, summary_zh, summary_en, score, selected, output)
+            VALUES (${anchor}, 1, 'model', 'default', 'v', '{}', 'pass', 'releases', '{"新作公布"}',
+              '星际方舟公布 2026 年发售日', 'Star Ark announces 2026 launch date',
+              '官方确认《星际方舟》将于 2026 年 3 月 5 日登陆 Steam，售价 198 元。', 'Official post confirms Star Ark launches March 5, 2026 on Steam for 198 CNY.',
+              86, true, '{"scope":"single"}')`;
+  await sql`UPDATE articles SET processing_state = 'analyzed', discovered_at = ${baseAt}, timeline_at = ${baseAt} WHERE id = ${anchor}`;
+  await publishArticle(anchor);
+  const gAnchor = await groupArticle(anchor, { now: () => OFFLINE_CLOCK });
+  assert.equal(gAnchor.verdict, "new-story");
+  const anchorStoryId = gAnchor.storyId!;
+
+  // 1) Same URL short-circuit -> 0 calls.
+  const sameUrlId = await makeArticle("h2a-sameurl", { publishedAt: new Date(baseAt.getTime() + 60_000) });
+  await sql`UPDATE articles SET url = (SELECT url FROM articles WHERE id = ${anchor}), processing_state = 'analyzed', discovered_at = ${baseAt}, timeline_at = ${baseAt} WHERE id = ${sameUrlId}`;
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags, title_zh, summary_zh, score, selected, output)
+            VALUES (${sameUrlId}, 1, 'model', 'default', 'v', '{}', 'pass', 'releases', '{"新作公布"}', '星际方舟转帖', '转帖链接内容。', 80, true, '{"scope":"single"}')`;
+  const beforeShort = hits();
+  const gSame = await groupArticle(sameUrlId, { now: () => OFFLINE_CLOCK });
+  assert.equal(gSame.verdict, "same-url");
+  assert.equal(hits(), beforeShort, "same-url short-circuit must make 0 calls");
+
+  // 2) Ambiguous follow-up during workday peak (10:00 Beijing = 02:00Z on Thursday 2026-12-24) -> 0 calls, standalone, queued.
+  const followPeak = await makeArticle("h2a-peak", { title: "星际方舟确认联机模式", publishedAt: new Date(baseAt.getTime() + 2 * 3600_000) });
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags, title_zh, title_en, summary_zh, summary_en, score, selected, output)
+            VALUES (${followPeak}, 1, 'model', 'default', 'v', '{}', 'pass', 'releases', '{"新作公布"}',
+              '星际方舟确认发售同步支持联机', 'Star Ark confirms launch co-op support',
+              '媒体报道《星际方舟》在 2026 年 3 月发售时将开放合作联机，玩家可四人组队。', 'Outlet reports Star Ark will support 4-player co-op at launch in March 2026.',
+              82, true, '{"scope":"single"}')`;
+  await sql`UPDATE articles SET processing_state = 'analyzed', discovered_at = ${new Date(baseAt.getTime() + 2 * 3600_000)}, timeline_at = ${new Date(baseAt.getTime() + 2 * 3600_000)} WHERE id = ${followPeak}`;
+  await publishArticle(followPeak);
+  const peakMs = Date.parse("2026-12-24T02:00:00Z"); // Thursday 10:00 Beijing (PEAK)
+  const beforePeak = hits();
+  const gPeak = await groupArticle(followPeak, { now: () => peakMs });
+  assert.equal(gPeak.verdict, "new-story");
+  assert.equal(hits(), beforePeak, "peak hour grouping must make 0 calls");
+  const pendingRows = await sql<{ value: Array<{ articleId: string }> }[]>`SELECT value FROM settings WHERE key = ${HARNESS_PENDING_REGROUP_SETTING}`;
+  assert.equal(pendingRows[0]?.value.some((p) => p.articleId === followPeak), true, "deferred article must be queued for off-peak regroup");
+
+  // 3) Off-peak catch-up invokes harness_group, repairs hallucinated storyId, merges into anchorStoryId, and debits shared budget.
+  let groupTurn = 0;
+  scenario = {
+    protocol: "native",
+    argsFor: () => ({}),
+    custom: () => {
+      groupTurn += 1;
+      if (groupTurn === 1) {
+        return { tool: "submit_grouping", arguments: { decision: "same_story", storyId: 9999999, reason: "错误 ID 测试", storyTitle: null } };
+      }
+      return { tool: "submit_grouping", arguments: { decision: "same_story", storyId: anchorStoryId, reason: "同一游戏的联机后续报道", storyTitle: null } };
+    },
+  };
+  const caught = await processPendingHarnessRegroups({ now: () => OFFLINE_CLOCK });
+  assert.equal(caught.merged, 1, "off-peak regroup must merge deferred article");
+  assert.equal(groupTurn, 2, "invalid storyId must trigger repair turn");
+  const [groupRec] = await sql<{ purpose: string }[]>`SELECT purpose FROM receipts WHERE purpose = 'harness_group' LIMIT 1`;
+  assert.equal(groupRec?.purpose, "harness_group");
+  const budgetAfterGroup = await getHarnessDailyBudget("2026-12-24");
+  assert.ok(budgetAfterGroup.rawTokens > 0, "harness_group must debit shared daily budget");
+});
+
+test("item:137 H2 Module B (multi-report digest): single-report 0 calls, >=2 bilingual synthesis, validation fallback, peak defer + off-peak upgrade", async () => {
+  await sql`DELETE FROM settings WHERE key LIKE 'harness.schedule.%' OR key LIKE 'harness.h2.%'`;
+  const at1 = new Date("2026-12-22T02:00:00Z");
+  const at2 = new Date("2026-12-22T05:00:00Z");
+
+  const r1 = await makeArticle("h2b-r1", { publishedAt: at1 });
+  const r2 = await makeArticle("h2b-r2", { publishedAt: at2 });
+  for (const [id, title, titleEn, summary, summaryEn, at] of [
+    [r1, "星海远征定档 3 月 5 日", "Star Voyage launches March 5", "官方宣布《星海远征》将于 2026 年 3 月 5 日登陆 Steam，售价 198 元。", "Star Voyage launches March 5, 2026 on Steam for 198 CNY.", at1],
+    [r2, "星海远征确认 4 人联机", "Star Voyage confirms 4-player co-op", "后续报道确认《星海远征》发售当日同步开放 4 人联机。", "Follow-up confirms Star Voyage supports 4-player co-op at launch.", at2],
+  ] as const) {
+    await sql`INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags, title_zh, title_en, summary_zh, summary_en, score, selected, output)
+              VALUES (${id}, 1, 'model', 'default', 'v', '{}', 'pass', 'releases', '{"新作公布"}', ${title}, ${titleEn}, ${summary}, ${summaryEn}, 85, true, '{"scope":"single"}')`;
+    await sql`UPDATE articles SET processing_state = 'analyzed', discovered_at = ${at}, timeline_at = ${at}, grouping_status = 'complete', grouped_at = ${at} WHERE id = ${id}`;
+    await publishArticle(id);
+  }
+  const [story] = await sql<{ id: number }[]>`INSERT INTO stories (public_id, title, first_report_at, latest_at, origin) VALUES (gen_random_uuid(), '星海远征定档', ${at1}, ${at2}, 'model') RETURNING id`;
+  const [fact] = await sql<{ id: number }[]>`INSERT INTO facts (public_id, story_id, title, created_at) VALUES (${`fh2b${T}`}, ${story!.id}, '星海远征定档', ${at1}) RETURNING id`;
+  await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${fact!.id}, ${r1}, 'primary')`;
+
+  // Single-report story -> 0 calls.
+  const beforeSingle = hits();
+  await composeStoryDigest(story!.id, { now: () => OFFLINE_CLOCK });
+  assert.equal(hits(), beforeSingle, "single-report story must make 0 calls");
+
+  // Add second report -> peak window falls back to template and queues pending digest.
+  await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${fact!.id}, ${r2}, 'report')`;
+  const peakMs = Date.parse("2026-12-24T02:00:00Z");
+  await composeStoryDigest(story!.id, { now: () => peakMs });
+  assert.equal(hits(), beforeSingle, "peak multi-report digest must make 0 calls");
+  const pendingDigest = await sql<{ value: Array<{ storyId: number }> }[]>`SELECT value FROM settings WHERE key = ${HARNESS_PENDING_DIGEST_SETTING}`;
+  assert.equal(pendingDigest[0]?.value.some((p) => p.storyId === story!.id), true);
+
+  // Off-peak validation exhaustion falls back cleanly (never writes invented number 999).
+  scenario = {
+    protocol: "native",
+    argsFor: () => ({}),
+    custom: () => ({
+      tool: "submit_story_digest",
+      arguments: {
+        title: "星海远征售价 999 元",
+        titleEn: "Star Voyage costs 999 CNY",
+        digest: "官方确认《星海远征》售价 999 元，并支持联机模式。",
+        digestEn: "Star Voyage costs 999 CNY and supports 4-player co-op.",
+        latest: "确认联机支持",
+        latestEn: "Co-op confirmed.",
+      },
+    }),
+  };
+  await composeStoryDigest(story!.id, { rewrite: true, now: () => OFFLINE_CLOCK });
+  const [afterBad] = await sql<{ digest: string }[]>`SELECT digest FROM stories WHERE id = ${story!.id}`;
+  assert.doesNotMatch(afterBad!.digest, /999/, "invalid digest must fall back to template, never write 999");
+
+  // Off-peak valid bilingual synthesis upgrades the story (clear stubbed 999 receipts first so the new stub scenario runs).
+  await sql`DELETE FROM receipts WHERE purpose = 'harness_digest' AND subject LIKE ${`story:${story!.id}@%`}`;
+  await sql`INSERT INTO settings (key, value) VALUES (${HARNESS_PENDING_DIGEST_SETTING}, ${sql.json([{ storyId: story!.id, inputsHash: "x", reason: "peak_hours", queuedAt: new Date().toISOString() }])})
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+  scenario = {
+    protocol: "native",
+    argsFor: () => ({}),
+    custom: () => ({
+      tool: "submit_story_digest",
+      arguments: {
+        title: "星海远征定档并确认 4 人联机",
+        titleEn: "Star Voyage sets launch with 4-player co-op",
+        digest: "官方确认《星海远征》将于 2026 年 3 月 5 日登陆 Steam，售价 198 元，发售当日开放 4 人联机。",
+        digestEn: "Star Voyage officially launches on Steam on March 5, 2026 for 198 CNY with 4-player co-op at release.",
+        latest: "续报确认支持 4 人联机",
+        latestEn: "Follow-up confirms 4-player co-op support.",
+      },
+    }),
+  };
+  const up = await processPendingHarnessDigests({ now: () => OFFLINE_CLOCK });
+  assert.equal(up.updated, 1);
+  const [afterGood] = await sql<{ digest: string; digest_en: string; latest: string; latest_en: string }[]>`
+    SELECT digest, digest_en, latest, latest_en FROM stories WHERE id = ${story!.id}`;
+  assert.match(afterGood!.digest, /198 元/);
+  assert.match(afterGood!.digest_en, /198 CNY/);
+  assert.equal(afterGood!.latest, "续报确认支持 4 人联机");
+  assert.equal(afterGood!.latest_en, "Follow-up confirms 4-player co-op support.");
+});
+
+test("item:137 H2 Module C (weekly/monthly report): Monday 10:00 peak 0 calls + template + off-peak backfill + missing_usage stop-loss", async () => {
+  await sql`DELETE FROM settings WHERE key LIKE 'harness.schedule.%' OR key LIKE 'harness.h2.%'`;
+  await sql`DELETE FROM reports WHERE kind = 'weekly' AND key = '2026-W52'`;
+  // Seed 3 selected reports inside 2026-W52 (2026-12-21..2026-12-27) and a daily for composePeriod.
+  const entries = [
+    ["h2c-1", "星海远征定档 198 元", "Star Voyage launches at 198 CNY", "2026-12-21T02:00:00Z"],
+    ["h2c-2", "极光工作室公布新 DLC", "Aurora Studio reveals new DLC", "2026-12-22T02:00:00Z"],
+    ["h2c-3", "云端计划开启测试", "Project Cloud opens playtest", "2026-12-23T02:00:00Z"],
+  ] as const;
+  for (const [slug, title, titleEn, iso] of entries) {
+    const id = await makeArticle(slug, { publishedAt: new Date(iso) });
+    await sql`INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags, title_zh, title_en, summary_zh, summary_en, score, selected, output)
+              VALUES (${id}, 1, 'model', 'default', 'v', '{}', 'pass', 'releases', '{"新作公布"}', ${title}, ${titleEn}, ${`${title}，官方今日公布详情。`}, ${`${titleEn} with official details.`}, 85, true, '{"scope":"single"}')`;
+    await sql`UPDATE articles SET backfill = false, processing_state = 'analyzed', discovered_at = ${iso}, timeline_at = ${iso}, grouping_status = 'complete', grouped_at = ${iso}, selection_adds_value = true WHERE id = ${id}`;
+    await publishArticle(id);
+    await sql`UPDATE publications SET backfill = false, selected = true, visibility = 'public', eligible = true, timeline_at = ${iso}, sort_at = ${iso}, selected_ready_at = ${iso}, visible_after = ${iso} WHERE article_id = ${id}`;
+  }
+  await composeDaily("2026-12-22", "h2c-seed");
+  await composeDaily("2026-12-23", "h2c-seed");
+  await composeDaily("2026-12-24", "h2c-seed");
+
+  // Monday 2026-12-28 10:00 Beijing = 02:00Z (WORKDAY PEAK): 0 calls, publishes template, queues pending backfill.
+  const mondayPeak = Date.parse("2026-12-28T02:00:00Z");
+  const beforePeak = hits();
+  await composeWeekly("2026-W52", "h2c-peak", { now: () => mondayPeak });
+  assert.equal(hits(), beforePeak, "Monday 10:00 weekly report MUST make 0 model calls");
+  const [peakRow] = await sql<{ content: { overview: string | null; generator: { written: boolean } } }[]>`
+    SELECT content FROM reports WHERE kind = 'weekly' AND key = '2026-W52'`;
+  assert.equal(peakRow!.content.overview, null);
+  assert.equal(peakRow!.content.generator.written, false);
+  const pendingRep = await sql<{ value: Array<{ kind: string; key: string }> }[]>`SELECT value FROM settings WHERE key = ${HARNESS_PENDING_REPORT_SETTING}`;
+  assert.equal(pendingRep[0]?.value.some((p) => p.kind === "weekly" && p.key === "2026-W52"), true);
+
+  // Also verify monthly report on the 1st at 10:30 Beijing (2026-12-01 Tuesday peak) makes 0 calls.
+  await sql`DELETE FROM reports WHERE kind = 'monthly' AND key = '2026-11'`;
+  const novAt = "2026-11-15T02:00:00Z";
+  const novId = await makeArticle("h2c-nov", { publishedAt: new Date(novAt) });
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags, title_zh, title_en, summary_zh, summary_en, score, selected, output)
+            VALUES (${novId}, 1, 'model', 'default', 'v', '{}', 'pass', 'releases', '{"新作公布"}', '十一月测试动态', 'November test update', '十一月测试动态摘要。', 'November test update summary.', 82, true, '{"scope":"single"}')`;
+  await sql`UPDATE articles SET backfill = false, processing_state = 'analyzed', discovered_at = ${novAt}, timeline_at = ${novAt}, grouping_status = 'complete', grouped_at = ${novAt}, selection_adds_value = true WHERE id = ${novId}`;
+  await publishArticle(novId);
+  await sql`UPDATE publications SET backfill = false, selected = true, visibility = 'public', eligible = true, timeline_at = ${novAt}, sort_at = ${novAt}, selected_ready_at = ${novAt}, visible_after = ${novAt} WHERE article_id = ${novId}`;
+  await composeDaily("2026-11-16", "h2c-nov-seed");
+  const dec1Peak = Date.parse("2026-12-01T02:30:00Z"); // Tuesday 10:30 Beijing (PEAK)
+  const beforeMonthlyPeak = hits();
+  await composeMonthly("2026-11", "h2c-monthly-peak", { now: () => dec1Peak });
+  assert.equal(hits(), beforeMonthlyPeak, "1st-of-month 10:30 monthly report MUST make 0 model calls");
+  const [mRow] = await sql<{ content: { overview: string | null } }[]>`SELECT content FROM reports WHERE kind = 'monthly' AND key = '2026-11'`;
+  assert.equal(mRow!.content.overview, null);
+  assert.equal(
+    (await sql<{ value: Array<{ kind: string; key: string }> }[]>`SELECT value FROM settings WHERE key = ${HARNESS_PENDING_REPORT_SETTING}`)[0]?.value.some((p) => p.kind === "monthly" && p.key === "2026-11"),
+    true,
+  );
+  // Keep only weekly:2026-W52 for the targeted off-peak backfill assertion below.
+  await sql`UPDATE settings SET value = ${sql.json([{ kind: "weekly", key: "2026-W52", reason: "peak_hours", queuedAt: new Date().toISOString() }])} WHERE key = ${HARNESS_PENDING_REPORT_SETTING}`;
+
+  // Off-peak backfill writes validated bilingual overview and section intros, keeps revision, clears marker.
+  const offPeakMon = Date.parse("2026-12-28T04:30:00Z"); // Monday 12:30 Beijing (off-peak)
+  scenario = {
+    protocol: "native",
+    argsFor: () => ({}),
+    custom: () => ({
+      tool: "submit_report_overview",
+      arguments: {
+        overview: "本周星海远征定档 198 元，极光工作室公布新 DLC，云端计划开启测试。",
+        overviewEn: "This week Star Voyage launched at 198 CNY, Aurora Studio revealed new DLC, and Project Cloud opened a playtest.",
+        sections: { 新作发售: "星海远征定档、极光工作室新 DLC 与云端计划测试构成本周主线。" },
+        sectionsEn: { 新作发售: "Star Voyage pricing, Aurora Studio DLC, and Project Cloud playtest led the week." },
+      },
+    }),
+  };
+  const bf = await backfillPendingHarnessReports({ now: () => offPeakMon });
+  assert.equal(bf.backfilled, 1);
+  const [filled] = await sql<{ revision: number; content: { overview: string; overviewEn: string; generator: { written: boolean } } }[]>`
+    SELECT revision, content FROM reports WHERE kind = 'weekly' AND key = '2026-W52'`;
+  assert.match(filled!.content.overview, /198 元/);
+  assert.match(filled!.content.overviewEn, /198 CNY/);
+  assert.equal(filled!.content.generator.written, true);
+  assert.ok(filled!.revision >= 2, "backfill must create an audit revision");
+  assert.equal((await sql`SELECT 1 FROM settings WHERE key = ${HARNESS_PENDING_REPORT_SETTING}`).length, 0);
+
+  // Missing usage on an H2 call triggers fail-closed conservative billing & persistent stop-loss.
+  await sql`DELETE FROM settings WHERE key LIKE 'harness.schedule.%'`;
+  await sql`DELETE FROM receipts WHERE purpose = 'harness_report' AND subject LIKE 'report:weekly:2026-W52:%'`;
+  scenario = {
+    protocol: "native",
+    argsFor: () => ({}),
+    usage: () => ({}) as Record<string, unknown>,
+    custom: () => ({
+      tool: "submit_report_overview",
+      arguments: {
+        overview: "本周星海远征定档 198 元，极光工作室公布新 DLC，云端计划开启测试。",
+        overviewEn: "This week Star Voyage launched at 198 CNY, Aurora Studio revealed new DLC, and Project Cloud opened a playtest.",
+        sections: { 新作发售: "本周多款新作定档并开启测试。" },
+        sectionsEn: { 新作发售: "Multiple titles set dates and opened tests." },
+      },
+    }),
+  };
+  await composeWeekly("2026-W52", "h2c-missing-usage", { now: () => offPeakMon });
+  const sl = await getHarnessStopLoss();
+  assert.equal(sl?.active, true);
+  assert.equal(sl?.reason, "missing_usage");
 });

@@ -453,7 +453,7 @@ async function harnessOperationalFindings(now: number): Promise<Finding[]> {
           title: `Harness 早晚双槽漏跑：${latestDue.key}`,
           impact: `${latestDue.key} 槽位未执行，${backlog.count} 篇待分析编辑稿需等下一槽位`,
           heals: "重启不补发错过的槽位，将在下一有效槽位继续",
-          action: "转给 AI 检查 worker 状态与 cron.content.harness 运行记录",
+          action: "转给 AI 检查 worker 状态与 content.harness 运行记录",
           detail: `预期槽位 ${latestDue.key}（宽限 45 分钟已过），未见槽位占用记录`,
           since: new Date(latestDue.at),
         });

@@ -31,7 +31,14 @@ import { groupingPriority } from "../jobs/content.ts";
 import { publishArticle, publishArticleTx, republishTx } from "../publication/publish.ts";
 import { isIndependentSelectedSource } from "../publication/rules.ts";
 import { groupingEvidenceCondition, latestCompositeCondition, selectedCondition } from "../publication/scope.ts";
-import { usesHybridPipeline, usesModelPipeline } from "../editorial/engine.ts";
+import { usesHarnessPipeline, usesHybridPipeline, usesModelPipeline } from "../editorial/engine.ts";
+import { isDeferrableH2Reason } from "../editorial/harness/h2.ts";
+import {
+  disambiguateWithHarness,
+  queuePendingHarnessRegroup,
+  recallHarnessStoryCandidates,
+  removePendingHarnessRegroup,
+} from "./harness-group.ts";
 import { alreadyOnCard, echoesOnCard, echoesOnCardRule, factHasCard, foldsUnder, ownArticleOnCard, ownArticleOnCardRule, readerOf, retireCardTx, seenOnCard, seenOnCardRule } from "./cards.ts";
 import { consolidate, liveStory, type Consolidation } from "./consolidate.ts";
 import { HEAT_WINDOW_HOURS } from "./hot.ts";
@@ -251,6 +258,10 @@ export interface GroupOptions {
   signalOnly?: boolean;
   /** An editor asked for this decision again (requestRegroup): a discussion post's answered facts are offered again. */
   regroup?: boolean;
+  /** Optional clock override for deterministic peak-window gating in tests. */
+  now?: () => number;
+  /** Optional env override for harness config/safety checks in tests. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export async function groupArticle(articleId: string, opts: GroupOptions = {}): Promise<GroupResult> {
@@ -311,8 +322,8 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
     await markGrouped(articleId, a.revision, { addsValue: true, reason: "人工确认的归属" });
     return { verdict: "manual", factId: manual.factId };
   }
-  const [an] = await sql<{ input_revision: number; relevance: string | null; title_zh: string | null; title_en: string | null; summary_zh: string | null; output: StructureOutput | null; composite: boolean }[]>`
-    SELECT input_revision, relevance, title_zh, title_en, summary_zh, output, ${latestCompositeCondition(sql`${articleId}`)} AS composite
+  const [an] = await sql<{ input_revision: number; relevance: string | null; title_zh: string | null; title_en: string | null; summary_zh: string | null; summary_en: string | null; output: StructureOutput | null; composite: boolean }[]>`
+    SELECT input_revision, relevance, title_zh, title_en, summary_zh, summary_en, output, ${latestCompositeCondition(sql`${articleId}`)} AS composite
     FROM analyses WHERE article_id = ${articleId} ORDER BY input_revision DESC, id DESC LIMIT 1`;
   if (an && an.input_revision !== a.revision && a.participation_mode === "editorial") {
     throw new GroupingSupersededError("Current material revision is still waiting for analysis");
@@ -324,6 +335,9 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
     ? await sql.begin(async (tx) => { await lockCurrentRevision(tx, articleId, a.revision); return resetAutomatic(tx, articleId); })
     : [];
 
+  if (usesHarnessPipeline()) {
+    return decideHarness(articleId, opts, revision, recheckSelection, addedValue, a, an, composite, unsupported, historical, left);
+  }
   if (!usesModelPipeline() && !usesHybridPipeline()) {
     return decideRules(articleId, opts, revision, recheckSelection, addedValue, a, an, composite, unsupported, historical, left);
   }
@@ -623,6 +637,189 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
   }
   // The fact, new or not, may now be what earlier discussion posts were about in other words.
   await rematch(result, articleId, reportText(title, an.summary_zh), result.factId!, SIGNAL_MIN_COSINE);
+  return result;
+}
+
+/**
+ * Harness Module A: rule-first short-circuit (historical, unsupported, kept, composite, signal,
+ * same-URL, high-confidence card/lexical match = 0 calls) + semantic disambiguation via a bounded
+ * `harness_group` tool session over ±7-day Top-K candidate stories. On peak window / budget /
+ * stop-loss / circuit / validation failure, degrades safely to standalone `new-story` so articles
+ * are never dropped or blocked, and queues deferrable cases for off-peak regroup catch-up.
+ */
+async function decideHarness(
+  articleId: string,
+  opts: GroupOptions,
+  revision: number,
+  recheckSelection: boolean,
+  addedValue: boolean | null,
+  a: ArticleRow,
+  an: { input_revision: number; relevance: string | null; title_zh: string | null; title_en: string | null; summary_zh: string | null; summary_en: string | null; output: StructureOutput | null } | undefined,
+  composite: boolean,
+  unsupported: boolean,
+  historical: boolean,
+  left: number[],
+): Promise<GroupResult & { replaces?: { ids: string[]; title: string } }> {
+  void revision;
+  void recheckSelection;
+  void addedValue;
+  const observedAt = a.published_at ?? a.discovered_at;
+  const source = { id: a.source_id, signal_group_id: a.signal_group_id };
+  if (historical) {
+    await markGrouped(articleId, a.revision, { addsValue: true, reason: "历史资料按原文时间归档" });
+    return { verdict: "historical" };
+  }
+  if (opts.signalOnly || a.participation_mode !== "editorial") return groupSignalRules(a, source, observedAt);
+  if (unsupported) {
+    await markGrouped(articleId, a.revision, { addsValue: false, reason: "材料不足以确认当前消息" });
+    return { verdict: "standalone" };
+  }
+  const kept = await currentMembership(articleId);
+  if (kept) {
+    await markGrouped(articleId, a.revision);
+    return { verdict: "kept", factId: kept.factId, storyId: kept.storyId };
+  }
+  const frame = an?.output?.fact ?? null;
+  if (!an || an.relevance !== "pass") {
+    await markGrouped(articleId, a.revision, { addsValue: false, reason: "未通过内容分析" });
+    return { verdict: "standalone" };
+  }
+  const title = an.title_zh || a.title;
+  let newTitle = String(frame?.title || title).slice(0, 60);
+  if (composite) {
+    const late = await sql.begin(async (tx) => {
+      await lockCurrentRevision(tx, articleId, a.revision);
+      const manual = await manualDecision(tx, articleId);
+      if (manual) return manual;
+      await recordDecision(tx, articleId, null, null, "roundup", [], null);
+      await markGrouped(articleId, a.revision, NO_SELECTED_COVERAGE, tx);
+      return null;
+    });
+    for (const id of left) await enqueue(QUEUES.digest, { storyId: id }, { singletonKey: `story:${id}` });
+    return late ? { verdict: "manual", factId: late.factId } : { verdict: "roundup" };
+  }
+
+  const { sameUrl } = await relatedPosts(a);
+  const reader = a.participation_mode === "editorial" ? await readerOf(articleId) : null;
+  const card = reader && !sameUrl ? await ruleCardMatch(reader, null) : null;
+
+  let verdict: GroupResult["verdict"] = "new-story";
+  let factId: number | null = sameUrl ? sameUrl.fact_id : null;
+  let storyId: number | null = sameUrl ? sameUrl.story_id : null;
+  let selection: SelectionValue = NO_SELECTED_COVERAGE;
+  const decisionCandidates: DecisionCandidate[] = [];
+  let receiptIds: number[] = [];
+  let deferredReason: Parameters<typeof queuePendingHarnessRegroup>[2] | null = null;
+
+  if (sameUrl) {
+    verdict = "same-url";
+    selection = { addsValue: true, reason: "同一链接的已有事件" };
+    decisionCandidates.push({ id: sameUrl.fact_id, score: 1, relation: "SAME_OCCURRENCE", confidence: 1 });
+  } else if (card?.factId !== undefined && card.storyId !== undefined) {
+    verdict = "same-card";
+    factId = card.factId;
+    storyId = card.storyId;
+    selection = { addsValue: true, reason: "同一新闻的代表报道候选" };
+    decisionCandidates.push({ id: card.factId, score: roundScore(card.score), relation: "SAME_OCCURRENCE", confidence: 1 });
+  } else if (card) {
+    selection = { addsValue: false, reason: alreadyOnCard(card.title) };
+  } else {
+    const query = {
+      title,
+      titleEn: an.title_en,
+      summary: an.summary_zh,
+      summaryEn: an.summary_en,
+      sourceName: a.source_name,
+      firstParty: a.first_party,
+      date: beijingDate(observedAt),
+    };
+    const { highConfidenceMatch, candidates } = await recallHarnessStoryCandidates(articleId, query, observedAt);
+    if (highConfidenceMatch) {
+      verdict = "same-fact";
+      factId = highConfidenceMatch.factId;
+      storyId = highConfidenceMatch.storyId;
+      if (highConfidenceMatch.selected) selection = { addsValue: true, reason: "同一新闻的代表报道候选" };
+      decisionCandidates.push({ id: highConfidenceMatch.factId, score: roundScore(highConfidenceMatch.cardScore), relation: "SAME_OCCURRENCE", confidence: 1 });
+    } else if (candidates.length > 0) {
+      const judged = await disambiguateWithHarness(articleId, a.revision, query, candidates, { now: opts.now, env: opts.env });
+      receiptIds = judged.receiptIds;
+      if (judged.ok) {
+        if (judged.value.decision === "new_story" || judged.value.storyId === null) {
+          verdict = "new-story";
+          if (judged.value.storyTitle) newTitle = judged.value.storyTitle.slice(0, 60);
+        } else {
+          const target = candidates.find((c) => c.storyId === judged.value.storyId);
+          if (target) {
+            if (judged.value.decision === "same_fact") {
+              verdict = "same-fact";
+              factId = target.factId;
+              storyId = target.storyId;
+              if (target.selected) selection = { addsValue: true, reason: "同一新闻的代表报道候选" };
+              decisionCandidates.push({ id: target.factId, score: roundScore(target.score), relation: "SAME_OCCURRENCE", confidence: 0.9 });
+            } else {
+              verdict = "new-fact-in-story";
+              storyId = target.storyId;
+              decisionCandidates.push({ id: target.factId, score: roundScore(target.score), relation: "SAME_STORY", confidence: 0.85 });
+            }
+          }
+        }
+        for (const c of candidates) {
+          if (!decisionCandidates.some((d) => d.id === c.factId)) {
+            decisionCandidates.push({ id: c.factId, score: roundScore(c.score), relation: "UNRELATED", confidence: 0.5 });
+          }
+        }
+      } else {
+        verdict = "new-story";
+        if (isDeferrableH2Reason(judged.reason)) deferredReason = judged.reason;
+      }
+    }
+  }
+
+  const written = await sql.begin(async (tx) => {
+    await lockCurrentRevision(tx, articleId, a.revision);
+    const late = await manualDecision(tx, articleId);
+    if (late) {
+      await markGrouped(articleId, a.revision, { addsValue: true, reason: "人工确认的归属" }, tx);
+      for (const id of receiptIds) await completeReceipt(tx, id);
+      return { manual: late, factId: null, storyId: null };
+    }
+    if (storyId !== null) {
+      const [current] = await tx`SELECT id FROM stories WHERE id = ${storyId} AND merged_into IS NULL FOR UPDATE`;
+      if (!current) throw new Error("Grouping target changed; retry against the current story");
+    }
+    const newTitleEn = frame?.titleEn?.trim() || an.title_en?.trim() || null;
+    const story = storyId ?? (await createStory(tx, newTitle, observedAt, newTitleEn));
+    const fact = factId ?? (await createFact(tx, story, newTitle, frame, observedAt));
+    const [hasPrimary] = await tx<{ n: number }[]>`SELECT count(*) AS n FROM fact_articles WHERE fact_id = ${fact} AND role = 'primary'`;
+    const role = a.first_party && Number(hasPrimary?.n ?? 0) === 0 ? "primary" : "report";
+    const evidence = [frame?.evidence, ...(Array.isArray(frame?.conditions) ? frame.conditions.map((c) => c?.quote) : [])].filter((x): x is string => typeof x === "string" && !!x).join("\n") || null;
+    await tx`INSERT INTO fact_articles (fact_id, article_id, role, evidence, created_at) VALUES (${fact}, ${articleId}, ${role}, ${evidence}, ${observedAt}) ON CONFLICT (fact_id, article_id) DO NOTHING`;
+    await recordSignal(tx, story, articleId, source, "editorial", observedAt);
+    await recordDecision(tx, articleId, fact, story, verdict, decisionCandidates, receiptIds[0] ?? null);
+    await markGrouped(articleId, a.revision, selection, tx);
+    for (const id of receiptIds) await completeReceipt(tx, id);
+    return { manual: null, factId: fact, storyId: story };
+  });
+
+  if (written.manual) {
+    await removePendingHarnessRegroup(articleId);
+    return { verdict: "manual", factId: written.manual.factId };
+  }
+  if (deferredReason) {
+    await queuePendingHarnessRegroup(articleId, a.revision, deferredReason);
+  } else {
+    await removePendingHarnessRegroup(articleId);
+  }
+  const result: GroupResult & { replaces?: { ids: string[]; title: string } } = { verdict, factId: written.factId!, storyId: written.storyId! };
+  const redirected = await redirectEmptiedStories(articleId, result.storyId!);
+  if (redirected.length) result.redirected = redirected;
+  if (a.x_post?.tweetId) {
+    try {
+      result.reclaimed = await reclaimWaiting(a.x_post.tweetId);
+    } catch (error) {
+      result.reclaimError = String(error).slice(0, 300);
+    }
+  }
   return result;
 }
 

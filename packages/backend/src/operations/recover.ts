@@ -11,6 +11,7 @@ import { sweepUngrouped } from "../jobs/events.ts";
 import { retryReleasedReceiptJobs } from "../jobs/queue.ts";
 import { closeInterruptedRuns } from "../jobs/runs.ts";
 import { markStaleDeliveries } from "../notify/deliver.ts";
+import { HARNESS_TURN_PURPOSES } from "../providers/llm.ts";
 import { awaitingRelease, markStalePendingReceipts, releaseUnknownReceipt } from "../providers/receipts.ts";
 
 const AUTO_RELEASE_AFTER_MS = 30 * 60_000;
@@ -47,7 +48,7 @@ export async function autoReleaseUnknownReceipts(now = Date.now()) {
   const rows = await sql<{ id: number }[]>`
     SELECT r.id FROM receipts r
     WHERE ${awaitingRelease(sql`r`)} AND r.updated_at < ${new Date(now - AUTO_RELEASE_AFTER_MS)}
-      AND r.purpose <> 'harness_turn'
+      AND NOT (r.purpose = ANY(${[...HARNESS_TURN_PURPOSES]}))
       AND NOT EXISTS (SELECT 1 FROM receipt_attempts a WHERE a.receipt_id = r.id AND a.error LIKE ${AUTO_RELEASE_NOTE + "%"})
     ORDER BY r.id LIMIT 200`;
   let released = 0;

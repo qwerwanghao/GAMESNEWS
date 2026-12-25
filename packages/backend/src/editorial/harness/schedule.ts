@@ -6,6 +6,9 @@ import { config, parseHarnessBatchConfig, type HarnessBatchMode } from "../../co
 import { sql } from "../../db.ts";
 import { shutdownSignal } from "../../lib/shutdown.ts";
 import { pipelineEngine } from "../engine.ts";
+import { processPendingHarnessDigests } from "../../events/harness-digest.ts";
+import { processPendingHarnessRegroups } from "../../events/harness-group.ts";
+import { backfillPendingHarnessReports } from "../../reports/compose.ts";
 import { evaluateOffPeakGate, evaluatePeakWindow } from "./calendar.ts";
 import { normalizeReceiptIds } from "./commit.ts";
 import {
@@ -252,29 +255,42 @@ export async function getHarnessDailyBudget(date: string): Promise<HarnessDailyB
   return { date, rawTokens: 0, estimatedCostCny: 0, processed: 0, runs: 0, updatedAt: new Date(0).toISOString() };
 }
 
-async function addHarnessDailyBudget(
+/**
+ * Atomically adds token/cost usage into the shared Beijing natural-day budget ledger
+ * (`settings['harness.schedule.budget']`). Serialized with an advisory transaction lock so
+ * concurrent analysis / grouping / digest / report calls never lose updates.
+ */
+export async function recordHarnessBudgetUsage(
   date: string,
-  delta: { rawTokens: number; estimatedCostCny: number; processed: number },
-  nowMs: number,
+  delta: { rawTokens: number; estimatedCostCny: number; processed?: number; incrementRuns?: boolean },
+  nowMs = Date.now(),
 ): Promise<HarnessDailyBudget> {
-  const stored = (await readSetting<Record<string, HarnessDailyBudget>>(HARNESS_BUDGET_SETTING)) ?? {};
-  const cutoff = addDays(date, -RETENTION_DAYS);
-  const pruned: Record<string, HarnessDailyBudget> = {};
-  for (const [k, v] of Object.entries(stored)) {
-    if (k >= cutoff) pruned[k] = v;
-  }
-  const prev = pruned[date] ?? { date, rawTokens: 0, estimatedCostCny: 0, processed: 0, runs: 0, updatedAt: "" };
-  const next: HarnessDailyBudget = {
-    date,
-    rawTokens: prev.rawTokens + Math.max(0, delta.rawTokens),
-    estimatedCostCny: prev.estimatedCostCny + Math.max(0, delta.estimatedCostCny),
-    processed: prev.processed + Math.max(0, delta.processed),
-    runs: prev.runs + 1,
-    updatedAt: new Date(nowMs).toISOString(),
-  };
-  pruned[date] = next;
-  await writeSetting(HARNESS_BUDGET_SETTING, pruned);
-  return next;
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${HARNESS_BUDGET_SETTING}))`;
+    const [row] = await tx<{ value: Record<string, HarnessDailyBudget> }[]>`
+      SELECT value FROM settings WHERE key = ${HARNESS_BUDGET_SETTING} FOR UPDATE`;
+    const stored = row?.value ?? {};
+    const cutoff = addDays(date, -RETENTION_DAYS);
+    const pruned: Record<string, HarnessDailyBudget> = {};
+    for (const [k, v] of Object.entries(stored)) {
+      if (k >= cutoff) pruned[k] = v;
+    }
+    const prev = pruned[date] ?? { date, rawTokens: 0, estimatedCostCny: 0, processed: 0, runs: 0, updatedAt: "" };
+    const next: HarnessDailyBudget = {
+      date,
+      rawTokens: prev.rawTokens + Math.max(0, delta.rawTokens),
+      estimatedCostCny: prev.estimatedCostCny + Math.max(0, delta.estimatedCostCny),
+      processed: prev.processed + Math.max(0, delta.processed ?? 0),
+      runs: prev.runs + (delta.incrementRuns === false ? 0 : 1),
+      updatedAt: new Date(nowMs).toISOString(),
+    };
+    pruned[date] = next;
+    await tx`
+      INSERT INTO settings (key, value, updated_by)
+      VALUES (${HARNESS_BUDGET_SETTING}, ${tx.json(pruned as never)}, 'harness.schedule')
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+    return next;
+  });
 }
 
 export async function getHarnessTwiceSlots(): Promise<Record<string, { at: string; runId: string | null }>> {
@@ -297,7 +313,7 @@ export async function getHarnessStopLoss(): Promise<HarnessStopLossState | null>
   return state?.active ? state : null;
 }
 
-async function tripHarnessStopLoss(state: Omit<HarnessStopLossState, "active">): Promise<void> {
+export async function tripHarnessStopLoss(state: Omit<HarnessStopLossState, "active">): Promise<void> {
   await writeSetting(HARNESS_STOP_LOSS_SETTING, {
     active: true,
     ...state,
@@ -569,12 +585,13 @@ export async function runHarnessScheduled(opts: RunHarnessScheduledOptions = {})
         ...report.articles.flatMap((a) => a.receiptIds ?? []),
         ...report.turns.map((t) => t.receiptId),
       ]);
-      const updatedDaily = await addHarnessDailyBudget(
+      const updatedDaily = await recordHarnessBudgetUsage(
         today,
         {
           rawTokens: report.usage.rawTokens,
           estimatedCostCny: report.usage.estimatedCostCny,
           processed: report.counts.processed,
+          incrementRuns: true,
         },
         nowFn(),
       );
@@ -638,6 +655,20 @@ export async function runHarnessScheduled(opts: RunHarnessScheduledOptions = {})
           receiptIds,
         });
         throw new HarnessBatchError(message, summary);
+      }
+
+      if (!["peak_hours", "budget_limit", "budget_soft_limit", "shutdown", "batch_deadline"].includes(report.stopReason)) {
+        try {
+          await backfillPendingHarnessReports({ now: nowFn, env });
+          await processPendingHarnessRegroups({ now: nowFn, env });
+          await processPendingHarnessDigests({ now: nowFn, env });
+        } catch (error) {
+          console.error(JSON.stringify({
+            level: "warn",
+            msg: "harness h2 catch-up failed",
+            err: sanitizeHarnessError(error instanceof Error ? error.message : String(error)),
+          }));
+        }
       }
 
       return summary;

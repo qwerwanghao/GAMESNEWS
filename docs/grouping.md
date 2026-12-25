@@ -76,3 +76,11 @@ node --env-file=.env scripts/eval-relations.ts \
 token 用量和平均耗时按报告引用的回执对应的全部请求尝试汇总，包括之前解析失败的响应；同一张回执不会因为多条样本重复计算。用已有结果重跑时仍显示这些历史用量，不代表这次新增的费用。
 
 CI 检查 JSONL 解析、固定种子的抽样、各项指标，以及本地假模型服务下的并发复用和重试用量统计，不访问外部模型服务。
+
+## Harness 归组模式（`GAMESNEWS_PIPELINE_ENGINE=harness`）
+
+在 `harness` 引擎下，事件归组采用**确定性规则优先短路 + ±7 天 Top-K 语义消歧工具会话**（`packages/backend/src/events/harness-group.ts`、`industry/prompts/harness-group.md`）：
+
+- **0 模型调用短路**：人工归属/独立覆盖、历史资料、材料不足、综合稿、讨论信号（`hot_signal`）、同 URL 命中、高置信双语卡片/词面命中（`cardSimilarity >= 0.84`），以及 ±7 天内无候选故事时均由确定性代码直接落库。
+- **语义消歧（`harness_group`）**：仅未高置信命中且 ±7 天窗口内存在候选故事时，代码预筛精简 Top-6 候选卡片，通过单路 `chatTurn`（关思考 + 固定前缀缓存 + 严格 `submit_grouping` 工具 schema）让模型在 `same_fact`、`same_story`、`new_story` 中判定，并严格校验 `storyId` 必须来自候选列表。
+- **安全退避与补归组**：遵循 2026 节假日/工作日峰窗守卫、与分析共享北京时间自然日预算（`settings['harness.schedule.budget']`）、单路熔断与缺 `usage` fail-closed 止损。遇峰窗、预算耗尽、熔断或 `MODEL_CALLS_ENABLED=false` 时安全降级为独立成事（`grouping_status='complete'`，不丢文章、不阻塞发布），并记入 `settings['harness.h2.pending_regroup']`，待下一个空闲窗由 `content.harness` 自动补归组。

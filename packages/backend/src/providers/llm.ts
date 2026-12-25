@@ -171,9 +171,17 @@ const FAILOVER_TIMEOUT_MS = 30_000;
  * besides the one release in operations/recover.ts, the other place where an unknown outcome is
  * followed by a second paid request.
  */
+/** Receipt purposes permitted through chatTurn when GAMESNEWS_PIPELINE_ENGINE=harness. */
+export const HARNESS_TURN_PURPOSES: ReadonlySet<string> = new Set([
+  "harness_turn",
+  "harness_group",
+  "harness_digest",
+  "harness_report",
+]);
+
 export class HarnessNonTurnCallError extends Error {
   constructor(purpose: string) {
-    super(`GAMESNEWS_PIPELINE_ENGINE=harness forbids non-harness_turn model call (purpose=${purpose})`);
+    super(`GAMESNEWS_PIPELINE_ENGINE=harness forbids non-harness model call (purpose=${purpose})`);
   }
 }
 
@@ -355,7 +363,7 @@ function requestForTurn(opts: ChatTurnOptions, spec: ModelSpec) {
 }
 
 export async function chatTurn(opts: ChatTurnOptions): Promise<ChatTurnResult> {
-  if (usesHarnessPipeline() && opts.purpose !== "harness_turn") throw new HarnessNonTurnCallError(opts.purpose);
+  if (usesHarnessPipeline() && !HARNESS_TURN_PURPOSES.has(opts.purpose)) throw new HarnessNonTurnCallError(opts.purpose);
   const spec = MODELS[opts.model];
   if (!spec) throw new Error(`Unknown model ${opts.model}`);
   if (!config.modelCallsEnabled) throw new ModelUnavailableError("Model calls are disabled (MODEL_CALLS_ENABLED=false)");

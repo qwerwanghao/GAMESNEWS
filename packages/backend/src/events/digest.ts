@@ -9,6 +9,12 @@ import { completeReceipt } from "../providers/receipts.ts";
 import { digestFactEvidence, digestInputsHash, digestReports, type DigestReport } from "../publication/story-evidence.ts";
 import { promptText, promptVersion } from "../editorial/prompts.ts";
 import { pipelineEngine } from "../editorial/engine.ts";
+import { isDeferrableH2Reason } from "../editorial/harness/h2.ts";
+import {
+  composeHarnessMultiReportDigest,
+  queuePendingHarnessDigest,
+  removePendingHarnessDigest,
+} from "./harness-digest.ts";
 
 export const DIGEST_PROMPT_VERSION = promptVersion("story-digest");
 
@@ -81,7 +87,10 @@ export function buildStoryDigestInput(story: { title: string; digest: string | n
  * as they are now with the current prompt, as after a correction: a new wording otherwise reaches a story
  * only when its reports change.
  */
-export async function composeStoryDigest(storyId: number, opts: { rewrite?: boolean } = {}): Promise<{ updated: boolean; version?: number }> {
+export async function composeStoryDigest(
+  storyId: number,
+  opts: { rewrite?: boolean; now?: () => number; env?: NodeJS.ProcessEnv } = {},
+): Promise<{ updated: boolean; version?: number }> {
   const [story] = await sql<{ id: number; title: string; digest: string | null; version: number; origin: string }[]>`
     SELECT id, title, digest, version, origin FROM stories WHERE id = ${storyId} AND merged_into IS NULL`;
   if (!story) return { updated: false };
@@ -110,22 +119,53 @@ export async function composeStoryDigest(storyId: number, opts: { rewrite?: bool
   const latestEn = latestReport.title_en?.trim() || latestReport.original_title?.trim() || latestReport.title;
   // A withdrawal clears the public projection but retains its history. Restoring exactly the same
   // evidence reuses that digest through the normal version/input checks, without another model call.
-  // The rule and harness pipelines assemble every digest from their public reports; the model pipeline
-  // keeps the deterministic single-report copy and calls the model only for multi-report stories.
-  // Hybrid calls the model for single- and multi-report stories alike (the old model-pipeline behavior).
+  // - `rules`: deterministic template for every story (0 model calls).
+  // - `harness`: single-report stories stay 100% deterministic (0 calls); multi-report stories (>= 2)
+  //   run a bounded `harness_digest` tool session with v2 validation, falling back cleanly to the
+  //   multiReportDigest template on peak/budget/circuit/validation failure (and queuing off-peak catch-up).
+  // - `model`: deterministic single-report copy, model only for multi-report stories.
+  // - `hybrid`: model for single- and multi-report stories alike.
   const engine = pipelineEngine();
-  const res = !opts.rewrite && last?.inputs_hash === inputsHash
-    ? { data: { title: "", digest: last.digest, titleEn: "", digestEn: last.digest_en ?? "" }, receiptId: last.receipt_id }
-    : engine === "rules" || engine === "harness"
-      ? { data: multiReportDigest(story.title, reports), receiptId: null }
-      : engine === "model" && reports.length === 1
-        ? { data: singleReportDigest(story.title, reports[0]!), receiptId: null }
-        : await chatJson({
-          model: await modelFor("digest"), purpose: "story_digest", subject: `story:${storyId}@${ids.length}`, promptVersion: DIGEST_PROMPT_VERSION,
-          system: DIGEST_SYSTEM, user, schema: DigestSchema, ...DIGEST_SAMPLING,
-        });
-  const titleEn = res.data.titleEn?.trim() || "";
-  const digestEn = res.data.digestEn?.trim() || null;
+  let digestData: { title: string; digest: string; titleEn: string; digestEn: string };
+  let digestLatest = latest;
+  let digestLatestEn = latestEn;
+  let receiptIds: number[] = [];
+  let deferredReason: Parameters<typeof queuePendingHarnessDigest>[2] | null = null;
+
+  if (!opts.rewrite && last?.inputs_hash === inputsHash) {
+    digestData = { title: "", digest: last.digest, titleEn: "", digestEn: last.digest_en ?? "" };
+    if (last.receipt_id !== null) receiptIds = [last.receipt_id];
+  } else if (engine === "rules") {
+    digestData = multiReportDigest(story.title, reports);
+  } else if (engine === "harness") {
+    if (reports.length <= 1) {
+      digestData = singleReportDigest(story.title, reports[0]!);
+    } else {
+      const h2 = await composeHarnessMultiReportDigest(storyId, story.title, reports, { now: opts.now, env: opts.env });
+      if (h2.ok) {
+        digestData = { title: h2.value.title, digest: h2.value.digest, titleEn: h2.value.titleEn, digestEn: h2.value.digestEn };
+        digestLatest = h2.value.latest;
+        digestLatestEn = h2.value.latestEn;
+        receiptIds = h2.receiptIds;
+      } else {
+        digestData = multiReportDigest(story.title, reports);
+        if (isDeferrableH2Reason(h2.reason)) deferredReason = h2.reason;
+      }
+    }
+  } else if (engine === "model" && reports.length === 1) {
+    digestData = singleReportDigest(story.title, reports[0]!);
+  } else {
+    const res = await chatJson({
+      model: await modelFor("digest"), purpose: "story_digest", subject: `story:${storyId}@${ids.length}`, promptVersion: DIGEST_PROMPT_VERSION,
+      system: DIGEST_SYSTEM, user, schema: DigestSchema, ...DIGEST_SAMPLING,
+    });
+    digestData = { title: res.data.title, digest: res.data.digest, titleEn: res.data.titleEn ?? "", digestEn: res.data.digestEn ?? "" };
+    receiptIds = [res.receiptId];
+  }
+
+  const primaryReceiptId = receiptIds[0] ?? null;
+  const titleEn = digestData.titleEn?.trim() || "";
+  const digestEn = digestData.digestEn?.trim() || null;
   const version = story.version + 1;
   const updated = await sql.begin(async (tx) => {
     const [current] = await tx<{ version: number; merged_into: number | null }[]>`
@@ -134,18 +174,22 @@ export async function composeStoryDigest(storyId: number, opts: { rewrite?: bool
     // version. Compare the same input identity again after the model returns.
     if (!current || current.version !== story.version || current.merged_into !== null || digestInputsHash(await digestReports(tx, [storyId])) !== inputsHash) {
       // A paid response remains reusable even when an editor or another digest won the race.
-      if (res.receiptId !== null) await completeReceipt(tx, res.receiptId);
+      for (const id of receiptIds) await completeReceipt(tx, id);
       return false;
     }
     await tx`INSERT INTO story_digests (story_id, version, digest, digest_en, latest, latest_en, receipt_id, article_ids, inputs_hash)
-             VALUES (${storyId}, ${version}, ${res.data.digest}, ${digestEn}, ${latest}, ${latestEn}, ${res.receiptId}, ${ids}, ${inputsHash})`;
-    await tx`UPDATE stories SET digest = ${res.data.digest}, digest_en = ${digestEn}, latest = ${latest}, latest_en = ${latestEn}, digest_updated_at = now(),
-               title = CASE WHEN origin = 'manual' OR ${res.data.title} = '' THEN title ELSE ${res.data.title} END,
+             VALUES (${storyId}, ${version}, ${digestData.digest}, ${digestEn}, ${digestLatest}, ${digestLatestEn}, ${primaryReceiptId}, ${ids}, ${inputsHash})`;
+    await tx`UPDATE stories SET digest = ${digestData.digest}, digest_en = ${digestEn}, latest = ${digestLatest}, latest_en = ${digestLatestEn}, digest_updated_at = now(),
+               title = CASE WHEN origin = 'manual' OR ${digestData.title} = '' THEN title ELSE ${digestData.title} END,
                title_en = CASE WHEN origin = 'manual' OR ${titleEn} = '' THEN title_en ELSE ${titleEn} END,
                version = ${version}, updated_at = now()
              WHERE id = ${storyId}`;
-    if (res.receiptId !== null) await completeReceipt(tx, res.receiptId);
+    for (const id of receiptIds) await completeReceipt(tx, id);
     return true;
   });
+  if (engine === "harness") {
+    if (deferredReason) await queuePendingHarnessDigest(storyId, inputsHash, deferredReason);
+    else await removePendingHarnessDigest(storyId);
+  }
   return updated ? { updated: true, version } : { updated: false };
 }

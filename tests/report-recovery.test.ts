@@ -287,20 +287,22 @@ for (const scenario of ["no failed run", "before cutoff", "next cutoff", "archiv
   });
 }
 
-test("harness engine compiles weekly reports without a model call", async () => {
+test("harness engine compiles weekly reports during peak hours without a model call", async () => {
   const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
   process.env.GAMESNEWS_PIPELINE_ENGINE = "harness";
   try {
     await dailies("2024-02-05", "2024-02-11", ["2024-02-06"]);
     const calls = provider.hits();
-    const out = await composeWeekly("2024-W06");
+    const mondayPeak = Date.parse("2026-12-28T02:00:00Z"); // Monday 10:00 Beijing (workday peak)
+    const out = await composeWeekly("2024-W06", undefined, { now: () => mondayPeak });
     assert.ok(out && out.entries >= 1);
-    assert.equal(provider.hits(), calls, "harness weekly report makes no model call");
+    assert.equal(provider.hits(), calls, "harness weekly report makes no model call during workday peak hours");
     const [saved] = await sql<{ content: { overview?: unknown; generator?: { model?: unknown; written?: unknown } } }[]>`
       SELECT content FROM reports WHERE kind = 'weekly' AND key = '2024-W06'`;
     assert.equal(saved!.content.overview, null);
     assert.deepEqual(saved!.content.generator && { model: saved!.content.generator.model, written: saved!.content.generator.written }, { model: null, written: false });
   } finally {
+    await sql`DELETE FROM settings WHERE key = 'harness.h2.pending_report'`;
     if (previous === undefined) delete process.env.GAMESNEWS_PIPELINE_ENGINE;
     else process.env.GAMESNEWS_PIPELINE_ENGINE = previous;
   }

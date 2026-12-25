@@ -28,6 +28,23 @@ import {
 } from "@gamesnews/backend/editorial/harness/calendar";
 import { parseHarnessBatchConfig } from "@gamesnews/backend/config";
 import { normalizeReceiptIds } from "@gamesnews/backend/editorial/harness/commit";
+import { HARNESS_TURN_PURPOSES } from "@gamesnews/backend/providers/llm";
+import {
+  HARNESS_GROUP_PROMPT_VERSION,
+  HARNESS_GROUP_SYSTEM,
+  validateHarnessGroupingArgs,
+} from "@gamesnews/backend/events/harness-group";
+import {
+  HARNESS_DIGEST_PROMPT_VERSION,
+  HARNESS_DIGEST_SYSTEM,
+  validateHarnessDigestArgs,
+} from "@gamesnews/backend/events/harness-digest";
+import {
+  HARNESS_REPORT_PROMPT_VERSION,
+  HARNESS_REPORT_SYSTEM,
+  validateHarnessReportArgs,
+} from "@gamesnews/backend/reports/harness-report";
+import { grounded, groundedEn } from "@gamesnews/backend/reports/compose";
 import {
   HARNESS_IDLE_CRON,
   HARNESS_TWICE_CRON,
@@ -1054,9 +1071,9 @@ test("PR B harness batch env parsing, HARNESS_RESCORE_BAND=0, invalid rejection,
   if (defaults.ok) {
     assert.deepEqual(defaults.config, {
       mode: "off",
-      limit: 20,
-      budgetRaw: 250000,
-      budgetCny: 1.5,
+      limit: 30,
+      budgetRaw: 3500000,
+      budgetCny: 5,
       rescoreBand: 4,
     });
   }
@@ -1167,4 +1184,123 @@ test("PR B twice slot windows, off-peak window IDs, and sanitized job summaries"
   assert.deepEqual(summary.receiptIds, [5, 2, 8]);
   assert.equal("articles" in (summary as unknown as Record<string, unknown>), false);
   assert.equal("turns" in (summary as unknown as Record<string, unknown>), false);
+});
+
+test("item:137 H2 whitelist, fixed prompts, and strict validators for grouping, digest, and report", () => {
+  assert.deepEqual(
+    [...HARNESS_TURN_PURPOSES].sort(),
+    ["harness_digest", "harness_group", "harness_report", "harness_turn"],
+  );
+  for (const [ver, sys] of [
+    [HARNESS_GROUP_PROMPT_VERSION, HARNESS_GROUP_SYSTEM],
+    [HARNESS_DIGEST_PROMPT_VERSION, HARNESS_DIGEST_SYSTEM],
+    [HARNESS_REPORT_PROMPT_VERSION, HARNESS_REPORT_SYSTEM],
+  ] as const) {
+    assert.match(ver, /\+tool@[0-9a-f]{10}$/);
+    assert.ok(sys.length > 100);
+  }
+
+  // Grouping validator
+  const allowed = new Set([101, 202]);
+  assert.equal(validateHarnessGroupingArgs({ decision: "same_fact", storyId: 101, reason: "同一发售日期公告", storyTitle: null }, allowed).ok, true);
+  assert.equal(validateHarnessGroupingArgs({ decision: "new_story", storyId: null, reason: "不同游戏事件", storyTitle: "新事件" }, allowed).ok, true);
+  assert.equal(validateHarnessGroupingArgs({ decision: "same_fact", storyId: 999, reason: "编造 ID", storyTitle: null }, allowed).ok, false);
+  assert.equal(validateHarnessGroupingArgs({ decision: "new_story", storyId: 101, reason: "矛盾", storyTitle: null }, allowed).ok, false);
+  assert.equal(validateHarnessGroupingArgs({ decision: "merge_all", storyId: 101, reason: "非法枚举", storyTitle: null }, allowed).ok, false);
+
+  // Multi-report digest validator
+  const reports = [
+    {
+      id: "a1", title: "星海远征公布 3 月 5 日发售", title_en: "Star Voyage launches March 5",
+      original_title: "Star Voyage launches March 5",
+      summary: "官方宣布《星海远征》将于 2026 年 3 月 5 日登陆 Steam，售价 198 元。",
+      summary_en: "Official announcement confirms Star Voyage launches March 5, 2026 on Steam for 198 CNY.",
+      source_name: "Valve", first_party: true, at: new Date("2026-12-22T02:00:00Z"),
+      fact_id: 1, fact_subject: "valve", fact_action: "公布发售", fact_object: "星海远征",
+      fact_conditions: null, evidence: null, structured_fact: null,
+    },
+    {
+      id: "a2", title: "星海远征续报确认联机模式", title_en: "Star Voyage confirms co-op mode",
+      original_title: "Star Voyage confirms co-op mode",
+      summary: "后续报道确认支持 4 人联机，将于 3 月 5 日同步开放。",
+      summary_en: "Follow-up confirms 4-player co-op available at launch on March 5.",
+      source_name: "GameMedia", first_party: false, at: new Date("2026-12-22T05:00:00Z"),
+      fact_id: 2, fact_subject: "valve", fact_action: "确认联机", fact_object: "4 人联机",
+      fact_conditions: null, evidence: null, structured_fact: null,
+    },
+  ];
+  const validDigest = validateHarnessDigestArgs({
+    title: "星海远征定档 3 月 5 日并确认联机",
+    titleEn: "Star Voyage sets March 5 launch with co-op",
+    digest: "官方确认《星海远征》将于 2026 年 3 月 5 日登陆 Steam，售价 198 元，并同步开放 4 人联机模式。",
+    digestEn: "Star Voyage officially launches on Steam on March 5, 2026 for 198 CNY with 4-player co-op at release.",
+    latest: "续报确认支持 4 人联机",
+    latestEn: "Follow-up confirms 4-player co-op support.",
+  }, "星海远征定档", reports);
+  assert.equal(validDigest.ok, true, validDigest.ok ? "" : validDigest.errors.join("; "));
+
+  // Rejects invented number, unsupported brand, English stuffed in Chinese, and Han in English.
+  assert.equal(validateHarnessDigestArgs({
+    title: "星海远征定档",
+    titleEn: "Star Voyage sets launch",
+    digest: "官方确认售价 298 元，将在 3 月 5 日发售并支持联机模式。",
+    digestEn: "Star Voyage launches on March 5 for 198 CNY with 4-player co-op.",
+    latest: "续报确认联机",
+    latestEn: "Follow-up confirms co-op.",
+  }, "星海远征定档", reports).ok, false, "invented price 298 must be rejected");
+  assert.equal(validateHarnessDigestArgs({
+    title: "星海远征定档",
+    titleEn: "Star Voyage sets launch",
+    digest: "任天堂与官方确认售价 198 元，将在 3 月 5 日发售并支持联机模式。",
+    digestEn: "Star Voyage launches on March 5 for 198 CNY with 4-player co-op.",
+    latest: "续报确认联机",
+    latestEn: "Follow-up confirms co-op.",
+  }, "星海远征定档", reports).ok, false, "unsupported brand must be rejected");
+  assert.equal(validateHarnessDigestArgs({
+    title: "Star Voyage Launch",
+    titleEn: "Star Voyage launch",
+    digest: "Star Voyage launches on March 5 with co-op mode and full Steam release for 198 CNY.",
+    digestEn: "Star Voyage launches on March 5 for 198 CNY with 4-player co-op.",
+    latest: "最新进展",
+    latestEn: "Follow-up confirms co-op.",
+  }, "星海远征定档", reports).ok, false, "English stuffed in Chinese must be rejected");
+  assert.equal(validateHarnessDigestArgs({
+    title: "星海远征定档",
+    titleEn: "Star Voyage 发售",
+    digest: "官方确认《星海远征》将于 2026 年 3 月 5 日登陆 Steam，售价 198 元，并同步开放 4 人联机模式。",
+    digestEn: "Star Voyage launches on March 5 for 198 CNY with 4-player co-op.",
+    latest: "续报确认联机",
+    latestEn: "Follow-up confirms co-op.",
+  }, "星海远征定档", reports).ok, false, "Han characters in English must be rejected");
+
+  // Period report validator
+  const corpus = "2026-12-14 2026-12-20\n星海远征公布发售日 售价 198 元，支持 4 人联机。\nSteam 冬促开启 多款游戏 5 折。";
+  const corpusEn = `${corpus}\nStar Voyage launches at 198 CNY with 4-player co-op. Steam Winter Sale begins with 50% discounts.`;
+  const reportOk = validateHarnessReportArgs({
+    overview: "本周星海远征公布发售日，售价 198 元并支持 4 人联机；同时 Steam 冬促开启。",
+    overviewEn: "This week Star Voyage announced its 198 CNY launch with 4-player co-op, and the Steam Winter Sale began with 50% discounts.",
+    sections: { 发售与更新: "星海远征确认售价 198 元与联机支持。" },
+    sectionsEn: { 发售与更新: "Star Voyage confirmed 198 CNY pricing and co-op support." },
+  }, {
+    kind: "weekly",
+    introducedSections: ["发售与更新"],
+    corpus,
+    corpusEn,
+    groundedZh: grounded,
+    groundedEn,
+  });
+  assert.equal(reportOk.ok, true, reportOk.ok ? "" : reportOk.errors.join("; "));
+  assert.equal(validateHarnessReportArgs({
+    overview: "本周任天堂公布新品并带来 999 元主机。",
+    overviewEn: "This week Nintendo announced a new console.",
+    sections: {},
+    sectionsEn: {},
+  }, {
+    kind: "weekly",
+    introducedSections: ["发售与更新"],
+    corpus,
+    corpusEn,
+    groundedZh: grounded,
+    groundedEn,
+  }).ok, false, "ungrounded report overview and missing section intro must be rejected");
 });

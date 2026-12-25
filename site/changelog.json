@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-25T19:10",
+  "latestVersion": "2026-12-25T22:55",
   "releases": [
+    {
+      "date": "2026-12-25",
+      "time": "22:55",
+      "kind": "优化",
+      "title": "H2 三模块 Harness 化重做与日预算扩容（350 万 raw / 5 元）",
+      "titleEn": "H2 three-module Harness redesign and daily budget expansion (3.5M raw / 5 CNY)",
+      "body": [
+        "完成 H2 三模块（事件归组 / 多报道综述 / 周月报总述）Harness 化重做与日预算扩容（item:137），无数据库迁移、无新增 npm 依赖，旧 rules/model/hybrid 引擎与旧提示词不变。",
+        "1) 新增共享 H2 工具会话底座 editorial/harness/h2.ts，复用 2026 节假日/工作日峰窗守卫、严格单路 chatTurn（熔断不切备用模型）、关思考 + 固定前缀缓存、settings['harness.schedule.budget'] 事务原子共享自然日预算与缺 usage fail-closed 止损；2) 事件归组（harness_group）：规则优先短路 0 调用（人工/历史/综合稿/信号/同 URL/高置信卡片或词面匹配），仅未命中且 ±7 天内有 Top-6 候选时调用工具语义消歧，峰窗/预算/熔断安全降级独立成事并待空闲窗自动补归组；3) 事件综述（harness_digest）：单报道事件 100% 确定性模板 0 调用，仅多报道（≥2 篇）走工具会话产出双语 digest/latest 并经视觉宽度、Tier-1 数字、品牌身份与防外文灌中文校验，失败或峰窗安全回退模板；4) 周/月报总述（harness_report）：工作日峰窗（含周一 10:00 周报与每月 1 日 10:30 月报）绝不调模型，先模板出刊并记待补标记，于空闲窗自动补写双语总述与栏目引言并保留修订；5) 默认日预算扩容至 HARNESS_BUDGET_RAW=3500000、HARNESS_BUDGET_CNY=5、HARNESS_BATCH_LIMIT=30；providers/llm.ts 维持拒绝 chatJson 并放行 HARNESS_TURN_PURPOSES 白名单（全部在 recover.ts 跨模式排除自动放行）；顺手将 alerts.ts 中的 cron.content.harness 文案对齐为 content.harness。"
+      ],
+      "bodyEn": [
+        "Completes the H2 three-module Harness redesign (event grouping, multi-report story digests, weekly/monthly report overviews) and daily budget expansion (item:137). Zero DB migrations and zero new npm dependencies; legacy rules/model/hybrid engines and prompts are unchanged.",
+        "1) Adds shared H2 session helper editorial/harness/h2.ts reusing the 2026 holiday/workday peak gate, strictly single-path chatTurn with circuit breaker (no fallback model), thinking-disabled fixed-prefix caching, transaction-serialized shared Beijing daily budget ledger, and fail-closed missing-usage stop-loss; 2) Event grouping (harness_group): deterministic short-circuits make 0 calls (manual, historical, composite, signals, same URL, high-confidence card/lexical matches), invoking tool disambiguation only on ambiguous reports with ±7-day Top-6 candidates, degrading safely to standalone stories during peak/budget/circuit gates with off-peak pending regroup; 3) Story digests (harness_digest): single-report stories remain 100% deterministic templates (0 calls), while multi-report stories (≥2) run bilingual synthesis with visual-width, Tier-1 number, brand identity, and anti-English-stuffing validation, falling back cleanly to templates; 4) Weekly/monthly overviews (harness_report): workday peak issues (including Monday 10:00 weekly and 1st 10:30 monthly) never call the model, publish immediately with template overview, and backfill bilingual overviews with audit revisions off-peak; 5) Expands defaults to HARNESS_BUDGET_RAW=3500000, HARNESS_BUDGET_CNY=5, and HARNESS_BATCH_LIMIT=30; keeps chatJson blocked under harness while allowing HARNESS_TURN_PURPOSES in chatTurn (all excluded from auto-release in recover.ts); aligns alerts.ts copy from cron.content.harness to content.harness."
+      ]
+    },
     {
       "date": "2026-12-25",
       "time": "19:10",

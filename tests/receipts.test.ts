@@ -614,20 +614,27 @@ test("MiniMax 422 new_sensitive is a final content refusal and is not sent again
   assert.deepEqual([row?.status, row?.attempts], ["failed", 1]);
 });
 
-test("autoReleaseUnknownReceipts excludes harness_turn across all pipeline engine modes", async () => {
+test("autoReleaseUnknownReceipts excludes all HARNESS_TURN_PURPOSES across all pipeline engine modes", async () => {
   const prevEngine = process.env.GAMESNEWS_PIPELINE_ENGINE;
   try {
     for (const mode of ["rules", "model", "hybrid", "harness"] as const) {
       process.env.GAMESNEWS_PIPELINE_ENGINE = mode;
-      const key = `harness-unknown-${mode}-${tag()}`;
+      const harnessKeys: string[] = [];
+      for (const purpose of ["harness_turn", "harness_group", "harness_digest", "harness_report"] as const) {
+        const key = `${purpose}-unknown-${mode}-${tag()}`;
+        harnessKeys.push(key);
+        await sql`INSERT INTO receipts (logical_key, service, purpose, subject, status, updated_at)
+          VALUES (${key}, 'llm', ${purpose}, ${`h2:${key}`}, 'unknown', now() - interval '35 minutes')`;
+      }
       const nonHarnessKey = `normal-unknown-${mode}-${tag()}`;
       await sql`INSERT INTO receipts (logical_key, service, purpose, subject, status, updated_at)
-        VALUES (${key}, 'llm', 'harness_turn', ${`article:${key}@1:harness:turn:1`}, 'unknown', now() - interval '35 minutes'),
-               (${nonHarnessKey}, 'llm', 'score_article', ${`article:${nonHarnessKey}@1`}, 'unknown', now() - interval '35 minutes')`;
+        VALUES (${nonHarnessKey}, 'llm', 'score_article', ${`article:${nonHarnessKey}@1`}, 'unknown', now() - interval '35 minutes')`;
       await autoReleaseUnknownReceipts();
-      const [hRow] = await sql<{ status: string }[]>`SELECT status FROM receipts WHERE logical_key = ${key}`;
+      for (const key of harnessKeys) {
+        const [hRow] = await sql<{ status: string }[]>`SELECT status FROM receipts WHERE logical_key = ${key}`;
+        assert.equal(hRow?.status, "unknown", `${mode}: ${key} unknown receipt must stay unknown`);
+      }
       const [nRow] = await sql<{ status: string }[]>`SELECT status FROM receipts WHERE logical_key = ${nonHarnessKey}`;
-      assert.equal(hRow?.status, "unknown", `${mode}: harness_turn unknown receipt must stay unknown`);
       assert.equal(nRow?.status, "failed", `${mode}: non-harness unknown receipt must still auto-release`);
     }
   } finally {

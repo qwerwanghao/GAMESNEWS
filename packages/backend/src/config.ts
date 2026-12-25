@@ -170,7 +170,7 @@ export function parseHarnessBatchConfig(env: NodeJS.ProcessEnv = process.env): H
   }
 
   const rawLimit = env.HARNESS_BATCH_LIMIT !== undefined ? env.HARNESS_BATCH_LIMIT.trim() : "";
-  let limit = 20;
+  let limit = 30;
   if (rawLimit !== "") {
     const parsed = INT_PATTERN.test(rawLimit) ? Number(rawLimit) : Number.NaN;
     if (Number.isSafeInteger(parsed) && parsed >= 1) limit = parsed;
@@ -178,7 +178,7 @@ export function parseHarnessBatchConfig(env: NodeJS.ProcessEnv = process.env): H
   }
 
   const rawBudgetRaw = env.HARNESS_BUDGET_RAW !== undefined ? env.HARNESS_BUDGET_RAW.trim() : "";
-  let budgetRaw = 250000;
+  let budgetRaw = 3500000;
   if (rawBudgetRaw !== "") {
     const parsed = INT_PATTERN.test(rawBudgetRaw) ? Number(rawBudgetRaw) : Number.NaN;
     if (Number.isSafeInteger(parsed) && parsed >= 1) budgetRaw = parsed;
@@ -186,7 +186,7 @@ export function parseHarnessBatchConfig(env: NodeJS.ProcessEnv = process.env): H
   }
 
   const rawBudgetCny = env.HARNESS_BUDGET_CNY !== undefined ? env.HARNESS_BUDGET_CNY.trim() : "";
-  let budgetCny = 1.5;
+  let budgetCny = 5;
   if (rawBudgetCny !== "") {
     const parsed = DECIMAL_PATTERN.test(rawBudgetCny) ? Number(rawBudgetCny) : Number.NaN;
     if (Number.isFinite(parsed) && parsed > 0) budgetCny = parsed;

@@ -8,7 +8,14 @@ import { EDITION_TIMES, REPORTS, SITE } from "@gamesnews/site";
 import { PLAIN_TERMS, RELEASE } from "@gamesnews/industry/taxonomy";
 import { promptText, promptVersion } from "../editorial/prompts.ts";
 import { modelFor } from "../editorial/models.ts";
-import { pipelineEngine } from "../editorial/engine.ts";
+import { pipelineEngine, usesHarnessPipeline } from "../editorial/engine.ts";
+import { checkHarnessH2Gate, isDeferrableH2Reason, type HarnessH2CallOptions } from "../editorial/harness/h2.ts";
+import {
+  generateHarnessPeriodOverview,
+  getPendingHarnessReports,
+  queuePendingHarnessReport,
+  removePendingHarnessReport,
+} from "./harness-report.ts";
 import { ENTITIES, entityNames, isRelease } from "../editorial/vocabulary.ts";
 import { addDays, beijingAt, beijingDate, beijingTime, isoWeekLabel, isoWeekRange, monthRange } from "@gamesnews/contracts/time";
 import { sql } from "../db.ts";
@@ -249,7 +256,14 @@ export function groundedEn(text: string, corpus: string): boolean {
  * Without a usable overview the issue is saved with none (see periodOverview).
  * An automatic run skips a complete period of quiet dailies without publishing an empty issue.
  */
-async function composePeriod(kind: "weekly" | "monthly", key: string, startDate: string, endDateInclusive: string, reason: string | undefined) {
+async function composePeriod(
+  kind: "weekly" | "monthly",
+  key: string,
+  startDate: string,
+  endDateInclusive: string,
+  reason: string | undefined,
+  opts: HarnessH2CallOptions = {},
+) {
   const previous = await savedReport(kind, key);
   if (previous && reason === undefined) return { key, entries: previous.entries };
   // The dailies' windows run from the edition time the day before the first to that time on the last.
@@ -273,35 +287,75 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     .filter((g) => g.items.length > 0);
   const corpus = [`${startDate} ${endDateInclusive}`, ...top.map((e) => `${e.title} ${e.summary}`)].join("\n");
   const corpusEn = [`${startDate} ${endDateInclusive}`, ...top.map((e) => `${e.title} ${e.summary} ${e.titleEn ?? ""} ${e.summaryEn ?? ""}`)].join("\n");
-  const model = pipelineEngine() === "harness" ? null : await modelFor("report");
+  const engine = pipelineEngine();
+  let model: string | null = engine === "harness" ? null : await modelFor("report");
   let written: z.infer<typeof PeriodSchema> = { overview: "", sections: {}, overviewEn: "", sectionsEn: {} };
-  let receiptId: number | null = null;
-  if (model !== null) {
-    try {
-      const res = await chatJson({
-        model, purpose: `report_${kind}`, subject: `report:${kind}:${key}`, promptVersion: REPORT_VERSION,
-        ...periodPrompt(kind, startDate, endDateInclusive, groups), schema: PeriodSchema, temperature: 0.3, maxTokens: 4000,
-      });
-      written = res.data;
-      receiptId = res.receiptId;
-    } catch (error) {
-      if (shutdownSignal.signal.aborted) throw error;
-      console.error(JSON.stringify({ level: "warn", msg: "period writer failed; the issue goes out with its plain overview", report: `${kind}:${key}`, err: logError(error) }));
+  let receiptIds: number[] = [];
+  let overview: string | null = null;
+  let overviewEn: string | null = null;
+  let intro: (g: { label: string; items: Candidate[] }) => string | null;
+  let introEn: (g: { label: string; items: Candidate[] }) => string | null;
+  let deferredReason: Parameters<typeof queuePendingHarnessReport>[2] | null = null;
+
+  if (engine === "harness") {
+    const h2 = await generateHarnessPeriodOverview({
+      kind,
+      key,
+      startDate,
+      endDateInclusive,
+      groups,
+      corpus,
+      corpusEn,
+      groundedZh: grounded,
+      groundedEn,
+      now: opts.now,
+      env: opts.env,
+      signal: opts.signal,
+      model: opts.model,
+      callTurn: opts.callTurn,
+    });
+    receiptIds = h2.receiptIds;
+    if (h2.ok) {
+      model = h2.model;
+      overview = h2.value.overview;
+      overviewEn = h2.value.overviewEn;
+      const sectionsZh = h2.value.sections;
+      const sectionsEn = h2.value.sectionsEn;
+      intro = (g) => (g.items.length >= INTRO_EVENTS ? (sectionsZh[g.label] ?? null) : null);
+      introEn = (g) => (g.items.length >= INTRO_EVENTS ? (sectionsEn[g.label] ?? null) : null);
+    } else {
+      if (isDeferrableH2Reason(h2.reason)) deferredReason = h2.reason;
+      intro = () => null;
+      introEn = () => null;
     }
+  } else {
+    if (model !== null) {
+      try {
+        const res = await chatJson({
+          model, purpose: `report_${kind}`, subject: `report:${kind}:${key}`, promptVersion: REPORT_VERSION,
+          ...periodPrompt(kind, startDate, endDateInclusive, groups), schema: PeriodSchema, temperature: 0.3, maxTokens: 4000,
+        });
+        written = res.data;
+        receiptIds = [res.receiptId];
+      } catch (error) {
+        if (shutdownSignal.signal.aborted) throw error;
+        console.error(JSON.stringify({ level: "warn", msg: "period writer failed; the issue goes out with its plain overview", report: `${kind}:${key}`, err: logError(error) }));
+      }
+    }
+    const usable = (text: string | undefined, max: number) => {
+      const fit = fitted(text ?? "", max);
+      return fit && grounded(fit, corpus) ? fit : null;
+    };
+    const usableEn = (text: string | undefined, max: number) => {
+      const fit = fittedEn(text ?? "", max);
+      return fit && groundedEn(fit, corpusEn) ? fit : null;
+    };
+    // Without a usable one the read layer says what the issue carries, naming only what is still public.
+    overview = usable(written.overview, OVERVIEW_CHARS[kind]);
+    overviewEn = usableEn(written.overviewEn, OVERVIEW_EN_CHARS[kind]);
+    intro = (g: { label: string; items: Candidate[] }) => g.items.length >= INTRO_EVENTS ? usable(written.sections[g.label], INTRO_CHARS) : null;
+    introEn = (g: { label: string; items: Candidate[] }) => g.items.length >= INTRO_EVENTS ? usableEn(written.sectionsEn?.[g.label], INTRO_EN_CHARS) : null;
   }
-  const usable = (text: string | undefined, max: number) => {
-    const fit = fitted(text ?? "", max);
-    return fit && grounded(fit, corpus) ? fit : null;
-  };
-  const usableEn = (text: string | undefined, max: number) => {
-    const fit = fittedEn(text ?? "", max);
-    return fit && groundedEn(fit, corpusEn) ? fit : null;
-  };
-  // Without a usable one the read layer says what the issue carries, naming only what is still public.
-  const overview = usable(written.overview, OVERVIEW_CHARS[kind]);
-  const overviewEn = usableEn(written.overviewEn, OVERVIEW_EN_CHARS[kind]);
-  const intro = (g: { label: string; items: Candidate[] }) => g.items.length >= INTRO_EVENTS ? usable(written.sections[g.label], INTRO_CHARS) : null;
-  const introEn = (g: { label: string; items: Candidate[] }) => g.items.length >= INTRO_EVENTS ? usableEn(written.sectionsEn?.[g.label], INTRO_EN_CHARS) : null;
   const [lead] = top as [Candidate, ...Candidate[]];
   const content = {
     kind,
@@ -330,20 +384,135 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     metrics: { totalStories: top.length, selectedCount: selected.length, reportsCovered: issues },
     generator: { version: REPORT_VERSION, model, written: overview !== null },
   };
-  await saveReport(kind, key, start, end, content, reason, model, receiptId === null ? [] : [receiptId]);
+  await saveReport(kind, key, start, end, content, reason, model, receiptIds);
+  if (engine === "harness") {
+    if (deferredReason) await queuePendingHarnessReport(kind, key, deferredReason);
+    else await removePendingHarnessReport(kind, key);
+  }
   return { key, entries: top.length };
 }
 
-export async function composeWeekly(label: string, reason?: string) {
+export async function composeWeekly(label: string, reason?: string, opts?: HarnessH2CallOptions) {
   const range = isoWeekRange(label);
   if (!range) throw new Error(`bad week label ${label}`);
-  return composePeriod("weekly", label, range.start, range.end, reason);
+  return composePeriod("weekly", label, range.start, range.end, reason, opts);
 }
 
-export async function composeMonthly(label: string, reason?: string) {
+export async function composeMonthly(label: string, reason?: string, opts?: HarnessH2CallOptions) {
   const range = monthRange(label);
   if (!range) throw new Error(`bad month label ${label}`);
-  return composePeriod("monthly", label, range.start, range.end, reason);
+  return composePeriod("monthly", label, range.start, range.end, reason, opts);
+}
+
+/**
+ * Off-peak catch-up for weekly/monthly reports published during workday peak hours with the
+ * plain template overview. Only fills `overview`, `overviewEn`, and section intros on the
+ * already-frozen entries, keeping an audit revision in `report_revisions`.
+ */
+export async function backfillPendingHarnessReports(
+  opts: HarnessH2CallOptions = {},
+): Promise<{ checked: number; backfilled: number; deferred: number }> {
+  if (!usesHarnessPipeline()) return { checked: 0, backfilled: 0, deferred: 0 };
+  const pending = await getPendingHarnessReports();
+  if (pending.length === 0) return { checked: 0, backfilled: 0, deferred: 0 };
+  const gate = await checkHarnessH2Gate(opts);
+  if (!gate.ok) return { checked: 0, backfilled: 0, deferred: pending.length };
+
+  let checked = 0;
+  let backfilled = 0;
+  let deferred = 0;
+
+  for (const item of pending) {
+    checked += 1;
+    const [row] = await sql<{
+      window_start: Date;
+      window_end: Date;
+      origin: string;
+      content: {
+        periodStart?: string;
+        periodEnd?: string;
+        overview?: string | null;
+        themes?: Array<{
+          heading: string;
+          headingEn?: string;
+          summary?: string | null;
+          summaryEn?: string | null;
+          storyRefs?: Array<{ title: string; titleEn?: string | null; summary?: string | null; summaryEn?: string | null }>;
+        }>;
+        generator?: Record<string, unknown>;
+        [key: string]: unknown;
+      };
+    }[]>`SELECT window_start, window_end, origin, content FROM reports WHERE kind = ${item.kind} AND key = ${item.key}`;
+    if (!row || row.origin === "manual" || (typeof row.content.overview === "string" && row.content.overview.trim().length > 0)) {
+      await removePendingHarnessReport(item.kind, item.key);
+      continue;
+    }
+    const themes = Array.isArray(row.content.themes) ? row.content.themes : [];
+    if (themes.length === 0) {
+      await removePendingHarnessReport(item.kind, item.key);
+      continue;
+    }
+    const range = item.kind === "weekly" ? isoWeekRange(item.key) : monthRange(item.key);
+    const startDate = row.content.periodStart ?? range?.start ?? beijingDate(row.window_start);
+    const endDateInclusive = row.content.periodEnd ?? range?.end ?? beijingDate(row.window_end);
+    const groups = themes.map((t) => ({
+      label: t.heading,
+      items: (t.storyRefs ?? []).map((e) => ({
+        title: e.title,
+        titleEn: e.titleEn ?? null,
+        summary: e.summary ?? "",
+        summaryEn: e.summaryEn ?? null,
+      })),
+    }));
+    const allItems = groups.flatMap((g) => g.items);
+    const corpus = [`${startDate} ${endDateInclusive}`, ...allItems.map((e) => `${e.title} ${e.summary}`)].join("\n");
+    const corpusEn = [`${startDate} ${endDateInclusive}`, ...allItems.map((e) => `${e.title} ${e.summary} ${e.titleEn ?? ""} ${e.summaryEn ?? ""}`)].join("\n");
+    const h2 = await generateHarnessPeriodOverview({
+      kind: item.kind,
+      key: item.key,
+      startDate,
+      endDateInclusive,
+      groups,
+      corpus,
+      corpusEn,
+      groundedZh: grounded,
+      groundedEn,
+      ...opts,
+    });
+    if (!h2.ok) {
+      if (isDeferrableH2Reason(h2.reason)) {
+        deferred += Math.max(1, pending.length - checked + 1);
+        break;
+      }
+      await removePendingHarnessReport(item.kind, item.key);
+      continue;
+    }
+    const updatedContent: Record<string, unknown> = {
+      ...row.content,
+      overview: h2.value.overview,
+      overviewEn: h2.value.overviewEn,
+      themes: themes.map((t) => {
+        const sZh = t.storyRefs && t.storyRefs.length >= INTRO_EVENTS ? (h2.value.sections[t.heading] ?? null) : null;
+        const sEn = t.storyRefs && t.storyRefs.length >= INTRO_EVENTS ? (h2.value.sectionsEn[t.heading] ?? null) : null;
+        return {
+          ...t,
+          summary: sZh,
+          ...(sEn ? { summaryEn: sEn } : {}),
+        };
+      }),
+      generator: {
+        ...(row.content.generator ?? {}),
+        version: REPORT_VERSION,
+        model: h2.model,
+        written: true,
+      },
+    };
+    await saveReport(item.kind, item.key, row.window_start, row.window_end, updatedContent, "harness-offpeak-overview", h2.model, h2.receiptIds);
+    await removePendingHarnessReport(item.kind, item.key);
+    backfilled += 1;
+  }
+
+  return { checked, backfilled, deferred };
 }
 
 /** The newest daily due by `now`: today's from its edition time (Beijing), yesterday's before. */
@@ -385,10 +554,11 @@ const nextMonth = (label: string) => {
 export async function composeDueReports(now = new Date(), limit = 8): Promise<{ generated: string[]; failed: string[] }> {
   const generated: string[] = [];
   const failed: string[] = [];
+  const h2Opts: HarnessH2CallOptions = { now: () => now.getTime() };
   const kinds: Array<{ kind: ReportKind; due: string; next: (k: string) => string; end: (k: string) => string; compose: (k: string) => Promise<unknown> }> = [
     { kind: "daily", due: dueDaily(now), next: (k) => addDays(k, 1), end: (k) => k, compose: (k) => composeDaily(k, undefined, now) },
-    { kind: "weekly", due: dueWeekly(now), next: nextWeek, end: (k) => isoWeekRange(k)!.end, compose: composeWeekly },
-    { kind: "monthly", due: dueMonthly(now), next: nextMonth, end: (k) => monthRange(k)!.end, compose: composeMonthly },
+    { kind: "weekly", due: dueWeekly(now), next: nextWeek, end: (k) => isoWeekRange(k)!.end, compose: (k) => composeWeekly(k, undefined, h2Opts) },
+    { kind: "monthly", due: dueMonthly(now), next: nextMonth, end: (k) => monthRange(k)!.end, compose: (k) => composeMonthly(k, undefined, h2Opts) },
   ];
   // Weeklies and monthlies sum up dailies: a period that ended before the site's first daily has nothing to sum
   // up and is not due (a site started mid-month would otherwise fail that month's issue on every run).
@@ -427,6 +597,13 @@ export async function composeDueReports(now = new Date(), limit = 8): Promise<{ 
         failed.push(`${k.kind}:${key}`);
         console.error(JSON.stringify({ level: "error", msg: "report failed", report: `${k.kind}:${key}`, err: logError(error) }));
       }
+    }
+  }
+  if (usesHarnessPipeline() && !shutdownSignal.signal.aborted) {
+    try {
+      await backfillPendingHarnessReports(h2Opts);
+    } catch (error) {
+      console.error(JSON.stringify({ level: "warn", msg: "harness pending report backfill failed", err: logError(error) }));
     }
   }
   if (failed.length) throw new Error(`reports: ${failed.join(", ")} failed${generated.length ? `; ${generated.join(", ")} written` : ""}`);

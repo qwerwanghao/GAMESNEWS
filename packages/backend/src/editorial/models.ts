@@ -6,7 +6,7 @@ import { READER_WORDING } from "@gamesnews/industry/wording";
 import { DEFAULTS } from "@gamesnews/site/models";
 import { sql } from "../db.ts";
 import { serverModules } from "../modules.ts";
-import { MODELS } from "../providers/llm.ts";
+import { HARNESS_TURN_PURPOSES, MODELS } from "../providers/llm.ts";
 
 export interface Capability {
   /** The step's name on the admin page, with an explanation in full-width brackets if it needs one; alerts use the name alone. */
@@ -22,7 +22,7 @@ export interface Capability {
 }
 
 export const CAPABILITIES = {
-  harness: { label: "编辑 Agent Harness（分析阶段：工具循环完成评分、结构、事实与中英文文案）", env: "HARNESS_MODEL", default: DEFAULTS.harness ?? "default", purposes: ["harness_turn"] },
+  harness: { label: "编辑 Agent Harness（分析、事件归组、多报道综述与周月报总述）", env: "HARNESS_MODEL", default: DEFAULTS.harness ?? "default", purposes: [...HARNESS_TURN_PURPOSES] },
   merged: { label: "合并分析（hybrid：单次调用完成预筛后评分、结构、事实与中英文文案）", env: "MERGED_MODEL", default: DEFAULTS.merged ?? "default", purposes: ["merged_article"] },
   prefilter: { label: "精选预筛（是否属于这个行业，宽召回）", env: "PREFILTER_MODEL", default: DEFAULTS.prefilter ?? "default", purposes: ["prefilter_article"] },
   score: { label: "精选评分（单次评分，按信源分级与类别的门槛）", env: "SCORE_MODEL", default: DEFAULTS.score ?? "default", purposes: ["score_article"] },
