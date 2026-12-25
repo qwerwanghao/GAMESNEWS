@@ -20,7 +20,27 @@ import {
   validateDimensionsObject,
 } from "@gamesnews/backend/editorial/harness/scoring";
 import { deriveHarnessTaxonomy, safeTruncateByWidth, validateSubmission, visualWidth, type FieldError } from "@gamesnews/backend/editorial/harness/validate";
-import { computeFixedPrefixCacheStats, estimateCostCny, isPeakBeijing, parseToolArguments, parseTurnOutput, repairUnescapedJsonQuotes, usageNumbers } from "@gamesnews/backend/editorial/harness/runner";
+import {
+  DEFAULT_PEAK_SAFETY_MARGIN_MS,
+  evaluateOffPeakGate,
+  evaluatePeakWindow,
+  validateHolidayCalendar,
+} from "@gamesnews/backend/editorial/harness/calendar";
+import { normalizeReceiptIds } from "@gamesnews/backend/editorial/harness/commit";
+import {
+  HarnessInvalidInputError,
+  computeFixedPrefixCacheStats,
+  estimateConservativeUsage,
+  estimateCostCny,
+  exitCodeForReport,
+  isPeakBeijing,
+  parseArticleSpecList,
+  parseToolArguments,
+  parseTurnOutput,
+  repairUnescapedJsonQuotes,
+  usageNumbers,
+  validateUsage,
+} from "@gamesnews/backend/editorial/harness/runner";
 import type { AnalyzeInputArticle } from "@gamesnews/backend/editorial/input";
 import { ITEM_TYPES, PLATFORM_TAGS, TOPIC_TAGS, SUBTYPE_TAGS, SUBTYPE_TO_CATEGORY, CATEGORIES, ENTITIES } from "@gamesnews/industry/taxonomy";
 import type { ChatTurnResult } from "@gamesnews/backend/providers/llm";
@@ -899,4 +919,122 @@ test("computeFixedPrefixCacheStats measures stable prefix hits independently of 
     fixedPrefixTokens: null,
     fixedPrefixCacheHitRate: 0,
   });
+});
+
+test("2026 China holiday calendar: statutory holidays, makeup workdays, bad table rejection, unknown year, and safety margin", () => {
+  const at = (iso: string) => Date.parse(iso);
+  // All 7 statutory holiday windows (国务院办公厅 国办发明电〔2025〕7号, 2025-11-04): off-peak even at 10:00 / 15:00 Beijing.
+  const holidayDates = [
+    "2026-01-01", "2026-01-02", "2026-01-03",
+    "2026-02-15", "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19", "2026-02-20", "2026-02-21", "2026-02-22", "2026-02-23",
+    "2026-04-04", "2026-04-05", "2026-04-06",
+    "2026-05-01", "2026-05-02", "2026-05-03", "2026-05-04", "2026-05-05",
+    "2026-06-19", "2026-06-20", "2026-06-21",
+    "2026-09-25", "2026-09-26", "2026-09-27",
+    "2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05", "2026-10-06", "2026-10-07",
+  ];
+  for (const d of holidayDates) {
+    assert.equal(isPeakBeijing(at(`${d}T10:00:00+08:00`)), false, `${d} 10:00 should be holiday off-peak`);
+    assert.equal(isPeakBeijing(at(`${d}T15:00:00+08:00`)), false, `${d} 15:00 should be holiday off-peak`);
+    assert.equal(evaluatePeakWindow(at(`${d}T10:00:00+08:00`)).dayKind, "holiday");
+  }
+
+  // All 6 makeup workdays (Sat/Sun overridden to workday peak windows).
+  const makeupDates = ["2026-01-04", "2026-02-14", "2026-02-28", "2026-05-09", "2026-09-20", "2026-10-10"];
+  for (const d of makeupDates) {
+    const status = evaluatePeakWindow(at(`${d}T09:30:00+08:00`));
+    assert.equal(status.dayKind, "makeup_workday", `${d} must be makeup_workday`);
+    assert.equal(status.peak, true, `${d} 09:30 should be peak`);
+    assert.equal(isPeakBeijing(at(`${d}T12:00:00+08:00`)), false, `${d} 12:00 is lunch off-peak`);
+    assert.equal(isPeakBeijing(at(`${d}T14:00:00+08:00`)), true, `${d} 14:00 is afternoon peak`);
+    assert.equal(isPeakBeijing(at(`${d}T18:00:00+08:00`)), false, `${d} 18:00 is off-peak`);
+  }
+
+  // Unknown year (2027 Saturday 10:00 Beijing): conservative peak mode!
+  const unknownSat = evaluatePeakWindow(at("2027-01-02T10:00:00+08:00"));
+  assert.equal(unknownSat.unknownYear, true);
+  assert.equal(unknownSat.dayKind, "unknown_year_conservative");
+  assert.equal(unknownSat.peak, true);
+  assert.equal(isPeakBeijing(at("2027-01-02T19:00:00+08:00")), false);
+  assert.equal(evaluateOffPeakGate(at("2027-01-02T10:00:00+08:00")).allowed, false);
+
+  // Safety margin boundary (default 30s).
+  assert.equal(DEFAULT_PEAK_SAFETY_MARGIN_MS, 30_000);
+  assert.equal(evaluateOffPeakGate(at("2026-12-24T08:59:00+08:00")).allowed, true, "60s before peak > 30s margin");
+  assert.equal(evaluateOffPeakGate(at("2026-12-24T08:59:30+08:00")).allowed, false, "30s before peak <= 30s margin");
+  assert.equal(evaluateOffPeakGate(at("2026-12-24T08:59:35+08:00")).allowed, false, "25s before peak <= 30s margin");
+  assert.equal(evaluateOffPeakGate(at("2026-12-24T08:59:35+08:00")).reason, "peak_hours");
+  assert.equal(evaluateOffPeakGate(at("2026-12-24T13:59:45+08:00")).allowed, false, "15s before afternoon peak");
+
+  // Bad calendar tables must throw clear errors.
+  assert.throws(() => validateHolidayCalendar([{ year: 2026, holidays: ["2026-02-30"], makeupWorkdays: [] }]), /invalid/i);
+  assert.throws(() => validateHolidayCalendar([{ year: 2026, holidays: ["2027-01-01"], makeupWorkdays: [] }]), /year/i);
+  assert.throws(() => validateHolidayCalendar([{ year: 2026, holidays: ["2026-01-01", "2026-01-01"], makeupWorkdays: [] }]), /duplicate/i);
+  assert.throws(() => validateHolidayCalendar([{ year: 2026, holidays: ["2026-01-01"], makeupWorkdays: ["2026-01-01"] }]), /conflict|both/i);
+  assert.throws(() => validateHolidayCalendar([
+    { year: 2026, holidays: ["2026-01-01"], makeupWorkdays: [] },
+    { year: 2026, holidays: ["2026-01-02"], makeupWorkdays: [] },
+  ]), /duplicate year/i);
+});
+
+test("usage validation, conservative upper-bound estimate, and receiptIds normalization", () => {
+  assert.equal(validateUsage(null).ok, false);
+  assert.equal(validateUsage(undefined).ok, false);
+  assert.equal(validateUsage({ prompt_tokens: 100 }).ok, false);
+  assert.equal(validateUsage({ prompt_tokens: -1, completion_tokens: 10 }).ok, false);
+  assert.equal(validateUsage({ prompt_tokens: 100.5, completion_tokens: 10 }).ok, false);
+  assert.equal(validateUsage({ prompt_tokens: 100, completion_tokens: "10" }).ok, false);
+  assert.equal(validateUsage({ prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 101 } }).ok, false);
+  assert.equal(validateUsage({ prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: -5 } }).ok, false);
+  assert.equal(validateUsage({ prompt_tokens: 100, completion_tokens: 10, completion_tokens_details: { reasoning_tokens: 1.5 } }).ok, false);
+
+  const valid = validateUsage({
+    prompt_tokens: 100,
+    completion_tokens: 20,
+    prompt_tokens_details: { cached_tokens: 80 },
+    completion_tokens_details: { reasoning_tokens: 5 },
+  });
+  assert.equal(valid.ok, true);
+  if (valid.ok) assert.deepEqual(valid.usage, { promptTokens: 100, completionTokens: 20, cachedTokens: 80, reasoningTokens: 5 });
+
+  const est = estimateConservativeUsage({
+    model: "default",
+    purpose: "harness_turn",
+    subject: "s",
+    promptVersion: "v",
+    messages: [{ role: "system", content: "系统提示" }, { role: "user", content: "测试文章正文".repeat(10) }],
+    maxTokens: 4096,
+  });
+  assert.ok(est.promptTokens > 100);
+  assert.equal(est.completionTokens, 4096);
+  assert.equal(est.cachedTokens, 0);
+  assert.ok(estimateCostCny(est, true) > estimateCostCny(est, false));
+
+  assert.deepEqual(normalizeReceiptIds([3, 1, 3, 0, -2, 2.5, Number.NaN, Number.POSITIVE_INFINITY, 2, 1, "4"]), [3, 1, 2]);
+});
+
+test("strict --article validation and exitCodeForReport contract", () => {
+  assert.deepEqual(parseArticleSpecList("art-1, art-2@3"), [{ id: "art-1" }, { id: "art-2", expectedRevision: 3 }]);
+  for (const bad of ["", "   ", ",,,", "a,,b", "a,", "a,a", "a@1,a@2", "a@0", "a@abc", "a@-1"]) {
+    assert.throws(() => parseArticleSpecList(bad), HarnessInvalidInputError, `should reject ${JSON.stringify(bad)}`);
+  }
+  const tooMany = Array.from({ length: 501 }, (_, i) => `id-${i}`).join(",");
+  assert.throws(() => parseArticleSpecList(tooMany), HarnessInvalidInputError);
+  assert.equal(parseArticleSpecList(Array.from({ length: 500 }, (_, i) => `id-${i}`).join(",")).length, 500);
+
+  // CLI validation exits 2 without falling back to the normal queue.
+  for (const arg of ["", ",,,", "a,,b", "a,a", "a@0", tooMany]) {
+    const res = spawnSync(process.execPath, ["scripts/harness-editor.ts", `--article=${arg}`, "--dry-run"], {
+      encoding: "utf8",
+      env: { ...process.env, GAMESNEWS_PIPELINE_ENGINE: "harness" },
+    });
+    assert.equal(res.status, 2, `CLI --article=${arg.slice(0, 20)} must exit 2, got ${res.status}: ${res.stderr}`);
+  }
+
+  for (const reason of ["queue_empty", "completed", "limit_reached", "budget_soft_limit", "budget_limit", "peak_hours", "user_stop", "other"]) {
+    assert.equal(exitCodeForReport({ stopReason: reason }), 0, reason);
+  }
+  for (const reason of ["same_error_twice", "circuit_open", "auth_failed", "quota_exhausted", "missing_usage", "unknown_receipt", "model_unavailable", "service_budget_exhausted", "receipt_busy", "unusable_output", "max_turns"]) {
+    assert.equal(exitCodeForReport({ stopReason: reason }), 1, reason);
+  }
 });
