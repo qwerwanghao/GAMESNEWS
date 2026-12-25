@@ -75,6 +75,8 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 ### 更新
 
+**Harness Worker 内置空闲批调度（PR B，2026 年 12 月 25 日，默认关闭）**：无数据库迁移、无新增 npm 依赖。仅在 `worker` 服务的 Compose 白名单新增并透传 5 个选填环境变量（均默认关闭或使用安全默认值）：`HARNESS_BATCH_MODE`（`off | idle | twice`，默认 `off`）、`HARNESS_BATCH_LIMIT`（正整数，默认 `20`）、`HARNESS_BUDGET_RAW`（正整数，默认 `250000`）、`HARNESS_BUDGET_CNY`（正数，默认 `1.5`）、`HARNESS_RESCORE_BAND`（非负整数，默认 `4`，`0` 禁用复评）。仅当 `GAMESNEWS_PIPELINE_ENGINE=harness`、`MODEL_CALLS_ENABLED=true` 且 `HARNESS_BATCH_MODE` 为 `idle`（`*/5 * * * *`，按北京时间自然日在 `settings` 共享日预算）或 `twice`（`15 6,19 * * *`，周末与法定节假日同双槽、按槽占用防重入且重启不补发）时才注册 `cron.content.harness`（`retryLimit: 0`、`expireInSeconds: 1800`、singleton、SIGTERM 优雅停机）；参数非法一律拒绝发送请求并记 `harness.configInvalid` 告警。遇异常止损会在 `settings`（`harness.schedule.stop_loss`）落持久停机标记防止 5 分钟 cron 反复重试，排查修复后通过 `clearHarnessStopLoss(actor, reason)`（记录审计）恢复。`harness` 模式下：`jobs/content.ts` 对编辑分析稿不再推入 `content.analyze`（仅安全排空历史残余，不改终态、不耗重试），`admin/content.ts` 手工重评对同 `revision` 已有分析的文章直接返回 `409 Conflict`；`harness/commit.ts` 在同事务内原子完成发布投影、`events.group` 入队与清排队戳；`alerts.ts` 仅报真实 `harness:` 失败稿，并新增 `harness.configInvalid`、`harness.stopLoss`、`harness.missingUsage`、`harness.unknownYearCalendar`、`harness.twiceMissedSlot` 与 `harness.zeroProgress` 告警（高峰与 `twice` 正常等待不误报）；`providers/llm.ts` 增加双保险拒绝 `harness` 下的 `chatJson` 与非 `harness_turn` 调用。
+
 **2026 年 10 月 31 日的引擎同步**有三个数据库迁移（`0090`–`0092`），照下面的命令更新时 setup 会跑它们：信源多一列可选的类别 `selection_class`，反馈多了 `kind`（类型）和 `idea`（归入的建议）两列，都可以为空，旧数据不用改。没有必填的新环境变量。要注意的变化：
 
 - **`industry/selection.ts` 多了 `classes` 和 `browseFloor`**，见 [精选与校准](selection.md#门槛industryselectionts)；自己改过这个文件的，合并时补上这两项，不补通不过类型检查。

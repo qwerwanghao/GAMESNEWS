@@ -17,7 +17,18 @@
 import { addDays, beijingAt, beijingDate, beijingDay, beijingStamp, isValidDate } from "@gamesnews/contracts/time";
 import { ALERTS, EDITION_TIMES } from "@gamesnews/site";
 import { audit } from "../audit.ts";
+import { parseHarnessBatchConfig } from "../config.ts";
 import { sql } from "../db.ts";
+import { pipelineEngine } from "../editorial/engine.ts";
+import { evaluatePeakWindow } from "../editorial/harness/calendar.ts";
+import {
+  completedOffPeakWindowsBetween,
+  countEligibleHarnessBacklog,
+  getHarnessDailyBudget,
+  getHarnessScheduleState,
+  getHarnessStopLoss,
+  getHarnessTwiceSlots,
+} from "../editorial/harness/schedule.ts";
 import { agentConfigured, agentTransportFindings, flushAgentEvents, handoffs, wakeAgent, wakeDigest } from "../notify/agent.ts";
 import { duration, formatAlert, formatRecovery, formatReturn, sendAlert, type Finding, type Level } from "../notify/feishu.ts";
 import { stepsOnService } from "../editorial/models.ts";
@@ -73,6 +84,7 @@ const CHECKS: Check[] = [
   unknownOutcomes,
   translationFallbackFindings,
   harnessFailedFindings,
+  harnessOperationalFindings,
   agentTransportFindings,
   waitingQueues,
   moduleFollowUps,
@@ -185,17 +197,30 @@ async function contentProcessing(now: number, open: AlertState): Promise<Finding
   const waitingAfter = new Date(detectedAt - 2 * 86400_000);
   const waitingBefore = new Date(incident ? Math.max(overdueBefore, detectedAt) : overdueBefore);
   const failedAfter = new Date(detectedAt - 3 * 3600_000);
-  const unfinished = sql`(processing_state = 'new' AND discovered_at > ${waitingAfter} AND discovered_at < ${waitingBefore})
-    OR (processing_state = 'failed' AND discovered_at > ${failedAfter})`;
+  // Under harness, editorial-ready `new` articles wait intentionally for off-peak / twice / CLI batches;
+  // content.process only watches overdue non-editorial or pending-extraction rows plus recent failures.
+  const isHarness = pipelineEngine() === "harness";
+  const unfinished = isHarness
+    ? sql`(a.processing_state = 'new' AND a.discovered_at > ${waitingAfter} AND a.discovered_at < ${waitingBefore}
+            AND (s.participation_mode <> 'editorial'
+                 OR (a.body_status = 'pending'
+                     AND (s.kind IN ('x_search', 'web_list')
+                          OR (s.config->>'fetchPublicContent') = 'true'
+                          OR s.config ? 'detail'
+                          OR (coalesce(a.body_text, '') = '' AND a.x_post IS NULL)))))
+          OR (a.processing_state = 'failed' AND a.discovered_at > ${failedAfter})`
+    : sql`(a.processing_state = 'new' AND a.discovered_at > ${waitingAfter} AND a.discovered_at < ${waitingBefore})
+          OR (a.processing_state = 'failed' AND a.discovered_at > ${failedAfter})`;
   const [p] = await sql<{ waiting: number; failed: number; oldest: Date | null }[]>`
-    SELECT count(*) FILTER (WHERE processing_state = 'new')::int AS waiting,
-           count(*) FILTER (WHERE processing_state = 'failed')::int AS failed,
-           min(discovered_at) FILTER (WHERE processing_state = 'new') AS oldest
-    FROM articles WHERE ${unfinished}`;
+    SELECT count(*) FILTER (WHERE a.processing_state = 'new')::int AS waiting,
+           count(*) FILTER (WHERE a.processing_state = 'failed')::int AS failed,
+           min(a.discovered_at) FILTER (WHERE a.processing_state = 'new') AS oldest
+    FROM articles a JOIN sources s ON s.id = a.source_id WHERE ${unfinished}`;
   if (p!.waiting < 10 && p!.failed < 20 && !(incident && p!.waiting + p!.failed > 0)) return [];
   const errors = await sql<{ error: string; n: number }[]>`
-    SELECT left(coalesce(processing_error, '（无）'), 120) AS error, count(*)::int AS n FROM articles
-    WHERE (${unfinished}) AND processing_error IS NOT NULL
+    SELECT left(coalesce(a.processing_error, '（无）'), 120) AS error, count(*)::int AS n FROM articles a
+    JOIN sources s ON s.id = a.source_id
+    WHERE (${unfinished}) AND a.processing_error IS NOT NULL
     GROUP BY 1 ORDER BY 2 DESC LIMIT 3`;
   return [{
     key: "content.process",
@@ -340,24 +365,126 @@ async function translationFallbackFindings(now: number): Promise<Finding[]> {
 }
 
 /**
- * Harness articles that failed after exhausting validation repairs, or were paused by the harness
- * engine guard in content.analyze (kept new without consuming retries): no partial analysis was
- * written. Rows stay failed/guard-marked until retried, fixed, or the engine is switched.
+ * Harness articles that actually failed (`processing_state = 'failed'`, `harness:` prefix).
+ * Waiting `new` articles and cleared legacy guard rows are NOT faults.
  */
 async function harnessFailedFindings(): Promise<Finding[]> {
   const [r] = await sql<{ n: number; samples: string[] | null }[]>`
     SELECT count(*)::int AS n,
            (array_agg(id || '（' || left(coalesce(processing_error, ''), 100) || '）' ORDER BY discovered_at DESC))[1:5] AS samples
     FROM articles
-    WHERE (processing_state = 'failed' AND (processing_error LIKE 'harness:%' OR processing_error LIKE 'GAMESNEWS_PIPELINE_ENGINE=harness:%'))
-       OR (processing_state = 'new' AND processing_error LIKE 'GAMESNEWS_PIPELINE_ENGINE=harness:%')`;
+    WHERE processing_state = 'failed' AND processing_error LIKE 'harness:%'`;
   if (!r || r.n === 0) return [];
   return [{
     key: "analysis.harnessFailed",
     level: "later",
-    title: `Harness 分析有 ${r.n} 篇未处理`,
-    detail: `失败文章未写入半成品、未发布；被引擎守卫暂停的文章保持 new 且不消耗重试次数，需要改用 scripts/harness-editor.ts 或切回旧引擎。样本：${(r.samples ?? []).join("；")}`,
+    title: `Harness 分析有 ${r.n} 篇失败`,
+    detail: `失败文章未写入半成品、未发布；需排查原因后重跑或切回旧引擎。样本：${(r.samples ?? []).join("；")}`,
   }];
+}
+
+/** Harness worker scheduler & calendar operational checks (only active when GAMESNEWS_PIPELINE_ENGINE=harness). */
+async function harnessOperationalFindings(now: number): Promise<Finding[]> {
+  if (pipelineEngine() !== "harness") return [];
+  const out: Finding[] = [];
+  const parsed = parseHarnessBatchConfig();
+  if (!parsed.ok) {
+    out.push({
+      key: "harness.configInvalid",
+      level: "today",
+      title: "Harness 批调度配置非法，定时分析未启用",
+      impact: "新的待分析编辑稿不会被自动处理，避免使用错误默认值产生意外费用",
+      heals: "不会",
+      action: "修正 worker 的 HARNESS_* 环境变量并重建 worker 容器",
+      detail: parsed.errors.join("；"),
+    });
+  }
+
+  const stopLoss = await getHarnessStopLoss();
+  if (stopLoss?.active) {
+    const isMissingUsage = stopLoss.reason === "missing_usage";
+    const ownerOnly = stopLoss.reason === "auth_failed" || stopLoss.reason === "quota_exhausted";
+    out.push({
+      key: isMissingUsage ? "harness.missingUsage" : "harness.stopLoss",
+      level: isMissingUsage || ownerOnly ? "today" : "now",
+      ...(ownerOnly ? { owner: true as const } : {}),
+      title: isMissingUsage ? "Harness 因响应缺失 usage 已保守停批" : `Harness 批处理已止损暂停（${stopLoss.reason}）`,
+      impact: "自动空闲批已暂停，避免反复失败或失控计费；待分析编辑稿暂时不会更新",
+      heals: "不会，需排查根因后显式清除 stop-loss 标记",
+      action: ownerOnly ? "核对模型 Key、余额与额度后，转给 AI 清除 stop-loss 并观察下一批" : "转给 AI 排查日志与回执，修复后清除 stop-loss 标记",
+      detail: `${stopLoss.message}${stopLoss.receiptIds.length ? `；回执：${stopLoss.receiptIds.slice(0, 5).join(",")}` : ""}`,
+      since: new Date(stopLoss.at),
+    });
+  }
+
+  const peak = evaluatePeakWindow(now);
+  if (peak.unknownYear) {
+    out.push({
+      key: "harness.unknownYearCalendar",
+      level: "later",
+      title: `Harness 节假日离线表缺少 ${peak.year} 年数据`,
+      detail: `当前日期 ${peak.date} 已启用保守避峰策略（周末也避开北京时间 09:00–12:00 / 14:00–18:00），请补充国务院办公厅 ${peak.year} 年正式通知至 editorial/harness/calendar.ts`,
+    });
+  }
+
+  if (!parsed.ok || !modelsOn() || stopLoss?.active) return out;
+  const cfg = parsed.config;
+  const state = await getHarnessScheduleState();
+  const today = beijingDate(now);
+
+  if (cfg.mode === "twice") {
+    const slots = await getHarnessTwiceSlots();
+    const graceMs = 45 * 60_000;
+    const candidates: Array<{ key: string; at: number }> = [];
+    for (const date of [addDays(today, -1), today]) {
+      for (const [slot, hhmm] of [["morning", "06:15"], ["evening", "19:15"]] as const) {
+        const at = beijingAt(date, hhmm).getTime();
+        if (at + graceMs <= now && now - at <= DAY_MS) candidates.push({ key: `${date}:${slot}`, at });
+      }
+    }
+    candidates.sort((a, b) => b.at - a.at);
+    const latestDue = candidates[0];
+    if (latestDue && !slots[latestDue.key]) {
+      const backlog = await countEligibleHarnessBacklog(now, latestDue.at);
+      if (backlog.count > 0 || Object.keys(slots).length > 0) {
+        out.push({
+          key: "harness.twiceMissedSlot",
+          level: "now",
+          title: `Harness 早晚双槽漏跑：${latestDue.key}`,
+          impact: `${latestDue.key} 槽位未执行，${backlog.count} 篇待分析编辑稿需等下一槽位`,
+          heals: "重启不补发错过的槽位，将在下一有效槽位继续",
+          action: "转给 AI 检查 worker 状态与 cron.content.harness 运行记录",
+          detail: `预期槽位 ${latestDue.key}（宽限 45 分钟已过），未见槽位占用记录`,
+          since: new Date(latestDue.at),
+        });
+      }
+    }
+  } else if (cfg.mode === "idle") {
+    const daily = await getHarnessDailyBudget(today);
+    const budgetDone = daily.rawTokens >= cfg.budgetRaw * 0.8 || daily.estimatedCostCny >= cfg.budgetCny * 0.8;
+    if (!budgetDone || daily.processed === 0) {
+      const backlog = await countEligibleHarnessBacklog(now);
+      if (backlog.count > 0) {
+        const progressRef = state.lastProgressAt ? Date.parse(state.lastProgressAt) : 0;
+        const oldestRef = backlog.oldestMs ?? now;
+        const spanned = completedOffPeakWindowsBetween(Math.max(oldestRef, progressRef), now, 3);
+        if (state.zeroProgressWindows.length >= 2 || spanned >= 2) {
+          out.push({
+            key: "harness.zeroProgress",
+            level: "now",
+            title: "Harness 连续两个空闲窗零进展",
+            impact: `${backlog.count} 篇可处理编辑稿积压，但连续两个有效空闲窗没有推进`,
+            heals: "不会，需排查锁占用、调度或上游故障",
+            action: "转给 AI 检查 content.harness 运行记录与锁状态",
+            detail: state.zeroProgressWindows.length >= 2
+              ? `零进展窗口：${state.zeroProgressWindows.slice(-3).join("、")}；当前积压 ${backlog.count} 篇`
+              : `最早积压 ${beijingStamp(new Date(oldestRef))}，已跨越 ${spanned} 个完整空闲窗无进展`,
+          });
+        }
+      }
+    }
+  }
+  return out;
 }
 
 /** Runnable jobs (deferred ones excluded) that have waited more than two hours. */

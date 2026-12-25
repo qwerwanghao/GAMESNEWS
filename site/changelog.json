@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-25T18:12",
+  "latestVersion": "2026-12-25T19:10",
   "releases": [
+    {
+      "date": "2026-12-25",
+      "time": "19:10",
+      "kind": "优化",
+      "title": "Harness Worker 内置空闲批循环、原子提交、告警重构与 H2 双保险（PR B，默认关闭）",
+      "titleEn": "Harness worker off-peak batch loop, atomic commit, alert refactor, and H2 double-lock (PR B, default off)",
+      "body": [
+        "完成 GAMESNEWS Harness 生产接入（PR B，item:134）5 项实施；GAMESNEWS_PIPELINE_ENGINE 默认 rules、HARNESS_BATCH_MODE 默认 off，旧 rules/model/hybrid 引擎与旧提示词不变，无数据库迁移、无新增 npm 依赖。",
+        "1) 仅在 worker 服务的 docker-compose.yml env 白名单（与 .env.example）新增并严格校验 HARNESS_BATCH_MODE（off|idle|twice）、HARNESS_BATCH_LIMIT（20）、HARNESS_BUDGET_RAW（250000）、HARNESS_BUDGET_CNY（1.5）、HARNESS_RESCORE_BAND（4，严格支持 0 禁用）；新增 editorial/harness/schedule.ts 与 schedules.ts 按条件注册 cron.content.harness（idle 每 5 分钟 + 北京自然日共享预算，twice 早晚 06:15/19:15 唯一槽占用且重启不补发；retryLimit 0、超时 1800s、SIGTERM 优雅停机、锁冲突 locked 跳过不算故障、持久 stop-loss 防重试与脱敏 job_runs 摘要）；2) jobs/content.ts 在 harness 下对编辑分析稿不再入队 content.analyze（sweep 不被阻塞，残余安全排空不回写终态），直调 analyzeArticle 仍抛 HarnessPipelineGuardError，admin/content.ts 同 revision 已有分析的重评明确返回 409 Conflict；3) harness/commit.ts 通过 republishTx 与 enqueue(..., tx) 在同事务内原子完成发布投影、events.group 入队与清排队戳，stale 提交不计入 counts.processed/firstPassAccepted；4) operations/alerts.ts 将 analysis.harnessFailed 收敛至真实 failed 的 harness: 稿件，高峰窗与 twice 正常等待不误报 content.process，并新增 harness.configInvalid、harness.stopLoss、harness.missingUsage、harness.unknownYearCalendar、harness.twiceMissedSlot、harness.zeroProgress 告警；5) providers/llm.ts 加双保险拒绝 harness 下的 chatJson 与非 harness_turn 调用，并补全 H2 全下游（归组/卡片/consolidate/信号/单多综述/日报周月报/公开读取）零意外调用回归测试。未发起真实外部模型调用，未部署、未跑 A/B。"
+      ],
+      "bodyEn": [
+        "Completes the 5-item GAMESNEWS Harness worker production integration (PR B, item:134). GAMESNEWS_PIPELINE_ENGINE defaults to rules and HARNESS_BATCH_MODE defaults to off; legacy rules/model/hybrid engines and prompts are unchanged, with zero DB migrations and zero new npm dependencies.",
+        "1) Adds worker-only env whitelist in docker-compose.yml and .env.example with strict validation for HARNESS_BATCH_MODE (off|idle|twice), HARNESS_BATCH_LIMIT (20), HARNESS_BUDGET_RAW (250000), HARNESS_BUDGET_CNY (1.5), and HARNESS_RESCORE_BAND (4; 0 disables rescore without being swallowed); adds editorial/harness/schedule.ts and conditional cron.content.harness registration in schedules.ts (idle */5 with Beijing daily shared budget ledger; twice 06:15/19:15 unique slots with no backfill on restart; retryLimit 0, 1800s expiry, SIGTERM graceful stop, lock conflict ok as locked, persistent stop-loss flag, and sanitized job_runs summary); 2) Routes editorial articles around content.analyze in jobs/content.ts under harness (keeping sweep unblocked and safely draining legacy residue without mutating terminal rows), preserves HarnessPipelineGuardError on direct analyzeArticle calls, and returns 409 Conflict from admin/content.ts rerun when an analysis already exists for the current revision; 3) Moves republishTx, enqueue(events.group, tx), and queue-stamp clearing into the commit transaction in harness/commit.ts, excluding stale commits from counts.processed and firstPassAccepted; 4) Narrows analysis.harnessFailed to real failed harness: rows, suppresses false content.process alarms during peak/twice waits, and adds harness.configInvalid, harness.stopLoss, harness.missingUsage, harness.unknownYearCalendar, harness.twiceMissedSlot, and harness.zeroProgress alerts; 5) Adds a defensive double-lock in providers/llm.ts blocking chatJson and non-harness_turn calls under harness plus full downstream H2 regression tests verifying zero unintended HTTP calls and receipt_attempts. Zero real external model calls, no deploy, and no A/B run."
+      ]
+    },
     {
       "date": "2026-12-25",
       "time": "18:12",

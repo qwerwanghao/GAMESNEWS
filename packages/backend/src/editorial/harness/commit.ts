@@ -3,8 +3,8 @@
 // floored mean to normalizeAnalysis() while storing both raw scores, five-dimension audit data,
 // borderline rescore metadata, Tier-2 number warnings, and fallback truncation markers in analyses.output.
 import { sql } from "../../db.ts";
-import { publishArticle } from "../../publication/publish.ts";
-import { enqueue, QUEUES } from "../../jobs/queue.ts";
+import { republishTx } from "../../publication/publish.ts";
+import { enqueue, ensureQueue, QUEUES } from "../../jobs/queue.ts";
 import { groupingPriority, needsGrouping } from "../../jobs/content.ts";
 import { ANALYZE_PROMPT_VERSION, commitAnalysisRecord, normalizeAnalysis, type AnalysisRun } from "../analyze.ts";
 import { HARNESS_PROMPT_VERSION } from "./tools.ts";
@@ -125,6 +125,8 @@ export async function commitHarnessAnalysis(input: CommitHarnessInput): Promise<
       ...(n.lengthTruncated?.length ? { lengthTruncated: n.lengthTruncated } : {}),
     },
   };
+  const shouldGroup = needsGrouping({ participationMode: input.participationMode, historical: input.historical, relevance: out.relevance });
+  if (shouldGroup) await ensureQueue(QUEUES.group);
   const committed = await commitAnalysisRecord({
     articleId: input.articleId,
     inputRevision: input.revision,
@@ -134,6 +136,19 @@ export async function commitHarnessAnalysis(input: CommitHarnessInput): Promise<
     origin: "model",
     model: input.model,
     promptVersionUsed: HARNESS_PROMPT_VERSION,
+    afterCommitTx: async (tx) => {
+      await republishTx(tx, input.articleId);
+      if (shouldGroup) {
+        await enqueue(
+          QUEUES.group,
+          { articleId: input.articleId },
+          { singletonKey: input.articleId, priority: groupingPriority({ signal: false, historical: input.historical }) },
+          tx,
+        );
+      }
+      await tx`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
+                WHERE id = ${input.articleId} AND revision = ${input.revision}`;
+    },
   });
   if (n.translationFallback) {
     console.error(JSON.stringify({
@@ -152,14 +167,6 @@ export async function commitHarnessAnalysis(input: CommitHarnessInput): Promise<
       level: "warn", msg: "harness length safe truncation fallback", articleId: input.articleId, revision: input.revision,
       truncated: n.lengthTruncated,
     }));
-  }
-  if (!committed.stale) {
-    await publishArticle(input.articleId);
-    if (needsGrouping({ participationMode: input.participationMode, historical: input.historical, relevance: out.relevance })) {
-      await enqueue(QUEUES.group, { articleId: input.articleId }, { singletonKey: input.articleId, priority: groupingPriority({ signal: false, historical: input.historical }) });
-    }
-    await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
-              WHERE id = ${input.articleId} AND revision = ${input.revision}`;
   }
   return { analysisId: committed.analysisId, stale: committed.stale, output: { ...out, scores: storedScores } };
 }
@@ -197,10 +204,6 @@ export async function commitHarnessContentBlocked(input: {
     promptVersionUsed: HARNESS_PROMPT_VERSION,
     contentBlocked: true,
   });
-  if (!committed.stale) {
-    await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
-              WHERE id = ${input.articleId} AND revision = ${input.revision}`;
-  }
   return { analysisId: committed.analysisId, stale: committed.stale };
 }
 
@@ -225,12 +228,12 @@ export async function commitHarnessBlock(input: {
     origin: "rule",
     model: null,
     promptVersionUsed: ANALYZE_PROMPT_VERSION,
+    afterCommitTx: async (tx) => {
+      await republishTx(tx, input.articleId);
+      await tx`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
+                WHERE id = ${input.articleId} AND revision = ${input.revision}`;
+    },
   });
-  if (!committed.stale) {
-    await publishArticle(input.articleId);
-    await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
-              WHERE id = ${input.articleId} AND revision = ${input.revision}`;
-  }
   return { analysisId: committed.analysisId, stale: committed.stale };
 }
 

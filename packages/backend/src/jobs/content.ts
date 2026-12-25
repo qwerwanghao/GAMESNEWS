@@ -10,6 +10,7 @@ import { sql, type Db } from "../db.ts";
 import { extractArticleBody } from "../content/article-body.ts";
 import { pageFetchable } from "../content/extract.ts";
 import { analyzeArticle, HarnessPipelineGuardError } from "../editorial/analyze.ts";
+import { usesHarnessPipeline } from "../editorial/engine.ts";
 import { isHistorical } from "../content/materials.ts";
 import { publishArticle } from "../publication/publish.ts";
 import { BudgetExceededError, failedReceiptId, failureKind } from "../providers/receipts.ts";
@@ -85,6 +86,17 @@ export async function queueProcessing(articleId: string, opts: { step?: Step; at
   const r = await route(articleId, db);
   if (!r) return null;
   const step = opts.step ?? r.step;
+  // Harness runs editorial analysis through its own scheduled/CLI batch loop; never push editorial
+  // items into content.analyze (avoids 10-minute guard loops and false errors). Keep attemptTag and
+  // any real processing_retry_at untouched while clearing the queue stamp.
+  if (step === "analyze" && !r.signal && usesHarnessPipeline()) {
+    await db`
+      UPDATE articles
+      SET processing_queued_at = NULL,
+          processing_attempt_tag = coalesce(${opts.attemptTag ?? null}, processing_attempt_tag)
+      WHERE id = ${articleId}`;
+    return null;
+  }
   // Body extraction is not a model call and keeps running; an editorial analysis waits for the switch.
   // Writing nothing leaves the article as new, so the sweep queues it once model calls are back on.
   if (step === "analyze" && !r.signal && !config.modelCallsEnabled) return null;
@@ -129,8 +141,9 @@ export async function settleNonEditorial(articleId: string): Promise<{ group: bo
 }
 
 async function processingInput(articleId: string) {
-  const [row] = await sql<{ participation_mode: string; revision: number; backfill: boolean; published_at: Date | null; discovered_at: Date; created_at: Date }[]>`
-    SELECT s.participation_mode, a.revision, a.backfill, a.published_at, a.discovered_at, a.created_at FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
+  const [row] = await sql<{ participation_mode: string; revision: number; backfill: boolean; published_at: Date | null; discovered_at: Date; created_at: Date; processing_state: string; processing_error: string | null }[]>`
+    SELECT s.participation_mode, a.revision, a.backfill, a.published_at, a.discovered_at, a.created_at, a.processing_state, a.processing_error
+    FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
   return row ? { ...row, historical: isHistorical(row) } : null;
 }
 
@@ -156,6 +169,20 @@ async function processRevision(articleId: string, row: NonNullable<Awaited<Retur
     const { group } = await settleNonEditorial(articleId);
     if (group) await enqueue(QUEUES.group, { articleId, signalOnly: true }, { singletonKey: articleId, priority: groupingPriority({ signal: true, historical: row.historical }) });
     return { state: "skipped" };
+  }
+  // Drain residual content.analyze jobs safely under harness: never touch terminal states, never
+  // consume processing_attempts, and clear legacy guard error/retry markers on waiting `new` rows.
+  if (usesHarnessPipeline()) {
+    if (row.processing_state !== "new") return { state: row.processing_state };
+    const isLegacyGuard = (row.processing_error ?? "").startsWith("GAMESNEWS_PIPELINE_ENGINE=harness:");
+    if (isLegacyGuard) {
+      await sql`UPDATE articles SET processing_queued_at = NULL, processing_error = NULL, processing_retry_at = NULL
+                WHERE id = ${articleId} AND revision = ${row.revision} AND processing_state = 'new'`;
+    } else {
+      await sql`UPDATE articles SET processing_queued_at = NULL
+                WHERE id = ${articleId} AND revision = ${row.revision} AND processing_state = 'new'`;
+    }
+    return { state: "harness-deferred" };
   }
   // A job queued before the switch was turned off does not fail the article either.
   if (!config.modelCallsEnabled) return pauseForModels(articleId, row.revision, "模型调用已暂停（MODEL_CALLS_ENABLED=false）");
@@ -194,25 +221,17 @@ async function pauseForModels(articleId: string, revision: number, message: stri
   return { state: "paused", retryAt };
 }
 
-/** Harness mode keeps content.analyze off: it is a configuration state, not an article failure. */
-async function pauseForHarnessGuard(articleId: string, revision: number, message: string): Promise<{ state: string; retryAt: Date }> {
-  const retryAt = new Date(Date.now() + MODEL_OFF_RETRY_MINUTES * 60_000);
-  await sql`UPDATE articles SET processing_state = 'new', processing_error = ${message.slice(0, 500)}, processing_retry_at = ${retryAt}, processing_queued_at = NULL
-            WHERE id = ${articleId} AND revision = ${revision}`;
-  console.error(JSON.stringify({
-    level: "error", msg: "harness engine guard: content.analyze cannot run in GAMESNEWS_PIPELINE_ENGINE=harness; use scripts/harness-editor.ts or switch the engine",
-    articleId, revision, error: message.slice(0, 300),
-  }));
-  return { state: "harness-guard", retryAt };
-}
-
 /** Waits and retries for passing trouble; marks "failed" for refusals and exhausted retries. */
 async function afterFailure(articleId: string, revision: number, error: unknown): Promise<{ state: string; retryAt?: Date }> {
   // Let pg-boss retry this job after restart, reusing settled receipts. A deploy is not an article
   // failure and must neither consume processing_attempts nor turn an incomplete chain terminal.
   if (shutdownSignal.signal.aborted) throw error;
   const message = String(error instanceof Error ? error.message : error).slice(0, 500);
-  if (error instanceof HarnessPipelineGuardError) return pauseForHarnessGuard(articleId, revision, message);
+  if (error instanceof HarnessPipelineGuardError) {
+    await sql`UPDATE articles SET processing_queued_at = NULL
+              WHERE id = ${articleId} AND revision = ${revision} AND processing_state = 'new'`;
+    return { state: "harness-deferred" };
+  }
   const kind = failureKind(error);
   // The switch, a model that is not configured or a service without a budget: nothing was sent and no
   // retry budget is spent. Only an operator action makes these pass, so the article keeps waiting.
@@ -289,13 +308,27 @@ export async function registerExtractionJobs(boss: PgBoss) {
  */
 export async function sweepUnprocessed(): Promise<{ enqueued: number }> {
   const cutoff = config.freezeArticlesBefore;
-  const rows = await sql<{ id: string }[]>`
-    SELECT id FROM articles
-    WHERE processing_state = 'new' AND created_at < now() - interval '3 minutes'
-      AND (processing_retry_at IS NULL OR processing_retry_at <= now())
-      AND (processing_queued_at IS NULL OR processing_queued_at < now() - ${QUEUED_STALE}::interval)
-      AND (${cutoff}::timestamptz IS NULL OR created_at >= ${cutoff}::timestamptz)
-    ORDER BY discovered_at DESC LIMIT 500`;
+  const rows = usesHarnessPipeline()
+    ? await sql<{ id: string }[]>`
+        SELECT a.id FROM articles a JOIN sources s ON s.id = a.source_id
+        WHERE a.processing_state = 'new' AND a.created_at < now() - interval '3 minutes'
+          AND (a.processing_retry_at IS NULL OR a.processing_retry_at <= now())
+          AND (a.processing_queued_at IS NULL OR a.processing_queued_at < now() - ${QUEUED_STALE}::interval)
+          AND (${cutoff}::timestamptz IS NULL OR a.created_at >= ${cutoff}::timestamptz)
+          AND (s.participation_mode <> 'editorial'
+               OR (a.body_status = 'pending'
+                   AND (s.kind IN ('x_search', 'web_list')
+                        OR (s.config->>'fetchPublicContent') = 'true'
+                        OR s.config ? 'detail'
+                        OR (coalesce(a.body_text, '') = '' AND a.x_post IS NULL))))
+        ORDER BY a.discovered_at DESC LIMIT 500`
+    : await sql<{ id: string }[]>`
+        SELECT id FROM articles
+        WHERE processing_state = 'new' AND created_at < now() - interval '3 minutes'
+          AND (processing_retry_at IS NULL OR processing_retry_at <= now())
+          AND (processing_queued_at IS NULL OR processing_queued_at < now() - ${QUEUED_STALE}::interval)
+          AND (${cutoff}::timestamptz IS NULL OR created_at >= ${cutoff}::timestamptz)
+        ORDER BY discovered_at DESC LIMIT 500`;
   let enqueued = 0;
   for (const r of rows) if (await queueProcessing(r.id)) enqueued += 1;
   return { enqueued };

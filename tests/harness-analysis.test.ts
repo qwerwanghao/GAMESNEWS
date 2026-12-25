@@ -13,13 +13,39 @@ import { after, before, beforeEach, test } from "node:test";
 import { closeDb, sql } from "@gamesnews/backend/db";
 import { upsertMaterial } from "@gamesnews/backend/content/materials";
 import { analyzeArticle } from "@gamesnews/backend/editorial/analyze";
+import { rerun } from "@gamesnews/backend/admin/content";
 import { collectFindings } from "@gamesnews/backend/operations/alerts";
-import { getBoss, stopBoss } from "@gamesnews/backend/jobs/queue";
-import { processArticle } from "@gamesnews/backend/jobs/content";
+import { getBoss, recordRun, stopBoss } from "@gamesnews/backend/jobs/queue";
+import { processArticle, queueProcessing, sweepUnprocessed } from "@gamesnews/backend/jobs/content";
 import { HARNESS_PROMPT_VERSION, HARNESS_SYSTEM, HARNESS_TOOLS } from "@gamesnews/backend/editorial/harness/tools";
 import { HarnessInvalidInputError, runHarness, type HarnessProtocol } from "@gamesnews/backend/editorial/harness/runner";
-import { chatTurn } from "@gamesnews/backend/providers/llm";
+import { commitHarnessAnalysis, commitHarnessBlock } from "@gamesnews/backend/editorial/harness/commit";
+import {
+  HARNESS_BUDGET_SETTING,
+  HARNESS_IDLE_CRON,
+  HARNESS_SCHEDULE_NAME,
+  HARNESS_SLOTS_SETTING,
+  HARNESS_STATE_SETTING,
+  HARNESS_STOP_LOSS_SETTING,
+  HARNESS_TWICE_CRON,
+  clearHarnessStopLoss,
+  getHarnessDailyBudget,
+  getHarnessStopLoss,
+  runHarnessScheduled,
+} from "@gamesnews/backend/editorial/harness/schedule";
+import { chatJson, chatTurn, HarnessNonTurnCallError } from "@gamesnews/backend/providers/llm";
+import { groupArticle } from "@gamesnews/backend/events/group";
+import { consolidate, linkRelatedStories } from "@gamesnews/backend/events/consolidate";
+import { composeStoryDigest } from "@gamesnews/backend/events/digest";
+import { composeDaily, composeMonthly, composeWeekly } from "@gamesnews/backend/reports/compose";
+import { loadTimeline } from "@gamesnews/backend/publication/timeline";
+import { loadPool } from "@gamesnews/backend/publication/pool";
+import { publishArticle } from "@gamesnews/backend/publication/publish";
+import { loadItemDetail } from "@gamesnews/backend/publication/detail";
+import { loadStoryDetail } from "@gamesnews/backend/publication/stories";
+import { loadReport } from "@gamesnews/backend/publication/reports";
 import { CircuitOpenError } from "@gamesnews/backend/providers/circuit";
+import { registerSchedules } from "../apps/worker/src/schedules.ts";
 import { config } from "@gamesnews/backend/config";
 
 const T = tag();
@@ -737,31 +763,36 @@ test("content.analyze is guarded when GAMESNEWS_PIPELINE_ENGINE=harness", async 
   assert.equal((await state(id)).processing_state, "new");
 });
 
-test("worker content.analyze pauses under the harness guard without consuming attempts or marking failed", async () => {
+test("worker content.analyze safely drains legacy harness guard residue without consuming attempts or alerting", async () => {
   const id = await makeArticle("worker-guard");
-  const logs: string[] = [];
-  const originalError = console.error;
-  console.error = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
-  try {
-    for (let pass = 0; pass < 3; pass += 1) {
-      const res = await processArticle(id);
-      assert.equal(res.state, "harness-guard");
-      assert.ok(res.retryAt && res.retryAt.getTime() > Date.now(), "backs off instead of retrying immediately");
-    }
-    const [row] = await sql<{ processing_state: string; processing_attempts: number; processing_error: string | null; processing_retry_at: Date | null }[]>`
-      SELECT processing_state, processing_attempts, processing_error, processing_retry_at FROM articles WHERE id = ${id}`;
-    assert.equal(row!.processing_state, "new", "not turned into an ordinary failed article");
-    assert.equal(row!.processing_attempts, 0, "guard is a configuration state, not an article attempt");
-    assert.match(row!.processing_error ?? "", /GAMESNEWS_PIPELINE_ENGINE=harness/);
-    assert.ok(row!.processing_retry_at && row!.processing_retry_at.getTime() > Date.now());
-    assert.equal(await analysisCount(id), 0);
-    assert.ok(logs.some((line) => line.includes("harness engine guard") && line.includes(id)), "structured error log");
-    const findings = await collectFindings(Date.now());
-    const finding = findings.find((f) => f.key === "analysis.harnessFailed");
-    assert.ok(finding, "guard-paused article is visible in findings");
-    assert.ok(finding.detail?.includes(id));
-  } finally {
-    console.error = originalError;
+  await sql`UPDATE articles SET processing_state = 'new', processing_attempts = 0, processing_queued_at = now(),
+              processing_retry_at = now() + interval '10 minutes',
+              processing_error = 'GAMESNEWS_PIPELINE_ENGINE=harness: legacy guard'
+            WHERE id = ${id}`;
+  const res = await processArticle(id);
+  assert.equal(res.state, "harness-deferred");
+  const [row] = await sql<{ processing_state: string; processing_attempts: number; processing_error: string | null; processing_retry_at: Date | null; processing_queued_at: Date | null }[]>`
+    SELECT processing_state, processing_attempts, processing_error, processing_retry_at, processing_queued_at FROM articles WHERE id = ${id}`;
+  assert.equal(row!.processing_state, "new");
+  assert.equal(row!.processing_attempts, 0);
+  assert.equal(row!.processing_error, null, "legacy guard error is cleared");
+  assert.equal(row!.processing_retry_at, null, "legacy guard retry_at is cleared");
+  assert.equal(row!.processing_queued_at, null, "queue stamp is cleared");
+  assert.equal(await analysisCount(id), 0);
+  const findings = await collectFindings(Date.now());
+  const harnessFailed = findings.find((f) => f.key === "analysis.harnessFailed");
+  assert.equal(harnessFailed?.detail?.includes(id) ?? false, false, "waiting new article must not appear in harnessFailed");
+
+  // Terminal articles are never reset back to new by residual content.analyze jobs.
+  for (const terminal of ["analyzed", "blocked", "skipped", "failed"] as const) {
+    const tid = await makeArticle(`worker-terminal-${terminal}`);
+    await sql`UPDATE articles SET processing_state = ${terminal}, processing_error = 'terminal-keep' WHERE id = ${tid}`;
+    const tres = await processArticle(tid);
+    assert.equal(tres.state, terminal);
+    const [trow] = await sql<{ processing_state: string; processing_error: string | null }[]>`
+      SELECT processing_state, processing_error FROM articles WHERE id = ${tid}`;
+    assert.equal(trow!.processing_state, terminal);
+    assert.equal(trow!.processing_error, "terminal-keep");
   }
 });
 
@@ -1529,4 +1560,457 @@ test("CLI exit codes: lock conflict exits 2 without modifying checkpoint; abnorm
   const okReport = JSON.parse(readFileSync(okReportPath, "utf8"));
   assert.equal(okReport.stopReason, "limit_reached");
   assert.equal(okReport.counts.processed, 1);
+});
+
+// ======================== PR B (item:134) DB tests ========================
+
+test("PR B schedule: idle daily shared budget, lock conflict ok, stop-loss persistence & clear, job_runs sanitization", async () => {
+  await sql`DELETE FROM settings WHERE key LIKE 'harness.schedule.%'`;
+  await sql`DELETE FROM audit_log WHERE action = 'harness.stop_loss.clear'`;
+  const a1 = await makeArticle("sched-b1");
+  const a2 = await makeArticle("sched-b2");
+  const a3 = await makeArticle("sched-b3");
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, 1),
+    usage: () => ({ prompt_tokens: 1000, completion_tokens: 500, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 0 } }),
+  });
+
+  // Lock conflict returns ok with stopReason: locked and does not trip stop-loss.
+  const blocker = await sql.reserve();
+  await blocker`SELECT pg_advisory_lock(hashtext('gamesnews.harness.editor'))`;
+  try {
+    const locked = await runHarnessScheduled({
+      env: { ...process.env, GAMESNEWS_PIPELINE_ENGINE: "harness", MODEL_CALLS_ENABLED: "true", HARNESS_BATCH_MODE: "idle", HARNESS_BATCH_LIMIT: "1", HARNESS_BUDGET_RAW: "6000", HARNESS_BUDGET_CNY: "10" },
+      now: offlineNow,
+      checkpointPath: checkpointFile("sched-locked"),
+    });
+    assert.equal(locked.stopReason, "locked");
+    assert.equal(await getHarnessStopLoss(), null);
+  } finally {
+    await blocker`SELECT pg_advisory_unlock(hashtext('gamesnews.harness.editor'))`;
+    blocker.release();
+  }
+
+  // First idle run processes 1 article (2 turns * 1500 = 3000 raw tokens, 50% of 6000 daily budget; limit_reached skips finish).
+  const envIdle = { ...process.env, GAMESNEWS_PIPELINE_ENGINE: "harness", MODEL_CALLS_ENABLED: "true", HARNESS_BATCH_MODE: "idle", HARNESS_BATCH_LIMIT: "1", HARNESS_BUDGET_RAW: "6000", HARNESS_BUDGET_CNY: "10" };
+  const r1 = await recordRun(HARNESS_SCHEDULE_NAME, () => runHarnessScheduled({ env: envIdle, now: offlineNow, checkpointPath: checkpointFile("sched-idle") }));
+  assert.equal(r1.counts.processed, 1);
+  assert.equal(r1.dailyBudget?.rawTokens, 3000);
+  const daily1 = await getHarnessDailyBudget("2026-12-24");
+  assert.equal(daily1.rawTokens, 3000);
+
+  // Second idle run reuses the cached initial next_articles receipt (0 cost) and charges submit_analysis (+1500 -> 4500).
+  await runHarnessScheduled({ env: envIdle, now: () => OFFLINE_CLOCK + 5 * 60_000, checkpointPath: checkpointFile("sched-idle") });
+  const daily2 = await getHarnessDailyBudget("2026-12-24");
+  assert.equal(daily2.rawTokens, 4500, `expected shared daily budget to accumulate across runs (reusing turn 1 receipt), got ${daily2.rawTokens}`);
+
+  // Third idle run charges submit_analysis (+1500 -> 6000, reaching 100% daily budget hard limit).
+  await runHarnessScheduled({ env: envIdle, now: () => OFFLINE_CLOCK + 10 * 60_000, checkpointPath: checkpointFile("sched-idle") });
+  const daily3 = await getHarnessDailyBudget("2026-12-24");
+  assert.equal(daily3.rawTokens, 6000);
+
+  // Fourth idle run hits persisted daily budget exhausted and makes 0 model calls.
+  const beforeExhausted = hits();
+  const r4 = await runHarnessScheduled({ env: envIdle, now: () => OFFLINE_CLOCK + 15 * 60_000, checkpointPath: checkpointFile("sched-idle") });
+  assert.equal(r4.stopReason, "daily_budget_exhausted");
+  assert.equal(hits(), beforeExhausted);
+  assert.ok([a1, a2, a3].length === 3);
+
+  // Stop-loss persistence + job_runs marked failed with sanitized detail + recovery clear.
+  await sql`DELETE FROM settings WHERE key = ${HARNESS_BUDGET_SETTING}`;
+  await sql`DELETE FROM receipts`;
+  const a4 = await makeArticle("sched-stoploss");
+  useScenario({ protocol: "native", argsFor: () => ({}), errorStatus: { status: 401, body: { error: { message: "bad Bearer sk-secret1234567890" } } } });
+  await assert.rejects(
+    () => recordRun(HARNESS_SCHEDULE_NAME, () => runHarnessScheduled({ env: { ...envIdle, HARNESS_BUDGET_RAW: "100000" }, now: offlineNow, checkpointPath: checkpointFile("sched-sl") })),
+  );
+  const [failedJob] = await sql<{ status: string; error: string | null; detail: Record<string, any> }[]>`
+    SELECT status, error, detail FROM job_runs WHERE job = ${HARNESS_SCHEDULE_NAME} ORDER BY id DESC LIMIT 1`;
+  assert.equal(failedJob!.status, "failed");
+  assert.equal(failedJob!.detail.stopReason, "auth_failed");
+  assert.doesNotMatch(String(failedJob!.error ?? ""), /sk-secret1234567890/);
+  assert.ok((await getHarnessStopLoss())?.active);
+
+  // Subsequent 5-min cron tick stays paused with 0 model calls while stop-loss is active.
+  const beforePaused = hits();
+  const paused = await runHarnessScheduled({ env: { ...envIdle, HARNESS_BUDGET_RAW: "100000" }, now: () => OFFLINE_CLOCK + 5 * 60_000, checkpointPath: checkpointFile("sched-sl") });
+  assert.equal(paused.stopReason, "stop_loss_paused");
+  assert.equal(hits(), beforePaused);
+
+  assert.equal(await clearHarnessStopLoss("test-op", "fixed api key"), true);
+  assert.equal(await getHarnessStopLoss(), null);
+  assert.equal((await sql`SELECT 1 FROM audit_log WHERE action = 'harness.stop_loss.clear'`).length, 1);
+
+  // Invalid config rejects with failed job_runs and 0 model calls.
+  const beforeInvalid = hits();
+  await assert.rejects(
+    () => recordRun(HARNESS_SCHEDULE_NAME, () => runHarnessScheduled({ env: { ...envIdle, HARNESS_RESCORE_BAND: "-2" }, now: offlineNow, checkpointPath: checkpointFile("sched-inv") })),
+  );
+  assert.equal(hits(), beforeInvalid);
+  assert.ok(a4);
+});
+
+test("PR B schedule: twice mode slot deduplication, restart no-backfill, SIGTERM graceful stop, and conditional cron registration", async () => {
+  await sql`DELETE FROM settings WHERE key LIKE 'harness.schedule.%'`;
+  const id = await makeArticle("twice-1");
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, 1) });
+  const envTwice = { ...process.env, GAMESNEWS_PIPELINE_ENGINE: "harness", MODEL_CALLS_ENABLED: "true", HARNESS_BATCH_MODE: "twice", HARNESS_BATCH_LIMIT: "1", HARNESS_BUDGET_RAW: "100000", HARNESS_BUDGET_CNY: "5" };
+
+  // Outside slot (e.g. 08:30 Beijing) does not backfill.
+  const beforeOut = hits();
+  const outside = await runHarnessScheduled({ env: envTwice, now: offlineNow, checkpointPath: checkpointFile("twice") });
+  assert.equal(outside.stopReason, "outside_twice_slot");
+  assert.equal(hits(), beforeOut);
+
+  // Morning slot 06:15 Beijing runs once.
+  const morningMs = Date.parse("2026-12-23T22:15:00Z"); // 2026-12-24 06:15 Beijing
+  const m1 = await runHarnessScheduled({ env: envTwice, now: () => morningMs, checkpointPath: checkpointFile("twice") });
+  assert.equal(m1.slot, "2026-12-24:morning");
+  assert.equal(m1.counts.processed, 1);
+
+  // Re-trigger / restart inside same morning slot does not rerun.
+  const beforeDup = hits();
+  const m2 = await runHarnessScheduled({ env: envTwice, now: () => morningMs + 10 * 60_000, checkpointPath: checkpointFile("twice") });
+  assert.equal(m2.stopReason, "slot_already_used");
+  assert.equal(hits(), beforeDup);
+
+  // Evening slot 19:15 Beijing runs normally even after morning slot.
+  await makeArticle("twice-2");
+  const eveningMs = Date.parse("2026-12-24T11:15:00Z"); // 2026-12-24 19:15 Beijing
+  const e1 = await runHarnessScheduled({ env: envTwice, now: () => eveningMs, checkpointPath: checkpointFile("twice") });
+  assert.equal(e1.slot, "2026-12-24:evening");
+  assert.equal(e1.counts.processed, 1);
+
+  // SIGTERM graceful stop lets in-flight turn persist its receipt and stops before next turn.
+  const sId = await makeArticle("sigterm-1");
+  const ac = new AbortController();
+  let calls = 0;
+  const sigReport = await runHarness({ articleIds: [sId], limit: 1, signal: ac.signal, checkpoint: checkpointFile("sigterm"), model: "default" }, {
+    now: offlineNow,
+    callTurn: async (opts) => {
+      calls += 1;
+      const res = await chatTurn(opts);
+      ac.abort(); // Simulate SIGTERM arriving while turn 1 is in flight
+      return res;
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(sigReport.stopReason, "shutdown");
+  assert.equal((await sql`SELECT 1 FROM receipts WHERE purpose = 'harness_turn' AND status = 'received'`).length >= 1, true);
+  assert.ok(id);
+
+  // Conditional cron registration and retirement in schedules.ts.
+  const boss = await getBoss();
+  const prevMode = process.env.HARNESS_BATCH_MODE;
+  const prevModel = process.env.MODEL_CALLS_ENABLED;
+  try {
+    process.env.HARNESS_BATCH_MODE = "idle";
+    process.env.MODEL_CALLS_ENABLED = "true";
+    await registerSchedules(boss);
+    const idleSched = (await boss.getSchedules()).find((s) => s.name === `cron.${HARNESS_SCHEDULE_NAME}`);
+    assert.equal(idleSched?.cron, HARNESS_IDLE_CRON);
+
+    process.env.HARNESS_BATCH_MODE = "twice";
+    await registerSchedules(boss);
+    const twiceSched = (await boss.getSchedules()).find((s) => s.name === `cron.${HARNESS_SCHEDULE_NAME}`);
+    assert.equal(twiceSched?.cron, HARNESS_TWICE_CRON);
+
+    process.env.HARNESS_BATCH_MODE = "off";
+    await registerSchedules(boss);
+    assert.equal(await boss.getQueue(`cron.${HARNESS_SCHEDULE_NAME}`), null);
+  } finally {
+    if (prevMode === undefined) delete process.env.HARNESS_BATCH_MODE;
+    else process.env.HARNESS_BATCH_MODE = prevMode;
+    if (prevModel === undefined) delete process.env.MODEL_CALLS_ENABLED;
+    else process.env.MODEL_CALLS_ENABLED = prevModel;
+  }
+});
+
+test("PR B routing & rerun guard: queueProcessing skips content.analyze for editorial, sweep unblocked, admin rerun 409", async () => {
+  const ed = await makeArticle("route-ed");
+  const realRetry = new Date(Date.now() + 30 * 60_000);
+  await sql`UPDATE articles SET processing_queued_at = now(), processing_retry_at = ${realRetry} WHERE id = ${ed}`;
+  const jobId = await queueProcessing(ed, { attemptTag: "tag-keep" });
+  assert.equal(jobId, null, "editorial article must not enqueue content.analyze under harness");
+  const [edRow] = await sql<{ processing_state: string; processing_queued_at: Date | null; processing_attempt_tag: string | null; processing_retry_at: Date | null }[]>`
+    SELECT processing_state, processing_queued_at, processing_attempt_tag, processing_retry_at FROM articles WHERE id = ${ed}`;
+  assert.equal(edRow!.processing_state, "new");
+  assert.equal(edRow!.processing_queued_at, null);
+  assert.equal(edRow!.processing_attempt_tag, "tag-keep");
+  assert.equal(edRow!.processing_retry_at?.getTime(), realRetry.getTime(), "real processing_retry_at preserved");
+
+  // Pending extraction editorial article still routes to extractBody.
+  const extractId = await makeArticle("route-extract", { bodyText: null, excerpt: null, bodyStatus: "pending" });
+  const extJob = await queueProcessing(extractId);
+  assert.ok(extJob, "pending extraction still enqueues");
+
+  // Non-editorial hot_signal still routes to group.
+  const hotSource = `harness-route-hot-${T}`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at)
+    VALUES (${hotSource}, 'Hot route', 'x_search', 'T2', 'hot_signal', '2100-01-01') ON CONFLICT (id) DO NOTHING`;
+  const hotId = (await upsertMaterial({
+    sourceId: hotSource, url: `https://example.com/${T}-hot-route`, title: "hot signal", bodyText: "discussion",
+    bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:00:00Z"),
+  } as never)).articleId;
+  assert.ok(await queueProcessing(hotId), "non-editorial signal routes to group");
+
+  // sweepUnprocessed with >500 waiting editorial new articles must not starve pending extraction or non-editorial.
+  const filler = Array.from({ length: 505 }, (_, i) => ({
+    id: `sweep-fill-${T}-${i}`, source_id: SOURCE, identity_key: `sweep-fill-${T}-${i}`,
+    url: `https://example.com/${T}-sweep-${i}`, title: `filler ${i}`, body_text: BODY, body_status: "ok",
+    created_at: new Date(Date.now() - 10 * 60_000), discovered_at: new Date(Date.now() - 5 * 60_000),
+    timeline_at: new Date(Date.now() - 5 * 60_000), processing_state: "new",
+  }));
+  await sql`INSERT INTO articles ${sql(filler)}`;
+  const oldExt = await makeArticle("sweep-old-ext", { bodyText: null, excerpt: null, bodyStatus: "pending" });
+  await sql`UPDATE articles SET created_at = now() - interval '20 minutes', discovered_at = now() - interval '20 minutes', processing_queued_at = NULL WHERE id = ${oldExt}`;
+  const oldHot = (await upsertMaterial({
+    sourceId: hotSource, url: `https://example.com/${T}-old-hot`, title: "old hot signal", bodyText: "discussion",
+    bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-23T01:00:00Z"),
+  } as never)).articleId;
+  await sql`UPDATE articles SET created_at = now() - interval '20 minutes', discovered_at = now() - interval '20 minutes', processing_queued_at = NULL WHERE id = ${oldHot}`;
+  const swept = await sweepUnprocessed();
+  assert.ok(swept.enqueued >= 2, `sweep must reach pending extraction and hot signal past >500 editorial rows, got ${swept.enqueued}`);
+
+  // admin/content.ts rerun returns 409 Conflict when same revision already has an analysis under harness.
+  const analyzedId = await makeArticle("rerun-409");
+  await sql`UPDATE articles SET processing_state = 'analyzed' WHERE id = ${analyzedId}`;
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, title_zh, summary_zh, score, selected, output)
+            VALUES (${analyzedId}, 1, 'model', 'default', 'v', '{}', 'pass', '标题', '摘要', 80, true, '{}')`;
+  await assert.rejects(
+    () => rerun(analyzedId, "analyze", `rerun-409-${T}`, "admin"),
+    (err: unknown) => (err as { code?: string }).code === "conflict",
+  );
+  // Fresh article without analysis for current revision is allowed.
+  const freshId = await makeArticle("rerun-fresh");
+  const allowed = await rerun(freshId, "analyze", `rerun-fresh-${T}`, "admin");
+  assert.ok(allowed !== null);
+});
+
+test("PR B atomic commit: analysis, publication, group enqueue, queue stamp clear in one TX; stale excluded from processed", async () => {
+  await getBoss();
+  const id = await makeArticle("atomic-ok");
+  const receiptRow = (await sql<{ id: number }[]>`
+    INSERT INTO receipts (logical_key, service, model, purpose, subject, status, request, response)
+    VALUES (${`atomic-${T}`}, 'llm', 'test-model', 'harness_turn', ${`article:${id}@1`}, 'received', '{}', '{}') RETURNING id`)[0]!;
+  const args = validArgs(id, 1);
+  const res = await commitHarnessAnalysis({
+    articleId: id,
+    revision: 1,
+    normalized: {
+      articleId: id, revision: 1, scope: "single", fact: args.fact as never,
+      itemType: "game_release", subtype: "新作公布", category: "releases", tags: ["新作公布"],
+      platforms: ["PC"], topics: [], subjects: [], authorRole: "observer",
+      dimensions: { sig: 9, nov: 9, cred: 9, reson: 8, act: 9 },
+      scoreWeights: { version: "v2-selection-score-2026", itemType: "game_release", weights: { sig: 3, nov: 2, cred: 2, reson: 2, act: 1 } },
+      attentionScore: 88, titleZh: "星海远征公布发售日期", summaryZh: "星海远征今日公布发售日期，将于 2026 年 3 月 5 日发售。",
+      reasonZh: "明确日期。", titleEn: "Star Voyage release date", summaryEn: "Star Voyage launches March 5, 2026.",
+      reasonEn: "Confirmed date.",
+      identityGuard: { outcome: "pass", unsupportedTitleEntityIds: [], unsupportedSummaryEntityIds: [] },
+      warnings: [],
+    },
+    prefilter: { label: "PASS", reason: "ok" },
+    threshold: 60,
+    model: "default",
+    receiptIds: [receiptRow.id],
+    reused: false,
+    protocol: "native",
+    repairsUsed: 0,
+    participationMode: "editorial",
+    historical: false,
+  });
+  assert.equal(res.stale, false);
+  assert.equal((await sql`SELECT 1 FROM publications WHERE article_id = ${id}`).length, 1);
+  assert.equal((await sql`SELECT 1 FROM pgboss.job WHERE name = 'events.group' AND singleton_key = ${id}`).length, 1);
+  const [st] = await sql<{ processing_queued_at: Date | null; processing_attempts: number; processing_retry_at: Date | null }[]>`
+    SELECT processing_queued_at, processing_attempts, processing_retry_at FROM articles WHERE id = ${id}`;
+  assert.equal(st!.processing_queued_at, null);
+  assert.equal(st!.processing_attempts, 0);
+  assert.equal(st!.processing_retry_at, null);
+
+  // Stale commit inside runHarness must keep audit row in analyses while NOT counting as processed or firstPassAccepted.
+  const staleId = await makeArticle("atomic-stale");
+  let bumped = false;
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, 1) });
+  const origCommit = await runHarness({ articleIds: [staleId], limit: 1, checkpoint: checkpointFile("stale-race"), model: "default" }, {
+    now: offlineNow,
+    callTurn: async (opts) => {
+      const r = await chatTurn(opts);
+      if (!bumped && opts.subject.includes(":turn:1") && r.toolCalls.some((c) => c.function.name === "submit_analysis")) {
+        bumped = true;
+        await sql`UPDATE articles SET revision = 2 WHERE id = ${staleId}`;
+      }
+      return r;
+    },
+  });
+  assert.equal(bumped, true, "revision bump must happen right after submit_analysis turn returns");
+  assert.equal(await analysisCount(staleId), 1, "stale commit still stores audit row in analyses");
+  assert.equal((await sql`SELECT 1 FROM publications WHERE article_id = ${staleId}`).length, 0, "stale commit must not write publication");
+  assert.equal((await sql`SELECT 1 FROM pgboss.job WHERE name = 'events.group' AND singleton_key = ${staleId}`).length, 0, "stale commit must not enqueue grouping");
+  assert.equal(origCommit.counts.processed, 0);
+  assert.equal(origCommit.usage.firstPassAccepted, 0);
+  assert.equal(origCommit.articles.find((a) => a.articleId === staleId)?.outcome, "filtered");
+  assert.equal(origCommit.articles.find((a) => a.articleId === staleId)?.reason, "stale_revision");
+
+  // Block commit atomically writes publication and clears queue stamps.
+  const blockId = await makeArticle("atomic-block");
+  await sql`UPDATE articles SET processing_queued_at = now() WHERE id = ${blockId}`;
+  const blk = await commitHarnessBlock({ articleId: blockId, revision: 1, prefilter: { label: "BLOCK", reason: "noise" } });
+  assert.equal(blk.stale, false);
+  assert.equal((await sql`SELECT 1 FROM publications WHERE article_id = ${blockId}`).length, 1);
+  assert.equal((await sql<{ processing_queued_at: Date | null }[]>`SELECT processing_queued_at FROM articles WHERE id = ${blockId}`)[0]!.processing_queued_at, null);
+});
+
+test("PR B alerts: peak/twice waiting silent; true failures, stop-loss, missing usage, unknown year, missed slot, zero progress alert accurately", async () => {
+  await sql`DELETE FROM settings WHERE key LIKE 'harness.schedule.%'`;
+  const prevMode = process.env.HARNESS_BATCH_MODE;
+  const prevCollect = process.env.COLLECT_ENABLED;
+  const prevModel = process.env.MODEL_CALLS_ENABLED;
+  try {
+    process.env.COLLECT_ENABLED = "true";
+    process.env.MODEL_CALLS_ENABLED = "true";
+    process.env.HARNESS_BATCH_MODE = "idle";
+
+    // Create 12 overdue editorial-ready new articles waiting for off-peak window.
+    const waitingIds: string[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      const wid = await makeArticle(`alert-wait-${i}`);
+      waitingIds.push(wid);
+    }
+    await sql`UPDATE articles SET discovered_at = '2026-12-23T22:00:00Z' WHERE id IN ${sql(waitingIds)}`; // 2026-12-24 06:00 Beijing
+
+    // Peak hour 09:30 Beijing (01:30Z): content.process must NOT alert on editorial-ready waiting articles.
+    const peakFindings = await collectFindings(Date.parse("2026-12-24T01:30:00Z"));
+    assert.equal(peakFindings.find((f) => f.key === "content.process"), undefined, "peak waiting must not trigger content.process");
+    const peakFailedDetail = peakFindings.find((f) => f.key === "analysis.harnessFailed")?.detail ?? "";
+    assert.equal(waitingIds.some((wid) => peakFailedDetail.includes(wid)), false, "waiting new articles must not appear in harnessFailed");
+
+    // Stop-loss & missing_usage alerts.
+    await sql`INSERT INTO settings (key, value) VALUES (${HARNESS_STOP_LOSS_SETTING}, ${sql.json({
+      active: true, reason: "missing_usage", message: "missing usage", runId: "r1", slot: null, at: "2026-12-24T00:30:00Z", receiptIds: [1],
+    })}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    const muFindings = await collectFindings(Date.parse("2026-12-24T01:30:00Z"));
+    assert.ok(muFindings.find((f) => f.key === "harness.missingUsage"), "missing_usage must alert");
+
+    await sql`UPDATE settings SET value = ${sql.json({
+      active: true, reason: "auth_failed", message: "401", runId: "r2", slot: null, at: "2026-12-24T00:30:00Z", receiptIds: [],
+    })} WHERE key = ${HARNESS_STOP_LOSS_SETTING}`;
+    const slFindings = await collectFindings(Date.parse("2026-12-24T01:30:00Z"));
+    assert.ok(slFindings.find((f) => f.key === "harness.stopLoss"), "stop_loss must alert");
+    await sql`DELETE FROM settings WHERE key = ${HARNESS_STOP_LOSS_SETTING}`;
+
+    // Unknown year calendar reminder (2027-01-05).
+    const uyFindings = await collectFindings(Date.parse("2027-01-05T00:30:00Z"));
+    assert.ok(uyFindings.find((f) => f.key === "harness.unknownYearCalendar"), "unknown year must alert");
+
+    // Zero progress across 2 consecutive valid off-peak windows in idle mode.
+    await sql`INSERT INTO settings (key, value) VALUES (${HARNESS_STATE_SETTING}, ${sql.json({
+      lastRunAt: "2026-12-24T04:30:00Z", lastMode: "idle", lastSlot: null, lastStopReason: "other",
+      lastProgressAt: null, unknownYear: null, zeroProgressWindows: ["2026-12-24:offpeak-1", "2026-12-24:offpeak-2"],
+    })}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    const zpFindings = await collectFindings(Date.parse("2026-12-24T04:35:00Z"));
+    assert.ok(zpFindings.find((f) => f.key === "harness.zeroProgress"), "2 zero-progress off-peak windows must alert");
+    await sql`DELETE FROM settings WHERE key = ${HARNESS_STATE_SETTING}`;
+
+    // twice mode: missed morning slot at 07:15 Beijing with backlog triggers harness.twiceMissedSlot; clears once recorded.
+    process.env.HARNESS_BATCH_MODE = "twice";
+    const missedFindings = await collectFindings(Date.parse("2026-12-23T23:15:00Z")); // 2026-12-24 07:15 Beijing
+    assert.ok(missedFindings.find((f) => f.key === "harness.twiceMissedSlot"), "missed morning slot must alert");
+    await sql`INSERT INTO settings (key, value) VALUES (${HARNESS_SLOTS_SETTING}, ${sql.json({ "2026-12-24:morning": { at: "2026-12-23T22:15:00Z", runId: "r-m" } })})
+              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    const afterSlotFindings = await collectFindings(Date.parse("2026-12-24T04:00:00Z")); // 12:00 Beijing between slots
+    assert.equal(afterSlotFindings.find((f) => f.key === "harness.twiceMissedSlot"), undefined);
+    assert.equal(afterSlotFindings.find((f) => f.key === "content.process"), undefined, "twice waiting between slots must not false-alarm");
+    await sql`DELETE FROM settings WHERE key = ${HARNESS_SLOTS_SETTING}`;
+
+    // Real harness: failed article alerts in analysis.harnessFailed.
+    const realFailId = await makeArticle("alert-real-fail");
+    await sql`UPDATE articles SET processing_state = 'failed', processing_error = 'harness: validation exhausted' WHERE id = ${realFailId}`;
+    const rfFindings = await collectFindings(Date.parse("2026-12-24T01:30:00Z"));
+    assert.ok(rfFindings.find((f) => f.key === "analysis.harnessFailed")?.detail?.includes(realFailId));
+  } finally {
+    if (prevMode === undefined) delete process.env.HARNESS_BATCH_MODE;
+    else process.env.HARNESS_BATCH_MODE = prevMode;
+    if (prevCollect === undefined) delete process.env.COLLECT_ENABLED;
+    else process.env.COLLECT_ENABLED = prevCollect;
+    if (prevModel === undefined) delete process.env.MODEL_CALLS_ENABLED;
+    else process.env.MODEL_CALLS_ENABLED = prevModel;
+  }
+});
+
+test("PR B H2 double-lock & regression: zero non-harness_turn HTTP calls and receipt_attempts across full downstream & reads", async () => {
+  const beforeHits = hits();
+  const nonTurnBefore = (await sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id WHERE r.purpose <> 'harness_turn'`)[0]!.n;
+
+  // Defensive double-lock rejects chatJson and non-harness_turn chatTurn under harness.
+  await assert.rejects(
+    () => chatJson({ model: "default", purpose: "score_article", subject: "s", promptVersion: "v", system: "", user: "hi", schema: { parse: (v: unknown) => v } as never }),
+    HarnessNonTurnCallError,
+  );
+  await assert.rejects(
+    () => chatTurn({ model: "default", purpose: "group_article", subject: "s", promptVersion: "v", messages: [{ role: "user", content: "hi" }] }),
+    HarnessNonTurnCallError,
+  );
+
+  // Full downstream: editorial grouping, card dedupe, signal grouping, consolidate, linkRelatedStories, single/multi digest, daily/weekly/monthly, public reads.
+  const e1 = await makeArticle("h2-e1", { publishedAt: new Date("2026-12-22T02:00:00Z") });
+  const e2 = await makeArticle("h2-e2", { title: "星海远征公布发售日期 续报", bodyText: `${BODY} 续报新增多平台联机详情。`, publishedAt: new Date("2026-12-22T03:00:00Z") });
+  for (const [aid, title, summary] of [
+    [e1, "星海远征公布发售日期", "星海远征将于 2026 年 3 月 5 日发售，售价 30,222 日元。"],
+    [e2, "星海远征公布发售日期续报", "星海远征续报确认将于 2026 年 3 月 5 日发售并支持联机。"],
+  ] as const) {
+    await sql`INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags, title_zh, summary_zh, score, selected, output)
+              VALUES (${aid}, 1, 'model', 'default', 'v', '{}', 'pass', 'releases', '{"新作公布"}', ${title}, ${summary}, 85, true, '{"scope":"single"}')`;
+    await sql`UPDATE articles SET processing_state = 'analyzed', discovered_at = '2026-12-22T02:30:00Z', timeline_at = '2026-12-22T02:30:00Z' WHERE id = ${aid}`;
+    await publishArticle(aid);
+  }
+  const g1 = await groupArticle(e1);
+  const g2 = await groupArticle(e2);
+  assert.ok(g1.verdict && g2.verdict);
+  if (g1.storyId) await composeStoryDigest(g1.storyId);
+  if (g1.storyId && g2.storyId) await consolidate([g1.storyId, g2.storyId]);
+  await linkRelatedStories();
+
+  // Multi-report story digest under harness.
+  if (g1.storyId) {
+    const [factRow] = await sql<{ id: number }[]>`SELECT id FROM facts WHERE story_id = ${g1.storyId} LIMIT 1`;
+    if (factRow) {
+      await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${factRow.id}, ${e2}, 'report') ON CONFLICT DO NOTHING`;
+      await composeStoryDigest(g1.storyId, { rewrite: true });
+    }
+  }
+
+  // Signal-only grouping.
+  const sigSrc = `harness-h2-sig-${T}`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at)
+    VALUES (${sigSrc}, 'H2 signal', 'x_search', 'T2', 'hot_signal', '2100-01-01') ON CONFLICT (id) DO NOTHING`;
+  const sigId = (await upsertMaterial({
+    sourceId: sigSrc, url: `https://example.com/${T}-h2-sig`, title: "discussion", bodyText: "星海远征发售讨论",
+    bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-12-22T04:00:00Z"),
+  } as never)).articleId;
+  await groupArticle(sigId, { signalOnly: true });
+
+  // Daily / Weekly / Monthly reports under harness (0 model calls).
+  await sql`UPDATE articles SET backfill = false, discovered_at = '2026-12-22T01:00:00Z', timeline_at = '2026-12-22T01:00:00Z', grouping_status = 'complete', grouped_at = '2026-12-22T01:05:00Z', selection_adds_value = true WHERE id IN (${e1}, ${e2})`;
+  await sql`UPDATE analyses SET created_at = '2026-12-22T01:02:00Z' WHERE article_id IN (${e1}, ${e2})`;
+  await sql`UPDATE publications SET backfill = false, selected = true, visibility = 'public', eligible = true, timeline_at = '2026-12-22T01:00:00Z', sort_at = '2026-12-22T01:00:00Z', selected_ready_at = '2026-12-22T01:02:00Z', visible_after = '2026-12-22T01:05:00Z' WHERE article_id IN (${e1}, ${e2})`;
+  await composeDaily("2026-12-23", "h2-test");
+  await composeWeekly("2026-W52", "h2-test");
+  await composeMonthly("2026-12", "h2-test");
+
+  // Public reads.
+  await loadTimeline({ channel: "all", category: null, tag: null, limit: 10 });
+  await loadPool({ channel: "all", category: null, tag: null, page: 1 });
+  await loadItemDetail(e1);
+  if (g1.storyId) await loadStoryDetail(g1.storyId);
+  await loadReport("daily", "2026-12-23");
+  await loadReport("weekly", "2026-W52");
+  await loadReport("monthly", "2026-12");
+
+  const nonTurnAfter = (await sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id WHERE r.purpose <> 'harness_turn'`)[0]!.n;
+  assert.equal(hits(), beforeHits, "H2 regression: zero HTTP calls outside harness_turn");
+  assert.equal(nonTurnAfter, nonTurnBefore, "H2 regression: zero non-harness_turn receipt_attempts");
 });

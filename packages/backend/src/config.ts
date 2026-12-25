@@ -137,3 +137,70 @@ export function assertProductionSecrets(names: ReadonlyArray<readonly [Credentia
   if (config.allowPrivateNetworkFetch) problems.push("ALLOW_PRIVATE_NETWORK_FETCH");
   if (problems.length > 0) throw new Error(`Refusing to start in production: ${problems.join(", ")}`);
 }
+
+export type HarnessBatchMode = "off" | "idle" | "twice";
+
+export interface HarnessBatchConfig {
+  mode: HarnessBatchMode;
+  limit: number;
+  budgetRaw: number;
+  budgetCny: number;
+  rescoreBand: number;
+}
+
+export type HarnessBatchConfigResult =
+  | { ok: true; config: HarnessBatchConfig }
+  | { ok: false; rawMode: string; errors: string[] };
+
+const HARNESS_MODES = new Set<HarnessBatchMode>(["off", "idle", "twice"]);
+const INT_PATTERN = /^\d+$/;
+const DECIMAL_PATTERN = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+/**
+ * Strict parser for worker-only harness batch environment variables.
+ * Never swallows "0" via `||` and never silently falls back to defaults on invalid non-empty values.
+ */
+export function parseHarnessBatchConfig(env: NodeJS.ProcessEnv = process.env): HarnessBatchConfigResult {
+  const errors: string[] = [];
+  const rawMode = env.HARNESS_BATCH_MODE !== undefined ? env.HARNESS_BATCH_MODE.trim() : "";
+  let mode: HarnessBatchMode = "off";
+  if (rawMode !== "") {
+    if (HARNESS_MODES.has(rawMode as HarnessBatchMode)) mode = rawMode as HarnessBatchMode;
+    else errors.push(`HARNESS_BATCH_MODE 必须是 off / idle / twice（当前 "${rawMode}"）`);
+  }
+
+  const rawLimit = env.HARNESS_BATCH_LIMIT !== undefined ? env.HARNESS_BATCH_LIMIT.trim() : "";
+  let limit = 20;
+  if (rawLimit !== "") {
+    const parsed = INT_PATTERN.test(rawLimit) ? Number(rawLimit) : Number.NaN;
+    if (Number.isSafeInteger(parsed) && parsed >= 1) limit = parsed;
+    else errors.push(`HARNESS_BATCH_LIMIT 必须是正整数（当前 "${rawLimit}"）`);
+  }
+
+  const rawBudgetRaw = env.HARNESS_BUDGET_RAW !== undefined ? env.HARNESS_BUDGET_RAW.trim() : "";
+  let budgetRaw = 250000;
+  if (rawBudgetRaw !== "") {
+    const parsed = INT_PATTERN.test(rawBudgetRaw) ? Number(rawBudgetRaw) : Number.NaN;
+    if (Number.isSafeInteger(parsed) && parsed >= 1) budgetRaw = parsed;
+    else errors.push(`HARNESS_BUDGET_RAW 必须是正整数（当前 "${rawBudgetRaw}"）`);
+  }
+
+  const rawBudgetCny = env.HARNESS_BUDGET_CNY !== undefined ? env.HARNESS_BUDGET_CNY.trim() : "";
+  let budgetCny = 1.5;
+  if (rawBudgetCny !== "") {
+    const parsed = DECIMAL_PATTERN.test(rawBudgetCny) ? Number(rawBudgetCny) : Number.NaN;
+    if (Number.isFinite(parsed) && parsed > 0) budgetCny = parsed;
+    else errors.push(`HARNESS_BUDGET_CNY 必须是正数（当前 "${rawBudgetCny}"）`);
+  }
+
+  const rawRescoreBand = env.HARNESS_RESCORE_BAND !== undefined ? env.HARNESS_RESCORE_BAND.trim() : "";
+  let rescoreBand = 4;
+  if (rawRescoreBand !== "") {
+    const parsed = INT_PATTERN.test(rawRescoreBand) ? Number(rawRescoreBand) : Number.NaN;
+    if (Number.isSafeInteger(parsed) && parsed >= 0) rescoreBand = parsed;
+    else errors.push(`HARNESS_RESCORE_BAND 必须是非负整数（当前 "${rawRescoreBand}"）`);
+  }
+
+  if (errors.length > 0) return { ok: false, rawMode: rawMode || "off", errors };
+  return { ok: true, config: { mode, limit, budgetRaw, budgetCny, rescoreBand } };
+}

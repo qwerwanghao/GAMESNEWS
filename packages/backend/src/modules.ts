@@ -20,6 +20,8 @@ export interface Scheduled {
   cron: string;
   run: () => Promise<unknown>;
   missed?: "skip" | "once";
+  /** Optional queue creation overrides for this schedule (merged onto the default singleton schedule queue). */
+  queue?: Partial<QueueOptions>;
   /** Read when the worker starts, after the modules are installed: false removes the schedule and its execution queue; run history remains. */
   when?: () => boolean;
 }
