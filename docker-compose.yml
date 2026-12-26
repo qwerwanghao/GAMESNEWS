@@ -168,7 +168,7 @@ services:
       HARNESS_BUDGET_RAW:
       HARNESS_BUDGET_CNY:
       HARNESS_RESCORE_BAND:
-      MERGED_MODEL:
+      HARNESS_GROUP_RECALL_MIN:
       PREFILTER_MODEL:
       SCORE_MODEL:
       UNDERSTAND_MODEL:
@@ -238,6 +238,8 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-false}
       WEB_HOST: 0.0.0.0
       WEB_PORT: "3000"
+      BAIDU_SITE_VERIFICATION:
+      BING_SITE_VERIFICATION:
     ports:
       # PORT remains an explicit binding override for existing deployments.
       - "${PORT:-127.0.0.1:${WEB_PORT:-3000}}:3000"

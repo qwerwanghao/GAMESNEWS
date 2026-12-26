@@ -32,19 +32,31 @@ GAMESNEWS 优先采集平台和厂商公告，辅以游戏媒体，以发售、�
   ```bash
   npm run typecheck
   npm run lint
+  npm run check:pages
   npm run build -w @gamesnews/web && npm run test:web
   DATABASE_URL=postgres://127.0.0.1:5432/<名字>_test npm test
   npm run test:standalone
   ```
-- `npm test` 会为每个数据库测试文件创建独立副本；数据库名必须以 `_test` 或 `_ci` 结尾，账号需有建库权限。`*.standalone.test.ts` 不接数据库，由 `npm run test:standalone` 单独运行；测试中的模型、付费接口和推送只连本地假服务。
+- 只跑单个测试时保留根 `package.json` 里的对应参数：
+  ```bash
+  # 接数据库的后端测试（DATABASE_URL 同样需以 _test 或 _ci 结尾）
+  DATABASE_URL=postgres://127.0.0.1:5432/<名字>_test node --test-global-setup=tests/databases.ts --import ./tests/databases.ts --test --test-timeout=120000 tests/<文件>.test.ts
+  # 不接数据库的测试
+  node --import ./tests/standalone.ts --test --test-timeout=120000 tests/<文件>.standalone.test.ts
+  # 网页测试（需先构建 Web）
+  node --test --test-concurrency=1 --test-timeout=120000 apps/web/tests/<文件>.test.ts
+  ```
+- `npm test` 会为每个数据库测试文件创建独立副本；数据库名必须以 `_test` 或 `_ci` 结尾，账号需有建库权限。`*.standalone.test.ts` 不接数据库，由 `npm run test:standalone` 单独运行；测试中的模型、付费接口和推送只连本地假服务。改动数据库迁移时本地可先跑 `node scripts/check-migrations.ts --base main`。
 - Web 测试使用 Playwright Chromium/WebKit；缺浏览器时运行 `npx playwright install --with-deps chromium webkit`。`npm run lint`（oxlint）只查未使用的变量和确定的错误，仓库没有格式化脚本，缩进和换行按 `.editorconfig`；CI 的权威检查见 `.github/workflows/check.yml`。
 - 站点启动后再运行 `node scripts/smoke.ts --base http://localhost:3000`；MCP 合约检查用 `node scripts/mcp-check.ts http://localhost:3000/api/mcp`。
-- `tests/` 中仍有框架/AI 示例行业的分类、标签和公司（如 `ai-models`、“模型发布”、Anthropic）；改了 `industry/taxonomy.ts` 后把这些测试例子换成新行业对应项，不要误改测试要验证的规则。
+- 改了 `deploy/pages/` 的打包组件后运行 `npm run build:pages` 重建并提交 `deploy/pages/*.bundle.*`，`npm run check:pages`/CI 检查它们与源码一致。生产发布只用 `bash deploy/release.sh`（见 `docs/deploy.md`），向源码仓库推送不会自动部署。
+- `tests/` 的分类、标签断言直接引用 `industry/taxonomy.ts`（如 `tests/sources.standalone.test.ts` 的 `CATEGORIES`、`SUBTYPE_TO_CATEGORY`，`tests/selected-card.test.ts` 的 `CATEGORIES`，`tests/analyze.test.ts` 的 `ITEM_TYPES`），部分样例文案仍是 OpenAI/ChatGPT；改 `industry/taxonomy.ts` 时同步更新依赖具体分类数量和名字的断言与样例，不要误改测试要验证的规则。
+- 按任务查文档：换行业/改站配置看 `docs/customize.md`，评分门槛看 `docs/selection.md`，信源看 `docs/sources.md`，归组看 `docs/grouping.md`，综述评测看 `docs/story-digest-evaluation.md`，边界/模块/迁移/公开出口看 `docs/architecture.md`，部署与更新说明看 `docs/deploy.md`，静态站导出与恢复看 `deploy/pages/README.md` 和 `RUNBOOK.md`。
 
 ## 要守住的规则
 
 - 前端（`apps/web`）只通过 HTTP 读 `apps/api`，数据库、模型调用和密钥只在后端。
-- 所有公开出口都从 `packages/backend/src/publication/` 这一个读取层读，新增公开出口也一样。
+- 所有公开出口都从 `packages/backend/src/publication/` 这一个读取层读，新增公开出口也一样；公开范围、精选席位（机器出口每条新闻只出一条）与事实证据条件只在 `publication/scope.ts` 定义；模块边界由 `tests/architecture.test.ts` 检查。
 - 读者打开页面不触发模型调用；模型只在 worker 的任务里调用。
 - 付费请求都经过回执（`providers/receipts.ts`）和预算熔断，不要绕开。
 - 安全阀只有设成 `true` 才打开。开发时保持关闭：`COLLECT_ENABLED`、`MODEL_CALLS_ENABLED`、`FEISHU_*_ENABLED`、`DINGTALK_CONTENT_PUSH_ENABLED`、`INDEXNOW_SUBMIT_ENABLED`、`BAIDU_PUSH_ENABLED`。测试里推送一直关着，采集和模型调用只连本地假服务，不访问任何外部服务。

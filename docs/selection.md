@@ -7,7 +7,7 @@
 3. **评分**（`selection-score.md`）：同一份评分标准打一次分（0–100）。**评分 ≥ 门槛**就够分，门槛按信源分级不同，信源类别还能把某些官方信源的门槛抬高；够分的还要过第 6 步的去重才进精选。页面上显示的分数就是这次评分。默认规则管线下评分输入只保留发布时间、标题和正文前 1200 字，是整条处理链路唯一保留的模型调用。
 4. **结构化**：默认用确定性规则（关键词与分类/标签词表、主体别名）生成分类、细分、平台、题材、主体、范围和事实框；具体新闻的出处直接取原文句，前提条件不再抽取。主题页、事件归组和日报继续使用同一份字段契约；旧模型结构化（`structure.md`）仅在回退模式启用。
 5. **写标题摘要**：默认全部来源都不再调用写作模型：中文来源用来源标题与正文导语，外文来源保留原标题与原文导语（不做翻译；摘要按既有长度和身份守卫截断）。**英文版页面、英文 RSS 与英文 API 对中文来源也回退显示中文原标题/导语，不再生成英文标题或摘要（`titleEn`/`summaryEn` 为空）**；入选与接近入选的资料仍记作 `understand` 路径、其余记作 `summarize` 路径，推荐理由字段留空。旧模式下的内容理解/标题摘要/改用词模型（`content-understanding.md`、`summarize-*.md`、`mend-wording.md`）仅在回退模式启用。浏览“全部动态”（网页列表，接口、给 Agent 的最新列表和 MCP 的全部模式，“全部动态”RSS）只出评分不低于 `browseFloor` 的资料，没评上分的照常出；带搜索词时仍搜全部。X 帖子没有正文或只含链接时，保留原帖的链接、图片和引用，不调用写作或翻译模型，也不生成“请补充正文”的文案；已经取得实际正文的 X 长文照常处理。
-6. **归组与去重**：默认用确定性规则：同网址沿用已确认事实/事件，X 回复或引用原帖直接挂到原帖事件，精选卡片去重只在本地比较标题+摘要全文的对称 bigram Dice 相似度（≥0.84，不使用旧的 titleScore 捷径，也不对短文本按 min 偏置；重复标题但摘要不同、短标题被长标题包含、跨周榜单/更新公告不会仅凭标题合并），讨论帖按 X 引用或全文文字相似度（≥0.80）挂到最近 14 天已有事件，短泛帖不会自动挂接；不做跨来源模型归组、复核、卡片模型去重、重复事实/故事合并，也不做基于向量的讨论帖回捞。事件综述由规则按时间拼接公开报道的日期、来源和摘要（单条报道沿用标题摘要），不再调用综述模型。新事件照常创建事实/故事、发布、进入日报/热门；旧模型归组与综述（`group-*.md`、`story-digest.md`）在 `hybrid` 与 `model` 模式启用，`rules` 模式不使用。修改旧综述提示词前，可用 [综述评测](story-digest-evaluation.md) 在同一批事件上把现有提示词和候选提示词并排比较。分数够了的资料仍需等待归组完成才进精选。规则模式下的已披露降级：综合稿不做卡片细核对且只按标题关键词识别（不抽 mentions）；同网址恒按代表报道候选放行；材料修订保留既有事实归属但不重算新增价值；不做重复事实/故事合并与向量回捞。
+6. **归组与去重**：默认 `harness` 模式下走确定性规则短路 + ±7 天 Top-K 语义消歧（见下）；`rules` 回退模式用确定性规则：同网址沿用已确认事实/事件，X 回复或引用原帖直接挂到原帖事件，精选卡片去重只在本地比较标题+摘要全文的对称 bigram Dice 相似度（≥0.84，不使用旧的 titleScore 捷径，也不对短文本按 min 偏置；重复标题但摘要不同、短标题被长标题包含、跨周榜单/更新公告不会仅凭标题合并），讨论帖按 X 引用或全文文字相似度（≥0.80）挂到最近 14 天已有事件，短泛帖不会自动挂接；不做跨来源模型归组、复核、卡片模型去重、重复事实/故事合并，也不做基于向量的讨论帖回捞。事件综述由规则按时间拼接公开报道的日期、来源和摘要（单条报道沿用标题摘要），不再调用综述模型。新事件照常创建事实/故事、发布、进入日报/热门；旧模型归组与综述（`group-*.md`、`story-digest.md`）仅在 `model` 模式启用。修改旧综述提示词前，可用 [综述评测](story-digest-evaluation.md) 在同一批事件上把现有提示词和候选提示词并排比较。分数够了的资料仍需等待归组完成才进精选。规则模式下的已披露降级：综合稿不做卡片细核对且只按标题关键词识别（不抽 mentions）；同网址恒按代表报道候选放行；材料修订保留既有事实归属但不重算新增价值；不做重复事实/故事合并与向量回捞。
    - 同一条新闻的几篇报道都可以入选：网页上折成一个阅读组；API、RSS 和同步接口每条新闻只出一条，由代表报道出面：官方一手优先；其次是核实过的官方账号（填了 `publisherRole` 和 `owner_entity_id` 的 `T1_5` 账号，新闻的主体正是这家公司，机构先于个人）；再往后是有全文的、分数高的、发得早的。
    - 不是同一条新闻、但没有新信息的（换个说法再介绍一遍已经披露的能力、只是上架到别的平台、只重复已选要点的汇总），不进精选，留在“全部动态”。讲多件事的综合稿不单独成事件，只挂到它提到的事件上，有精选没覆盖的重要内容才入选；材料不够、确认不了是哪条新闻的，不进精选。
    - 显式撤回的报道保留历史归属，但不再参与之后的归组召回、候选代表、事件起点或自动事件比较；同网址及 X 回复／引用也不能借它提供身份依据。同一事实仍有有效报道时使用有效稿，全撤回则暂不召回；恢复公开后可重新参与。只展示摘要或尚未发布的记录不等于撤回，保留原有资格。已有关系和判断不删除，不批量重新归组。
@@ -18,40 +18,17 @@
    - 每条精选只进一期：按它的时间算，确认入选比它晚的按确认时间；截止以后才确认的进下一期。
    - 每半小时检查一次：到点的刊期出一次，已经出过的不重写；停机错过的、失败的，在之后的检查里补上。日报时段里有资料经过判断、但没有新事件时照常出空刊；窗口内既没有条目也没有已评判报道时，窗口结束不超过 48 小时仍算失败并按[部署说明](deploy.md#更新)告警，超过 48 小时的历史空窗直接跳过、不补发也不再报缺期。周报、月报的周期内，应有日报齐全且原始正文条目全部为空时，自动跳过该期，不写空周报或月报、不调用模型，也不记为生成或失败；首个周期从全站最早日报开始检查。没有可汇总条目时，若缺失日报或原有条目后来无法公开，仍保留原有错误。跳过不写永久标记，在现有补刊范围内更正日报后可重新生成。
 
-## 管线模式：`rules` / `hybrid` / `model`
+## 管线模式：`harness`（默认）/ `rules` / `model`
 
 环境变量 `GAMESNEWS_PIPELINE_ENGINE` 在每次调用时读取（改 `.env` 后需重建容器才注入）：
 
-- **未设置、`rules` 或其他值**：默认规则管线，行为不变。只有评分（需要评分的资料）和每周/月报总述按需调用模型；预筛、结构化、标题摘要、归组/去重、事件综述、措辞修正都用规则。
-- **`hybrid`**：规则预筛后，每篇资料只发一次合并模型调用，一次返回评分、分类/标签/主体/事实结构和中英文文案；其余边界如下。
-- **`model`**：回退旧模型管线（预筛、评分、结构化、理解/摘要、旧归组与复核、卡片模型比较、事件综述；单报道综述为确定性文案）。**已批准的变化**：全文翻译（`translate_body`/`translate_quoted`）、反馈噪音模型判断（`judge_feedback`）和付费向量召回已下线；`model` 引擎不再有向量召回，身份/卡片/讨论帖召回使用词面相似度（见下），配置了 embedding key 也不会调用。
-- **`harness`**：开启编辑 Agent Harness 分析阶段（默认关闭，仅分析；入口和边界见下），旧 `rules`/`hybrid`/`model` 行为不变。
+- **未设置、`harness` 或其他未知值**：默认编辑 Agent Harness 管线（覆盖分析阶段与 H2 三模块：归组/多报道综述/周月报总述），遵守 2026–2027 节假日峰窗守卫、共享自然日预算、单路熔断与严格校验。
+- **`rules`**：低成本规则兜底管线。只有评分（需要评分的资料）和每周/月报总述按需调用模型；预筛、结构化、标题摘要、归组/去重、事件综述、措辞修正都用规则。
+- **`model`**：回退旧模型管线（预筛、评分、结构化、理解/摘要、旧归组与复核、卡片模型比较、事件综述；单报道综述为确定性文案）。**已批准的变化**：全文翻译（`translate_body`/`translate_quoted`）、反馈噪音模型判断（`judge_feedback`）、付费向量召回和 `hybrid` 合并分析引擎已下线；`model` 引擎不再有向量召回，身份/卡片/讨论帖召回使用词面相似度（阈值固定 0.25，无引用关系的讨论帖直接 `signal-unmatched`、`rematchSignals` 返回 0），配置了 embedding key 也不会调用。
 
-### `hybrid` 合并分析的输入与取舍
+### `harness` 编辑 Agent（默认管线）
 
-- **只发送**：标题；导语（正文开头，最多 2 段、≤500 字，首段过短时顺延下一段，按句末截断；无正文或 `body_status=unconfirmed` 时用订阅摘要 `excerpt`）；文末片段（正文末尾 200–250 字，明确标注“可能含日期/条件”；正文太短或与导语重复时不加）；X 帖子给出原帖文字，引用帖单独给出引用帖文字（最多 4000 字）。
-- **不发送**：正文全文（导语与文末片段之间的中段不发送）、首图/任何图片（合并调用是纯文本，不使用视觉模型能力）、发布时间、来源名/类型/分级、作者、原文链接、旧的中文译文。
-- **输出**：`attentionScore`（0–100）+ `scope/category/subtype/platforms/topics/tags/subjects/fact` + `itemType/authorRole` + `titleZh/titleEn/summaryZh/summaryEn/reasonZh/reasonEn`；请求 `maxTokens=8192`。旧 `model` 管线的结构/理解步骤读全文，且当模型声明 `vision` 并在生产启用视觉时 `understand` 会发送首图；`hybrid` 不再如此，长文依赖导语+文末片段，可能漏掉中段细节，这是已知取舍。
-- **校验与回退**：标题 ≤200 字、摘要 ≤190 字、中文标题/摘要必须含中文、英文标题 ≤260 字符、数字必须逐字来自实际发送的标题/导语/文末片段/原帖文字、`fact.evidence`/`conditions[].quote` 必须逐字出现在实际发送片段中；身份守卫只允许所发片段中出现的已知主体（不读取未发送全文或来源元数据）。**文案类字段校验失败**（缺失、非中文、超长、数字不一致等）按方案 A 回退：保留原标题与原始摘要/原文，`analyses.output.translationFallback` 记录原因摘要，输出结构化 warn 日志，并产生 `analysis.translationFallback`（`later` 级别，进入每日 09:00 摘要，不即时推送）告警；不额外调用模型。请求失败/超时/JSON 或整体 schema 非法则走原错误路径，不写半成品、不发布，由现有队列重试。整篇内容过滤沿用 `contentBlocked`。X 中文短帖、纯链接/空原帖保留既有 verbatim 文案规则（合并调用仍用于评分/结构，文案由既有逻辑覆盖）。
-- **措辞修正**：`hybrid` 不调用 `mend_wording` 模型，改为本地确定性替换/删除（覆盖 `industry/wording.ts` 当前词表）；替换后数字变化、标题/摘要为空、身份守卫不通过或问题数未减少时不采用。
-- **回执**：`purpose=merged_article`，`subject=article:<id>@<revision>`，`promptVersion=merged-analysis@<hash>`，`analyses.origin` 记为 `model`；同一 revision 重跑复用 receipt。
-
-### `hybrid` 归组、卡片与综述边界
-
-- 保留 `group_article`、`group_signal` 模型判断与旧召回逻辑；`hybrid` 的候选/讨论帖词面召回使用 `max(LEXICAL_MIN=0.25, 调用方阈值)`（身份/阅读背景约 0.6、讨论帖约 0.72/0.78/0.92 等）。`model` 引擎保持旧无 key 行为：词面阈值固定 0.25；无引用关系的讨论帖直接 `signal-unmatched`、`rematchSignals` 返回 0、不调用 `group_signal`。
-- `hybrid` 下不调用 `group_review`、`group_fact_review`、`group_story`、`group_story_review`、`group_card`、`group_card_review`：低于 0.85 的合并保守跳过；重复候选事实不合并；双根故事不 consolidate。≥0.85 的合并照 `group_article` 判断写入。
-- 卡片去重改用中英双语规则 `max(ruleTextSimilarity(zh), ruleTextSimilarity(en))` 阈值 0.84（标题+摘要，读取 `publications`/`analyses` 的 `title_en`/`summary_en`），保留独立来源、echo、`into` 折叠等语义；不使用 embedding。
-- 事件综述：`hybrid` 下单报道与多报道都调用模型（`story_digest`）；`rules` 仍用规则拼接/单报道标题摘要，`model` 仍按旧行为（单报道确定性、 多报道模型）。
-- 修改旧综述提示词前，可用 [综述评测](story-digest-evaluation.md) 在同一批事件上把现有提示词和候选提示词并排比较。
-
-### `hybrid` 已披露降级与未验证项
-
-- 已披露降级：不发全文/首图/发布时间/来源/作者；低置信合并、重复事实合并、双根故事合并不做；`mend_wording` 本地规则；综合稿只按既有 `group_article` 批量判断处理提及；单报道综述也付费（换回模型质量）。
-- 未验证：没有真实模型 A/B 数据评估 `maxTokens=8192` 下的成功率、截断/空输出率和 token 成本；导语≤500 字+文末 250 字对长文中段条件的召回可能低于旧全文输入；`merged-analysis.md` 提示词尚未按人工标注样本重新校准门槛，切换默认值前应在 staging/影子环境抽样并复跑 `eval-selection`/SelectBench。
-
-### `harness` 编辑 Agent（仅分析阶段，默认关闭）
-
-`GAMESNEWS_PIPELINE_ENGINE=harness` 才启用 Harness 分析阶段，只覆盖分析（评分、分类/标签/主体/事实结构与中英文文案），不提供归组/综述工具，也不改变 `rules`/`hybrid`/`model`。入口是 CLI：`node --env-file=.env scripts/harness-editor.ts`（`--limit`、`--budget-raw`、`--budget-cny`、`--off-peak`、`--dry-run`、`--checkpoint`、`--report`、`--protocol native|json`、`--model`、`--max-repairs`、`--max-tokens`、`--rescore-band`、`--timeout-ms`、`--retry-failed`、`--article`）。显式 `--article` 仍校验来源为 `editorial` 且未早于冻结截点；跳过已分析/checkpoint 文章或覆盖非 new 状态时会在运行报告 `warnings` 与结构化 warn 日志里明确说明。`harness` 下既有 `content.analyze` / `analyzeArticle` 会明确抛出 `HarnessPipelineGuardError`，不会悄悄改用 `rules`/`hybrid`/`model`；worker 的 `content.analyze` 捕获它后按配置错误处理：文章保持 `processing_state=new`、退避 10 分钟、不消耗 `processing_attempts`、不标 `failed`，写结构化 error 日志并进入 `analysis.harnessFailed` 告警。归组/卡片/综述/周报月报总述在 harness 下均不调用模型（归组/卡片/综述走既有规则路径，周报月报总述按模板回退），后续再按同一套工具模式扩展。
+`GAMESNEWS_PIPELINE_ENGINE` 未设置或设为 `harness` 时启用 Harness 管线（覆盖分析阶段与 H2 三模块），`rules` / `model` 作为显式回退选项保留（原 `hybrid` 引擎已移除）。CLI 入口为：`node --env-file=.env scripts/harness-editor.ts`（`--limit`、`--budget-raw`、`--budget-cny`、`--off-peak`、`--dry-run`、`--checkpoint`、`--report`、`--protocol native|json`、`--model`、`--max-repairs`、`--max-tokens`、`--rescore-band`、`--timeout-ms`、`--retry-failed`、`--article`）。显式 `--article` 仍校验来源为 `editorial` 且未早于冻结截点；跳过已分析/checkpoint 文章或覆盖非 new 状态时会在运行报告 `warnings` 与结构化 warn 日志里明确说明。`harness` 下既有 `content.analyze` / `analyzeArticle` 会明确抛出 `HarnessPipelineGuardError`，不会悄悄改用 `rules`/`model`；worker 的 `content.analyze` 捕获它后按配置错误处理：文章保持 `processing_state=new`、退避 10 分钟、不消耗 `processing_attempts`、不标 `failed`，写结构化 error 日志并进入 `analysis.harnessFailed` 告警。
 
 - **固定前缀与工具顺序（v2 结构化推理链）**：system prompt（`industry/prompts/harness-editor.md`）+ 5 个工具 schema（`next_articles`、`submit_analysis`、`submit_rescore`、`skip_article`、`finish`）固定字节放在请求最前，不放时间/动态内容；`promptVersion=harness-editor@<hash>+harness-tools@<hash>`。`submit_analysis` 参数按自回归从左到右排列：`articleId → revision → scope → fact → itemType → subtype → dimensions → platforms → topics → subjects → authorRole → titleZh → summaryZh → reasonZh → titleEn → summaryEn → reasonEn`。模型不输出 `category`、`tags` 与 `attentionScore`；只对 harness 调用按请求关闭思考（`thinking:{"type":"disabled"}` 与 `reasoning_effort:"none"`），`max_tokens` 默认 4096 且不叠加 `LLM_REASONING_TOKENS`。原生 tools 为默认协议；`--protocol json` 用同一 schema/校验器模拟 `{tool, arguments}` 工具循环。每次调用一条回执（`purpose=harness_turn`），usage 原样保存（含 `cached_tokens`、`reasoning_tokens`）并记录延迟。模型步骤为 `HARNESS_MODEL`。
 - **分类/标签单一真源与五维代码算分**：`industry/taxonomy.ts` 中 22 个 `subtype` 到 6 个 `category` 为严格唯一映射，代码从 `subtype` 唯一派生 `category`，再由 `vocabulary.ts` 的 `resolveTaxonomy()` 按 `subtype → entityTags → topics → platforms` 确定性派生去重、稳定排序且上限 5 的 `tags`（如 `valve → Steam`；`deals` 省略“附带优惠”、`hardware` 省略“硬件外设”、`composite` 最多 1 个主体）；提示词保留 4 组易混类目边界（`releases vs updates`、`deals vs updates`、`updates vs industry`、`reviews vs updates`），并明确订阅库阵容增减（Game Pass/PS Plus/Netflix Games 上下架）归 `订阅阵容`（`deals`）、公司高管表态/裁员/营收/舆论风波（无具体版本补丁）归 `行业动态`（`industry`），均不归 `服务变更`。评分由 `editorial/harness/scoring.ts` 按与 `selection-score.md` 完全一致的 `itemType` 权重表（权重和 10）将五维 `dimensions`（`sig`/`nov`/`cred`/`reson`/`act` 各 0–10 整数）合成为 0–100 整数，`analyses.output.harness` 记录五维审计分与权重版本 `v2-selection-score-2026`。
@@ -72,7 +49,7 @@
   - **缺 `usage` fail-closed 预算与 `receiptIds` 去重**：真实计费调用（`!reused`）若 `usage` 缺失、负值、非整数或 `cached > prompt`，不按 0 计，按输入 UTF-8 上界 + 实际 `max_tokens` 与最坏无缓存高峰费率计入 raw/CNY，标记 `usageEstimated: true`、记 `missingUsageCalls` 与 warn 并保守停批（`stopReason: "missing_usage"`）；`receiptIds` 在 runner、`commit.ts`、checkpoint 与报告统一保序正安全整数去重。
   - **键集翻页、禁止直连抓正文与 `--article` 严格校验**：候选查询补齐 `processing_retry_at IS NULL OR processing_retry_at <= now()` 并改为 `(discovered_at, id)` 稳定键集翻页（单页 200、单次扫描上限 5,000），避免大队列饿死；`waitsForPage` 不再在 runner 内同步直连 `extractArticleBody`，改为跳过并记 `filtered: waits_for_page`；`--article` 禁止空串/空项/重复 ID/超过 500 条（均退出码 `2`），支持 `id@revision` 显式版本校验并在每次调用前复核 DB 当前 `revision`（中途改版放弃写入并记 `revision_changed`）。
   - **CLI 退出码**：`0` 正常完成或预期停止（`queue_empty`、`completed`、`limit_reached`、`budget_soft_limit`、`budget_limit`、`peak_hours`、`user_stop`、`other`）；`1` 运行异常或非正常止损（熔断、鉴权、额度耗尽、缺 `usage`、`unknown`、连续同类失败等）；`2` 参数错误、`--article` 非法、锁冲突、引擎或开关未开启。
-- **H2 三模块 Harness 化（item:137）**：`harness` 模式下归组（`harness_group`，规则短路 0 调用 + ±7 天 Top-K 语义消歧）、仅多报道事件综述（`harness_digest`，单报道 100% 确定性模板 0 调用，≥2 篇双语综述经视觉宽度/数字/身份/语言校验，失败回退 `multiReportDigest`）与周/月报总述（`harness_report`，工作日峰窗如周一 10:00 / 每月 1 日 10:30 绝不调模型，先模板出刊再于空闲窗自动补写并保留修订）统一复用 `editorial/harness/h2.ts`，共享 2026 节假日峰窗守卫、`harness.schedule.budget` 北京自然日预算与单路熔断；`providers/llm.ts` 仍拒绝 `harness` 下的 `chatJson` 与非 `HARNESS_TURN_PURPOSES` 调用。旧 `rules`/`model`/`hybrid` 行为与旧提示词不变。
+- **H2 三模块 Harness 化（item:137）**：`harness` 模式下归组（`harness_group`，规则短路 0 调用 + ±7 天 Top-K 语义消歧，候选召回下限由 `HARNESS_GROUP_RECALL_MIN` 配置，默认 `0.30`）、仅多报道事件综述（`harness_digest`，单报道 100% 确定性模板 0 调用，≥2 篇双语综述经视觉宽度/数字/身份/语言校验，失败回退 `multiReportDigest`）与周/月报总述（`harness_report`，工作日峰窗如周一 10:00 / 每月 1 日 10:30 绝不调模型，先模板出刊再于空闲窗自动补写并保留修订）统一复用 `editorial/harness/h2.ts`，共享 2026–2027 节假日峰窗守卫、`harness.schedule.budget` 北京自然日预算与单路熔断；`providers/llm.ts` 仍拒绝 `harness` 下的 `chatJson` 与非 `HARNESS_TURN_PURPOSES` / `HARNESS_EVAL_PURPOSES` 调用。旧 `rules`/`model` 行为与旧提示词不变（`hybrid` 已下线）。
 - **Worker 内置空闲批调度与生产接入（PR B，默认关闭）**：
   - **环境变量白名单（仅 `worker` 容器透传）**：`HARNESS_BATCH_MODE`（`off | idle | twice`，默认 `off`）、`HARNESS_BATCH_LIMIT`（正整数，默认 `30`）、`HARNESS_BUDGET_RAW`（正整数，默认 `3500000`）、`HARNESS_BUDGET_CNY`（正数，默认 `5`）、`HARNESS_RESCORE_BAND`（非负整数，默认 `4`；`0` 禁用复评且不被 `||` 吞掉）。任意参数非法、非 `harness` 或 `MODEL_CALLS_ENABLED !== "true"` 一律不发请求。
   - **调度与持久化账本（`editorial/harness/schedule.ts`）**：`idle` 模式 `*/5 * * * *`（`Asia/Shanghai`），复用 `calendar.ts` 全路径峰窗守卫与外层 advisory lock（锁冲突记 `locked` 跳过不算故障），并在 `settings` 持久化北京时间自然日共享预算（防每 5 分钟刷新）；`twice` 模式早晚双槽 `15 6,19 * * *`（避开 `08:00` 日报，周末与法定节假日同双槽），锁内按 `北京日期:morning|evening` 唯一占用，重启或重复触发不补发；队列 `retryLimit: 0`、singleton、`expireInSeconds: 1800`（软时限 25 分钟），响应 SIGTERM 优雅停机（停接新轮、等待在途回执落库）。异常止损落 `harness.schedule.stop_loss` 防反复重试，修复后由 `clearHarnessStopLoss(actor, reason)` 审计清除；`job_runs` 摘要脱敏精简且异常止损标 `failed`。
@@ -135,7 +112,11 @@ export const SELECTION = {
 
 ```bash
 node --env-file=.env scripts/eval-selection.ts --gold .data/gold.jsonl --split development --label "第一版评分标准"
+# 评测默认 Harness 五维评分 + ±4 临界带复评（--rescore-band 0 禁用复评）：
+node --env-file=.env scripts/eval-selection.ts --engine harness --rescore-band 4 --gold .data/gold.jsonl --split development --label "Harness v2 校准"
 ```
+
+注：`--engine score` 使用旧 `chatJson` 路径，需要在 `GAMESNEWS_PIPELINE_ENGINE=rules` 或 `model` 下运行；`--engine harness` 使用隔离用途 `eval_harness_selection`（不污染生产 `harness_turn` 统计），默认模型取自 `HARNESS_MODEL`。
 
 对每条样本跑一遍预筛和评分，输出：
 

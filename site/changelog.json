@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-25T22:55",
+  "latestVersion": "2026-12-27T00:58",
   "releases": [
+    {
+      "date": "2026-12-27",
+      "time": "00:58",
+      "kind": "优化",
+      "title": "2027 节假日表、告警修复、简体中文统一、下线 hybrid、Harness 金标评测与分发/外置媒体/信号源扩展",
+      "titleEn": "2027 holiday calendar, alert fixes, Simplified Chinese prompts, hybrid removal, harness eval, and growth/media/source upgrades",
+      "body": [
+        "完成 8 项稳定性、内容质量与分发增长优化（异地自动备份按需跳过），无数据库迁移、无新增 npm 依赖。",
+        "1) 补齐 2027 年中国法定节假日/调休离线表（国办发明电〔2026〕10号，29 天放假 / 5 天补班），避免 2027-01-01 月报及全年周末误入保守避峰；2) content.harness 的 job_runs.detail 补齐 peakWindow 与 H2 待补/补写前后计数，峰窗跳过、H2 补写及周月报模板出刊/空闲窗修订均输出结构化 JSON 日志；3) waitingSelectedNews 与 alerts.ts（content.process / analysis.harnessFailed）尊重 FREEZE_ARTICLES_BEFORE 过滤冻结前旧文，已停用且最后拒绝超过 7 天的旧模型 refused 告警静默过期关闭不发虚假恢复；4) 4 份 Harness 提示词统一要求中国大陆简体中文（保留专名与逐字原文引文），runner.ts 为控制/跳过/失败修复轮次补齐 completeReceipt 闭环，未配 JINA_API_KEY 时 body_fallback 平稳返回 null，listing-fetch.ts 保留脱敏后的 error.cause；5) 新增可配置 HARNESS_GROUP_RECALL_MIN（默认由 0.15 上调至 0.30）与召回诊断日志；6) 下线未启用的 hybrid 引擎（移除 merged-analysis.md、MERGED_MODEL、usesHybridPipeline 与 tests/hybrid-*.test.ts），默认引擎切为 harness（保留 rules 与 model 回退）；7) scripts/eval-selection.ts 新增 --engine harness [--rescore-band <n>] 支持五维代码算分与临界带复评并导入 SelectBench（用途 eval_harness_selection 隔离于生产统计）；8) GitHub Pages 导出支持 INDEXNOW_KEY 校验文件、BAIDU_SITE_VERIFICATION / BING_SITE_VERIFICATION 首页验证 meta、零依赖 S3 兼容外置媒体增量同步（scripts/pages-media-sync.ts + --external-media-dir，同步成功后剥离 media/），验证并补测 Harness 下 T1/T1_5 飞书精选推群链路，新增 6 个 Reddit 免费 hot_signal RSS（按发帖人计独立参与方及英文词面匹配）与 4 个 T1_5 官方生态 RSS（Unreal、Unity、Godot、Khronos）。"
+      ],
+      "bodyEn": [
+        "Delivers 8 stability, quality, and growth improvements (off-host backup intentionally skipped). Zero DB migrations and zero new npm dependencies.",
+        "1) Adds 2027 China statutory holiday & makeup-workday calendar (State Council notice 国办发明电〔2026〕10号, 29 holidays / 5 makeup workdays) so the 2027-01-01 monthly edition and weekends run normally; 2) Adds peakWindow and H2 before/after queue counts to content.harness job_runs.detail plus structured JSON logs for peak skips, H2 catch-ups, template period publishing, and off-peak backfills; 3) Filters pre-FREEZE_ARTICLES_BEFORE rows from waitingSelectedNews, content.process, and analysis.harnessFailed, and silently expires unused refused-model alerts after 7 days without false recovery notices; 4) Requires Mainland Simplified Chinese across all 4 Harness prompts (keeping proper nouns and verbatim quotes), closes Harness control/skip/exhausted-repair receipts via completeReceipt, skips Jina body_fallback gracefully when JINA_API_KEY is unset, and preserves sanitized error.cause details on source fetch failures; 5) Makes HARNESS_GROUP_RECALL_MIN configurable (default raised conservatively from 0.15 to 0.30) with structured recall diagnostics; 6) Removes the unused hybrid engine (merged-analysis.md, MERGED_MODEL, usesHybridPipeline, tests/hybrid-*.test.ts) and flips default GAMESNEWS_PIPELINE_ENGINE to harness (keeping rules and model as explicit fallbacks); 7) Adds --engine harness [--rescore-band <n>] to scripts/eval-selection.ts using 5D scoring, borderline rescoring, SelectBench import, and isolated eval_harness_selection receipts; 8) Adds IndexNow <key>.txt export for Pages, BAIDU_SITE_VERIFICATION / BING_SITE_VERIFICATION home meta tags, zero-dep S3-compatible external media sync (scripts/pages-media-sync.ts + --external-media-dir stripping media/ when configured), end-to-end DB verification of Harness Feishu selected-content push (T1/T1_5), 6 free Reddit hot_signal RSS feeds with per-author heat deduplication and Harness bilingual lexical matching, and 4 T1_5 ecosystem RSS feeds (Unreal, Unity, Godot, Khronos)."
+      ]
+    },
     {
       "date": "2026-12-25",
       "time": "22:55",

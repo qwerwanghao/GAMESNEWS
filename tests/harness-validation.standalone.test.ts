@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { pipelineEngine, usesHarnessPipeline, usesHybridPipeline, usesModelPipeline } from "@gamesnews/backend/editorial/engine";
+import { pipelineEngine, usesHarnessPipeline, usesModelPipeline } from "@gamesnews/backend/editorial/engine";
 import { HARNESS_PROMPT_VERSION, HARNESS_SYSTEM, HARNESS_TOOLS, jsonProtocolSystem } from "@gamesnews/backend/editorial/harness/tools";
 import { extractExplicitDates, evaluateNumbers, numberViolations, stripIsoMilliseconds } from "@gamesnews/backend/editorial/harness/numbers";
 import { allowedEntityIds, matchBrandEntities, unsupportedEntitiesIn } from "@gamesnews/backend/editorial/harness/identity";
@@ -122,26 +122,31 @@ function baseArgs(payload: HarnessArticlePayload, overrides: Record<string, unkn
 
 const hasError = (errors: FieldError[], field: string, code: string) => errors.some((e) => e.field === field && e.code === code);
 
-test("engine switch: default and unknown stay rules; model, hybrid and harness keep their flags", () => {
+test("engine switch: default, unknown and retired hybrid fall back to harness; rules and model keep their flags", () => {
   const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
   try {
     delete process.env.GAMESNEWS_PIPELINE_ENGINE;
-    assert.equal(pipelineEngine(), "rules");
+    assert.equal(pipelineEngine(), "harness");
+    assert.equal(usesHarnessPipeline(), true);
+    assert.equal(usesModelPipeline(), false);
     process.env.GAMESNEWS_PIPELINE_ENGINE = "nonsense";
+    assert.equal(pipelineEngine(), "harness");
+    assert.equal(usesHarnessPipeline(), true);
+    process.env.GAMESNEWS_PIPELINE_ENGINE = "hybrid";
+    assert.equal(pipelineEngine(), "harness");
+    assert.equal(usesHarnessPipeline(), true);
+    assert.equal(usesModelPipeline(), false);
+    process.env.GAMESNEWS_PIPELINE_ENGINE = "rules";
     assert.equal(pipelineEngine(), "rules");
+    assert.equal(usesHarnessPipeline(), false);
+    assert.equal(usesModelPipeline(), false);
     process.env.GAMESNEWS_PIPELINE_ENGINE = "model";
     assert.equal(pipelineEngine(), "model");
     assert.equal(usesModelPipeline(), true);
-    assert.equal(usesHybridPipeline(), false);
     assert.equal(usesHarnessPipeline(), false);
-    process.env.GAMESNEWS_PIPELINE_ENGINE = "hybrid";
-    assert.equal(pipelineEngine(), "hybrid");
-    assert.equal(usesHybridPipeline(), true);
-    assert.equal(usesModelPipeline(), false);
     process.env.GAMESNEWS_PIPELINE_ENGINE = "harness";
     assert.equal(pipelineEngine(), "harness");
     assert.equal(usesHarnessPipeline(), true);
-    assert.equal(usesHybridPipeline(), false);
     assert.equal(usesModelPipeline(), false);
   } finally {
     if (previous === undefined) delete process.env.GAMESNEWS_PIPELINE_ENGINE;
@@ -202,8 +207,8 @@ test("harness tools and prompt match the v2 CoT schema shape, rescore tool, and 
   assert.ok(HARNESS_SYSTEM.includes("occurredAt"));
   assert.ok(!HARNESS_SYSTEM.includes("权重：game_release"), "weight table removed from prompt");
   assert.ok(!HARNESS_SYSTEM.includes("attentionScore"), "attentionScore removed from prompt");
-  // The old prompts stay in place.
-  for (const name of ["merged-analysis", "selection-score", "structure", "understand", "summarize-article", "mend-wording"]) {
+  // The remaining legacy prompts stay in place.
+  for (const name of ["selection-score", "structure", "understand", "summarize-article", "mend-wording"]) {
     assert.ok(readFileSync(new URL(`../industry/prompts/${name}.md`, import.meta.url), "utf8").length > 200, name);
   }
   const jsonSystem = jsonProtocolSystem();

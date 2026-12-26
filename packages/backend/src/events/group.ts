@@ -45,7 +45,7 @@ import { mergeFactInto, mergeStoryInto } from "./merge.ts";
 import { candidateViews, RECALL_DAYS, recallFacts, recallSelectedBackground, relatedPosts, type CardRow } from "./recall.ts";
 import {
   BATCH_SYSTEM, BATCH_PROMPT_VERSION, BatchSchema, PAIR_SYSTEM, PairSchema, RELATE_PROMPT_VERSION, STORY_REVIEW_MIN_CONFIDENCE, TIE_MIN_CONFIDENCE,
-  batchUser, completeDecisions, firmlyTied, pairUser, reportText, ruleTextSimilarity, sameOccurrence, storyForDevelopment, verdictsByFact, CARD_RULE_MIN_SIM,
+  batchUser, completeDecisions, firmlyTied, lexicalSimilarity, pairUser, reportText, ruleTextSimilarity, sameOccurrence, signalText, storyForDevelopment, verdictsByFact, CARD_RULE_MIN_SIM,
   type CandidateView, type ReadingContext, type Relation, type ReportView, type SelectionValue, type Verdict,
 } from "./relate.ts";
 
@@ -53,6 +53,8 @@ const RECALL_MIN_COSINE = 0.6;
 const RECALL_TOP_FACTS = 10;
 /** Rule grouping threshold on symmetric full-text bigram Dice (no title shortcut, conservative). */
 const SIGNAL_RULE_MIN_SIM = 0.80;
+/** Lexical fallback threshold for English/bilingual `hot_signal` posts under harness mode. */
+const SIGNAL_MIN_COSINE = 0.72;
 /** A merge with a candidate less similar than this is confirmed by the review model before it is written. */
 const CONFIRM_BELOW_COSINE = 0.85;
 

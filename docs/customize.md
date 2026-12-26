@@ -66,7 +66,7 @@
 | `summarize-*.md` | 其他内容的标题摘要写法 |
 | `structure.md` | 分类、标签、主体公司，判断是一条具体新闻还是讲多件事的综合稿，抽出新闻的事实（谁、做了什么、对什么，附原文出处和前提条件）。页面上的分类和标签、主题页、事件归组和日报都靠它 |
 | `group-*.md` | 事件归组：两篇报道是同一次发生、同一事件的后续，还是两件事；同时判断报道相对精选里已有的内容有没有新信息，没有的不进精选 |
-| `merged-analysis.md` | 合并分析（`GAMESNEWS_PIPELINE_ENGINE=hybrid`）：单次调用同时完成评分、结构、事实与中英文文案 |
+| `harness-editor.md`、`harness-group.md`、`harness-digest.md`、`harness-report.md` | 默认 `harness` 管线使用的提示词（均要求简体中文输出，保留专名与逐字原文引文） |
 | `story-digest.md` | 事件页的综述（改之前用 [综述评测](story-digest-evaluation.md) 并排比较） |
 | `report-period.md`、`report-period-sections.md` | 周报月报的总述和栏目导读（日报按规则编排，不用提示词） |
 
