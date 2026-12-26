@@ -26,12 +26,14 @@ import {
   evaluatePeakWindow,
   validateHolidayCalendar,
 } from "@gamesnews/backend/editorial/harness/calendar";
-import { parseHarnessBatchConfig } from "@gamesnews/backend/config";
+import { DEFAULT_HARNESS_GROUP_RECALL_MIN, parseHarnessBatchConfig, parseHarnessGroupRecallMin } from "@gamesnews/backend/config";
 import { normalizeReceiptIds } from "@gamesnews/backend/editorial/harness/commit";
 import { HARNESS_TURN_PURPOSES } from "@gamesnews/backend/providers/llm";
 import {
   HARNESS_GROUP_PROMPT_VERSION,
+  HARNESS_GROUP_RECALL_MIN,
   HARNESS_GROUP_SYSTEM,
+  summarizeGroupRecall,
   validateHarnessGroupingArgs,
 } from "@gamesnews/backend/events/harness-group";
 import {
@@ -976,13 +978,47 @@ test("2026 China holiday calendar: statutory holidays, makeup workdays, bad tabl
     assert.equal(isPeakBeijing(at(`${d}T18:00:00+08:00`)), false, `${d} 18:00 is off-peak`);
   }
 
-  // Unknown year (2027 Saturday 10:00 Beijing): conservative peak mode!
-  const unknownSat = evaluatePeakWindow(at("2027-01-02T10:00:00+08:00"));
-  assert.equal(unknownSat.unknownYear, true);
-  assert.equal(unknownSat.dayKind, "unknown_year_conservative");
-  assert.equal(unknownSat.peak, true);
-  assert.equal(isPeakBeijing(at("2027-01-02T19:00:00+08:00")), false);
-  assert.equal(evaluateOffPeakGate(at("2027-01-02T10:00:00+08:00")).allowed, false);
+  // All 7 statutory holiday windows in 2027 (国办发明电〔2026〕10号, 2026-11-05): 29 holidays, 5 makeup workdays.
+  const jan1_2027 = evaluatePeakWindow(at("2027-01-01T10:30:00+08:00"));
+  assert.equal(jan1_2027.dayKind, "holiday");
+  assert.equal(jan1_2027.unknownYear, false);
+  assert.equal(jan1_2027.peak, false);
+  const holidayDates2027 = [
+    "2027-01-01", "2027-01-02", "2027-01-03",
+    "2027-02-05", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12", "2027-02-13",
+    "2027-04-03", "2027-04-04", "2027-04-05",
+    "2027-05-01", "2027-05-02", "2027-05-03", "2027-05-04", "2027-05-05",
+    "2027-06-09",
+    "2027-09-15",
+    "2027-10-01", "2027-10-02", "2027-10-03", "2027-10-04", "2027-10-05", "2027-10-06", "2027-10-07",
+  ];
+  assert.equal(holidayDates2027.length, 29);
+  for (const d of holidayDates2027) {
+    const status = evaluatePeakWindow(at(`${d}T10:30:00+08:00`));
+    assert.equal(status.dayKind, "holiday", `${d} must be holiday`);
+    assert.equal(status.unknownYear, false);
+    assert.equal(status.peak, false, `${d} 10:30 should be off-peak`);
+  }
+  for (const [d, hhmm] of [
+    ["2027-01-31", "10:00"],
+    ["2027-02-14", "10:00"],
+    ["2027-05-08", "15:00"],
+    ["2027-09-26", "10:00"],
+    ["2027-10-09", "10:00"],
+  ] as const) {
+    const status = evaluatePeakWindow(at(`${d}T${hhmm}:00+08:00`));
+    assert.equal(status.dayKind, "makeup_workday", `${d} must be makeup_workday`);
+    assert.equal(status.unknownYear, false);
+    assert.equal(status.peak, true, `${d} ${hhmm} should be peak`);
+  }
+
+  // Unknown year (2028-01-01 10:00 Beijing): conservative peak mode!
+  const unknown2028 = evaluatePeakWindow(at("2028-01-01T10:00:00+08:00"));
+  assert.equal(unknown2028.unknownYear, true);
+  assert.equal(unknown2028.dayKind, "unknown_year_conservative");
+  assert.equal(unknown2028.peak, true);
+  assert.equal(isPeakBeijing(at("2028-01-01T19:00:00+08:00")), false);
+  assert.equal(evaluateOffPeakGate(at("2028-01-01T10:00:00+08:00")).allowed, false);
 
   // Safety margin boundary (default 30s).
   assert.equal(DEFAULT_PEAK_SAFETY_MARGIN_MS, 30_000);
@@ -1180,8 +1216,20 @@ test("PR B twice slot windows, off-peak window IDs, and sanitized job summaries"
       firstPassAccepted: 1, firstPassRate: 1, borderlineRescores: 0, jsonRepairedArguments: 0,
       rawTokensPerArticle: 2200, rawTokensPerProcessed: 2200, latencyMs: { p50: 100, p95: 100 },
     },
+    peakWindow: { date: "2027-01-01", dayKind: "holiday", peak: false, unknownYear: false },
+    h2: {
+      pendingReportsBefore: 1, pendingRegroupsBefore: 2, pendingDigestsBefore: 0,
+      reportsBackfilled: 1, regroupsProcessed: 2, digestsProcessed: 0,
+      pendingReportsAfter: 0, pendingRegroupsAfter: 0, pendingDigestsAfter: 0,
+    },
   });
   assert.deepEqual(summary.receiptIds, [5, 2, 8]);
+  assert.deepEqual(summary.peakWindow, { date: "2027-01-01", dayKind: "holiday", peak: false, unknownYear: false });
+  assert.deepEqual(summary.h2, {
+    pendingReportsBefore: 1, pendingRegroupsBefore: 2, pendingDigestsBefore: 0,
+    reportsBackfilled: 1, regroupsProcessed: 2, digestsProcessed: 0,
+    pendingReportsAfter: 0, pendingRegroupsAfter: 0, pendingDigestsAfter: 0,
+  });
   assert.equal("articles" in (summary as unknown as Record<string, unknown>), false);
   assert.equal("turns" in (summary as unknown as Record<string, unknown>), false);
 });
@@ -1198,7 +1246,33 @@ test("item:137 H2 whitelist, fixed prompts, and strict validators for grouping, 
   ] as const) {
     assert.match(ver, /\+tool@[0-9a-f]{10}$/);
     assert.ok(sys.length > 100);
+    assert.ok(sys.includes("中国大陆简体中文"), `${ver} must require Mainland Simplified Chinese`);
   }
+  assert.ok(HARNESS_SYSTEM.includes("中国大陆简体中文"), "harness-editor must require Mainland Simplified Chinese");
+  assert.ok(HARNESS_SYSTEM.includes("fact.evidence") && HARNESS_SYSTEM.includes("逐字摘录"), "harness-editor preserves verbatim evidence");
+
+  // HARNESS_GROUP_RECALL_MIN config parsing & short-circuit stats
+  assert.equal(DEFAULT_HARNESS_GROUP_RECALL_MIN, 0.30);
+  assert.equal(HARNESS_GROUP_RECALL_MIN, 0.30);
+  assert.equal(parseHarnessGroupRecallMin({}), 0.30);
+  assert.equal(parseHarnessGroupRecallMin({ HARNESS_GROUP_RECALL_MIN: "  " }), 0.30);
+  assert.equal(parseHarnessGroupRecallMin({ HARNESS_GROUP_RECALL_MIN: "0" }), 0);
+  assert.equal(parseHarnessGroupRecallMin({ HARNESS_GROUP_RECALL_MIN: "0.3" }), 0.3);
+  assert.equal(parseHarnessGroupRecallMin({ HARNESS_GROUP_RECALL_MIN: "0.30" }), 0.3);
+  assert.equal(parseHarnessGroupRecallMin({ HARNESS_GROUP_RECALL_MIN: "1" }), 1);
+  assert.equal(parseHarnessGroupRecallMin({ HARNESS_GROUP_RECALL_MIN: "1.0" }), 1);
+  for (const bad of ["-0.1", "1.01", "2", "abc", "NaN", "Infinity"]) {
+    assert.throws(() => parseHarnessGroupRecallMin({ HARNESS_GROUP_RECALL_MIN: bad }), /HARNESS_GROUP_RECALL_MIN/, `must reject ${bad}`);
+  }
+  assert.deepEqual(summarizeGroupRecall(12, 0.81234, 0.9126, 0.3, true, 2), {
+    scannedStories: 12, top1Score: 0.812, top1CardScore: 0.913, recallMin: 0.3, shortCircuitedReason: "high_confidence_card",
+  });
+  assert.deepEqual(summarizeGroupRecall(8, 0.22, 0.1, 0.3, false, 0), {
+    scannedStories: 8, top1Score: 0.22, top1CardScore: 0.1, recallMin: 0.3, shortCircuitedReason: "below_recall_min",
+  });
+  assert.deepEqual(summarizeGroupRecall(8, 0.45, 0.35, 0.3, false, 2), {
+    scannedStories: 8, top1Score: 0.45, top1CardScore: 0.35, recallMin: 0.3, shortCircuitedReason: null,
+  });
 
   // Grouping validator
   const allowed = new Set([101, 202]);

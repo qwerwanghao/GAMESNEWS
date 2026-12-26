@@ -9,6 +9,7 @@ import { PLAIN_TERMS, RELEASE } from "@gamesnews/industry/taxonomy";
 import { promptText, promptVersion } from "../editorial/prompts.ts";
 import { modelFor } from "../editorial/models.ts";
 import { pipelineEngine, usesHarnessPipeline } from "../editorial/engine.ts";
+import { evaluatePeakWindow } from "../editorial/harness/calendar.ts";
 import { checkHarnessH2Gate, isDeferrableH2Reason, type HarnessH2CallOptions } from "../editorial/harness/h2.ts";
 import {
   generateHarnessPeriodOverview,
@@ -59,30 +60,33 @@ async function savedReport(kind: ReportKind, key: string) {
  * it is. With a reason (an explicit regeneration) the issue is replaced and the edition it replaces is
  * kept as a revision. Says whether the issue was written.
  */
-async function saveReport(kind: ReportKind, key: string, start: Date, end: Date, content: Record<string, unknown>, reason: string | undefined, model: string | null, receiptIds: number[]): Promise<boolean> {
+async function saveReport(kind: ReportKind, key: string, start: Date, end: Date, content: Record<string, unknown>, reason: string | undefined, model: string | null, receiptIds: number[]): Promise<{ written: boolean; revision: number | null }> {
   return sql.begin(async (tx) => {
-    const insert = async () => (await tx`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at, model, origin)
-      VALUES (${kind}, ${key}, ${start}, ${end}, ${tx.json(content as never)}, now(), ${model}, 'model') ON CONFLICT (kind, key) DO NOTHING`).count > 0;
-    let written: boolean;
-    if (reason === undefined) written = await insert();
+    const insert = async () => {
+      const [inserted] = await tx<{ revision: number }[]>`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at, model, origin)
+        VALUES (${kind}, ${key}, ${start}, ${end}, ${tx.json(content as never)}, now(), ${model}, 'model') ON CONFLICT (kind, key) DO NOTHING RETURNING revision`;
+      return { written: !!inserted, revision: inserted?.revision ?? null };
+    };
+    let result: { written: boolean; revision: number | null };
+    if (reason === undefined) result = await insert();
     else {
       const [existing] = await tx<{ id: number; revision: number; content: unknown; generated_at: Date }[]>`
         SELECT id, revision, content, generated_at FROM reports WHERE kind = ${kind} AND key = ${key} FOR UPDATE`;
       if (existing) {
         await tx`INSERT INTO report_revisions (report_id, revision, content, generated_at, reason)
                  VALUES (${existing.id}, ${existing.revision}, ${tx.json(existing.content as never)}, ${existing.generated_at}, ${reason}) ON CONFLICT DO NOTHING`;
-        await tx`UPDATE reports SET content = ${tx.json(content as never)}, window_start = ${start}, window_end = ${end}, generated_at = now(),
-                   model = ${model}, revision = revision + 1, origin = 'model', updated_at = now() WHERE id = ${existing.id}`;
-        written = true;
-      } else written = await insert();
+        const [updated] = await tx<{ revision: number }[]>`UPDATE reports SET content = ${tx.json(content as never)}, window_start = ${start}, window_end = ${end}, generated_at = now(),
+                   model = ${model}, revision = revision + 1, origin = 'model', updated_at = now() WHERE id = ${existing.id} RETURNING revision`;
+        result = { written: true, revision: updated?.revision ?? existing.revision + 1 };
+      } else result = await insert();
     }
     // A new issue changes the latest page, the archive, its neighbours' navigation and the report feeds.
-    if (written) {
+    if (result.written) {
       await emit("reportsChanged", { reason: `${kind} ${key} published` }, tx);
       await enqueue(QUEUES.prepareMedia, { report: { kind, key } }, { singletonKey: `report-media:${kind}:${key}` }, tx);
     }
     for (const id of receiptIds) await completeReceipt(tx, id);
-    return written;
+    return result;
   });
 }
 
@@ -384,10 +388,21 @@ async function composePeriod(
     metrics: { totalStories: top.length, selectedCount: selected.length, reportsCovered: issues },
     generator: { version: REPORT_VERSION, model, written: overview !== null },
   };
-  await saveReport(kind, key, start, end, content, reason, model, receiptIds);
+  const saved = await saveReport(kind, key, start, end, content, reason, model, receiptIds);
   if (engine === "harness") {
-    if (deferredReason) await queuePendingHarnessReport(kind, key, deferredReason);
-    else await removePendingHarnessReport(kind, key);
+    if (deferredReason) {
+      await queuePendingHarnessReport(kind, key, deferredReason);
+      const peak = evaluatePeakWindow((opts.now ?? Date.now)());
+      console.info(JSON.stringify({
+        level: "info",
+        msg: "harness period report published with template and queued for off-peak backfill",
+        kind,
+        key,
+        dayKind: peak.dayKind,
+        reason: deferredReason,
+        revision: saved.revision,
+      }));
+    } else await removePendingHarnessReport(kind, key);
   }
   return { key, entries: top.length };
 }
@@ -507,9 +522,19 @@ export async function backfillPendingHarnessReports(
         written: true,
       },
     };
-    await saveReport(item.kind, item.key, row.window_start, row.window_end, updatedContent, "harness-offpeak-overview", h2.model, h2.receiptIds);
+    const saved = await saveReport(item.kind, item.key, row.window_start, row.window_end, updatedContent, "harness-offpeak-overview", h2.model, h2.receiptIds);
     await removePendingHarnessReport(item.kind, item.key);
     backfilled += 1;
+    const peak = evaluatePeakWindow((opts.now ?? Date.now)());
+    console.info(JSON.stringify({
+      level: "info",
+      msg: "harness period report backfilled off-peak",
+      kind: item.kind,
+      key: item.key,
+      dayKind: peak.dayKind,
+      reason: "harness-offpeak-overview",
+      revision: saved.revision,
+    }));
   }
 
   return { checked, backfilled, deferred };

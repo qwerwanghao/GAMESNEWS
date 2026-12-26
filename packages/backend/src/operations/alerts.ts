@@ -17,7 +17,7 @@
 import { addDays, beijingAt, beijingDate, beijingDay, beijingStamp, isValidDate } from "@gamesnews/contracts/time";
 import { ALERTS, EDITION_TIMES } from "@gamesnews/site";
 import { audit } from "../audit.ts";
-import { parseHarnessBatchConfig } from "../config.ts";
+import { config, parseHarnessBatchConfig } from "../config.ts";
 import { sql } from "../db.ts";
 import { pipelineEngine } from "../editorial/engine.ts";
 import { evaluatePeakWindow } from "../editorial/harness/calendar.ts";
@@ -211,16 +211,18 @@ async function contentProcessing(now: number, open: AlertState): Promise<Finding
           OR (a.processing_state = 'failed' AND a.discovered_at > ${failedAfter})`
     : sql`(a.processing_state = 'new' AND a.discovered_at > ${waitingAfter} AND a.discovered_at < ${waitingBefore})
           OR (a.processing_state = 'failed' AND a.discovered_at > ${failedAfter})`;
+  const cutoff = config.freezeArticlesBefore;
   const [p] = await sql<{ waiting: number; failed: number; oldest: Date | null }[]>`
     SELECT count(*) FILTER (WHERE a.processing_state = 'new')::int AS waiting,
            count(*) FILTER (WHERE a.processing_state = 'failed')::int AS failed,
            min(a.discovered_at) FILTER (WHERE a.processing_state = 'new') AS oldest
-    FROM articles a JOIN sources s ON s.id = a.source_id WHERE ${unfinished}`;
+    FROM articles a JOIN sources s ON s.id = a.source_id
+    WHERE (${unfinished}) AND (${cutoff}::timestamptz IS NULL OR a.created_at >= ${cutoff}::timestamptz)`;
   if (p!.waiting < 10 && p!.failed < 20 && !(incident && p!.waiting + p!.failed > 0)) return [];
   const errors = await sql<{ error: string; n: number }[]>`
     SELECT left(coalesce(a.processing_error, '（无）'), 120) AS error, count(*)::int AS n FROM articles a
     JOIN sources s ON s.id = a.source_id
-    WHERE (${unfinished}) AND a.processing_error IS NOT NULL
+    WHERE (${unfinished}) AND (${cutoff}::timestamptz IS NULL OR a.created_at >= ${cutoff}::timestamptz) AND a.processing_error IS NOT NULL
     GROUP BY 1 ORDER BY 2 DESC LIMIT 3`;
   return [{
     key: "content.process",
@@ -345,9 +347,9 @@ async function unknownOutcomes(): Promise<Finding[]> {
 }
 
 /**
- * Analyses whose reader copy failed validation: hybrid falls back to the original title/summary,
- * harness clears the failed English fields and keeps Chinese (fallback A). A follow-up: nothing
- * extra was sent, but a cluster means the prompt or model needs attention.
+ * Analyses whose reader copy failed validation: harness clears the failed English fields and keeps
+ * Chinese (fallback A). A follow-up: nothing extra was sent, but a cluster means the prompt or model
+ * needs attention.
  */
 async function translationFallbackFindings(now: number): Promise<Finding[]> {
   const [r] = await sql<{ n: number; samples: string[] | null }[]>`
@@ -360,7 +362,7 @@ async function translationFallbackFindings(now: number): Promise<Finding[]> {
     key: "analysis.translationFallback",
     level: "later",
     title: `分析文案校验有 ${r.n} 篇回退`,
-    detail: `近 24 小时 ${r.n} 篇文案校验回退（hybrid 保留原标题与原始摘要；harness 清空失败英文字段并保留中文），未额外调用模型；样本：${(r.samples ?? []).join("；")}`,
+    detail: `近 24 小时 ${r.n} 篇文案校验回退（harness 清空失败英文字段并保留中文），未额外调用模型；样本：${(r.samples ?? []).join("；")}`,
   }];
 }
 
@@ -369,11 +371,13 @@ async function translationFallbackFindings(now: number): Promise<Finding[]> {
  * Waiting `new` articles and cleared legacy guard rows are NOT faults.
  */
 async function harnessFailedFindings(): Promise<Finding[]> {
+  const cutoff = config.freezeArticlesBefore;
   const [r] = await sql<{ n: number; samples: string[] | null }[]>`
     SELECT count(*)::int AS n,
            (array_agg(id || '（' || left(coalesce(processing_error, ''), 100) || '）' ORDER BY discovered_at DESC))[1:5] AS samples
     FROM articles
-    WHERE processing_state = 'failed' AND processing_error LIKE 'harness:%'`;
+    WHERE processing_state = 'failed' AND processing_error LIKE 'harness:%'
+      AND (${cutoff}::timestamptz IS NULL OR created_at >= ${cutoff}::timestamptz)`;
   if (!r || r.n === 0) return [];
   return [{
     key: "analysis.harnessFailed",
@@ -528,10 +532,17 @@ export const providerStops = async (service: string, models?: ReadonlySet<string
 export const providerConsole = (service: string) => provider(service)?.where ?? `${service} 后台`;
 
 const REFUSED_PREFIX = "provider.refused.";
+const UNUSED_REFUSED_EXPIRE_MS = 7 * DAY_MS;
 
-/** Paid services that refuse us (no balance, a dead key), and daily budgets used up. */
-async function providerFindings(now: number, open: AlertState): Promise<Finding[]> {
-  const out: Finding[] = [];
+interface RefusedGroup {
+  service: string;
+  n: number;
+  last: string;
+  latest: number;
+  models?: Set<string>;
+}
+
+async function loadRefusedGroups(now: number, open: AlertState): Promise<{ active: Array<{ key: string; group: RefusedGroup; unused: boolean }>; expiredUnused: Set<string> }> {
   const ongoing = Object.keys(open).filter(key => key.startsWith(REFUSED_PREFIX)).map(key => key.slice(REFUSED_PREFIX.length).split(":")[0]!);
   const failures = await sql<{ service: string; model: string | null; error: string; n: number; latest: Date }[]>`
     SELECT service, model, error, count(*)::int AS n, max(started_at) AS latest FROM receipt_attempts a
@@ -542,8 +553,10 @@ async function providerFindings(now: number, open: AlertState): Promise<Finding[
   for (const p of failures) {
     if (!providerAccessRefused(p.service, p.error)) continue;
     const key = `${REFUSED_PREFIX}${p.service}${p.model === null ? "" : `:${encodeURIComponent(p.model)}`}`;
-    const summary = models.get(key) ?? { service: p.service, model: p.model, n: 0, last: p.error.slice(0, 200), latest: p.latest.getTime() };
+    const latestMs = p.latest.getTime();
+    const summary = models.get(key) ?? { service: p.service, model: p.model, n: 0, last: p.error.slice(0, 200), latest: latestMs };
     summary.n += p.n;
+    summary.latest = Math.max(summary.latest, latestMs);
     models.set(key, summary);
   }
   // Earlier versions combined every model under a service key without saving its scope. Freeze the
@@ -553,21 +566,38 @@ async function providerFindings(now: number, open: AlertState): Promise<Finding[
     const service = key.slice(REFUSED_PREFIX.length);
     incident.refusedModels = [...models.values()].filter(p => p.service === service).map(p => p.model);
   }
-  const refused = new Map<string, { service: string; n: number; last: string; models?: Set<string> }>();
+  const refused = new Map<string, RefusedGroup>();
   for (const [modelKey, p] of models) {
     const legacyKey = `${REFUSED_PREFIX}${p.service}`;
     const legacy = open[legacyKey];
     const key = legacy?.refusedModels?.includes(p.model) ? legacyKey : modelKey;
     if (!open[key] && p.latest <= now - 3600_000) continue;
-    const summary = refused.get(key) ?? { service: p.service, n: 0, last: p.last, models: new Set<string>() };
+    const summary = refused.get(key) ?? { service: p.service, n: 0, last: p.last, latest: p.latest, models: new Set<string>() };
     summary.n += p.n;
+    summary.latest = Math.max(summary.latest, p.latest);
     if (p.model === null) summary.models = undefined;
     else summary.models?.add(p.model);
     refused.set(key, summary);
   }
-  for (const [key, p] of refused) {
+  const active: Array<{ key: string; group: RefusedGroup; unused: boolean }> = [];
+  const expiredUnused = new Set<string>();
+  for (const [key, group] of refused) {
+    const unused = Boolean(group.models && !provider(group.service)?.stops && !(await stepsOnService(group.service, group.models)).length);
+    if (unused && now - group.latest >= UNUSED_REFUSED_EXPIRE_MS) {
+      expiredUnused.add(key);
+      continue;
+    }
+    active.push({ key, group, unused });
+  }
+  return { active, expiredUnused };
+}
+
+/** Paid services that refuse us (no balance, a dead key), and daily budgets used up. */
+async function providerFindings(now: number, open: AlertState): Promise<Finding[]> {
+  const out: Finding[] = [];
+  const { active } = await loadRefusedGroups(now, open);
+  for (const { key, group: p, unused } of active) {
     const service = p.service;
-    const unused = p.models && !provider(service)?.stops && !(await stepsOnService(service, p.models)).length;
     out.push({
       key,
       level: unused ? "later" : "today",
@@ -781,12 +811,20 @@ export async function checkAlerts(now = Date.now()) {
   const found = new Set(all.map((f) => f.key));
   const dailies = await settleDailies(state, found, now);
   sent.push(...dailies.sent);
+  let expiredUnused: Set<string> | null = null;
   for (const [key, open] of Object.entries(state)) {
     if (found.has(key) || dailies.missing.has(key)) continue;
     // An agent-only incident was never told to the owner, so clearing it stays quiet too.
     if (open.agentOnly || !open.sentAt) {
       delete state[key];
       continue;
+    }
+    if (key.startsWith(REFUSED_PREFIX)) {
+      expiredUnused ??= (await loadRefusedGroups(now, state)).expiredUnused;
+      if (expiredUnused.has(key)) {
+        delete state[key];
+        continue;
+      }
     }
     const [dropped] = key === "deliveries.failed" ? await sql`SELECT count(*)::int AS n FROM deliveries d
       WHERE d.status IN ('failed','skipped') AND d.updated_at>${new Date(Date.parse(open.since)-86400_000)}

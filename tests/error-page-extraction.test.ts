@@ -35,6 +35,7 @@ const readerPages: Record<string, string> = {
   valid: `Title: Why 404 errors happen\nWarning: This is a cached snapshot of the original page.\n\nMarkdown Content:\n${prose}\n\nWarning: Target URL returned error 404: Not Found`,
 };
 const server = http.createServer((req, res) => {
+  if (req.url === "/server-error") { res.writeHead(500, { "content-type": "text/plain" }); return void res.end("upstream error"); }
   // The redirect has to answer before the default headers: a source URL the site sends to its sign-in form.
   if (req.url === "/redirect") { res.writeHead(302, { location: "/login" }); return void res.end(); }
   if (req.url === "/brand/register") { res.writeHead(301, { location: "/brand/register/" }); return void res.end(); }
@@ -184,5 +185,18 @@ test("a rendered article uses only its host's extra chrome selector and keeps th
     assert.doesNotMatch(got!.text, /Publisher headline|Skip to content|Text settings|Advertisement|Log in|Prev story/);
   } finally {
     edition.renderedArticleRemoveSelectors = previous;
+  }
+});
+
+test("extractFromUrl returns null when JINA_API_KEY is unset while explicit jinaRead still throws", async () => {
+  const prevKey = process.env.JINA_API_KEY;
+  delete process.env.JINA_API_KEY;
+  try {
+    const got = await extractFromUrl(`${base}/server-error`, `probe:${T}:no-jina`);
+    assert.equal(got, null);
+    await assert.rejects(jinaRead(`https://example.org/${T}/explicit`, { purpose: "source_listing", subject: sourceId }), /JINA_API_KEY is not configured/);
+  } finally {
+    if (prevKey === undefined) delete process.env.JINA_API_KEY;
+    else process.env.JINA_API_KEY = prevKey;
   }
 });

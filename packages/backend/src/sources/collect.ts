@@ -11,6 +11,7 @@ import { runOwner } from "../jobs/runs.ts";
 import { queueProcessing } from "../jobs/content.ts";
 import { BudgetExceededError, completeReceipt } from "../providers/receipts.ts";
 import { fetchRss } from "./rss.ts";
+import { formatSourceError } from "./listing-fetch.ts";
 import { fetchDetail, fetchWebList, isCallToActionTitle, needsTitle, type DetailNeed } from "./web-list.ts";
 import { unsupportedConfig } from "./config-keys.ts";
 import { admitListing, filterPublicationWindow } from "./filters.ts";
@@ -245,7 +246,7 @@ export async function enrichDetails(candidates: IdentifiedCandidate[], source: S
         // it. A missing page, a timeout, rate limiting and server errors have recovered, so they are retried.
         const refused = error instanceof HttpStatusError && error.status < 500 && ![404, 408, 425, 429].includes(error.status);
         if (!failed) providerBudgetSpent = true;
-        else (refused ? reads.refused : reads.failures).push({ url: c.url, error: String(error instanceof Error ? error.message : error).slice(0, 300) });
+        else (refused ? reads.refused : reads.failures).push({ url: c.url, error: formatSourceError(error, 300) });
         if (refused) {
           c.detailRules = rules;
           reads.listed.set(c.identityKey, [listed, c.publishedAt?.toISOString() ?? null, null]);
@@ -439,7 +440,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
         error = 'worker stopped before collection completed' WHERE id = ${run.id} AND status = 'running'`;
       throw error;
     }
-    const message = String(error instanceof Error ? error.message : error).slice(0, 1000);
+    const message = formatSourceError(error, 1000);
     await sql.begin(tx => recordFetch(tx, sourceId, run.id, { found, created, detail: null, error: message, budget: error instanceof BudgetExceededError }));
     return { sourceId, status: "failed", found, created, revised, error: message };
   }
@@ -540,7 +541,7 @@ export async function collectXShard(key: string, sourceIds: string[]): Promise<{
         WHERE id IN ${sql([...runs.values()])} AND status = 'running'`;
       throw error;
     }
-    const message = String(error instanceof Error ? error.message : error).slice(0, 1000);
+    const message = formatSourceError(error, 1000);
     const budget = error instanceof BudgetExceededError;
     await sql.begin(async tx => {
       for (const m of members) {
