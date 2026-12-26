@@ -26,8 +26,17 @@ export async function loader({ request }: Route.LoaderArgs) {
   const filters = readFilters(url.searchParams);
   const upstream = new Headers();
   const data = await loadOr404<TimelineResponse>(listPath("/api/site/timeline", filterParams(filters)), { responseHeaders: upstream, signal: request.signal });
+  const siteVerification: Record<string, string> = { ...SITE.siteVerification };
+  const baiduVerification = process.env.BAIDU_SITE_VERIFICATION?.trim();
+  if (baiduVerification && !Object.hasOwn(siteVerification, "baidu-site-verification")) {
+    siteVerification["baidu-site-verification"] = baiduVerification;
+  }
+  const bingVerification = process.env.BING_SITE_VERIFICATION?.trim();
+  if (bingVerification && !Object.hasOwn(siteVerification, "msvalidate.01")) {
+    siteVerification["msvalidate.01"] = bingVerification;
+  }
   // A minute at most, here and on /all: new selections must not wait longer at the edge or in a browser.
-  return cachedPage(60, { data, filters }, upstream);
+  return cachedPage(60, { data, filters, siteVerification }, upstream);
 }
 
 export function meta({ loaderData, matches, location }: Route.MetaArgs) {
@@ -42,7 +51,7 @@ export function meta({ loaderData, matches, location }: Route.MetaArgs) {
   });
   // Webmaster platforms look for their verification tag on the home page only.
   if (path !== "/") return tags;
-  return [...tags, ...Object.entries(SITE.siteVerification).map(([name, content]) => ({ name, content }))];
+  return [...tags, ...Object.entries(loaderData?.siteVerification ?? SITE.siteVerification).map(([name, content]) => ({ name, content }))];
 }
 
 export default function Home() {

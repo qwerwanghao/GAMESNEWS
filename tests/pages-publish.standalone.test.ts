@@ -2263,3 +2263,389 @@ printf '{"size":123}\\n200\\n\\n'
     assert.doesNotMatch(run.stdout + run.stderr, /ghp_bad/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("Pages exports valid INDEXNOW_KEY file, omits it when unset, and rejects malformed keys", async () => {
+  const key = "0123456789abcdef0123456789abcdef";
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, "http://127.0.0.1");
+    if (url.pathname === "/assets/site.css") { res.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
+    if (url.pathname === "/og/site.png") { res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])); return; }
+    if (url.pathname === "/api/v1/items") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schemaVersion: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/timeline") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } })); return; }
+    if (url.pathname === "/api/site/pool") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ pageCount: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/hot") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [] })); return; }
+    if (url.pathname === "/api/site/stats") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ latest: [], sampleSources: [] })); return; }
+    if (url.pathname.startsWith("/api/")) { res.writeHead(200, { "content-type": "application/json" }).end("{}"); return; }
+    if (url.pathname.startsWith("/feed")) { res.writeHead(404).end(); return; }
+    res.writeHead(200, { "content-type": "text/html" }).end(documentHtml("<h1>Home</h1>"));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const root = await mkdtemp(path.join(tmpdir(), "gamesnews-pages-indexnow-"));
+  const runExport = async (name: string, indexNowEnv?: string) => {
+    const output = path.join(root, name);
+    const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", published, "--output", output], {
+      env: { ...process.env, MEDIA_BASE_URL: "", ...(indexNowEnv === undefined ? { INDEXNOW_KEY: "" } : { INDEXNOW_KEY: indexNowEnv }) },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const status = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
+    return { output, status, stdout, stderr };
+  };
+  try {
+    const withoutKey = await runExport("unset");
+    assert.equal(withoutKey.status, 0, withoutKey.stderr);
+    const rootTxtUnset = (await readdir(withoutKey.output)).filter((name) => name.endsWith(".txt"));
+    assert.deepEqual(rootTxtUnset, ["robots.txt"]);
+    const unsetBudget = JSON.parse(withoutKey.stdout.match(/Pages budget (\{.*\})/)![1]!) as { fileBudget: { outputFiles: { staticAssets: number } } };
+
+    const withKey = await runExport("set", key);
+    assert.equal(withKey.status, 0, withKey.stderr);
+    assert.equal(await readFile(path.join(withKey.output, `${key}.txt`), "utf8"), `${key}\n`);
+    const setBudget = JSON.parse(withKey.stdout.match(/Pages budget (\{.*\})/)![1]!) as { fileBudget: { outputFiles: { staticAssets: number } } };
+    assert.equal(setBudget.fileBudget.outputFiles.staticAssets, unsetBudget.fileBudget.outputFiles.staticAssets + 1);
+
+    for (const [label, badKey] of [
+      ["short", "0123456789abcdef"],
+      ["upper", "0123456789ABCDEF0123456789abcdef"],
+      ["space", ` ${key}`],
+    ] as const) {
+      const bad = await runExport(`bad-${label}`, badKey);
+      assert.notEqual(bad.status, 0, `expected failure for ${label}`);
+      assert.match(bad.stderr, /INDEXNOW_KEY/);
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Pages preserves home webmaster verification meta tags and merges env fallbacks without overriding SSR tags", async () => {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, "http://127.0.0.1");
+    if (url.pathname === "/assets/site.css") { res.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
+    if (url.pathname === "/og/site.png") { res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])); return; }
+    if (url.pathname === "/api/v1/items") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schemaVersion: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/timeline") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } })); return; }
+    if (url.pathname === "/api/site/pool") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ pageCount: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/hot") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [] })); return; }
+    if (url.pathname === "/api/site/stats") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ latest: [], sampleSources: [] })); return; }
+    if (url.pathname.startsWith("/api/")) { res.writeHead(200, { "content-type": "application/json" }).end("{}"); return; }
+    if (url.pathname.startsWith("/feed")) { res.writeHead(404).end(); return; }
+    const lang = url.searchParams.get("lang") === "zh" ? "zh" : "en";
+    const verification = url.pathname === "/" ? '<meta name="baidu-site-verification" content="codeva-ssr-explicit">' : "";
+    res.writeHead(200, { "content-type": "text/html" }).end(
+      `<!DOCTYPE html><html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>GAMESNEWS</title>${verification}<link rel="canonical" href="http://127.0.0.1:3000${url.pathname}"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><h1>${url.pathname} (${lang})</h1></main></body></html>`,
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const root = await mkdtemp(path.join(tmpdir(), "gamesnews-pages-verify-meta-"));
+  const output = path.join(root, "snapshot");
+  try {
+    const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", published, "--output", output], {
+      env: {
+        ...process.env,
+        MEDIA_BASE_URL: "",
+        BAIDU_SITE_VERIFICATION: "codeva-env-should-not-override",
+        BING_SITE_VERIFICATION: "bing-env-code",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const status = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
+    assert.equal(status, 0, stderr);
+    for (const rel of ["index.html", "zh/index.html"]) {
+      const $ = load(await readFile(path.join(output, rel), "utf8"));
+      assert.equal($('meta[name="baidu-site-verification"]').length, 1, rel);
+      assert.equal($('meta[name="baidu-site-verification"]').attr("content"), "codeva-ssr-explicit", rel);
+      assert.equal($('meta[name="msvalidate.01"]').attr("content"), "bing-env-code", rel);
+    }
+    const $all = load(await readFile(path.join(output, "all/index.html"), "utf8"));
+    assert.equal($all('meta[name="baidu-site-verification"]').length, 0);
+    assert.equal($all('meta[name="msvalidate.01"]').length, 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Pages external media mode writes zero files to snapshot media/, rewrites URLs, and ignores tiny --max-media-bytes", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "gamesnews-pages-ext-media-"));
+  const output = path.join(root, "snapshot");
+  const extDir = path.join(root, "external-media");
+  const mediaRoot = "https://cdn.example.invalid/gamesnews/";
+  const pngBytes = await sharp({ create: { width: 90, height: 60, channels: 3, background: { r: 20, g: 120, b: 220 } } }).png().toBuffer();
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, "http://127.0.0.1");
+    if (url.pathname === "/api/img-proxy") { res.writeHead(200, { "content-type": "image/png" }).end(Buffer.concat([pngBytes, Buffer.alloc(16_000)])); return; }
+    if (url.pathname === "/assets/site.css") { res.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
+    if (url.pathname === "/og/site.png") { res.writeHead(200, { "content-type": "image/png" }).end(pngBytes); return; }
+    if (url.pathname === "/api/v1/items") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schemaVersion: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/timeline") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } })); return; }
+    if (url.pathname === "/api/site/pool") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ pageCount: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/hot") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [] })); return; }
+    if (url.pathname === "/api/site/stats") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ latest: [], sampleSources: [] })); return; }
+    if (url.pathname.startsWith("/api/")) { res.writeHead(200, { "content-type": "application/json" }).end("{}"); return; }
+    if (url.pathname.startsWith("/feed")) { res.writeHead(404).end(); return; }
+    res.writeHead(200, { "content-type": "text/html" }).end(documentHtml(`<img src="${proxy("ext1")}" alt="ext">`));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    // Reject when MEDIA_BASE_URL equals --url (or is unset).
+    const rejected = spawnSync(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", published, "--output", path.join(root, "bad-out"), "--external-media-dir", extDir], {
+      env: { ...process.env, MEDIA_BASE_URL: "" },
+      encoding: "utf8",
+    });
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /distinct HTTPS URL/);
+
+    const ok = spawn(process.execPath, [
+      "scripts/export-pages.ts", "--source", src, "--url", published, "--output", output,
+      "--external-media-dir", extDir, "--max-media-bytes", "1",
+    ], {
+      env: { ...process.env, MEDIA_BASE_URL: mediaRoot },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "", stderr = "";
+    ok.stdout.on("data", (chunk) => { stdout += chunk; });
+    ok.stderr.on("data", (chunk) => { stderr += chunk; });
+    const status = await new Promise<number | null>((resolve, reject) => { ok.on("error", reject); ok.on("close", resolve); });
+    assert.equal(status, 0, stderr);
+    await assert.rejects(readdir(path.join(output, "media")), { code: "ENOENT" });
+    const extFiles = await readdir(path.join(extDir, "media"));
+    assert.equal(extFiles.length, 1);
+    assert.match(extFiles[0]!, /^[a-f0-9]{64}\.png$/);
+    const $ = load(await readFile(path.join(output, "index.html"), "utf8"));
+    assert.equal($("img").attr("src"), `${mediaRoot}media/${extFiles[0]!}`);
+    const budget = JSON.parse(stdout.match(/Pages budget (\{.*\})/)![1]!) as { mediaAllocated: number; fileBudget: { outputFiles: { media: number } }; externalMedia: { files: number } };
+    assert.equal(budget.mediaAllocated, 0);
+    assert.equal(budget.fileBudget.outputFiles.media, 0);
+    assert.equal(budget.externalMedia.files, 1);
+
+    // retain-assets.py handles an absent media/ directory cleanly.
+    if (!spawnSync("python3", ["--version"]).error) {
+      const prev = path.join(root, "previous");
+      await mkdir(prev, { recursive: true });
+      const retained = spawnSync("python3", [path.resolve("deploy/pages/retain-assets.py"), output, prev], { encoding: "utf8" });
+      assert.equal(retained.status, 0, retained.stderr);
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("pages-media-sync uploads via HEAD 404 -> PUT 200, skips via manifest/HEAD 200, and fails closed on errors", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "gamesnews-media-sync-"));
+  const mediaDir = path.join(root, "ext", "media");
+  const manifestPath = path.join(root, "state", "manifest.json");
+  await mkdir(mediaDir, { recursive: true });
+  const pngA = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+  const webpB = Buffer.from("RIFFxxxxWEBP");
+  await writeFile(path.join(mediaDir, "aaaa.png"), pngA);
+  await writeFile(path.join(mediaDir, "bbbb.webp"), webpB);
+
+  const stored = new Map<string, { body: Buffer; contentType: string; cacheControl: string; auth: string }>();
+  const requests: Array<{ method: string; path: string }> = [];
+  let failPutKey: string | null = null;
+  let forceHeadStatus: number | null = null;
+  const server = createServer((req, res) => {
+    const reqPath = req.url ?? "/";
+    requests.push({ method: req.method ?? "", path: reqPath });
+    if (req.method === "HEAD") {
+      if (forceHeadStatus !== null) { res.writeHead(forceHeadStatus).end(); return; }
+      res.writeHead(stored.has(reqPath) ? 200 : 404).end();
+      return;
+    }
+    if (req.method === "PUT") {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        if (failPutKey && reqPath.endsWith(failPutKey)) { res.writeHead(500).end("boom"); return; }
+        stored.set(reqPath, {
+          body: Buffer.concat(chunks),
+          contentType: String(req.headers["content-type"] ?? ""),
+          cacheControl: String(req.headers["cache-control"] ?? ""),
+          auth: String(req.headers.authorization ?? ""),
+        });
+        res.writeHead(200).end();
+      });
+      return;
+    }
+    res.writeHead(405).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const syncEnv = {
+    ...process.env,
+    PAGES_MEDIA_STORE_SECRET_ID: "test-id",
+    PAGES_MEDIA_STORE_SECRET_KEY: "test-secret",
+    PAGES_MEDIA_STORE_BUCKET: "gamesnews-media",
+    PAGES_MEDIA_STORE_REGION: "auto",
+    PAGES_MEDIA_STORE_PATH_STYLE: "true",
+    PAGES_MEDIA_STORE_PREFIX: "gamesnews",
+  };
+  const runSync = async (extraArgs: string[] = []) => {
+    const child = spawn(process.execPath, [
+      "scripts/pages-media-sync.ts", "--dir", path.join(root, "ext"), "--manifest", manifestPath, "--endpoint", endpoint, ...extraArgs,
+    ], { env: syncEnv, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const status = await new Promise<number | null>((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
+    return { status, stdout, stderr };
+  };
+  try {
+    // Dry run sends HEAD checks and writes neither objects nor manifest.
+    const dry = await runSync(["--dry-run"]);
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.equal(stored.size, 0);
+    assert.deepEqual(requests.map((r) => r.method), ["HEAD", "HEAD"]);
+    await assert.rejects(readFile(manifestPath), { code: "ENOENT" });
+
+    // First real sync: HEAD 404 -> PUT 200 with SigV4, Content-Type, and immutable Cache-Control.
+    requests.length = 0;
+    const first = await runSync();
+    assert.equal(first.status, 0, first.stderr);
+    assert.deepEqual(requests.filter((r) => r.method === "PUT").map((r) => r.path).sort(), [
+      "/gamesnews-media/gamesnews/media/aaaa.png",
+      "/gamesnews-media/gamesnews/media/bbbb.webp",
+    ]);
+    assert.equal(stored.get("/gamesnews-media/gamesnews/media/aaaa.png")?.contentType, "image/png");
+    assert.equal(stored.get("/gamesnews-media/gamesnews/media/bbbb.webp")?.contentType, "image/webp");
+    assert.equal(stored.get("/gamesnews-media/gamesnews/media/aaaa.png")?.cacheControl, "public, max-age=31536000, immutable");
+    assert.match(stored.get("/gamesnews-media/gamesnews/media/aaaa.png")?.auth ?? "", /^AWS4-HMAC-SHA256 /);
+
+    // Second sync: skips via manifest without any HTTP request.
+    requests.length = 0;
+    const second = await runSync();
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(requests.length, 0);
+    assert.match(second.stdout, /"skippedManifest":2/);
+
+    // Fresh manifest: skips via HEAD 200 without re-uploading.
+    await rm(manifestPath);
+    requests.length = 0;
+    const third = await runSync();
+    assert.equal(third.status, 0, third.stderr);
+    assert.deepEqual(requests.map((r) => r.method), ["HEAD", "HEAD"]);
+    assert.match(third.stdout, /"skippedRemote":2/);
+
+    // PUT 500 exits non-zero (fail-closed).
+    await writeFile(path.join(mediaDir, "cccc.png"), Buffer.concat([pngA, Buffer.from([2])]));
+    failPutKey = "cccc.png";
+    const failedPut = await runSync();
+    assert.notEqual(failedPut.status, 0);
+    assert.match(failedPut.stderr, /HTTP 500/);
+
+    // HEAD 403 exits non-zero (fail-closed).
+    failPutKey = null;
+    forceHeadStatus = 403;
+    const failedHead = await runSync();
+    assert.notEqual(failedHead.status, 0);
+    assert.match(failedHead.stderr, /HTTP 403/);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("publish.sh runs external media export and sync before push and aborts push if sync fails", { skip: spawnSync("python3", ["--version"]).error ? "python3 is required" : false }, async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "gamesnews-publish-extmedia-"));
+  try {
+    const remote = path.join(fixture, "remote.git");
+    const seed = path.join(fixture, "seed");
+    const homeDir = path.join(fixture, "home");
+    const binDir = path.join(fixture, "bin");
+    const callLog = path.join(fixture, "calls.log");
+    const keyFile = path.join(fixture, "deploy.key");
+    const hostsFile = path.join(fixture, "known_hosts");
+    await mkdir(homeDir, { recursive: true });
+    await mkdir(binDir, { recursive: true });
+    await writeFile(keyFile, "dummy-key\n");
+    await writeFile(hostsFile, "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n");
+
+    execFileSync("git", ["init", "--bare", "--initial-branch=main", remote]);
+    execFileSync("git", ["-C", remote, "config", "uploadpack.allowFilter", "true"]);
+    execFileSync("git", ["-C", remote, "config", "uploadpack.allowAnySHA1InWant", "true"]);
+    execFileSync("git", ["clone", "--quiet", `file://${remote}`, seed]);
+    execFileSync("git", ["-C", seed, "config", "user.name", "Test"]);
+    execFileSync("git", ["-C", seed, "config", "user.email", "test@example.invalid"]);
+    await writeFile(path.join(seed, "index.html"), "seed\n");
+    execFileSync("git", ["-C", seed, "add", "--all"]);
+    execFileSync("git", ["-C", seed, "commit", "--quiet", "-m", "Seed"]);
+    execFileSync("git", ["-C", seed, "push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    const seedHead = execFileSync("git", ["-C", remote, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    const gitWrapper = [
+      "#!/usr/bin/env python3",
+      "import subprocess, sys",
+      `remote_url = "file://${remote}"`,
+      `with open(${JSON.stringify(callLog)}, "a") as f: f.write("git " + " ".join(sys.argv[1:]) + "\\n")`,
+      "args = [remote_url if a == 'ssh://git@github.com/qwerwanghao/gamesnews-pages.git' else a for a in sys.argv[1:]]",
+      `sys.exit(subprocess.call([${JSON.stringify(realGit)}, *args]))`,
+    ].join("\n") + "\n";
+    await writeFile(path.join(binDir, "git"), gitWrapper, { mode: 0o755 });
+
+    const dockerWrapper = [
+      "#!/usr/bin/env python3",
+      "import os, pathlib, sys",
+      "args = sys.argv[1:]",
+      `with open(${JSON.stringify(callLog)}, "a") as f: f.write("docker " + " ".join(args) + "\\n")`,
+      "if 'scripts/export-pages.ts' in args:",
+      "    assert '--external-media-dir' in args",
+      "    for i, a in enumerate(args):",
+      "        if a == '--mount' and i + 1 < len(args) and 'target=/snapshot' in args[i + 1]:",
+      "            snap = pathlib.Path(args[i + 1].split('source=', 1)[1].split(',', 1)[0])",
+      "            (snap / 'index.html').write_text('<html>ext</html>\\n')",
+      "elif 'scripts/pages-media-sync.ts' in args:",
+      "    if os.environ.get('TEST_SYNC_FAIL') == '1':",
+      "        sys.stderr.write('sync failed\\n')",
+      "        sys.exit(1)",
+    ].join("\n") + "\n";
+    await writeFile(path.join(binDir, "docker"), dockerWrapper, { mode: 0o755 });
+    await writeFile(path.join(binDir, "curl"), "#!/usr/bin/env bash\nif [[ $2 == --version ]]; then echo 'curl 8.0.0'; exit; fi\nprintf '{\"size\":1024}\\n200\\n\\n'\n", { mode: 0o755 });
+
+    const baseEnv = {
+      ...process.env,
+      HOME: homeDir,
+      PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      GAMESNEWS_PAGES_REPO: "qwerwanghao/gamesnews-pages",
+      GAMESNEWS_PAGES_URL: "https://gamesnews.top/",
+      GAMESNEWS_PAGES_CNAME: "gamesnews.top",
+      GAMESNEWS_PAGES_KEY: keyFile,
+      GAMESNEWS_PAGES_KNOWN_HOSTS: hostsFile,
+      GAMESNEWS_PAGES_AUTHOR_EMAIL: "test@example.invalid",
+      MEDIA_BASE_URL: "https://cdn.gamesnews.top/",
+      PAGES_MEDIA_STORE_BUCKET: "gamesnews-media",
+      INDEXNOW_KEY: "0123456789abcdef0123456789abcdef",
+    };
+
+    const failRun = spawnSync("bash", ["deploy/pages/publish.sh"], { env: { ...baseEnv, TEST_SYNC_FAIL: "1" }, encoding: "utf8" });
+    assert.notEqual(failRun.status, 0);
+    assert.equal(execFileSync("git", ["-C", remote, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), seedHead, "remote HEAD must not move when sync fails");
+
+    await writeFile(callLog, "");
+    const okRun = spawnSync("bash", ["deploy/pages/publish.sh"], { env: baseEnv, encoding: "utf8" });
+    assert.equal(okRun.status, 0, `${okRun.stdout}\n${okRun.stderr}`);
+    const log = await readFile(callLog, "utf8");
+    const syncIdx = log.indexOf("scripts/pages-media-sync.ts");
+    const pushIdx = log.indexOf(" push ");
+    assert.ok(log.includes("--env INDEXNOW_KEY"), "INDEXNOW_KEY forwarded to exporter");
+    assert.ok(log.includes("--env BAIDU_SITE_VERIFICATION"), "BAIDU_SITE_VERIFICATION forwarded to exporter");
+    assert.ok(log.includes("--env BING_SITE_VERIFICATION"), "BING_SITE_VERIFICATION forwarded to exporter");
+    assert.ok(syncIdx > 0 && pushIdx > syncIdx, "media sync runs before git push");
+    assert.notEqual(execFileSync("git", ["-C", remote, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), seedHead);
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});

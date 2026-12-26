@@ -45,6 +45,8 @@ const { values } = parseArgs({ options: {
   output: { type: "string" },
   "max-snapshot-bytes": { type: "string" },
   "max-media-bytes": { type: "string" },
+  // Optional directory outside --output where hashed media files are written instead of /snapshot/media/.
+  "external-media-dir": { type: "string" },
   // Previous published checkout: reads .pages-asset-history.json so already-published media can stay up to the hard cap.
   previous: { type: "string" },
 } });
@@ -118,6 +120,21 @@ if (mediaBase.protocol !== "https:" || mediaBase.username || mediaBase.password 
 }
 mediaBase.pathname = mediaBase.pathname.replace(/\/?$/, "/");
 const mediaUrl = (file: string) => new URL(file, mediaBase).href;
+const externalMediaDir = values["external-media-dir"] ? path.resolve(values["external-media-dir"]) : null;
+if (externalMediaDir !== null) {
+  if (mediaBase.href === site.href) {
+    throw new Error("--external-media-dir requires MEDIA_BASE_URL to be a distinct HTTPS URL from --url");
+  }
+  const rel = path.relative(output, externalMediaDir);
+  if (rel === "" || !rel.startsWith("..")) {
+    throw new Error("--external-media-dir must be outside --output");
+  }
+}
+const rawIndexNowKey = process.env.INDEXNOW_KEY ?? "";
+const indexNowKey = rawIndexNowKey === "" ? null : rawIndexNowKey;
+if (indexNowKey !== null && !/^[0-9a-f]{32}$/.test(indexNowKey)) {
+  throw new Error("INDEXNOW_KEY must be 32 lowercase hexadecimal characters");
+}
 const previousRoot = values.previous ? await realpath(values.previous) : null;
 async function readPrevious(file: string) {
   if (!previousRoot) throw new Error("Previous Pages snapshot unavailable");
@@ -877,6 +894,7 @@ fileReservations.reserve([
   ...[...pages.keys()].map((route) => `${route}index.html`),
   "about-data.json", "search-index.json", "search-feed.json", "search/index.html", ".nojekyll",
   "robots.txt", "sitemap.xml", ...(cname ? ["CNAME"] : []),
+  ...(indexNowKey !== null ? [`${indexNowKey}.txt`] : []),
   ...homeChunkSlots, ...(homeChunkSlots.length ? [homeTimelineBucket + "index"] : []),
 ]);
 // Probe the actual localized response before optional assets can consume its slot.
@@ -1029,9 +1047,12 @@ async function fetchMedia(routes: Set<string>) {
 }
 // Admit files in priority order even if downloads within a batch complete out of order.
 const orderedMedia = [...mediaRoutes].sort(([a], [b]) => Number(primaryMedia.has(b)) - Number(primaryMedia.has(a)));
-let mediaBytes = BLOCK;
+let mediaBytes = externalMediaDir !== null ? 0 : BLOCK;
 let omittedMedia = 0;
 let omittedMediaFiles = 0;
+const externalMediaFiles = new Set<string>();
+let externalMediaBytes = 0;
+let externalMediaAllocated = 0;
 for (let i = 0; i < orderedMedia.length; i += 6) {
   const batch = orderedMedia.slice(i, i + 6);
   const downloads = await Promise.all(batch.map(async ([identity, routes]) => ({ identity, ...await fetchMedia(routes) })));
@@ -1041,7 +1062,19 @@ for (let i = 0; i < orderedMedia.length; i += 6) {
       if (mediaFailures.length < 20) mediaFailures.push(`${identity} (${reason})`);
       continue;
     }
-    if (!outputSizes.has(file)) {
+    if (externalMediaDir !== null) {
+      if (!externalMediaFiles.has(file)) {
+        const destination = path.join(externalMediaDir, file);
+        if (path.relative(externalMediaDir, destination).startsWith("..")) {
+          throw new Error(`Unsafe external media path: ${file}`);
+        }
+        await mkdir(path.dirname(destination), { recursive: true });
+        await writeFile(destination, bytes);
+        externalMediaFiles.add(file);
+        externalMediaBytes += bytes.byteLength;
+        externalMediaAllocated += allocatedFileBytes(bytes.byteLength);
+      }
+    } else if (!outputSizes.has(file)) {
       if (!fileReservations.fits(file)) {
         omittedMediaFiles++;
         continue;
@@ -1602,6 +1635,17 @@ await batches([...pages.keys()].sort(), async (route) => {
   $("head").prepend(`<script>${bootInit}</script>`);
   $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script><script type="speculationrules">${speculationRules}</script>`);
   if (mediaBase.href !== site.href) $("head").append($("<meta>").attr({ name: "snapshot-media-root", content: mediaBase.href }));
+  if (route === "") {
+    const verificationTags: Array<[string, string | undefined]> = [
+      ["baidu-site-verification", process.env.BAIDU_SITE_VERIFICATION?.trim()],
+      ["msvalidate.01", process.env.BING_SITE_VERIFICATION?.trim()],
+    ];
+    for (const [name, content] of verificationTags) {
+      if (content && !$(`meta[name="${name}"]`).length) {
+        $("head").append($("<meta>").attr({ name, content }));
+      }
+    }
+  }
   $('link[rel="stylesheet"]').each((_i, el) => {
     const link = $(el);
     if (link.attr("href") === styleHref) link.attr("href", publicUrl(styleHref.slice(1)));
@@ -2066,6 +2110,9 @@ await emit("robots.txt", robotsTxt);
 if (cname !== null) {
   await emit("CNAME", `${cname}\n`);
 }
+if (indexNowKey !== null) {
+  await emit(`${indexNowKey}.txt`, `${indexNowKey}\n`);
+}
 await emit(".nojekyll", "");
 fileReservations.verifyComplete();
 if (mediaFailures.length) {
@@ -2088,6 +2135,7 @@ for (const file of outputSizes.keys()) {
 console.log("Pages budget " + JSON.stringify({
   files: outputSizes.size, bytes: outputBytes, stagedHtmlBytes: stagedBytes, allocated: outputAllocated, directories: outputDirectories.size + 1,
   mediaAllocated: mediaBytes, limits: { files: LIMITS.totalRoutes, allocated: maxSnapshotBytes, mediaAllocated: maxMediaBytes },
+  ...(externalMediaDir !== null ? { externalMedia: { files: externalMediaFiles.size, bytes: externalMediaBytes, allocated: externalMediaAllocated } } : {}),
   fileBudget: { outputFiles, required: LIMITS.totalRoutes - optionalFileSlots, optionalSlots: optionalFileSlots,
     remaining: fileReservations.available, omittedPageAssets, omittedMediaFiles },
   dimensions: Object.fromEntries([...dimensionUsage].map(([key, { files, allocated }]) => [key, { files, allocated, limits: LIMITS.dimensions[key] }])),

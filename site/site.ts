@@ -366,11 +366,19 @@ export const SOURCE_DEFAULTS = {
 
 /**
  * 社区站的信源（填信源 id）：算热度时按发帖的账号计，一个账号算一个独立来源，而不是整个信源只算一个。
- * dev 是 dev.to 的文章流，hn 是 Hacker News 的帖子流。
+ * dev 是 dev.to 的文章流，hn 是 Hacker News 的帖子流，reddit 是 Reddit 子版块 RSS 流。
  */
-export const COMMUNITY_FEEDS: { dev: string[]; hn: string[] } = {
+export const COMMUNITY_FEEDS: { dev: string[]; hn: string[]; reddit: string[] } = {
   dev: [],
   hn: [],
+  reddit: [
+    "rss-reddit-games",
+    "rss-reddit-pcgaming",
+    "rss-reddit-nintendoswitch",
+    "rss-reddit-ps5",
+    "rss-reddit-xboxseriesx",
+    "rss-reddit-steam",
+  ],
 };
 
 /** 各页分享图（/og/pages/*.png）上的文字。主题目录页的那张按主题数自动生成。 */

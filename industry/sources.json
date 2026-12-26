@@ -1460,6 +1460,164 @@
       "tags": ["官方", "PC", "主机", "中文"],
       "site_fulltext": false,
       "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-unreal-engine",
+      "name": "Unreal Engine 官方博客",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.unrealengine.com/rss",
+        "_aihot": { "initialBackfillLimit": 3 }
+      },
+      "tier": "T1_5",
+      "selection_class": "ecosystem",
+      "owner_entity_id": "epic",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["官方", "开发技术", "PC", "主机"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-unity-blog",
+      "name": "Unity 官方博客",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://unity.com/blog/rss",
+        "_aihot": { "initialBackfillLimit": 3 }
+      },
+      "tier": "T1_5",
+      "selection_class": "ecosystem",
+      "owner_entity_id": "unity",
+      "participation_mode": "editorial",
+      "interval_minutes": 120,
+      "tags": ["官方", "开发技术", "PC", "手游"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-godot-blog",
+      "name": "Godot Engine 官方博客",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://godotengine.org/rss.xml",
+        "_aihot": { "initialBackfillLimit": 3 }
+      },
+      "tier": "T1_5",
+      "selection_class": "ecosystem",
+      "owner_entity_id": "godot",
+      "participation_mode": "editorial",
+      "interval_minutes": 180,
+      "tags": ["官方", "开发技术", "独立游戏"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-khronos-news",
+      "name": "Khronos Group 官方动态",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.khronos.org/feeds/news_feed",
+        "_aihot": { "initialBackfillLimit": 3 }
+      },
+      "tier": "T1_5",
+      "selection_class": "ecosystem",
+      "owner_entity_id": "khronos",
+      "participation_mode": "editorial",
+      "interval_minutes": 180,
+      "tags": ["官方", "开发技术", "硬件", "VR"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-reddit-games",
+      "name": "Reddit r/Games",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.reddit.com/r/Games/.rss",
+        "_aihot": { "initialBackfillLimit": 5 }
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": ["社区", "PC", "主机"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-reddit-pcgaming",
+      "name": "Reddit r/pcgaming",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.reddit.com/r/pcgaming/.rss",
+        "_aihot": { "initialBackfillLimit": 5 }
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": ["社区", "PC"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-reddit-nintendoswitch",
+      "name": "Reddit r/NintendoSwitch",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.reddit.com/r/NintendoSwitch/.rss",
+        "_aihot": { "initialBackfillLimit": 5 }
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": ["社区", "任天堂", "主机"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-reddit-ps5",
+      "name": "Reddit r/PS5",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.reddit.com/r/PS5/.rss",
+        "_aihot": { "initialBackfillLimit": 5 }
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": ["社区", "PlayStation", "主机"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-reddit-xboxseriesx",
+      "name": "Reddit r/XboxSeriesX",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.reddit.com/r/XboxSeriesX/.rss",
+        "_aihot": { "initialBackfillLimit": 5 }
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": ["社区", "Xbox", "主机"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-reddit-steam",
+      "name": "Reddit r/Steam",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.reddit.com/r/Steam/.rss",
+        "_aihot": { "initialBackfillLimit": 5 }
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": ["社区", "Steam", "PC"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
     }
   ]
 }

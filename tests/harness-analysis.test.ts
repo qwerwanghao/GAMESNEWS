@@ -2265,3 +2265,174 @@ test("item:137 H2 Module C (weekly/monthly report): Monday 10:00 peak 0 calls + 
   assert.equal(sl?.active, true);
   assert.equal(sl?.reason, "missing_usage");
 });
+
+test("Harness selected push end-to-end: T1 and T1_5 push Feishu card, T2 skips, valve off skips, and hot_signal attaches via lexical similarity", async () => {
+  await getBoss();
+  const { pushSelected } = await import("@gamesnews/backend/notify/selected");
+  const targetKey = `harness-feishu-${T}`;
+  const webhookHits: Array<{ body: string }> = [];
+  const webhook = await stub((_hit, req) => {
+    webhookHits.push({ body: req.body });
+    return { code: 0, msg: "ok" };
+  });
+  const savedValve = config.feishuContentPushEnabled;
+  const savedWebhook = process.env.TEST_HARNESS_FEISHU_WEBHOOK;
+  process.env.TEST_HARNESS_FEISHU_WEBHOOK = `${webhook.url}/hook`;
+  await sql`INSERT INTO notify_targets (key, purpose, kind, enabled, enabled_at, config_ref, note)
+            VALUES (${targetKey}, 'content', 'feishu_webhook', true, now() - interval '1 day', 'TEST_HARNESS_FEISHU_WEBHOOK', 'harness test')`;
+
+  const t15Source = `harness-t15-${T}`;
+  const t2Source = `harness-t2-${T}`;
+  const hotSource = `harness-hot-${T}`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, first_party, next_fetch_at) VALUES
+    (${t15Source}, 'Unreal Engine Blog', 'rss', 'T1_5', 'editorial', false, '2100-01-01'),
+    (${t2Source}, 'Media Outlet', 'rss', 'T2', 'editorial', false, '2100-01-01'),
+    (${hotSource}, 'Reddit r/Games', 'rss', 'T2', 'hot_signal', false, '2100-01-01')
+    ON CONFLICT (id) DO NOTHING`;
+
+  const commitSelected = async (sourceId: string, label: string, opts: { titleZh: string; titleEn: string; summaryZh: string; summaryEn: string; reasonZh: string; score: number }) => {
+    const id = (await upsertMaterial({
+      sourceId,
+      url: `https://example.com/${T}-${label}`,
+      title: opts.titleEn,
+      bodyText: `${opts.summaryEn} ${opts.titleEn}`,
+      bodyStatus: "ok",
+      via: "fetch",
+      publishedAt: new Date(),
+    } as never)).articleId;
+    const args = validArgs(id, 1);
+    const committed = await commitHarnessAnalysis({
+      articleId: id,
+      revision: 1,
+      normalized: {
+        articleId: id,
+        revision: 1,
+        scope: "single",
+        fact: { ...(args.fact as Record<string, unknown>), title: opts.titleZh, titleEn: opts.titleEn } as never,
+        itemType: "game_release",
+        subtype: "新作公布",
+        category: "releases",
+        tags: ["新作公布"],
+        platforms: ["PC"],
+        topics: [],
+        subjects: [],
+        authorRole: "principal",
+        dimensions: { sig: 9, nov: 9, cred: 9, reson: 8, act: 9 },
+        scoreWeights: { version: "v2-selection-score-2026", itemType: "game_release", weights: { sig: 3, nov: 2, cred: 2, reson: 2, act: 1 } },
+        attentionScore: opts.score,
+        titleZh: opts.titleZh,
+        summaryZh: opts.summaryZh,
+        reasonZh: opts.reasonZh,
+        titleEn: opts.titleEn,
+        summaryEn: opts.summaryEn,
+        reasonEn: "Confirmed release.",
+        identityGuard: { outcome: "pass", unsupportedTitleEntityIds: [], unsupportedSummaryEntityIds: [] },
+        warnings: [],
+      },
+      prefilter: { label: "PASS", reason: "ok" },
+      threshold: 60,
+      model: "default",
+      receiptIds: [],
+      reused: false,
+      protocol: "native",
+      repairsUsed: 0,
+      participationMode: "editorial",
+      historical: false,
+    });
+    assert.equal(committed.stale, false);
+    // Wait: before grouping finishes, the article is NOT yet selected and has no notify.selected job.
+    assert.equal((await sql`SELECT 1 FROM pgboss.job WHERE name = 'notify.selected' AND singleton_key = ${`selected:${id}`}`).length, 0);
+    const grouped = await groupArticle(id, { now: () => OFFLINE_CLOCK });
+    assert.ok(grouped.storyId, `${label} should produce a story`);
+    assert.equal((await sql`SELECT 1 FROM pgboss.job WHERE name = 'notify.selected' AND singleton_key = ${`selected:${id}`}`).length, 1);
+    return { id, storyId: grouped.storyId! };
+  };
+
+  try {
+    // 1) Valve OFF -> skipped, zero HTTP requests.
+    config.feishuContentPushEnabled = false;
+    const offItem = await commitSelected(SOURCE, "feishu-off", {
+      titleZh: `星海远征开关测试 ${T}`,
+      titleEn: `Star Voyage Switch Test ${T}`,
+      summaryZh: `星海远征今日开启测试，支持 PC 平台。${T}`,
+      summaryEn: `Star Voyage playtest launches today on PC ${T}.`,
+      reasonZh: "官方确认测试日期。",
+      score: 88,
+    });
+    const offOut = await pushSelected(offItem.id);
+    assert.equal(offOut.status, "skipped");
+    assert.equal(webhookHits.length, 0);
+    const [offDelivery] = await sql<{ status: string; response: string }[]>`
+      SELECT status, response FROM deliveries WHERE target_key = ${targetKey} AND subject_id = ${offItem.id}`;
+    assert.equal(offDelivery?.status, "skipped");
+    assert.match(offDelivery?.response ?? "", /disabled/);
+
+    // 2) Valve ON -> T1 pushes bilingual card fields (titleZh, summaryZh, reasonZh) cleanly.
+    config.feishuContentPushEnabled = true;
+    const t1Item = await commitSelected(SOURCE, "feishu-t1", {
+      titleZh: `空洞骑士丝之歌定档九月 ${T}`,
+      titleEn: `Hollow Knight Silksong launches September 4 on PC ${T}`,
+      summaryZh: `《空洞骑士：丝之歌》将于 9 月 4 日登陆 PC 与主机。${T}`,
+      summaryEn: `Hollow Knight Silksong officially launches September 4 on PC and consoles ${T}.`,
+      reasonZh: "发售日期正式确认。",
+      score: 91,
+    });
+    const t1Out = await pushSelected(t1Item.id);
+    assert.equal(t1Out.status, "pushed");
+    const t1Payload = JSON.parse(webhookHits.at(-1)!.body) as { msg_type: string; card: { schema: string; body: { elements: Array<{ content?: string }> } } };
+    assert.equal(t1Payload.msg_type, "interactive");
+    assert.equal(t1Payload.card.schema, "2.0");
+    const cardText = t1Payload.card.body.elements.map((e) => e.content ?? "").join("\n");
+    assert.match(cardText, new RegExp(`空洞骑士丝之歌定档九月 ${T}`));
+    assert.match(cardText, new RegExp(`登陆 PC 与主机`));
+    assert.match(cardText, /推荐理由/);
+    assert.match(cardText, /发售日期正式确认/);
+
+    // 3) T1_5 also pushes.
+    const t15Item = await commitSelected(t15Source, "feishu-t15", {
+      titleZh: `虚幻引擎发布新版本工具 ${T}`,
+      titleEn: `Unreal Engine ships new rendering release ${T}`,
+      summaryZh: `虚幻引擎公布全新渲染与跨平台工具更新。${T}`,
+      summaryEn: `Unreal Engine announced new rendering and cross-platform tools ${T}.`,
+      reasonZh: "准官方引擎里程碑更新。",
+      score: 85,
+    });
+    const t15Out = await pushSelected(t15Item.id);
+    assert.equal(t15Out.status, "pushed");
+
+    // 4) T2 never pushes even when selected.
+    const t2Item = await commitSelected(t2Source, "feishu-t2", {
+      titleZh: `媒体报道示例 ${T}`,
+      titleEn: `Media outlet story example ${T}`,
+      summaryZh: `媒体转述了独立游戏展会的最新消息。${T}`,
+      summaryEn: `Media outlet covered an indie showcase update ${T}.`,
+      reasonZh: "媒体报道。",
+      score: 90,
+    });
+    const hitsBeforeT2 = webhookHits.length;
+    const t2Out = await pushSelected(t2Item.id);
+    assert.deepEqual(t2Out, { status: "skipped", reason: "not a first-party source" });
+    assert.equal(webhookHits.length, hitsBeforeT2);
+
+    // 5) hot_signal Reddit post attaches to the T1 story via English lexical similarity under harness mode.
+    const hotId = (await upsertMaterial({
+      sourceId: hotSource,
+      url: `https://www.reddit.com/r/Games/comments/${T}/silksong/`,
+      title: `Hollow Knight Silksong launches September 4 on PC ${T}`,
+      author: "/u/IndieFan",
+      bodyText: `Discussion thread for Hollow Knight Silksong launching September 4 on PC and consoles ${T}.`,
+      bodyStatus: "ok",
+      via: "fetch",
+      publishedAt: new Date(),
+    } as never)).articleId;
+    const hotGrouped = await groupArticle(hotId, { signalOnly: true, now: () => OFFLINE_CLOCK });
+    assert.equal(hotGrouped.verdict, "signal");
+    assert.equal(hotGrouped.storyId, t1Item.storyId);
+  } finally {
+    config.feishuContentPushEnabled = savedValve;
+    if (savedWebhook === undefined) delete process.env.TEST_HARNESS_FEISHU_WEBHOOK;
+    else process.env.TEST_HARNESS_FEISHU_WEBHOOK = savedWebhook;
+    await sql`UPDATE notify_targets SET enabled = false WHERE key = ${targetKey}`;
+    await webhook.close();
+  }
+});

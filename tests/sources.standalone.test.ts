@@ -16,6 +16,7 @@ import { extractFromUrl, pageRules } from "@gamesnews/backend/content/extract";
 import { sanitizeBody, trimTrailingChrome } from "@gamesnews/backend/content/sanitize";
 import { unsupportedConfig } from "@gamesnews/backend/sources/config-keys";
 import { SELECTION } from "@gamesnews/industry/selection";
+import { COMMUNITY_FEEDS } from "@gamesnews/site";
 import { CATEGORIES, isRedundantCardTag, SUBTYPE_TAGS, SUBTYPE_TO_CATEGORY, TAG_LABELS_EN, TAG_SYNONYMS } from "@gamesnews/industry/taxonomy";
 import { normalizeTags, resolveTaxonomy } from "@gamesnews/backend/editorial/vocabulary";
 import { isRelease } from "../packages/backend/src/editorial/vocabulary.ts";
@@ -308,11 +309,38 @@ test("a source's language is an Accept-Language value, refused by kinds that rea
 
 test("industry/sources.json uses only supported configs and platform rules cover Apple Store and VR without false positives", () => {
   const { sources } = JSON.parse(readFileSync(path.join(REPO_ROOT, "industry/sources.json"), "utf8")) as {
-    sources: Array<{ id: string; kind: "rss" | "web_list" | "json_list" | "x_search" | "mp_account" | "external"; selection_class?: string | null; config: Record<string, unknown> }>;
+    sources: Array<{ id: string; kind: "rss" | "web_list" | "json_list" | "x_search" | "mp_account" | "external"; tier?: string; participation_mode?: string; interval_minutes?: number; selection_class?: string | null; config: Record<string, unknown> }>;
   };
+  assert.equal(new Set(sources.map((s) => s.id)).size, sources.length, "industry/sources.json IDs must be unique");
   for (const s of sources) {
     assert.deepEqual(unsupportedConfig(s.kind, s.config), [], s.id);
     if (s.selection_class != null) assert.ok(Object.hasOwn(SELECTION.classes, s.selection_class), `${s.id} selection_class ${s.selection_class}`);
+  }
+  const expectedReddit = [
+    "rss-reddit-games",
+    "rss-reddit-pcgaming",
+    "rss-reddit-nintendoswitch",
+    "rss-reddit-ps5",
+    "rss-reddit-xboxseriesx",
+    "rss-reddit-steam",
+  ];
+  assert.deepEqual(COMMUNITY_FEEDS.reddit, expectedReddit);
+  for (const redditId of expectedReddit) {
+    const entry = sources.find((s) => s.id === redditId);
+    assert.ok(entry, `missing ${redditId}`);
+    assert.equal(entry.kind, "rss");
+    assert.equal(entry.tier, "T2");
+    assert.equal(entry.participation_mode, "hot_signal");
+    assert.equal(entry.interval_minutes, 60);
+    assert.match(String(entry.config.feedUrl), /^https:\/\/www\.reddit\.com\/r\/[A-Za-z0-9_]+\/\.rss$/);
+  }
+  for (const t15Id of ["rss-unreal-engine", "rss-unity-blog", "rss-godot-blog", "rss-khronos-news"]) {
+    const entry = sources.find((s) => s.id === t15Id);
+    assert.ok(entry, `missing ${t15Id}`);
+    assert.equal(entry.kind, "rss");
+    assert.equal(entry.tier, "T1_5");
+    assert.equal(entry.participation_mode, "editorial");
+    assert.equal(entry.selection_class, "ecosystem");
   }
   for (const requiredId of [
     "rss-uploadvr", "rss-roadtovr", "rss-steamvr",
