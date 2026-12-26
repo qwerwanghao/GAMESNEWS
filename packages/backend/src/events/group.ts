@@ -987,18 +987,37 @@ async function groupSignalRules(a: ArticleRow, source: { id: string; signal_grou
     const target = referenced[0]!;
     return write({ factId: target.fact_id, storyId: target.story_id }, "signal-native", [{ id: target.fact_id, score: 1, relation: "SAME_STORY", confidence: 1 }]);
   }
-  const rows = await sql<{ fact_id: number; story_id: number; title: string; summary: string | null }[]>`
-    SELECT DISTINCT ON (fa.fact_id) fa.fact_id, f.story_id, coalesce(p.title, an.title_zh, b.title) AS title, coalesce(p.summary, an.summary_zh, '') AS summary
+  const rows = await sql<{ fact_id: number; story_id: number; title: string; summary: string | null; title_en: string | null; summary_en: string | null; orig_title: string }[]>`
+    SELECT DISTINCT ON (fa.fact_id) fa.fact_id, f.story_id,
+           coalesce(p.title, an.title_zh, b.title) AS title,
+           coalesce(p.summary, an.summary_zh, '') AS summary,
+           coalesce(p.title_en, an.title_en) AS title_en,
+           coalesce(p.summary_en, an.summary_en, '') AS summary_en,
+           b.title AS orig_title
     FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id JOIN stories st ON st.id = f.story_id AND st.merged_into IS NULL
     JOIN articles b ON b.id = fa.article_id
     LEFT JOIN publications p ON p.article_id = b.id
-    LEFT JOIN LATERAL (SELECT title_zh, summary_zh FROM analyses x WHERE x.article_id = b.id ORDER BY input_revision DESC, id DESC LIMIT 1) an ON true
+    LEFT JOIN LATERAL (SELECT title_zh, summary_zh, title_en, summary_en FROM analyses x WHERE x.article_id = b.id ORDER BY input_revision DESC, id DESC LIMIT 1) an ON true
     WHERE fa.role IN ('primary', 'report') AND ${groupingEvidenceCondition(sql`b.id`)} AND b.discovered_at > now() - make_interval(days => ${RECALL_DAYS}) AND b.id <> ${a.id}
     ORDER BY fa.fact_id, (fa.role = 'primary') DESC, coalesce(p.timeline_at, b.discovered_at) DESC`;
+  const harnessMode = usesHarnessPipeline();
+  const postText = signalText(a);
   let best: { row: (typeof rows)[number]; score: number } | null = null;
   for (const row of rows) {
-    const score = ruleTextSimilarity({ title: a.title, summary: a.body_text?.slice(0, 300) ?? null }, { title: row.title, summary: row.summary });
-    if (score >= SIGNAL_RULE_MIN_SIM && (!best || score > best.score)) best = { row, score };
+    const ruleScore = Math.max(
+      ruleTextSimilarity({ title: a.title, summary: a.body_text?.slice(0, 300) ?? null }, { title: row.title, summary: row.summary }),
+      row.title_en ? ruleTextSimilarity({ title: a.title, summary: a.body_text?.slice(0, 300) ?? null }, { title: row.title_en, summary: row.summary_en }) : 0,
+    );
+    let score = ruleScore >= SIGNAL_RULE_MIN_SIM ? ruleScore : 0;
+    if (harnessMode && score === 0) {
+      const lexScore = Math.max(
+        lexicalSimilarity(postText, reportText(row.title, row.summary)),
+        row.title_en ? lexicalSimilarity(postText, reportText(row.title_en, row.summary_en)) : 0,
+        row.orig_title ? lexicalSimilarity(postText, reportText(row.orig_title, null)) : 0,
+      );
+      if (lexScore >= SIGNAL_MIN_COSINE) score = lexScore;
+    }
+    if (score > 0 && (!best || score > best.score)) best = { row, score };
   }
   if (!best) return write(null, "signal-unmatched", []);
   const target = { factId: Number(best.row.fact_id), storyId: Number(best.row.story_id) };

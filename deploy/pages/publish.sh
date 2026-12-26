@@ -176,16 +176,43 @@ require_space "$scratch" "$((site_limit + old_kib + 128 * mib))" before-export
 runtime_args=(
   --rm --read-only --cap-drop ALL --security-opt no-new-privileges
   --env MEDIA_BASE_URL
+  --env INDEXNOW_KEY
+  --env BAIDU_SITE_VERIFICATION
+  --env BING_SITE_VERIFICATION
   --network gamesnews_default --user "$(id -u):$(id -g)" --workdir /app
   --mount "type=bind,source=$scratch/site,target=/snapshot"
   --mount "type=bind,source=$checkout,target=/previous,readonly"
 )
 export_args=(--source http://web:3000 --url "$GAMESNEWS_PAGES_URL" --output /snapshot --previous /previous)
+external_media=0
+if [[ -n "${MEDIA_BASE_URL:-}" && -n "${PAGES_MEDIA_STORE_BUCKET:-}" ]]; then
+  external_media=1
+  mkdir "$scratch/external-media"
+  install -d -m 700 "$state_dir/media-sync"
+  runtime_args+=(--mount "type=bind,source=$scratch/external-media,target=/external-media")
+  export_args+=(--external-media-dir /external-media)
+fi
 if [[ -n "$expected_cname" ]]; then
   export_args+=(--cname "$expected_cname")
 fi
 docker run "${runtime_args[@]}" gamesnews-app node scripts/export-pages.ts "${export_args[@]}"
 test -s "$scratch/site/index.html"
+if (( external_media == 1 )); then
+  sync_args=(
+    --rm --read-only --cap-drop ALL --security-opt no-new-privileges
+    --env PAGES_MEDIA_STORE_SECRET_ID
+    --env PAGES_MEDIA_STORE_SECRET_KEY
+    --env PAGES_MEDIA_STORE_BUCKET
+    --env PAGES_MEDIA_STORE_REGION
+    --env PAGES_MEDIA_STORE_DOMAIN
+    --env PAGES_MEDIA_STORE_PATH_STYLE
+    --env PAGES_MEDIA_STORE_PREFIX
+    --user "$(id -u):$(id -g)" --workdir /app
+    --mount "type=bind,source=$scratch/external-media,target=/external-media,readonly"
+    --mount "type=bind,source=$state_dir/media-sync,target=/media-state"
+  )
+  docker run "${sync_args[@]}" gamesnews-app node scripts/pages-media-sync.ts --dir /external-media --manifest /media-state/manifest.json
+fi
 cp "$project/deploy/pages/output-README.md" "$scratch/site/README.md"
 verify_cname_invariant 1
 

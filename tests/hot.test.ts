@@ -196,3 +196,20 @@ test("an hour taken again updates the cohort after a source changes role", async
   assert.ok(rows.length > 0);
   assert.ok(rows.every(r => r.participants === 1 && r.cohort === 0));
 });
+
+test("Reddit community feed authors count as distinct case-insensitive participants and reject malformed handles", async () => {
+  const s = await story();
+  const redditId = "rss-reddit-games";
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, created_at, next_fetch_at)
+            VALUES (${redditId}, 'Reddit r/Games', 'rss', 'T2', 'hot_signal', '2099-01-01', '2100-01-01')
+            ON CONFLICT (id) DO NOTHING`;
+  await signal(s, redditId, 1, { author: "/u/Alice_1", role: null, kind: "signal" });
+  await signal(s, redditId, 1, { author: "u/alice_1", role: null, kind: "signal" });
+  await signal(s, redditId, 1, { author: "Bob-2", role: null, kind: "signal" });
+  await signal(s, redditId, 1, { author: "/u/bad user!", role: null, kind: "signal" });
+  await signal(s, redditId, 1, { author: "", role: null, kind: "signal" });
+  const r = await rowOf(s);
+  // alice_1 (deduped across /u/ and u/ and case), bob-2, and unresolved:rss-reddit-games (both malformed/empty share one bucket).
+  assert.equal(Number(r?.participants), 3);
+  assert.equal(Number(r?.signal_participants), 3);
+});

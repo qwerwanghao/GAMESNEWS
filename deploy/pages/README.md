@@ -38,11 +38,31 @@ GAMESNEWS_PAGES_KEY=/absolute/path/to/pages-deploy-key
 GAMESNEWS_PAGES_KNOWN_HOSTS=/absolute/path/to/github-known-hosts
 GAMESNEWS_PAGES_AUTHOR_EMAIL=verified-github-commit-address
 # MEDIA_BASE_URL=https://media.example.com/gamesnews/
+# 可选：IndexNow 验证密钥（32 位小写十六进制）；配置后导出根目录 <key>.txt。
+# INDEXNOW_KEY=
+# 可选：站长验证 meta 标签（仅写入首页 / 与 /zh/，不会覆盖站点代码或 SSR 已输出的同名标签）。
+# BAIDU_SITE_VERIFICATION=
+# BING_SITE_VERIFICATION=
+# 可选：外部对象存储媒体同步（同时设置 MEDIA_BASE_URL 与 PAGES_MEDIA_STORE_BUCKET 时启用，媒体不再写入 Pages 仓库）。
+# PAGES_MEDIA_STORE_SECRET_ID=
+# PAGES_MEDIA_STORE_SECRET_KEY=
+# PAGES_MEDIA_STORE_BUCKET=
+# PAGES_MEDIA_STORE_REGION=
+# PAGES_MEDIA_STORE_DOMAIN=
+# PAGES_MEDIA_STORE_PATH_STYLE=false
+# PAGES_MEDIA_STORE_PREFIX=gamesnews
 # 可选：发布前查询仓库体积的 GitHub API 令牌（只读即可，认证后配额 5000/h；不设时匿名查询 60/h）。
 # GITHUB_TOKEN=
 ```
 
-配置 `MEDIA_BASE_URL` 时，`media/` 文件仍会写入快照。启用前须将同名文件同步到该 HTTPS 根路径并验证存量哈希文件的保留期。
+仅配置 `MEDIA_BASE_URL` 而未配置 `PAGES_MEDIA_STORE_BUCKET` 时，`media/` 文件仍会写入快照；启用前须将同名文件同步到该 HTTPS 根路径并验证存量哈希文件的保留期。
+
+同时配置 `MEDIA_BASE_URL` 与 `PAGES_MEDIA_STORE_BUCKET` 时，发布器会向导出器传入 `--external-media-dir /external-media`（媒体不再占用快照 `media/` 与 160 MiB 媒体预算，所有 HTML/JSON/RSS 图片地址仍重写为 `${MEDIA_BASE_URL}media/<sha256>.<ext>`），并在暂存和推送 GitHub Pages 前调用 `scripts/pages-media-sync.ts` 做增量哈希同步（兼容 Cloudflare R2、腾讯云 COS、阿里云 OSS、AWS S3 与 MinIO）：
+
+- 本地 manifest 保存在 `~/.local/state/gamesnews/pages-media-manifest.json`（容器发布器挂载 `~/.local/state/gamesnews/media-sync/manifest.json`）；已记录相同 SHA-256 的文件直接跳过。
+- 未知文件先发 `HEAD`（`200` 跳过并写入 manifest，`404` 再以准确的 `Content-Type` 与 `Cache-Control: public, max-age=31536000, immutable` 执行 `PUT`）。
+- 任意 `HEAD`（非 `200`/`404`）、`PUT`（非 2xx）或网络错误均立即非零退出，并在推送 GitHub Pages 前中止本轮发布。
+- R2 / MinIO 通常设 `PAGES_MEDIA_STORE_PATH_STYLE=true` 并填写 `PAGES_MEDIA_STORE_DOMAIN`（如 `<account>.r2.cloudflarestorage.com` 或 `http://127.0.0.1:9000`）；COS / OSS 填写对应虚拟主机端点或自定义域名。
 
 站点采用 Docker Compose 启动。发布配置假定服务部署在 `~/apps/gamesnews`，网络为 `gamesnews_default`，构建镜像为 `gamesnews-app`。导出器读取该镜像中正在运行的站点页面和编译样式，因此更新原站后需先重新构建并启动镜像。路径不同时，相应调整 service 文件。
 

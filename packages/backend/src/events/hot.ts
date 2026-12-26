@@ -111,6 +111,7 @@ const participantKeySql = () => sql`
   CASE
     WHEN s.id = ANY(${COMMUNITY_FEEDS.dev}::text[]) THEN coalesce('dev:account:' || lower(substring(a.url from '^https://dev\.to/([A-Za-z0-9_-]{1,64})/[^/?#]+/?$')), 'unresolved:' || s.id)
     WHEN s.id = ANY(${COMMUNITY_FEEDS.hn}::text[]) THEN coalesce('hn:account:' || substring(a.author from '^[A-Za-z0-9_-]{1,64}$'), 'unresolved:' || s.id)
+    WHEN s.id = ANY(${COMMUNITY_FEEDS.reddit}::text[]) THEN coalesce('reddit:account:' || lower(substring(a.author from '^(?:/?u/)?([A-Za-z0-9_-]{1,64})$')), 'unresolved:' || s.id)
     WHEN s.signal_group_id IS NOT NULL THEN 'group:' || s.signal_group_id
     WHEN s.owner_entity_id IS NOT NULL THEN 'owner:' || s.owner_entity_id
     ELSE 'source:' || s.id
