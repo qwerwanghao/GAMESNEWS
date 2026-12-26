@@ -106,7 +106,7 @@ process.env.GAMESNEWS_PIPELINE_ENGINE ??= "model";
 // local stub by the test that needs it). A step the site leaves on the `default` model gets its
 // preset here; tests/default-model.test.ts covers the default.
 const STEP_MODELS: Record<string, [env: string, model: string]> = {
-  harness: ["HARNESS_MODEL", "deepseek-flash"], merged: ["MERGED_MODEL", "deepseek-flash"], prefilter: ["PREFILTER_MODEL", "qwen3.7-flash"], score: ["SCORE_MODEL", "glm-5.3-flash-selection"], understand: ["UNDERSTAND_MODEL", "glm-5.3-flash"],
+  harness: ["HARNESS_MODEL", "deepseek-flash"], prefilter: ["PREFILTER_MODEL", "qwen3.7-flash"], score: ["SCORE_MODEL", "glm-5.3-flash-selection"], understand: ["UNDERSTAND_MODEL", "glm-5.3-flash"],
   summarize: ["SUMMARIZE_MODEL", "deepseek-flash"], structure: ["STRUCTURE_MODEL", "qwen3.8-flash"], group: ["GROUP_MODEL", "deepseek-flash"],
   groupReview: ["GROUP_REVIEW_MODEL", "mimo-v2.6-flash"], digest: ["DIGEST_MODEL", "deepseek-flash"], report: ["REPORT_MODEL", "deepseek-flash"],
   wording: ["WORDING_MODEL", "deepseek-flash"],

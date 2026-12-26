@@ -220,36 +220,49 @@ const waits: Record<string, (attempt: () => Promise<unknown>) => Promise<void>> 
 
 // A discussion post's grouping job outlives a long wait no better than a report's: once its queue
 // retries are spent, only the repair sweep queues it again.
-for (const [cause, during] of Object.entries(waits)) for (const material of ["report", "discussion post"] as const) {
-  test(`${cause} leaves a ${material}'s grouping pending and the repair sweep resumes it`, async () => {
-    const signalOnly = material === "discussion post";
-    const suffix = `${cause}-${material}`.replaceAll(" ", "-");
-    // The model engine short-circuits discussion posts without embeddings; hybrid calls the signal judge.
-    const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
-    if (signalOnly) process.env.GAMESNEWS_PIPELINE_ENGINE = "hybrid";
-    try {
-      const id = signalOnly ? await post(suffix) : await report(suffix);
-      await during(() => groupArticle(id, { signalOnly }));
-      assert.equal((await sql`SELECT grouping_status FROM articles WHERE id=${id}`)[0]!.grouping_status, "pending");
-      await sql`UPDATE articles SET created_at=now()-interval '5 minutes' WHERE id=${id}`;
-      assert.equal((await sweepUngrouped()).enqueued, 1);
-      assert.equal((await sweepUngrouped()).enqueued, 0);
-      const [queued] = await sql<{ priority: number }[]>`SELECT priority FROM pgboss.job WHERE name=${QUEUES.group} AND data->>'articleId'=${id} AND state='created'`;
-      assert.equal(queued!.priority, signalOnly ? -1 : 0, "queued again in its first place");
-      const boss = await getBoss();
-      await queuedMinuteAgo();
-      const jobs = await boss.fetch(QUEUES.group);
-      assert.deepEqual(jobs.map(job => job.data), [signalOnly ? { articleId: id, signalOnly } : { articleId: id }]);
-      const { verdict } = await groupArticle(id, { signalOnly });
-      if (!signalOnly) assert.equal(verdict, "same-fact");
-      await boss.complete(QUEUES.group, jobs[0]!.id);
-      assert.equal((await sql`SELECT grouping_status FROM articles WHERE id=${id}`)[0]!.grouping_status, "complete");
-    } finally {
-      if (previous === undefined) delete process.env.GAMESNEWS_PIPELINE_ENGINE;
-      else process.env.GAMESNEWS_PIPELINE_ENGINE = previous;
-    }
+for (const [cause, during] of Object.entries(waits)) {
+  test(`${cause} leaves a report's grouping pending and the repair sweep resumes it`, async () => {
+    const id = await report(`${cause}-report`.replaceAll(" ", "-"));
+    await during(() => groupArticle(id));
+    assert.equal((await sql`SELECT grouping_status FROM articles WHERE id=${id}`)[0]!.grouping_status, "pending");
+    await sql`UPDATE articles SET created_at=now()-interval '5 minutes' WHERE id=${id}`;
+    assert.equal((await sweepUngrouped()).enqueued, 1);
+    assert.equal((await sweepUngrouped()).enqueued, 0);
+    const [queued] = await sql<{ priority: number }[]>`SELECT priority FROM pgboss.job WHERE name=${QUEUES.group} AND data->>'articleId'=${id} AND state='created'`;
+    assert.equal(queued!.priority, 0, "queued again in its first place");
+    const boss = await getBoss();
+    await queuedMinuteAgo();
+    const jobs = await boss.fetch(QUEUES.group);
+    assert.deepEqual(jobs.map(job => job.data), [{ articleId: id }]);
+    const { verdict } = await groupArticle(id);
+    assert.equal(verdict, "same-fact");
+    await boss.complete(QUEUES.group, jobs[0]!.id);
+    assert.equal((await sql`SELECT grouping_status FROM articles WHERE id=${id}`)[0]!.grouping_status, "complete");
   });
 }
+
+test("a pending discussion post is resumed by the repair sweep in its signal priority slot", async () => {
+  const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
+  process.env.GAMESNEWS_PIPELINE_ENGINE = "rules";
+  try {
+    const id = await post("sweep-pending-post");
+    await sql`UPDATE articles SET grouping_status='pending', created_at=now()-interval '5 minutes' WHERE id=${id}`;
+    assert.equal((await sweepUngrouped()).enqueued, 1);
+    assert.equal((await sweepUngrouped()).enqueued, 0);
+    const [queued] = await sql<{ priority: number }[]>`SELECT priority FROM pgboss.job WHERE name=${QUEUES.group} AND data->>'articleId'=${id} AND state='created'`;
+    assert.equal(queued!.priority, -1, "queued again behind editorial reports");
+    const boss = await getBoss();
+    await queuedMinuteAgo();
+    const jobs = await boss.fetch(QUEUES.group);
+    assert.deepEqual(jobs.map(job => job.data), [{ articleId: id, signalOnly: true }]);
+    await groupArticle(id, { signalOnly: true });
+    await boss.complete(QUEUES.group, jobs[0]!.id);
+    assert.equal((await sql`SELECT grouping_status FROM articles WHERE id=${id}`)[0]!.grouping_status, "complete");
+  } finally {
+    if (previous === undefined) delete process.env.GAMESNEWS_PIPELINE_ENGINE;
+    else process.env.GAMESNEWS_PIPELINE_ENGINE = previous;
+  }
+});
 
 // Failure mode: the sweep founds work for posts the pipeline never groups (history adds no heat).
 test("the repair sweep leaves discussion posts that are history", async () => {

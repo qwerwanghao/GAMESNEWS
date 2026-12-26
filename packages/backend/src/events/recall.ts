@@ -9,7 +9,6 @@
 import { sql } from "../db.ts";
 import { beijingDate } from "@gamesnews/contracts/time";
 import { GROUP_BODY_CHARS, lexicalSimilarity, reportText, signalText, type CandidateView, type ReportView, type ReadingContext } from "./relate.ts";
-import { usesHybridPipeline } from "../editorial/engine.ts";
 import { groupingEvidenceCondition, ownFactEvidenceCondition, seatedCondition, selectedCondition } from "../publication/scope.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity, type RepresentativeRow } from "../publication/representative.ts";
 
@@ -117,18 +116,17 @@ async function postTexts(ids: string[]): Promise<Map<string, string>> {
 const LEXICAL_MIN = 0.25;
 
 /**
- * Both identity candidates and reading context use the lexical fallback (no paid embedding path).
- * The old model engine keeps its fixed lexical bar (LEXICAL_MIN, ignoring cosine thresholds); hybrid
- * applies its own caller thresholds on the lexical scale. Rules grouping does not use this recall.
+ * Both identity candidates and reading context use the lexical fallback (no paid embedding path),
+ * keeping its fixed lexical bar (LEXICAL_MIN, ignoring cosine thresholds). Rules grouping does not
+ * use this recall.
  */
-async function similarReports(_queryId: string, queryText: string, pool: Array<{ article_id: string; revision?: number }>, minScore: number,
+async function similarReports(_queryId: string, queryText: string, pool: Array<{ article_id: string; revision?: number }>, _minScore: number,
   texts: (ids: string[]) => Promise<Map<string, string>> = reportTexts): Promise<Map<string, number>> {
   const scores = new Map<string, number>();
   if (!pool.length) return scores;
-  const threshold = usesHybridPipeline() ? Math.max(LEXICAL_MIN, minScore) : LEXICAL_MIN;
   for (const [id, text] of await texts([...new Set(pool.map((r) => r.article_id))])) {
     const s = lexicalSimilarity(queryText, text);
-    if (s >= threshold) scores.set(id, s);
+    if (s >= LEXICAL_MIN) scores.set(id, s);
   }
   return scores;
 }

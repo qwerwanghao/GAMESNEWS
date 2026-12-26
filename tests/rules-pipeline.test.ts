@@ -13,7 +13,7 @@ import { composeStoryDigest, multiReportDigest } from "@gamesnews/backend/events
 import { ruleTextSimilarity, symmetricBigramSimilarity } from "@gamesnews/backend/events/relate";
 import { loadStoryDetail } from "@gamesnews/backend/publication/stories";
 import { loadItemDetail } from "@gamesnews/backend/publication/detail";
-import { pipelineEngine, usesHybridPipeline, usesModelPipeline } from "@gamesnews/backend/editorial/engine";
+import { pipelineEngine, usesHarnessPipeline, usesModelPipeline } from "@gamesnews/backend/editorial/engine";
 import { stopBoss } from "@gamesnews/backend/jobs/queue";
 import type { DigestReport } from "@gamesnews/backend/publication/story-evidence";
 import { analysisStep } from "./analysis-steps.ts";
@@ -67,33 +67,36 @@ const row = async (id: string) =>
     SELECT origin, model, relevance, selected, score, title_zh, summary_zh, title_en, summary_en, category, tags, subjects, reason_zh, receipt_ids, output
     FROM analyses WHERE article_id = ${id} ORDER BY id DESC LIMIT 1`)[0]!;
 
-test("rules: the production default is rules even without an environment override", () => {
+test("rules: the production default is harness even without an environment override", () => {
   const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
   delete process.env.GAMESNEWS_PIPELINE_ENGINE;
   try {
-    assert.equal(pipelineEngine(), "rules");
+    assert.equal(pipelineEngine(), "harness");
+    assert.equal(usesHarnessPipeline(), true);
   } finally {
     process.env.GAMESNEWS_PIPELINE_ENGINE = previous;
   }
 });
 
-test("rules: engine switch is passed into backend containers and toggles rules/model", () => {
+test("rules: engine switch is passed into backend containers and toggles harness/rules/model", () => {
   const compose = readFileSync(new URL("../docker-compose.yml", import.meta.url), "utf8");
   assert.match(compose, /environment: &backend-env[\s\S]*?^\s+GAMESNEWS_PIPELINE_ENGINE:/m, "compose backend-env whitelist includes the rollback switch");
   const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
   try {
     process.env.GAMESNEWS_PIPELINE_ENGINE = "model";
     assert.equal(usesModelPipeline(), true);
-    assert.equal(usesHybridPipeline(), false);
-    process.env.GAMESNEWS_PIPELINE_ENGINE = "hybrid";
-    assert.equal(pipelineEngine(), "hybrid");
-    assert.equal(usesHybridPipeline(), true);
-    assert.equal(usesModelPipeline(), false);
+    assert.equal(usesHarnessPipeline(), false);
     process.env.GAMESNEWS_PIPELINE_ENGINE = "rules";
-    assert.equal(usesModelPipeline(), false);
-    assert.equal(usesHybridPipeline(), false);
-    delete process.env.GAMESNEWS_PIPELINE_ENGINE;
     assert.equal(pipelineEngine(), "rules");
+    assert.equal(usesModelPipeline(), false);
+    assert.equal(usesHarnessPipeline(), false);
+    process.env.GAMESNEWS_PIPELINE_ENGINE = "harness";
+    assert.equal(pipelineEngine(), "harness");
+    assert.equal(usesHarnessPipeline(), true);
+    process.env.GAMESNEWS_PIPELINE_ENGINE = "unknown";
+    assert.equal(pipelineEngine(), "harness");
+    delete process.env.GAMESNEWS_PIPELINE_ENGINE;
+    assert.equal(pipelineEngine(), "harness");
   } finally {
     if (previous === undefined) delete process.env.GAMESNEWS_PIPELINE_ENGINE;
     else process.env.GAMESNEWS_PIPELINE_ENGINE = previous;

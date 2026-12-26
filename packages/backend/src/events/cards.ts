@@ -13,8 +13,8 @@ import { completeReceipt } from "../providers/receipts.ts";
 import { republishTx } from "../publication/publish.ts";
 import { echoesOfIndependent, independentOfEcho, independentSelectedSources, isIndependentSelectedSource } from "../publication/rules.ts";
 import { foldableSelectionCondition, seatedCondition } from "../publication/scope.ts";
-import { CARD_DAYS, recallCards, type CardRow } from "./recall.ts";
-import { CARD_RULE_MIN_SIM, PAIR_SYSTEM, PairSchema, RELATE_PROMPT_VERSION, STORY_REVIEW_MIN_CONFIDENCE, TIE_MIN_CONFIDENCE, cardSimilarity, pairUser, reportText, type ReportView } from "./relate.ts";
+import { recallCards, type CardRow } from "./recall.ts";
+import { PAIR_SYSTEM, PairSchema, RELATE_PROMPT_VERSION, STORY_REVIEW_MIN_CONFIDENCE, TIE_MIN_CONFIDENCE, pairUser, reportText, type ReportView } from "./relate.ts";
 
 /** Below this, two reports of one piece of news are rare and analyses of one filing common. */
 const CARD_MIN_COSINE = 0.78;
@@ -114,55 +114,6 @@ export async function echoesOnCard(reader: Reader): Promise<CardRow[]> {
   const echoes: CardRow[] = [];
   for (const card of await recall(reader, null, { only })) if (await sameNews(reader, card)) echoes.push(card);
   return echoes;
-}
-
-/**
- * Hybrid card dedupe without model calls: the same seated-card pool as recallCards, scored with
- * bilingual ruleTextSimilarity (max of zh and en) at CARD_RULE_MIN_SIM.
- */
-async function ruleCards(reader: Reader, ownFact: number | null, sources: { skip?: string[]; only?: string[] }): Promise<CardRow[]> {
-  return sql<CardRow[]>`
-    SELECT p.article_id, p.revision, p.source_id, p.fact_id, f.story_id, p.title, p.title_en, p.summary, p.summary_en,
-      s.name AS source, (s.tier = 'T1') AS "firstParty", p.published_at AS at, a.publication_time AS "publicationTime"
-    FROM publications p JOIN articles a ON a.id = p.article_id JOIN sources s ON s.id = p.source_id LEFT JOIN facts f ON f.id = p.fact_id
-    WHERE ${seatedCondition(new Date())} AND p.article_id <> ${reader.articleId}
-      AND p.timeline_at BETWEEN ${new Date(reader.at.getTime() - CARD_DAYS * 86_400_000)} AND ${new Date(reader.at.getTime() + CARD_DAYS * 86_400_000)}
-      AND (${ownFact}::bigint IS NULL OR p.fact_id IS DISTINCT FROM ${ownFact}::bigint)
-      ${sources.skip?.length ? sql`AND NOT p.source_id = ANY(${sources.skip})` : sql``}
-      ${sources.only ? sql`AND p.source_id = ANY(${sources.only})` : sql``}
-    ORDER BY p.timeline_at DESC, p.article_id LIMIT 300`;
-}
-
-const bilingualCardScore = (reader: Reader, card: CardRow) => cardSimilarity(
-  { title: reader.view.title, summary: reader.view.summary, titleEn: reader.titleEn, summaryEn: reader.summaryEn },
-  { title: card.title, summary: card.summary, titleEn: card.title_en ?? null, summaryEn: card.summary_en ?? null },
-);
-
-async function firstRuleSame(reader: Reader, ownFact: number | null, sources: { skip?: string[]; only?: string[] }): Promise<CardRow | null> {
-  let best: { card: CardRow; score: number } | null = null;
-  for (const card of await ruleCards(reader, ownFact, sources)) {
-    const score = bilingualCardScore(reader, card);
-    if (score < CARD_RULE_MIN_SIM) continue;
-    if (!best || score > best.score) best = { card, score };
-  }
-  return best ? { ...best.card, score: best.score } : null;
-}
-
-export async function seenOnCardRule(reader: Reader, ownFact: number | null): Promise<CardRow | null> {
-  return firstRuleSame(reader, ownFact, { skip: independentSelectedSources() });
-}
-
-export async function ownArticleOnCardRule(reader: Reader): Promise<CardRow | null> {
-  const article = independentOfEcho(reader.sourceId);
-  return article ? firstRuleSame(reader, null, { only: [article] }) : null;
-}
-
-export async function echoesOnCardRule(reader: Reader): Promise<CardRow[]> {
-  const only = echoesOfIndependent(reader.sourceId);
-  if (!only.length) return [];
-  return (await ruleCards(reader, null, { only }))
-    .map((card) => ({ ...card, score: bilingualCardScore(reader, card) }))
-    .filter((card) => card.score >= CARD_RULE_MIN_SIM);
 }
 
 /** A card gives way to the one telling its news: it stays readable in 全部动态. */

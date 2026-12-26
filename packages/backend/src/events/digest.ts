@@ -124,7 +124,6 @@ export async function composeStoryDigest(
   //   run a bounded `harness_digest` tool session with v2 validation, falling back cleanly to the
   //   multiReportDigest template on peak/budget/circuit/validation failure (and queuing off-peak catch-up).
   // - `model`: deterministic single-report copy, model only for multi-report stories.
-  // - `hybrid`: model for single- and multi-report stories alike.
   const engine = pipelineEngine();
   let digestData: { title: string; digest: string; titleEn: string; digestEn: string };
   let digestLatest = latest;

@@ -617,7 +617,7 @@ test("MiniMax 422 new_sensitive is a final content refusal and is not sent again
 test("autoReleaseUnknownReceipts excludes all HARNESS_TURN_PURPOSES across all pipeline engine modes", async () => {
   const prevEngine = process.env.GAMESNEWS_PIPELINE_ENGINE;
   try {
-    for (const mode of ["rules", "model", "hybrid", "harness"] as const) {
+    for (const mode of ["rules", "model", "harness"] as const) {
       process.env.GAMESNEWS_PIPELINE_ENGINE = mode;
       const harnessKeys: string[] = [];
       for (const purpose of ["harness_turn", "harness_group", "harness_digest", "harness_report"] as const) {
