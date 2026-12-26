@@ -668,6 +668,12 @@ test("harness skip and finish are recorded without reader copy", async () => {
   const lastTurn = report.turns[report.turns.length - 1]!;
   assert.deepEqual(lastTurn.toolCalls, ["finish"]);
   assert.equal(report.turns.some((t) => t.toolCalls.includes("skip_article")), true);
+  const controlIds = report.turns.map((t) => t.receiptId);
+  const controlRows = await sql<{ id: number; status: string }[]>`SELECT id, status FROM receipts WHERE id = ANY(${controlIds})`;
+  assert.equal(controlRows.length, controlIds.length);
+  for (const row of controlRows) {
+    assert.equal(row.status, "completed", `control turn receipt #${row.id} must be completed`);
+  }
 });
 
 test("harness fallback A stores the marker, logs a warn and raises the translationFallback finding while keeping Chinese", async () => {
@@ -1214,13 +1220,13 @@ test("harness all-path peak guard intercepts retry backoff, submit_rescore, fini
   assert.equal(finishReport.counts.processed, 1);
   assert.equal(hits() - beforeFinish, 2, "finish call blocked after entering peak hours");
 
-  // 4) Unknown year (2027) conservative mode emits warning and blocks Saturday 10:00 Beijing.
+  // 4) Unknown year (2028) conservative mode emits warning and blocks Saturday 10:00 Beijing.
   const unknownId = await makeArticle("peak-unknown-year");
   const unknownReport = await runHarness({ articleIds: [unknownId], limit: 3, offPeak: true, checkpoint: checkpointFile("peak-unknown"), model: "default" }, {
-    now: () => Date.parse("2027-01-02T02:00:00Z"), // Saturday 10:00 Beijing in unconfigured year 2027
+    now: () => Date.parse("2028-01-01T02:00:00Z"), // Saturday 10:00 Beijing in unconfigured year 2028
   });
   assert.equal(unknownReport.stopReason, "peak_hours");
-  assert.ok(unknownReport.warnings.some((w) => w.includes("2027")));
+  assert.ok(unknownReport.warnings.some((w) => w.includes("2028")));
 });
 
 test("chatTurn integrates circuit breaker (open / cached does not clear / half-open probe) and stays strictly single-path", async () => {
@@ -1706,7 +1712,7 @@ test("PR B schedule: twice mode slot deduplication, restart no-backfill, SIGTERM
   });
   assert.equal(calls, 1);
   assert.equal(sigReport.stopReason, "shutdown");
-  assert.equal((await sql`SELECT 1 FROM receipts WHERE purpose = 'harness_turn' AND status = 'received'`).length >= 1, true);
+  assert.equal((await sql`SELECT 1 FROM receipts WHERE purpose = 'harness_turn' AND status IN ('received', 'completed')`).length >= 1, true);
   assert.ok(id);
 
   // Conditional cron registration and retirement in schedules.ts.
@@ -1909,8 +1915,8 @@ test("PR B alerts: peak/twice waiting silent; true failures, stop-loss, missing 
     assert.ok(slFindings.find((f) => f.key === "harness.stopLoss"), "stop_loss must alert");
     await sql`DELETE FROM settings WHERE key = ${HARNESS_STOP_LOSS_SETTING}`;
 
-    // Unknown year calendar reminder (2027-01-05).
-    const uyFindings = await collectFindings(Date.parse("2027-01-05T00:30:00Z"));
+    // Unknown year calendar reminder (2028-01-05).
+    const uyFindings = await collectFindings(Date.parse("2028-01-05T00:30:00Z"));
     assert.ok(uyFindings.find((f) => f.key === "harness.unknownYearCalendar"), "unknown year must alert");
 
     // Zero progress across 2 consecutive valid off-peak windows in idle mode.

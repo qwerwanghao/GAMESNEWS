@@ -3,6 +3,7 @@
 // shared Beijing daily budget, single-path circuit, fail-closed usage, strict ID/enum validation).
 import { createHash } from "node:crypto";
 import { beijingDate } from "@gamesnews/contracts/time";
+import { DEFAULT_HARNESS_GROUP_RECALL_MIN, parseHarnessGroupRecallMin } from "../config.ts";
 import { sql } from "../db.ts";
 import { isHistorical } from "../content/materials.ts";
 import {
@@ -25,8 +26,35 @@ import { CARD_RULE_MIN_SIM, cardSimilarity, lexicalSimilarity, reportText } from
 
 export const HARNESS_GROUP_WINDOW_DAYS = 7;
 export const HARNESS_GROUP_TOP_K = 6;
-export const HARNESS_GROUP_RECALL_MIN = 0.15;
+export const HARNESS_GROUP_RECALL_MIN = DEFAULT_HARNESS_GROUP_RECALL_MIN;
 export const HARNESS_PENDING_REGROUP_SETTING = "harness.h2.pending_regroup";
+
+export type HarnessGroupShortCircuitReason = "high_confidence_card" | "below_recall_min" | null;
+
+export interface HarnessGroupRecallStats {
+  scannedStories: number;
+  top1Score: number;
+  top1CardScore: number;
+  recallMin: number;
+  shortCircuitedReason: HarnessGroupShortCircuitReason;
+}
+
+export function summarizeGroupRecall(
+  scannedStories: number,
+  top1Score: number,
+  top1CardScore: number,
+  recallMin: number,
+  hasHighConfidenceMatch: boolean,
+  candidateCount: number,
+): HarnessGroupRecallStats {
+  return {
+    scannedStories,
+    top1Score: Math.round(top1Score * 1000) / 1000,
+    top1CardScore: Math.round(top1CardScore * 1000) / 1000,
+    recallMin,
+    shortCircuitedReason: hasHighConfidenceMatch ? "high_confidence_card" : candidateCount === 0 ? "below_recall_min" : null,
+  };
+}
 
 export const HARNESS_GROUP_TOOL: ChatTool = {
   type: "function",
@@ -148,7 +176,9 @@ export async function recallHarnessStoryCandidates(
   query: HarnessGroupQuery,
   observedAt: Date,
   excludeStoryId?: number | null,
-): Promise<{ highConfidenceMatch: HarnessStoryCandidate | null; candidates: HarnessStoryCandidate[] }> {
+  opts: { env?: NodeJS.ProcessEnv } = {},
+): Promise<{ highConfidenceMatch: HarnessStoryCandidate | null; candidates: HarnessStoryCandidate[]; stats: HarnessGroupRecallStats }> {
+  const recallMin = parseHarnessGroupRecallMin(opts.env ?? process.env);
   const from = new Date(observedAt.getTime() - HARNESS_GROUP_WINDOW_DAYS * 86_400_000);
   const to = new Date(observedAt.getTime() + HARNESS_GROUP_WINDOW_DAYS * 86_400_000);
   const rows = await sql<{
@@ -196,6 +226,8 @@ export async function recallHarnessStoryCandidates(
   const queryEn = query.titleEn?.trim() ? reportText(query.titleEn.trim(), query.summaryEn ?? null) : null;
 
   const scored: HarnessStoryCandidate[] = [];
+  let top1Score = 0;
+  let top1CardScore = 0;
   for (const row of rows) {
     const summary = (row.summary ?? "").trim();
     const candZh = reportText(row.title, summary);
@@ -208,7 +240,9 @@ export async function recallHarnessStoryCandidates(
       { title: query.title, summary: query.summary, titleEn: query.titleEn, summaryEn: query.summaryEn },
       { title: row.title, summary, titleEn: row.title_en, summaryEn: row.summary_en },
     );
-    if (cardScore < CARD_RULE_MIN_SIM && score < HARNESS_GROUP_RECALL_MIN) continue;
+    if (score > top1Score) top1Score = score;
+    if (cardScore > top1CardScore) top1CardScore = cardScore;
+    if (cardScore < CARD_RULE_MIN_SIM && score < recallMin) continue;
     scored.push({
       storyId: Number(row.story_id),
       factId: Number(row.fact_id),
@@ -227,9 +261,19 @@ export async function recallHarnessStoryCandidates(
 
   scored.sort((a, b) => b.cardScore - a.cardScore || b.score - a.score || b.reportCount - a.reportCount);
   const high = scored.find((c) => c.cardScore >= CARD_RULE_MIN_SIM) ?? null;
+  const candidates = scored.slice(0, HARNESS_GROUP_TOP_K);
+  const stats = summarizeGroupRecall(rows.length, top1Score, top1CardScore, recallMin, high !== null, candidates.length);
+  console.info(JSON.stringify({
+    level: "info",
+    msg: "harness group recall",
+    articleId,
+    candidateCount: candidates.length,
+    ...stats,
+  }));
   return {
     highConfidenceMatch: high,
-    candidates: scored.slice(0, HARNESS_GROUP_TOP_K),
+    candidates,
+    stats,
   };
 }
 
@@ -375,7 +419,7 @@ export async function processPendingHarnessRegroups(
       date: beijingDate(observedAt),
     };
     const { highConfidenceMatch, candidates } = await recallHarnessStoryCandidates(
-      row.id, query, observedAt, Number(row.story_id),
+      row.id, query, observedAt, Number(row.story_id), { env: opts.env },
     );
 
     let decision: HarnessGroupDecision | null = null;

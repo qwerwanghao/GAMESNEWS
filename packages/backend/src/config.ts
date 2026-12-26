@@ -204,3 +204,19 @@ export function parseHarnessBatchConfig(env: NodeJS.ProcessEnv = process.env): H
   if (errors.length > 0) return { ok: false, rawMode: rawMode || "off", errors };
   return { ok: true, config: { mode, limit, budgetRaw, budgetCny, rescoreBand } };
 }
+
+export const DEFAULT_HARNESS_GROUP_RECALL_MIN = 0.30;
+
+/**
+ * Parses HARNESS_GROUP_RECALL_MIN as a finite decimal in [0, 1], defaulting to 0.30 when unset/empty.
+ * Throws a clear error on invalid non-empty values so misconfiguration never widens recall silently.
+ */
+export function parseHarnessGroupRecallMin(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.HARNESS_GROUP_RECALL_MIN !== undefined ? env.HARNESS_GROUP_RECALL_MIN.trim() : "";
+  if (raw === "") return DEFAULT_HARNESS_GROUP_RECALL_MIN;
+  const parsed = DECIMAL_PATTERN.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+    throw new Error(`HARNESS_GROUP_RECALL_MIN 必须是 0 到 1 之间的有限小数（当前 "${raw}"）`);
+  }
+  return parsed;
+}

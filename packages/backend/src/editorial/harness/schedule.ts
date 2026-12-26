@@ -6,10 +6,11 @@ import { config, parseHarnessBatchConfig, type HarnessBatchMode } from "../../co
 import { sql } from "../../db.ts";
 import { shutdownSignal } from "../../lib/shutdown.ts";
 import { pipelineEngine } from "../engine.ts";
-import { processPendingHarnessDigests } from "../../events/harness-digest.ts";
-import { processPendingHarnessRegroups } from "../../events/harness-group.ts";
+import { HARNESS_PENDING_DIGEST_SETTING, processPendingHarnessDigests } from "../../events/harness-digest.ts";
+import { HARNESS_PENDING_REGROUP_SETTING, processPendingHarnessRegroups } from "../../events/harness-group.ts";
 import { backfillPendingHarnessReports } from "../../reports/compose.ts";
-import { evaluateOffPeakGate, evaluatePeakWindow } from "./calendar.ts";
+import { HARNESS_PENDING_REPORT_SETTING } from "../../reports/harness-report.ts";
+import { evaluateOffPeakGate, evaluatePeakWindow, type PeakDayKind, type PeakWindowStatus } from "./calendar.ts";
 import { normalizeReceiptIds } from "./commit.ts";
 import {
   defaultCheckpointPath,
@@ -93,6 +94,25 @@ export interface HarnessJobUsage {
   firstPassRate: number;
 }
 
+export interface HarnessPeakWindowSummary {
+  date: string;
+  dayKind: PeakDayKind;
+  peak: boolean;
+  unknownYear: boolean;
+}
+
+export interface HarnessH2Summary {
+  pendingReportsBefore: number;
+  pendingRegroupsBefore: number;
+  pendingDigestsBefore: number;
+  reportsBackfilled: number;
+  regroupsProcessed: number;
+  digestsProcessed: number;
+  pendingReportsAfter: number;
+  pendingRegroupsAfter: number;
+  pendingDigestsAfter: number;
+}
+
 export interface HarnessJobSummary {
   runId: string | null;
   mode: string;
@@ -104,7 +124,18 @@ export interface HarnessJobSummary {
   receiptIds: number[];
   usage: HarnessJobUsage;
   dailyBudget?: { date: string; rawTokens: number; estimatedCostCny: number; limitRaw: number; limitCny: number };
+  peakWindow?: HarnessPeakWindowSummary;
+  h2?: HarnessH2Summary;
   message?: string;
+}
+
+function toPeakSummary(status: PeakWindowStatus): HarnessPeakWindowSummary {
+  return {
+    date: status.date,
+    dayKind: status.dayKind,
+    peak: status.peak,
+    unknownYear: status.unknownYear,
+  };
 }
 
 export class HarnessBatchError extends Error {
@@ -197,6 +228,8 @@ export function buildSanitizedJobSummary(input: {
   receiptIds?: readonly unknown[];
   usage?: HarnessUsageSummary | HarnessJobUsage;
   dailyBudget?: HarnessJobSummary["dailyBudget"];
+  peakWindow?: HarnessPeakWindowSummary;
+  h2?: HarnessH2Summary;
   message?: string;
 }): HarnessJobSummary {
   const u = input.usage;
@@ -230,6 +263,8 @@ export function buildSanitizedJobSummary(input: {
     receiptIds: normalizeReceiptIds(input.receiptIds),
     usage,
     ...(input.dailyBudget ? { dailyBudget: { ...input.dailyBudget } } : {}),
+    ...(input.peakWindow ? { peakWindow: { ...input.peakWindow } } : {}),
+    ...(input.h2 ? { h2: { ...input.h2 } } : {}),
     ...(input.message ? { message: sanitizeHarnessError(input.message) } : {}),
   };
 }
@@ -237,6 +272,11 @@ export function buildSanitizedJobSummary(input: {
 async function readSetting<T>(key: string): Promise<T | null> {
   const [row] = await sql<{ value: T }[]>`SELECT value FROM settings WHERE key = ${key}`;
   return row?.value ?? null;
+}
+
+async function countPendingQueue(settingKey: string): Promise<number> {
+  const queue = await readSetting<unknown[]>(settingKey);
+  return Array.isArray(queue) ? queue.length : 0;
 }
 
 async function writeSetting(key: string, value: unknown, updatedBy = "harness.schedule"): Promise<void> {
@@ -495,8 +535,18 @@ export async function runHarnessScheduled(opts: RunHarnessScheduledOptions = {})
       }
 
       const gate = evaluateOffPeakGate(startMs);
+      const peakWindow = toPeakSummary(gate.status);
       if (!gate.allowed) {
         await writeSetting(HARNESS_STATE_SETTING, { ...prevState, lastRunAt: new Date(startMs).toISOString(), lastMode: cfg.mode, lastSlot: slotKey, lastStopReason: "peak_hours", unknownYear: nextUnknownYear });
+        if (prevState.lastStopReason !== "peak_hours" || cfg.mode === "twice") {
+          console.info(JSON.stringify({
+            level: "info",
+            msg: "harness schedule skipped peak_hours",
+            mode: cfg.mode,
+            slot: slotKey,
+            peakWindow,
+          }));
+        }
         return buildSanitizedJobSummary({
           runId: null,
           mode: cfg.mode,
@@ -504,6 +554,7 @@ export async function runHarnessScheduled(opts: RunHarnessScheduledOptions = {})
           engine,
           promptVersion: HARNESS_PROMPT_VERSION,
           stopReason: "peak_hours",
+          peakWindow,
         });
       }
 
@@ -575,6 +626,7 @@ export async function runHarnessScheduled(opts: RunHarnessScheduledOptions = {})
           stopReason: reason,
           message,
           dailyBudget: budgetInfo(),
+          peakWindow,
         });
         await tripHarnessStopLoss({ reason, message, runId: null, slot: slotKey, at: new Date(nowFn()).toISOString(), receiptIds: [] });
         await writeSetting(HARNESS_STATE_SETTING, { ...prevState, lastRunAt: new Date(nowFn()).toISOString(), lastMode: cfg.mode, lastSlot: slotKey, lastStopReason: reason, unknownYear: nextUnknownYear });
@@ -641,6 +693,7 @@ export async function runHarnessScheduled(opts: RunHarnessScheduledOptions = {})
           limitRaw: cfg.budgetRaw,
           limitCny: cfg.budgetCny,
         },
+        peakWindow,
         ...(report.stopMessage ? { message: report.stopMessage } : {}),
       });
 
@@ -659,9 +712,46 @@ export async function runHarnessScheduled(opts: RunHarnessScheduledOptions = {})
 
       if (!["peak_hours", "budget_limit", "budget_soft_limit", "shutdown", "batch_deadline"].includes(report.stopReason)) {
         try {
-          await backfillPendingHarnessReports({ now: nowFn, env });
-          await processPendingHarnessRegroups({ now: nowFn, env });
-          await processPendingHarnessDigests({ now: nowFn, env });
+          const [pendingReportsBefore, pendingRegroupsBefore, pendingDigestsBefore] = await Promise.all([
+            countPendingQueue(HARNESS_PENDING_REPORT_SETTING),
+            countPendingQueue(HARNESS_PENDING_REGROUP_SETTING),
+            countPendingQueue(HARNESS_PENDING_DIGEST_SETTING),
+          ]);
+          const reportRes = await backfillPendingHarnessReports({ now: nowFn, env });
+          const regroupRes = await processPendingHarnessRegroups({ now: nowFn, env });
+          const digestRes = await processPendingHarnessDigests({ now: nowFn, env });
+          const [pendingReportsAfter, pendingRegroupsAfter, pendingDigestsAfter] = await Promise.all([
+            countPendingQueue(HARNESS_PENDING_REPORT_SETTING),
+            countPendingQueue(HARNESS_PENDING_REGROUP_SETTING),
+            countPendingQueue(HARNESS_PENDING_DIGEST_SETTING),
+          ]);
+          const h2: HarnessH2Summary = {
+            pendingReportsBefore,
+            pendingRegroupsBefore,
+            pendingDigestsBefore,
+            reportsBackfilled: reportRes.backfilled,
+            regroupsProcessed: regroupRes.settled,
+            digestsProcessed: digestRes.updated,
+            pendingReportsAfter,
+            pendingRegroupsAfter,
+            pendingDigestsAfter,
+          };
+          summary.h2 = h2;
+          const hadH2Activity = pendingReportsBefore + pendingRegroupsBefore + pendingDigestsBefore > 0
+            || reportRes.backfilled + regroupRes.settled + digestRes.updated > 0;
+          if (hadH2Activity) {
+            console.info(JSON.stringify({
+              level: "info",
+              msg: "harness h2 catch-up",
+              mode: cfg.mode,
+              slot: slotKey,
+              peakWindow,
+              h2,
+              reports: reportRes,
+              regroups: regroupRes,
+              digests: digestRes,
+            }));
+          }
         } catch (error) {
           console.error(JSON.stringify({
             level: "warn",

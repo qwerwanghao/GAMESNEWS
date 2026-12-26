@@ -15,7 +15,7 @@ import { modelFor } from "../models.ts";
 import { rulePrefilter } from "../rules.ts";
 import { chatTurn, extractJson, type ChatMessage, type ChatTurnOptions, type ChatTurnResult } from "../../providers/llm.ts";
 import { CircuitOpenError } from "../../providers/circuit.ts";
-import { failureKind, isContentFilter, ProviderRejectedError } from "../../providers/receipts.ts";
+import { completeReceipt, failureKind, isContentFilter, ProviderRejectedError } from "../../providers/receipts.ts";
 import {
   DEFAULT_PEAK_SAFETY_MARGIN_MS,
   evaluateOffPeakGate,
@@ -1247,6 +1247,12 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
     return null;
   };
 
+  const completeReceiptsSafe = async (ids: readonly unknown[]) => {
+    for (const id of normalizeReceiptIds(ids)) {
+      await completeReceipt(sql, id);
+    }
+  };
+
   const resetConsecutiveError = () => {
     lastConsecutiveSig = null;
     consecutiveSigCount = 0;
@@ -1812,6 +1818,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
           const target = active;
           await assertLockHeld();
           const failRes = await markHarnessArticleFailed(target.input.id, target.input.revision, summary);
+          await completeReceiptsSafe(target.receiptIds);
           if (failRes.stale) {
             counts.filtered += 1;
             articles.push({ articleId: target.input.id, revision: target.input.revision, outcome: "filtered", reason: "stale_revision", repairsUsed: maxRepairs, receiptIds: normalizeReceiptIds(target.receiptIds), stale: true });
@@ -1878,6 +1885,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       const note = typeof args.note === "string" ? args.note : undefined;
       await assertLockHeld();
       const skipRes = await markHarnessArticleSkipped(target.input.id, target.input.revision, reason, note);
+      await completeReceiptsSafe(target.receiptIds);
       if (skipRes.stale) {
         counts.filtered += 1;
         articles.push({ articleId: target.input.id, revision: target.input.revision, outcome: "filtered", reason: "stale_revision", receiptIds: normalizeReceiptIds(target.receiptIds), stale: true });
@@ -2059,6 +2067,9 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       for (const toolCall of parsed.toolCalls) {
         const outcome = await executeTool(toolCall, { receiptId: result.receiptId, reused: result.reused });
         if (outcome.validation) turnRecord.validation.push(outcome.validation);
+        if (toolCall.name === "next_articles" || toolCall.name === "finish") {
+          await completeReceiptsSafe([result.receiptId]);
+        }
         if (protocol === "native") {
           messages = [...messages, { role: "tool", tool_call_id: toolCall.id, name: toolCall.name, content: JSON.stringify(outcome.result) }];
         } else {

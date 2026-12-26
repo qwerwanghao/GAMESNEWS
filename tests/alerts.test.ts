@@ -496,3 +496,97 @@ test("a refusal first seen after switching models survives the first-hour window
     await sql`DELETE FROM receipts WHERE id=${r!.id}`;
   }
 });
+
+test("failed articles created before FREEZE_ARTICLES_BEFORE do not trigger content.process or analysis.harnessFailed", async () => {
+  const prevFreeze = process.env.FREEZE_ARTICLES_BEFORE;
+  const now = Date.now();
+  const freezeAt = new Date(now - 3600_000);
+  const frozenIds: string[] = [];
+  process.env.COLLECT_ENABLED = "true";
+  process.env.MODEL_CALLS_ENABLED = "true";
+  try {
+    process.env.FREEZE_ARTICLES_BEFORE = freezeAt.toISOString();
+    for (let i = 0; i < 20; i++) {
+      const id = `frozen-fail-${T}-${i}`;
+      frozenIds.push(id);
+      const at = new Date(now - 30 * 60_000);
+      await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at, created_at, processing_state, processing_error)
+        VALUES (${id}, ${SOURCE}, ${id}, ${`https://example.com/${id}`}, ${id}, ${at}, ${at}, ${new Date(freezeAt.getTime() - 3600_000)}, 'failed', 'harness: old failure')`;
+    }
+    const open = { "content.process": { title: "新内容卡住了，进不了网站", since: new Date(now - 10 * 60_000).toISOString(), sentAt: new Date(now - 10 * 60_000).toISOString() } };
+    const findings = await collectFindings(now, open);
+    assert.equal(findings.some((f) => f.key === "content.process"), false, "frozen failed articles must not keep content.process open");
+    assert.equal(findings.some((f) => f.key === "analysis.harnessFailed"), false, "frozen failed articles must not trigger analysis.harnessFailed");
+  } finally {
+    if (prevFreeze === undefined) delete process.env.FREEZE_ARTICLES_BEFORE; else process.env.FREEZE_ARTICLES_BEFORE = prevFreeze;
+    process.env.COLLECT_ENABLED = "false";
+    process.env.MODEL_CALLS_ENABLED = "false";
+    await sql`DELETE FROM articles WHERE id IN ${sql(frozenIds)}`;
+  }
+});
+
+test("selected articles created before FREEZE_ARTICLES_BEFORE do not trigger content.grouping", async () => {
+  const prevFreeze = process.env.FREEZE_ARTICLES_BEFORE;
+  const now = Date.now();
+  const freezeAt = new Date(now - 3600_000);
+  const id = `frozen-group-${T}`;
+  process.env.COLLECT_ENABLED = "true";
+  process.env.MODEL_CALLS_ENABLED = "true";
+  try {
+    process.env.FREEZE_ARTICLES_BEFORE = freezeAt.toISOString();
+    const oldCreated = new Date(freezeAt.getTime() - 2 * 3600_000);
+    await sql`INSERT INTO articles (id, source_id, identity_key, url, title, published_at, discovered_at, timeline_at, created_at, grouping_status, grouping_error)
+      VALUES (${id}, ${SOURCE}, ${id}, ${`https://example.com/${id}`}, ${id}, ${oldCreated}, ${oldCreated}, ${oldCreated}, ${oldCreated}, 'failed', 'old timeout')`;
+    await sql`INSERT INTO publications (article_id, source_id, title, summary, eligible, selected, selection_candidate, visibility,
+      selected_ready_at, discovered_at, timeline_at, sort_at, url, category, channel)
+      VALUES (${id}, ${SOURCE}, 'frozen selected', '摘要', true, false, true, 'public', ${oldCreated}, ${oldCreated}, ${oldCreated}, ${oldCreated}, ${`https://example.com/${id}`}, 'industry', 'news')`;
+    const findings = await collectFindings(now);
+    assert.equal(findings.some((f) => f.key === "content.grouping"), false, "frozen selected articles must not trigger content.grouping");
+  } finally {
+    if (prevFreeze === undefined) delete process.env.FREEZE_ARTICLES_BEFORE; else process.env.FREEZE_ARTICLES_BEFORE = prevFreeze;
+    process.env.COLLECT_ENABLED = "false";
+    process.env.MODEL_CALLS_ENABLED = "false";
+    await sql`DELETE FROM publications WHERE article_id = ${id}`;
+    await sql`DELETE FROM articles WHERE id = ${id}`;
+  }
+});
+
+test("an unused refused model stays later at +2h and silently expires without :recovered after 7 days", async () => {
+  const before = process.env.PREFILTER_MODEL;
+  const beforeScore = process.env.SCORE_MODEL;
+  const now = Date.now();
+  process.env.PREFILTER_MODEL = "qwen3.7-flash";
+  process.env.SCORE_MODEL = "qwen3.8-flash";
+  invalidateModelCache();
+  const key = "provider.refused.dashscope:qwen3.7-flash";
+  const [r] = await sql<{ id: number }[]>`INSERT INTO receipts(logical_key,service,model,purpose,status)
+    VALUES(${`refusal-expire-${T}`},'dashscope','qwen3.7-flash','prefilter_article','failed') RETURNING id`;
+  try {
+    await sql`INSERT INTO receipt_attempts(receipt_id,attempt,service,model,status,error,started_at)
+      VALUES(${r!.id},1,'dashscope','qwen3.7-flash','failed','dashscope HTTP 429: {"code":"BudgetLimitExceeded"}',${new Date(now - 60_000)})`;
+    // Open while in use so state[key].sentAt is set.
+    const opened = await checkAlerts(now);
+    assert.ok(opened.sent.includes(key));
+
+    // Switch away: at +2h it must stay open as level "later" without :recovered.
+    process.env.PREFILTER_MODEL = "qwen3.8-flash";
+    invalidateModelCache();
+    const at2h = await checkAlerts(now + 2 * 3600_000);
+    assert.ok(at2h.open.includes(key));
+    assert.ok(!at2h.sent.includes(`${key}:recovered`));
+    const finding2h = (await collectFindings(now + 2 * 3600_000)).find((f) => f.key === key);
+    assert.equal(finding2h?.level, "later");
+    assert.match(finding2h?.impact ?? "", /当前.*未使用.*旧限制.*未验证/);
+
+    // Past 7 days with no newer successful call: silently expires from state with NO :recovered alert.
+    const at7d = await checkAlerts(now + 7 * 86_400_000 + 60_000);
+    assert.ok(!at7d.open.includes(key), "expired unused refusal must be deleted from alerts.state");
+    assert.ok(!at7d.sent.includes(`${key}:recovered`), "expiring an unused refusal must not claim recovery");
+  } finally {
+    if (before === undefined) delete process.env.PREFILTER_MODEL; else process.env.PREFILTER_MODEL = before;
+    if (beforeScore === undefined) delete process.env.SCORE_MODEL; else process.env.SCORE_MODEL = beforeScore;
+    invalidateModelCache();
+    await sql`DELETE FROM receipts WHERE id = ${r!.id}`;
+    await sql`UPDATE settings SET value = value - ${key}::text WHERE key = 'alerts.state'`;
+  }
+});

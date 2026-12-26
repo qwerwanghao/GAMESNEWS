@@ -733,7 +733,7 @@ async function decideHarness(
       firstParty: a.first_party,
       date: beijingDate(observedAt),
     };
-    const { highConfidenceMatch, candidates } = await recallHarnessStoryCandidates(articleId, query, observedAt);
+    const { highConfidenceMatch, candidates } = await recallHarnessStoryCandidates(articleId, query, observedAt, null, { env: opts.env });
     if (highConfidenceMatch) {
       verdict = "same-fact";
       factId = highConfidenceMatch.factId;

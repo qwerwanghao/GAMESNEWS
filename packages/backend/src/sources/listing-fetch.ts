@@ -1,6 +1,7 @@
 // Free listing reads: one retry for transient transport/upstream failures within the original deadline.
 import { setTimeout } from "node:timers/promises";
 import { guardedFetch, type GuardedFetchOptions, type GuardedResponse } from "../lib/http-fetch.ts";
+import { redactSecrets } from "../lib/log-error.ts";
 
 const RETRY_DELAY_MS = 1000;
 const TRANSIENT_CODES = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
@@ -21,6 +22,43 @@ function youtubeFeed(input: string): boolean {
 function transientResponse(input: string, res: GuardedResponse): boolean {
   // A working YouTube channel feed can intermittently return 404. Other missing URLs stay errors.
   return [500, 502, 503, 504].includes(res.status) || res.status === 404 && youtubeFeed(input) && youtubeFeed(res.url);
+}
+
+/** Preserves sanitized error.cause details when fetch throws a bare "fetch failed". */
+export function formatSourceError(error: unknown, maxLen = 1000): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof Error && error.message === "fetch failed" && error.cause) {
+    const parts: string[] = [];
+    let cur: unknown = error.cause;
+    for (let depth = 0; depth < 3 && cur; depth += 1) {
+      if (cur instanceof AggregateError && cur.errors.length > 0) {
+        const inner = cur.errors.slice(0, 2).map((e) => {
+          const code = (e as NodeJS.ErrnoException)?.code;
+          const msg = e instanceof Error ? e.message : String(e);
+          return [typeof code === "string" ? code : null, msg].filter(Boolean).join(" ");
+        }).filter(Boolean).join("; ");
+        if (inner) parts.push(`AggregateError(${inner})`);
+        break;
+      }
+      if (cur instanceof Error) {
+        const code = (cur as NodeJS.ErrnoException).code;
+        const seg = [
+          typeof code === "string" && code ? code : null,
+          cur.name && cur.name !== "Error" ? cur.name : null,
+          cur.message,
+        ].filter(Boolean).join(": ");
+        if (seg) parts.push(seg);
+        cur = cur.cause;
+      } else {
+        parts.push(String(cur));
+        break;
+      }
+    }
+    if (parts.length > 0) {
+      return redactSecrets(`${message} (${parts.join(" <- ")})`).slice(0, maxLen);
+    }
+  }
+  return redactSecrets(message).slice(0, maxLen);
 }
 
 export async function fetchListing(input: string, opts: GuardedFetchOptions = {}): Promise<GuardedResponse> {

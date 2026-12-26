@@ -6,7 +6,7 @@ import { after, mock, test } from "node:test";
 import timersPromises from "node:timers/promises";
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { config } from "@gamesnews/backend/config";
-import { fetchListing } from "@gamesnews/backend/sources/listing-fetch";
+import { fetchListing, formatSourceError } from "@gamesnews/backend/sources/listing-fetch";
 import { fetchRss } from "@gamesnews/backend/sources/rss";
 import { fetchWebList } from "@gamesnews/backend/sources/web-list";
 import { unsupportedConfig } from "@gamesnews/backend/sources/config-keys";
@@ -173,4 +173,21 @@ test("a missing declared body container fails instead of storing the recommendat
   pool.intercept({ path: "/sitemap.xml" }).reply(200, mapXml(fixtureNews + "missing-body"));
   pool.intercept({ path: "/en/news/missing-body" }).reply(200, riotPage("missing-body", false));
   await assert.rejects(fetchWebList(withBody), /1 sitemap articles failed/);
+});
+
+test("formatSourceError preserves sanitized error.cause for fetch failed and stays TRANSIENT-compatible", () => {
+  const nested = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("Connect Timeout Error (attempted address: api.example.com?token=secret123456)"), { code: "UND_ERR_CONNECT_TIMEOUT" }),
+  });
+  const formatted = formatSourceError(nested);
+  assert.match(formatted, /^fetch failed \(UND_ERR_CONNECT_TIMEOUT: Connect Timeout Error/);
+  assert.doesNotMatch(formatted, /secret123456/);
+  assert.match(formatted, /^([A-Za-z]*Error: )?(fetch failed|The operation was aborted due to timeout|Client network socket disconnected|other side closed|Connect Timeout Error|DNS lookup failed|((jina|socialdata) )?HTTP [0-9]{3})/);
+
+  const agg = new TypeError("fetch failed", {
+    cause: new AggregateError([Object.assign(new Error("refused"), { code: "ECONNREFUSED" })], "all failed"),
+  });
+  assert.match(formatSourceError(agg), /^fetch failed \(AggregateError\(ECONNREFUSED refused\)\)$/);
+
+  assert.equal(formatSourceError(new Error("feed parse error: unexpected token")), "feed parse error: unexpected token");
 });
