@@ -179,6 +179,11 @@ export const HARNESS_TURN_PURPOSES: ReadonlySet<string> = new Set([
   "harness_report",
 ]);
 
+/** Evaluation-only chatTurn purposes permitted when GAMESNEWS_PIPELINE_ENGINE=harness (isolated from prod stats). */
+export const HARNESS_EVAL_PURPOSES: ReadonlySet<string> = new Set([
+  "eval_harness_selection",
+]);
+
 export class HarnessNonTurnCallError extends Error {
   constructor(purpose: string) {
     super(`GAMESNEWS_PIPELINE_ENGINE=harness forbids non-harness model call (purpose=${purpose})`);
@@ -363,7 +368,7 @@ function requestForTurn(opts: ChatTurnOptions, spec: ModelSpec) {
 }
 
 export async function chatTurn(opts: ChatTurnOptions): Promise<ChatTurnResult> {
-  if (usesHarnessPipeline() && !HARNESS_TURN_PURPOSES.has(opts.purpose)) throw new HarnessNonTurnCallError(opts.purpose);
+  if (usesHarnessPipeline() && !HARNESS_TURN_PURPOSES.has(opts.purpose) && !HARNESS_EVAL_PURPOSES.has(opts.purpose)) throw new HarnessNonTurnCallError(opts.purpose);
   const spec = MODELS[opts.model];
   if (!spec) throw new Error(`Unknown model ${opts.model}`);
   if (!config.modelCallsEnabled) throw new ModelUnavailableError("Model calls are disabled (MODEL_CALLS_ENABLED=false)");

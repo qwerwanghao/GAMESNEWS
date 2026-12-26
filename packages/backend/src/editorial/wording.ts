@@ -30,7 +30,7 @@ export function wordingProblems(copy: ReaderCopy): string[] {
 }
 
 /**
- * Conservative local replacements for the wording list (hybrid engine; no model call). Each entry
+ * Conservative local replacements for the wording list (no model call). Each entry
  * keeps the factual verb where one is present and otherwise drops or softens the modifier; wording
  * rules without a mapping are left alone, so an unknown rule never rewrites text blindly.
  */

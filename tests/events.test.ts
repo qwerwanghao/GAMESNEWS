@@ -412,31 +412,24 @@ test("detaching a discussion post removes its signal even though it has no fact 
   assert.equal((await groupArticle(articleId, { signalOnly: true })).verdict, "manual");
 });
 
-test("a manual detach during a discussion judgement wins just as it does for an editorial report", async () => {
-  // The post shares most of a story's wording: recalled, but not close enough to attach without a judgement.
-  // The model engine has no lexical signal recall without embeddings, so run this judgement race under hybrid.
+test("a manual detach prevents rules signal grouping from attaching a matching discussion post", async () => {
+  // No active engine invokes a discussion judgement model call without embeddings; rules matching
+  // still respects a manual detach written before signal grouping runs.
   const previous = process.env.GAMESNEWS_PIPELINE_ENGINE;
-  process.env.GAMESNEWS_PIPELINE_ENGINE = "hybrid";
+  process.env.GAMESNEWS_PIPELINE_ENGINE = "rules";
   try {
     const text = randomText() + randomText();
-    await storyWithRoot(text, "signal-race-root");
-    const reaction = text.slice(0, 26) + randomText().slice(0, 6);
-    const source = `${SOURCE}-discussion-race`;
-    await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES (${source},'Discussion race','rss','T2','hot_signal')`;
-    const { articleId } = await upsertMaterial({ sourceId: source, url: `https://example.org/${source}`, title: reaction,
-      publishedAt: new Date(), bodyText: reaction, bodyStatus: "ok", via: "fetch" });
-    hold = gate(); asked = gate();
-    const pending = groupArticle(articleId, { signalOnly: true });
-    await Promise.race([asked.promise, pending.then(() => assert.fail("expected a signal judgement"))]);
-    try {
-      await detachFromFact(articleId, "unrelated reaction", "test-editor");
-    } finally { hold.open(); }
-    assert.equal((await pending).verdict, "manual");
+    await storyWithRoot(text, "signal-rules-detach-root");
+    const source = `${SOURCE}-discussion-detach`;
+    await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES (${source},'Discussion detach','rss','T2','hot_signal')`;
+    const { articleId } = await upsertMaterial({ sourceId: source, url: `https://example.org/${source}`, title: text,
+      publishedAt: new Date(), bodyText: text, bodyStatus: "ok", via: "fetch" });
+    await detachFromFact(articleId, "unrelated reaction", "test-editor");
+    assert.equal((await groupArticle(articleId, { signalOnly: true })).verdict, "manual");
     assert.equal((await sql`SELECT 1 FROM story_signals WHERE article_id = ${articleId}`).length, 0);
   } finally {
     if (previous === undefined) delete process.env.GAMESNEWS_PIPELINE_ENGINE;
     else process.env.GAMESNEWS_PIPELINE_ENGINE = previous;
-    hold.open();
   }
 });
 

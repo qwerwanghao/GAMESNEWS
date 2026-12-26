@@ -1,9 +1,10 @@
 // Checks the selection against your own labelled samples (a "gold set"): each case runs the site's
-// selection steps (editorial/analyze.ts) — the prefilter, then one score call with every model in
-// --models, the score deciding against the case's tier threshold (gold cases carry no source class) — and is compared with your
-// decision. A threshold sweep shows what another threshold would have done. The gold file has one case
+// selection steps — either `--engine score` (default: editorial/analyze.ts prefilter + single score
+// call) or `--engine harness` (production Harness payload/prompts/tools, 5D deterministic scoring and
+// optional borderline rescore) — against the case's tier threshold, compared with your decision.
+// A threshold sweep shows what another threshold would have done. The gold file has one case
 // per line as eval-selection-core.ts describes; lines starting with // are skipped.
-// Usage: node --env-file=.env scripts/eval-selection.ts [--gold .data/gold.jsonl] [--models default,deepseek-flash] [--n 200] [--split all] [--label "..."]
+// Usage: node --env-file=.env scripts/eval-selection.ts [--engine score|harness] [--rescore-band 4] [--gold .data/gold.jsonl] [--models default,deepseek-flash] [--n 200] [--split all] [--label "..."]
 // Receipts make re-runs free; "either" cases are excluded from decisive metrics. Each run is also
 // imported into SelectBench (admin → SelectBench) with every case, unless --no-import is given.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -11,7 +12,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { DEPLOYMENT } from "@gamesnews/site";
 import { REPO_ROOT } from "@gamesnews/backend/config";
-import { closeDb } from "@gamesnews/backend/db";
+import { closeDb, sql } from "@gamesnews/backend/db";
 import {
   SELECTION_PROMPT_VERSION,
   awaitsMaterial,
@@ -22,11 +23,26 @@ import {
   selectionThreshold,
   shownScore,
   type AnalysisRun,
-  type AnalyzeInputArticle,
 } from "@gamesnews/backend/editorial/analyze";
+import { BORDERLINE_DELTA, type HarnessDimensions } from "@gamesnews/backend/editorial/harness/scoring";
+import { HARNESS_PROMPT_VERSION } from "@gamesnews/backend/editorial/harness/tools";
+import { chatTurn } from "@gamesnews/backend/providers/llm";
+import { completeReceipt, rejectReceivedResponse } from "@gamesnews/backend/providers/receipts";
 import { importSelectBenchRun } from "@gamesnews/backend/admin/selectbench";
 import { evalModels, pmap, positiveInt, safeReportNamePart, sampleCases, usageFor } from "./eval-tools.ts";
-import { parseSelectionGoldJsonl, selectionMetrics, selectionThresholdMetrics, type SelectionDecision, type SelectionGoldRow } from "./eval-selection-core.ts";
+import {
+  evaluateHarnessSelectionCase,
+  nonNegativeInt,
+  parseEvalEngine,
+  parseSelectionGoldJsonl,
+  selectionGoldToInput,
+  selectionMetrics,
+  selectionThresholdMetrics,
+  type HarnessFirstEvalEntry,
+  type HarnessRescoreEvalEntry,
+  type SelectionDecision,
+  type SelectionGoldRow,
+} from "./eval-selection-core.ts";
 
 // Without options: the site's gold set (site.ts DEPLOYMENT.selectionGold), else the whole of .data/gold.jsonl
 // (up to 200 cases), swept over a wide range of thresholds.
@@ -38,6 +54,8 @@ const defaults = own
 const { values } = parseArgs({
   options: {
     gold: { type: "string", default: defaults.gold },
+    engine: { type: "string", default: "score" },
+    "rescore-band": { type: "string", default: String(BORDERLINE_DELTA) },
     models: { type: "string" },
     n: { type: "string", default: defaults.n },
     split: { type: "string", default: defaults.split },
@@ -48,29 +66,11 @@ const { values } = parseArgs({
   },
 });
 
+const engine = parseEvalEngine(values.engine!);
+const rescoreBand = nonNegativeInt(values["rescore-band"]!, "rescore-band");
 const rows = parseSelectionGoldJsonl(readFileSync(path.resolve(REPO_ROOT, values.gold!), "utf8"));
 const sample = sampleCases(rows, { split: values.split!, n: positiveInt(values.n!, "n"), seed: Number(values.seed) });
 const concurrency = positiveInt(values.concurrency!, "concurrency");
-
-function toInput(r: SelectionGoldRow): AnalyzeInputArticle {
-  const m = r.material;
-  const isX = r.sourceFacts.sourceKind === "x_search";
-  const body = m.bodyOriginal || m.bodyZh || null;
-  return {
-    id: `gold-${r.caseId}`,
-    revision: 1,
-    bodyStatus: "ok",
-    title: m.originalTitle || m.title,
-    url: "https://example.invalid/" + r.caseId,
-    author: null,
-    publishedAt: m.publishedAt ? new Date(m.publishedAt) : null,
-    bodyText: isX ? null : body,
-    excerpt: null,
-    xPost: isX ? { authorName: m.sourceName, handle: "", text: body ?? m.title } : null,
-    media: [],
-    source: { name: m.sourceName, kind: r.sourceFacts.sourceKind, tier: r.sourceFacts.sourceTier ?? "T2", firstParty: r.sourceFacts.firstParty ?? false },
-  };
-}
 
 /**
  * A case as the site's rules leave it: `relevance` is what the prefilter (or missing material) decided,
@@ -83,22 +83,49 @@ interface Outcome {
   scores: AnalysisRun["scores"];
   receiptIds: number[];
   error: string | null;
+  itemType?: string | null;
+  category?: string | null;
+  reason?: string | null;
+  dimensions?: HarnessDimensions | null;
+  firstScore?: number | null;
+  secondScore?: number | null;
+  secondDimensions?: HarnessDimensions | null;
+  borderlineRescored?: boolean;
+  rescoreFallback?: boolean;
+  rescoreReceiptId?: number | null;
+  rescoreError?: string | null;
+  reused?: boolean;
 }
 
 /** The site's decision for the case, at its tier threshold or at `threshold`; null when the case failed. */
 const decide = (x: Outcome, threshold?: number): SelectionDecision | null =>
   x.error !== null ? null : x.relevance === "pass" && scoresSelect(x.scores, threshold) ? "select" : "reject";
 
-const models = await evalModels(values.models, "score");
+const models = await evalModels(values.models, engine === "harness" ? "harness" : "score");
 
 const report: Record<string, unknown> = {};
 for (const model of models) {
   const started = performance.now();
-  // Two gold cases can have different source metadata / thresholds while rendering the same score prompt.
-  // Share only that score result (including a failure); prefilter and threshold semantics remain per case.
+  // Two gold cases can have different source metadata / thresholds while rendering the same prompt.
+  // Share only the model call result (including a failure); prefilter and threshold semantics remain per case.
   const scoreRequests = new Map<string, Promise<{ scores: AnalysisRun["scores"]; receiptIds: number[]; error: string | null }>>();
+  const harnessFirstRequests = new Map<string, Promise<HarnessFirstEvalEntry>>();
+  const harnessRescoreRequests = new Map<string, Promise<HarnessRescoreEvalEntry>>();
   const results = await pmap(sample, concurrency, async (r): Promise<Outcome> => {
-    const input = toInput(r);
+    const input = selectionGoldToInput(r);
+    if (engine === "harness") {
+      const res = await evaluateHarnessSelectionCase({
+        input,
+        model,
+        rescoreBand,
+        callTurn: chatTurn,
+        onCompleteReceipt: (id) => completeReceipt(sql, id),
+        onRejectReceipt: (id, reason) => rejectReceivedResponse(id, reason),
+        sharedFirst: harnessFirstRequests,
+        sharedRescore: harnessRescoreRequests,
+      });
+      return { r, ...res };
+    }
     const receiptIds: number[] = [];
     const outcome = (relevance: Outcome["relevance"], scores: AnalysisRun["scores"] = null, error: string | null = null): Outcome =>
       ({ r, relevance, scores, receiptIds, error });
@@ -135,13 +162,20 @@ for (const model of models) {
     const pred = decide(x);
     const gold = x.r.gold.decision;
     if (pred === null || gold === "either") continue;
-    if (pred === "select" && gold === "reject") mistakes.push({ kind: "FP", title: x.r.material.title, score: shownScore(x.scores), stratum: x.r.samplingContext?.samplingStratum ?? null });
-    else if (pred === "reject" && gold === "select") mistakes.push({ kind: "FN", title: x.r.material.title, score: shownScore(x.scores), relevance: x.relevance, stratum: x.r.samplingContext?.samplingStratum ?? null });
+    const extra = engine === "harness" ? { firstScore: x.firstScore ?? null, borderlineRescored: x.borderlineRescored ?? false } : {};
+    if (pred === "select" && gold === "reject") mistakes.push({ kind: "FP", title: x.r.material.title, score: shownScore(x.scores), ...extra, stratum: x.r.samplingContext?.samplingStratum ?? null });
+    else if (pred === "reject" && gold === "select") mistakes.push({ kind: "FN", title: x.r.material.title, score: shownScore(x.scores), relevance: x.relevance, ...extra, stratum: x.r.samplingContext?.samplingStratum ?? null });
   }
   const usage = await usageFor(results.flatMap((x) => x.receiptIds));
+  const harnessStats = engine === "harness" ? {
+    borderlineRescores: results.filter((x) => x.borderlineRescored).length,
+    rescoreFallbacks: results.filter((x) => x.rescoreFallback).length,
+    reusedCalls: results.filter((x) => x.reused).length,
+  } : {};
   const summary = {
     model,
     ...metrics,
+    ...harnessStats,
     ...usage,
     wallSeconds: Math.round((performance.now() - started) / 1000),
   };
@@ -165,6 +199,18 @@ for (const model of models) {
     relevance: x.relevance,
     receiptId: x.receiptIds[0] ?? null,
     error: x.error,
+    ...(engine === "harness" ? {
+      category: x.category ?? null,
+      reason: x.reason ?? null,
+      itemType: x.itemType ?? null,
+      dimensions: x.dimensions ?? null,
+      firstScore: x.firstScore ?? null,
+      secondScore: x.secondScore ?? null,
+      secondDimensions: x.secondDimensions ?? null,
+      borderlineRescored: x.borderlineRescored ?? false,
+      rescoreReceiptId: x.rescoreReceiptId ?? null,
+      rescoreError: x.rescoreError ?? null,
+    } : {}),
   }));
   report[model] = { summary, sweep, mistakes, cases };
 }
@@ -172,7 +218,14 @@ const outDir = path.join(REPO_ROOT, ".data/eval");
 mkdirSync(outDir, { recursive: true });
 const splitName = safeReportNamePart(values.split!);
 const file = path.join(outDir, `selection-${splitName}-${sample.length}-${Date.now()}.json`);
-const meta = { split: values.split, n: sample.length, seed: Number(values.seed), promptVersion: SELECTION_PROMPT_VERSION, createdAt: new Date().toISOString() };
+const meta = {
+  split: values.split,
+  n: sample.length,
+  seed: Number(values.seed),
+  ...(engine === "harness" ? { engine, rescoreBand } : {}),
+  promptVersion: engine === "harness" ? HARNESS_PROMPT_VERSION : SELECTION_PROMPT_VERSION,
+  createdAt: new Date().toISOString(),
+};
 writeFileSync(file, JSON.stringify({ meta, models: report }, null, 2));
 console.log(`report: ${file}`);
 if (!values["no-import"]) {

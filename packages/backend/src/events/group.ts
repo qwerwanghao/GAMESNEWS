@@ -31,7 +31,7 @@ import { groupingPriority } from "../jobs/content.ts";
 import { publishArticle, publishArticleTx, republishTx } from "../publication/publish.ts";
 import { isIndependentSelectedSource } from "../publication/rules.ts";
 import { groupingEvidenceCondition, latestCompositeCondition, selectedCondition } from "../publication/scope.ts";
-import { usesHarnessPipeline, usesHybridPipeline, usesModelPipeline } from "../editorial/engine.ts";
+import { usesHarnessPipeline, usesModelPipeline } from "../editorial/engine.ts";
 import { isDeferrableH2Reason } from "../editorial/harness/h2.ts";
 import {
   disambiguateWithHarness,
@@ -39,14 +39,13 @@ import {
   recallHarnessStoryCandidates,
   removePendingHarnessRegroup,
 } from "./harness-group.ts";
-import { alreadyOnCard, echoesOnCard, echoesOnCardRule, factHasCard, foldsUnder, ownArticleOnCard, ownArticleOnCardRule, readerOf, retireCardTx, seenOnCard, seenOnCardRule } from "./cards.ts";
+import { alreadyOnCard, echoesOnCard, factHasCard, foldsUnder, ownArticleOnCard, readerOf, retireCardTx, seenOnCard } from "./cards.ts";
 import { consolidate, liveStory, type Consolidation } from "./consolidate.ts";
-import { HEAT_WINDOW_HOURS } from "./hot.ts";
 import { mergeFactInto, mergeStoryInto } from "./merge.ts";
-import { bestPerFact, candidateViews, RECALL_DAYS, recallFacts, recallFactsByPosts, recallSelectedBackground, relatedPosts, type Recalled, type CardRow } from "./recall.ts";
+import { candidateViews, RECALL_DAYS, recallFacts, recallSelectedBackground, relatedPosts, type CardRow } from "./recall.ts";
 import {
-  BATCH_SYSTEM, BATCH_PROMPT_VERSION, BatchSchema, PAIR_SYSTEM, PairSchema, RELATE_PROMPT_VERSION, SIGNAL_SYSTEM, SignalSchema, STORY_REVIEW_MIN_CONFIDENCE, TIE_MIN_CONFIDENCE,
-  batchUser, completeDecisions, firmlyTied, lexicalSimilarity, pairUser, reportText, ruleTextSimilarity, sameOccurrence, signalTarget, signalText, storyForDevelopment, verdictsByFact, CARD_RULE_MIN_SIM,
+  BATCH_SYSTEM, BATCH_PROMPT_VERSION, BatchSchema, PAIR_SYSTEM, PairSchema, RELATE_PROMPT_VERSION, STORY_REVIEW_MIN_CONFIDENCE, TIE_MIN_CONFIDENCE,
+  batchUser, completeDecisions, firmlyTied, pairUser, reportText, ruleTextSimilarity, sameOccurrence, storyForDevelopment, verdictsByFact, CARD_RULE_MIN_SIM,
   type CandidateView, type ReadingContext, type Relation, type ReportView, type SelectionValue, type Verdict,
 } from "./relate.ts";
 
@@ -56,16 +55,6 @@ const RECALL_TOP_FACTS = 10;
 const SIGNAL_RULE_MIN_SIM = 0.80;
 /** A merge with a candidate less similar than this is confirmed by the review model before it is written. */
 const CONFIRM_BELOW_COSINE = 0.85;
-/** Discussion posts are judged only against clear candidates, and attach without a call when nearly identical to a report. */
-const SIGNAL_MIN_COSINE = 0.72;
-const SIGNAL_AUTO_COSINE = 0.92;
-/**
- * A post this close to a post already attached to a fact is judged against that fact (never attached
- * without the judge). Posts about one happening paraphrase each other more closely than its reports;
- * below this, the judge's yes was wrong or doubtful far more often.
- */
-const SIGNAL_PEER_MIN_COSINE = 0.78;
-const SIGNAL_TOP_FACTS = 4;
 
 interface ArticleRow {
   id: string;
@@ -113,14 +102,6 @@ async function confirmMerge(articleId: string, query: ReportView, cand: Candidat
     system: PAIR_SYSTEM, user: pairUser(query, cand.report), schema: PairSchema, temperature: 0, maxTokens: 400,
   });
   return { relation: res.data.relation, receiptId: res.receiptId };
-}
-
-async function judgeSignal(articleId: string, query: ReportView, cands: CandidateView[]): Promise<{ verdicts: Map<number, Verdict>; receiptId: number }> {
-  const res = await chatJson({
-    ...await modelRoute("group"), purpose: "group_signal", subject: `article:${articleId}`, promptVersion: RELATE_PROMPT_VERSION,
-    system: SIGNAL_SYSTEM, user: batchUser(query, cands, "帖子"), schema: SignalSchema.refine(value => completeDecisions(value.decisions, cands.length), "Every candidate requires exactly one decision"), temperature: 0, maxTokens: 150 + 60 * cands.length,
-  });
-  return { verdicts: verdictsByFact(res.data.decisions, cands), receiptId: res.receiptId };
 }
 
 // Writes
@@ -338,10 +319,9 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
   if (usesHarnessPipeline()) {
     return decideHarness(articleId, opts, revision, recheckSelection, addedValue, a, an, composite, unsupported, historical, left);
   }
-  if (!usesModelPipeline() && !usesHybridPipeline()) {
+  if (!usesModelPipeline()) {
     return decideRules(articleId, opts, revision, recheckSelection, addedValue, a, an, composite, unsupported, historical, left);
   }
-  const hybrid = usesHybridPipeline();
   const reader = a.participation_mode === "editorial" ? await readerOf(articleId) : null;
   const independent = isIndependentSelectedSource(a.source_id);
   let replaces: { ids: string[]; title: string } | undefined;
@@ -353,14 +333,14 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
   const faceCards = async (selection: SelectionValue, ownFact: number | null = null): Promise<{ selection: SelectionValue; into?: CardRow }> => {
     if (!reader || !selection.addsValue) return { selection };
     if (independent) {
-      const echoes = hybrid ? await echoesOnCardRule(reader) : await echoesOnCard(reader);
+      const echoes = await echoesOnCard(reader);
       if (echoes.length) replaces = { ids: echoes.map((echo) => echo.article_id), title: reader.view.title };
       return { selection };
     }
-    const article = hybrid ? await ownArticleOnCardRule(reader) : await ownArticleOnCard(reader);
+    const article = await ownArticleOnCard(reader);
     if (article) return { selection: { addsValue: false, reason: alreadyOnCard(article.title) } };
     if (ownFact && await factHasCard(ownFact)) return { selection };
-    const card = hybrid ? await seenOnCardRule(reader, ownFact) : await seenOnCard(reader, ownFact);
+    const card = await seenOnCard(reader, ownFact);
     return card ? { selection: { addsValue: false, reason: alreadyOnCard(card.title) }, into: card } : { selection };
   };
 
@@ -481,8 +461,6 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
           factId = pick.factId;
           break;
         }
-        // Hybrid has no review model: a low-similarity merge is left unconfirmed (no false merge).
-        if (hybrid) continue;
         const review = await confirmMerge(articleId, query, pick);
         receipts.push(review.receiptId);
         if (review.relation === "SAME_OCCURRENCE") {
@@ -570,7 +548,7 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
 
   // When one report identifies multiple candidate facts as SAME_OCCURRENCE, confirm with the review
   // model and merge duplicate facts into the older one so they fold onto one card.
-  if (!hybrid && (verdict === "same-fact" || verdict === "same-card" || verdict === "same-url")) {
+  if (verdict === "same-fact" || verdict === "same-card" || verdict === "same-url") {
     let survivingFactId = written.factId!;
     let survivingReport = cands.find((c) => c.factId === survivingFactId)?.report ?? query;
     const duplicateCands = cands.filter(
@@ -613,7 +591,6 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
 
   // Other stories this report is firmly tied to: one story may have grown two roots. Best effort:
   // the report's own decision is written; a failed comparison is reported in the job's result.
-  // consolidate() refuses to run (and merge) outside the model engine, so hybrid makes no story calls.
   const tied = new Set<number>([written.storyId!]);
   for (const c of cands) if (firmlyTied(verdicts.get(c.factId)?.relation, verdicts.get(c.factId)?.confidence)) tied.add(c.storyId);
   if (tied.size > 1) {
@@ -635,8 +612,8 @@ async function decide(articleId: string, opts: GroupOptions, revision: number, r
       result.reclaimError = String(error).slice(0, 300);
     }
   }
-  // The fact, new or not, may now be what earlier discussion posts were about in other words.
-  await rematch(result, articleId, reportText(title, an.summary_zh), result.factId!, SIGNAL_MIN_COSINE);
+  // The model engine has no lexical signal rematch without embeddings.
+  result.rematched = 0;
   return result;
 }
 
@@ -1016,14 +993,6 @@ const unattachedSignal = sql`
   AND NOT EXISTS (SELECT 1 FROM grouping_overrides o WHERE o.article_id = a.id)`;
 
 /**
- * The facts the judge already answered for while leaving discussion post `article` unattached: it is
- * not asked about them again (an attachment it made stays open to an editor's regroup).
- */
-const answeredFacts = (article: ReturnType<typeof sql>) => sql`ARRAY(
-  SELECT (c->>'id')::bigint FROM grouping_decisions j CROSS JOIN LATERAL jsonb_array_elements(j.candidates) c
-  WHERE j.article_id = ${article} AND j.verdict = 'signal-unmatched')`;
-
-/**
  * A reaction often comes before the post it quotes is collected (Dan Shipper's "SONNET 5.5 IS OUT!"
  * a minute before Anthropic's post). When the original joins a fact, the recent unattached posts that
  * reply to or quote it are grouped again; groupSignal then attaches them through the reference.
@@ -1038,100 +1007,26 @@ async function reclaimWaiting(tweetId: string): Promise<number> {
 }
 
 /**
- * Discussion posts often come before what ties them to a fact: the first report (Techmeme, reactions),
- * or a report or post that puts the news in their words. Whenever a fact gains evidence (a report
- * founds or joins it, a post attaches to it), the unattached posts close to that evidence that still
- * count for heat are grouped again, each judged the usual way against all candidates. A post the judge
- * already answered for this fact is left as it is.
+ * Discussion evidence (hot_signal sources) in the model engine: without embeddings only native
+ * reply/quote references attach; other posts stay unmatched.
  */
-async function rematchSignals(articleId: string, queryText: string, factId: number, minScore: number): Promise<number> {
-  // The model engine's old no-embedding behavior: without vectors nothing is compared and no posts
-  // are woken. Hybrid recalls discussion posts by lexical similarity.
-  if (!usesHybridPipeline()) return 0;
-  const posts = await sql<{ id: string; title: string; body_text: string | null }[]>`
-    SELECT a.id, a.title, left(a.body_text, 300) AS body_text FROM articles a JOIN sources s ON s.id = a.source_id
-    WHERE a.discovered_at > now() - make_interval(hours => ${HEAT_WINDOW_HOURS})
-      AND coalesce(a.published_at, a.discovered_at) > now() - make_interval(hours => ${HEAT_WINDOW_HOURS}) AND ${unattachedSignal}
-      AND NOT ${factId}::bigint = ANY(${answeredFacts(sql`a.id`)})`;
-  let close = 0;
-  for (const p of posts) {
-    if (p.id === articleId || lexicalSimilarity(queryText, signalText(p)) < minScore) continue;
-    // A post still waiting in the queue keeps that job (same key): it will meet the new evidence anyway.
-    await enqueue(QUEUES.group, { articleId: p.id, signalOnly: true }, { singletonKey: p.id, priority: groupingPriority({ signal: true, historical: false }) });
-    close += 1;
-  }
-  return close;
-}
-
-/** Best effort: the decision that brought the evidence is written; a failed look is reported in the job's result. */
-async function rematch(result: GroupResult, articleId: string, text: string, factId: number, minScore: number): Promise<void> {
-  try {
-    result.rematched = await rematchSignals(articleId, text, factId, minScore);
-  } catch (error) {
-    result.rematchError = String(error).slice(0, 300);
-  }
-}
-
-/**
- * Discussion evidence (hot_signal sources): the post the item replies to or quotes decides first;
- * otherwise clear candidates, recalled by reports and by the posts already attached, are judged, and a
- * nearly identical report attaches without a call.
- */
-async function groupSignal(a: ArticleRow, source: { id: string; signal_group_id: string | null }, observedAt: Date, regroup: boolean): Promise<GroupResult> {
-  const text = signalText(a);
-  // Discussion evidence obeys the same article lock and last-minute manual check as reports. The
-  // evidence and decision commit together, and the decision replaces the post's earlier evidence.
-  // Finding nothing only withdraws evidence from a story recall can still reach: once a story's
-  // reports have left the recall window, a late re-evaluation cannot meet it again.
-  const write = async (target: { factId: number; storyId: number } | null, verdict: "signal" | "signal-native" | "signal-unmatched", candidates: DecisionCandidate[], receiptId: number | null = null): Promise<GroupResult> => {
-    const result: GroupResult = await sql.begin(async (tx) => {
+async function groupSignal(a: ArticleRow, source: { id: string; signal_group_id: string | null }, observedAt: Date, _regroup: boolean): Promise<GroupResult> {
+  const write = async (target: { factId: number; storyId: number }, verdict: "signal-native", candidates: DecisionCandidate[]): Promise<GroupResult> => {
+    return sql.begin(async (tx) => {
       await lockCurrentRevision(tx, a.id, a.revision);
       const manual = await manualDecision(tx, a.id);
       if (!manual) {
-        await tx`DELETE FROM story_signals ss WHERE ss.article_id = ${a.id} AND (${target !== null} OR EXISTS (
-                   SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN articles r ON r.id = fa.article_id
-                   WHERE f.story_id = ss.story_id AND fa.role IN ('primary', 'report') AND ${groupingEvidenceCondition(sql`r.id`)}
-                     AND r.discovered_at > now() - make_interval(days => ${RECALL_DAYS})))`;
-        if (target) await recordSignal(tx, target.storyId, a.id, source, "signal", observedAt);
-        await recordDecision(tx, a.id, target?.factId ?? null, target?.storyId ?? null, verdict, candidates, receiptId);
+        await tx`DELETE FROM story_signals ss WHERE ss.article_id = ${a.id}`;
+        await recordSignal(tx, target.storyId, a.id, source, "signal", observedAt);
+        await recordDecision(tx, a.id, target.factId, target.storyId, verdict, candidates, null);
       }
-      if (receiptId !== null) await completeReceipt(tx, receiptId);
-      return manual ? { verdict: "manual", factId: manual.factId } : { verdict, ...(target ? { storyId: target.storyId } : {}) };
+      return manual ? { verdict: "manual", factId: manual.factId } : { verdict, storyId: target.storyId };
     });
-    // The posts that came first and say what this one says may now be about its fact too.
-    if (target && result.verdict !== "manual") await rematch(result, a.id, text, target.factId, SIGNAL_PEER_MIN_COSINE);
-    return result;
   };
   const { referenced } = await relatedPosts(a);
   if (referenced.length) {
     const target = referenced[0]!;
     return write({ factId: target.fact_id, storyId: target.story_id }, "signal-native", [{ id: target.fact_id, score: 1, relation: "SAME_STORY", confidence: 1 }]);
   }
-  // The model engine's old no-embedding behavior: without vectors nothing was compared and the
-  // earlier evidence stands. Hybrid uses lexical recall and the signal judge.
-  if (!usesHybridPipeline()) return { verdict: "signal-unmatched" };
-  const asCandidates = (recalled: Recalled[], verdicts?: Map<number, Verdict>): DecisionCandidate[] =>
-    recalled.map((r) => ({ id: r.factId, score: Math.round(r.score * 1000) / 1000, relation: verdicts?.get(r.factId)?.relation, confidence: verdicts?.get(r.factId)?.confidence }));
-  // The facts of the story the post counts for are judged again: an earlier "no" to one of them must
-  // not withdraw an attachment made since.
-  const answered = new Set(regroup ? [] : (await sql<{ id: number }[]>`
-    SELECT unnest(${answeredFacts(sql`${a.id}`)}) AS id
-    EXCEPT SELECT f.id FROM facts f JOIN story_signals ss ON ss.story_id = f.story_id WHERE ss.article_id = ${a.id}`).map((r) => r.id));
-  const open = (recalled: Recalled[]) => recalled.filter((r) => !answered.has(r.factId));
-  const byReports = open(await recallFacts(a.id, text, SIGNAL_MIN_COSINE, Infinity));
-  if (byReports[0] && byReports[0].score >= SIGNAL_AUTO_COSINE) {
-    return write(byReports[0], "signal", asCandidates(byReports.slice(0, SIGNAL_TOP_FACTS)));
-  }
-  const byPosts = open(await recallFactsByPosts(a.id, text, SIGNAL_PEER_MIN_COSINE, HEAT_WINDOW_HOURS));
-  const recalled = bestPerFact([...byReports, ...byPosts], SIGNAL_TOP_FACTS);
-  if (recalled.length === 0) {
-    // Recorded, so a post that found nothing is told apart from one never decided.
-    return write(null, "signal-unmatched", []);
-  }
-  const cands = await candidateViews(recalled);
-  if (cands.length === 0) return write(null, "signal-unmatched", []);
-  const query: ReportView = { title: a.title, source: a.source_name, firstParty: false, at: a.published_at, publicationTime: a.publication_time, summary: a.body_text?.slice(0, 300) ?? null };
-  const { verdicts, receiptId } = await judgeSignal(a.id, query, cands);
-  const target = signalTarget(cands, verdicts);
-  return write(target, target ? "signal" : "signal-unmatched", asCandidates(recalled, verdicts), receiptId);
+  return { verdict: "signal-unmatched" };
 }

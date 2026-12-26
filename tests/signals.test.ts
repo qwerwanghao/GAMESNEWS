@@ -2,7 +2,6 @@
 // posts skip analysis and go straight to grouping; without references they stay unmatched and no
 // rematch, lexical recall or group_signal model call happens; a post replying to/quoted by a report
 // still attaches natively; history waits behind live work and founds no event.
-// Hybrid lexical signal recall/rematch behavior is covered in hybrid-signals.test.ts.
 import { stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
