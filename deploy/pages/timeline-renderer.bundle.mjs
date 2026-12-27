@@ -935,7 +935,7 @@ const SITE = {
 	* 搜索引擎站长平台的网站验证（选填）：meta 名 → 平台给的验证码，放在首页的 head 里。
 	* 比如 "baidu-site-verification": "codeva-…"、"msvalidate.01": "…"。验证通过后也要留着，平台会定期复查。
 	*/
-	siteVerification: {},
+	siteVerification: { "baidu-site-verification": "codeva-hNZD5imyw8" },
 	/** 网站开始收录的年份（结构化数据的时间范围，选填）。 */
 	since: null,
 	/** 界面语言（HTML lang、og:locale）。 */

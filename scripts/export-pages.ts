@@ -203,7 +203,16 @@ async function detailHtml(route: string): Promise<string> {
   if (!content.includes('id="main"')) throw new Error(`${route}: no reader page`);
   return content;
 }
+// Baidu's HTML-tag site verification expects the meta exactly as its console prints it (self-closing " />");
+// cheerio serializes HTML5 void elements without the slash, so put the verification tags back in that form.
+const verificationMetaNames = new Set([...Object.keys(SITE.siteVerification), "baidu-site-verification", "msvalidate.01"]);
+function restoreVerificationMetaForm(html: string): string {
+  if (!verificationMetaNames.size) return html;
+  return html.replace(/<meta name="([^"]+)" content="([^"]*)">/g, (all, name: string, value: string) =>
+    verificationMetaNames.has(name) ? `<meta name="${name}" content="${value}" />` : all);
+}
 async function emit(file: string, content: string | Uint8Array, reservation = file) {
+  if (typeof content === "string" && file.endsWith(".html")) content = restoreVerificationMetaForm(content);
   const destination = path.join(output, file);
   if (path.relative(output, destination).startsWith("..")) throw new Error("Unsafe output path");
   if (typeof content === "string" && [origin, "http://localhost:3000", "http://127.0.0.1:3000"].some((address) => content.includes(address))) {
