@@ -8,10 +8,10 @@
       "title": "首页输出百度站长平台验证标签",
       "titleEn": "Baidu webmaster verification meta on the home page",
       "body": [
-        "首页 head 增加百度搜索资源平台（ziyuan.baidu.com）的 HTML 标签验证代码，用于确认 gamesnews.top 的站点所有权；验证后在平台提交新页面收录。"
+        "首页 head 增加百度搜索资源平台（ziyuan.baidu.com）的 HTML 标签验证代码，用于确认 gamesnews.top 的所有权；静态快照按平台给出的自闭合格式原样输出验证 meta，验证后在平台提交新页面收录。"
       ],
       "bodyEn": [
-        "The home page head now includes the Baidu Search Resource Platform (ziyuan.baidu.com) HTML verification tag used to confirm ownership of gamesnews.top before submitting new pages for indexing."
+        "The home page head now includes the Baidu Search Resource Platform (ziyuan.baidu.com) HTML verification tag used to confirm ownership of gamesnews.top; the static snapshot emits the verification meta in the exact self-closing form the platform provides, before new pages are submitted for indexing."
       ]
     },
     {
