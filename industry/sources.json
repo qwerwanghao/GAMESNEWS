@@ -1530,11 +1530,91 @@
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-reddit-games",
-      "name": "Reddit r/Games",
+      "id": "rss-bsky-wario64",
+      "name": "Wario64 (Bluesky)",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://www.reddit.com/r/Games/.rss",
+        "feedUrl": "https://bsky.app/profile/wario64.bsky.social/rss",
+        "summaryIsBody": true,
+        "_aihot": { "initialBackfillLimit": 5 }
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": ["社区", "优惠", "主机", "PC"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-bsky-steamdb",
+      "name": "SteamDB (Bluesky)",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://bsky.app/profile/steamdb.info/rss",
+        "summaryIsBody": true,
+        "_aihot": { "initialBackfillLimit": 5 }
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": ["社区", "PC", "平台"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-bsky-jasonschreier",
+      "name": "Jason Schreier (Bluesky)",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://bsky.app/profile/jasonschreier.bsky.social/rss",
+        "summaryIsBody": true,
+        "_aihot": { "initialBackfillLimit": 5 }
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": ["社区", "行业"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-bsky-geoffkeighley",
+      "name": "Geoff Keighley (Bluesky)",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://bsky.app/profile/geoffkeighley.bsky.social/rss",
+        "summaryIsBody": true,
+        "_aihot": { "initialBackfillLimit": 5 }
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": ["社区", "展会", "主机", "PC"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-bsky-shinobi602",
+      "name": "Shinobi602 (Bluesky)",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://bsky.app/profile/shinobi602.bsky.social/rss",
+        "summaryIsBody": true,
+        "_aihot": { "initialBackfillLimit": 5 }
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": ["社区", "主机", "PC"],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-lemmy-gaming",
+      "name": "Lemmy c/gaming",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://lemmy.world/feeds/c/gaming.xml?sort=Active",
         "_aihot": { "initialBackfillLimit": 5 }
       },
       "tier": "T2",
@@ -1545,77 +1625,32 @@
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-reddit-pcgaming",
-      "name": "Reddit r/pcgaming",
+      "id": "rss-hn-gamedev",
+      "name": "Hacker News GameDev",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://www.reddit.com/r/pcgaming/.rss",
+        "feedUrl": "https://hnrss.org/newest?q=gamedev+OR+%22game+engine%22+OR+Vulkan+OR+DirectX+OR+Unity+OR+Godot&points=10",
         "_aihot": { "initialBackfillLimit": 5 }
       },
       "tier": "T2",
       "participation_mode": "hot_signal",
       "interval_minutes": 60,
-      "tags": ["社区", "PC"],
+      "tags": ["社区", "开发技术", "PC"],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-reddit-nintendoswitch",
-      "name": "Reddit r/NintendoSwitch",
+      "id": "rss-lobsters-games",
+      "name": "Lobste.rs Games",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://www.reddit.com/r/NintendoSwitch/.rss",
+        "feedUrl": "https://lobste.rs/t/games.rss",
         "_aihot": { "initialBackfillLimit": 5 }
       },
       "tier": "T2",
       "participation_mode": "hot_signal",
       "interval_minutes": 60,
-      "tags": ["社区", "任天堂", "主机"],
-      "site_fulltext": false,
-      "syndicate_fulltext": false
-    },
-    {
-      "id": "rss-reddit-ps5",
-      "name": "Reddit r/PS5",
-      "kind": "rss",
-      "config": {
-        "feedUrl": "https://www.reddit.com/r/PS5/.rss",
-        "_aihot": { "initialBackfillLimit": 5 }
-      },
-      "tier": "T2",
-      "participation_mode": "hot_signal",
-      "interval_minutes": 60,
-      "tags": ["社区", "PlayStation", "主机"],
-      "site_fulltext": false,
-      "syndicate_fulltext": false
-    },
-    {
-      "id": "rss-reddit-xboxseriesx",
-      "name": "Reddit r/XboxSeriesX",
-      "kind": "rss",
-      "config": {
-        "feedUrl": "https://www.reddit.com/r/XboxSeriesX/.rss",
-        "_aihot": { "initialBackfillLimit": 5 }
-      },
-      "tier": "T2",
-      "participation_mode": "hot_signal",
-      "interval_minutes": 60,
-      "tags": ["社区", "Xbox", "主机"],
-      "site_fulltext": false,
-      "syndicate_fulltext": false
-    },
-    {
-      "id": "rss-reddit-steam",
-      "name": "Reddit r/Steam",
-      "kind": "rss",
-      "config": {
-        "feedUrl": "https://www.reddit.com/r/Steam/.rss",
-        "_aihot": { "initialBackfillLimit": 5 }
-      },
-      "tier": "T2",
-      "participation_mode": "hot_signal",
-      "interval_minutes": 60,
-      "tags": ["社区", "Steam", "PC"],
+      "tags": ["社区", "开发技术", "PC"],
       "site_fulltext": false,
       "syndicate_fulltext": false
     }

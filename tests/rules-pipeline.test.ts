@@ -180,6 +180,32 @@ test("rules: an unscored source makes no model call; an off-domain item is block
   const offRow = await row(off);
   assert.equal(offRow.origin, "rule");
   assert.equal(offRow.output.prefilter.label, "BLOCK");
+
+  // Strong title-level blocking catches anime/concert/exhibition/live-action movie posts even with game brands in body,
+  // while preserving legitimate game releases/updates/collabs mentioning anime or movie terms.
+  for (const [slug, title, body] of [
+    ["anime-tv", "《科學超電磁砲》動畫第4季定名《科學超電磁砲F》公開特報", "SEGA 与游戏粉丝都在关注这部全新电视动画作品的最新播出日期、制作阵容与特报宣传片内容。"],
+    ["concert", "《超時空輝耀姬！》宣布K橫演唱會與巡迴展覽", "現場也將展示多款聯名商品與 game 相關周邊，並公布售票時間、會場資訊與演出嘉賓名單。"],
+    ["exhibition", "台北《膽大黨Animation Works展》12/25超自然登場", "展覽現場將完整呈現原畫手稿、角色設定資料並同步販售多款紀念限定周邊商品與特典。"],
+    ["movie", "PSA: Sonic's First Live-Action Movie Is Apparently Leaving Peacock", "SEGA's Sonic game fans can watch before it leaves streaming later this month."],
+  ] as const) {
+    const id = (await upsertMaterial({
+      sourceId: SOURCE, url: `https://example.com/${slug}-${T}`, title, bodyText: body, bodyStatus: "ok", via: "fetch",
+    } as never)).articleId;
+    const res = await analyzeArticle(id);
+    assert.equal(res!.output!.relevance, "block", title);
+  }
+  for (const [slug, title, body] of [
+    ["anime-game", "《鬼滅之刃》改編對戰遊戲宣布登陸 Steam", "官方今日正式公布改编对战游戏的发售日期、PC 配置需求、多人联机模式与预购奖励详情。"],
+    ["anime-collab", "《絕區零》動畫聯動版本更新公開", "官方公开了新版本联动角色、全新剧情关卡与限时挑战活动，预计随 2.0 版本同步上线。"],
+    ["re-dlc", "《惡靈古堡 安魂曲》DLC史班瑟的迴響公開", "Capcom 今日公布了全新剧情扩展包的角色情报、可玩区域以及上线时间等详细信息。"],
+  ] as const) {
+    const id = (await upsertMaterial({
+      sourceId: SOURCE, url: `https://example.com/${slug}-${T}`, title, bodyText: body, bodyStatus: "ok", via: "fetch",
+    } as never)).articleId;
+    const res = await analyzeArticle(id);
+    assert.equal(res!.output!.relevance, "pass", title);
+  }
 });
 
 test("rules: grouping and digests are deterministic, same URL/card rules still link and publish", async () => {

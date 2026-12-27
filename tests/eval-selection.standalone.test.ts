@@ -220,6 +220,7 @@ test("harness eval: rescore failure falls back to first score; invalid first out
     input: selectionGoldToInput(goldRow({ caseId: "bad-first" })),
     model: "deepseek-flash",
     rescoreBand: 4,
+    maxRepairs: 0,
     callTurn: async () => toolResult("submit_analysis", { itemType: "unknown_type", dimensions: { sig: 5, nov: 5, cred: 5, reson: 5, act: 5 } }),
     onRejectReceipt: async (id, reason) => { rejected.push([id, reason]); },
   });
@@ -284,4 +285,76 @@ test("harness eval: identical payloads share first turn across differing tiers w
   assert.deepEqual(ra.scores?.values, [65]);
   assert.deepEqual(rb.scores?.values, [65]);
   assert.equal(rb.reused, true);
+});
+
+test("harness eval: malformed JSON triggers repair retry; exhausting maxRepairs fails closed", async () => {
+  const rejected: number[] = [];
+  const completed: number[] = [];
+  let nextReceipt = 100;
+  let calls = 0;
+  const recovered = await evaluateHarnessSelectionCase({
+    input: selectionGoldToInput(goldRow({ caseId: "repair-ok" })),
+    model: "deepseek-flash",
+    rescoreBand: 0,
+    callTurn: async () => {
+      calls += 1;
+      const receiptId = nextReceipt++;
+      if (calls === 1) {
+        return {
+          receiptId,
+          reused: false,
+          model: "deepseek-flash",
+          usage: null,
+          latencyMs: 5,
+          finishReason: "tool_calls",
+          content: "",
+          toolCalls: [{ id: "tc-bad", type: "function", function: { name: "submit_analysis", arguments: '{"itemType":"game_release" broken' } }],
+          message: { role: "assistant", content: null },
+        };
+      }
+      return { ...toolResult("submit_analysis", { itemType: "game_release", dimensions: { sig: 7, nov: 7, cred: 8, reson: 7, act: 6 } }), receiptId };
+    },
+    onRejectReceipt: async (id) => { rejected.push(id); },
+    onCompleteReceipt: async (id) => { completed.push(id); },
+  });
+  assert.equal(calls, 2);
+  assert.equal(recovered.error, null);
+  assert.equal(recovered.firstScore, 71);
+  assert.deepEqual(recovered.receiptIds, [100, 101]);
+  assert.deepEqual(rejected, [100]);
+  assert.deepEqual(completed, [101]);
+
+  let badCalls = 0;
+  const rejectedBad: number[] = [];
+  const exhausted = await evaluateHarnessSelectionCase({
+    input: selectionGoldToInput(goldRow({ caseId: "repair-fail" })),
+    model: "deepseek-flash",
+    rescoreBand: 0,
+    maxRepairs: 2,
+    callTurn: async () => {
+      badCalls += 1;
+      const receiptId = nextReceipt++;
+      return {
+        receiptId,
+        reused: false,
+        model: "deepseek-flash",
+        usage: null,
+        latencyMs: 5,
+        finishReason: "tool_calls",
+        content: "",
+        toolCalls: [{ id: `tc-${badCalls}`, type: "function", function: { name: "submit_analysis", arguments: "{invalid" } }],
+        message: { role: "assistant", content: null },
+      };
+    },
+    onRejectReceipt: async (id) => { rejectedBad.push(id); },
+  });
+  assert.equal(badCalls, 3);
+  assert.equal(exhausted.relevance, null);
+  assert.equal(exhausted.scores, null);
+  assert.ok(exhausted.error);
+  assert.deepEqual(exhausted.receiptIds, [102, 103, 104]);
+  assert.deepEqual(rejectedBad, [102, 103, 104]);
+  const m = selectionMetrics([{ gold: "select", decision: null }]);
+  assert.equal(m.coverage, 0);
+  assert.equal(m.completeAccuracy, 0);
 });

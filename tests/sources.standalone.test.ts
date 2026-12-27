@@ -42,6 +42,13 @@ const pages: Record<string, () => string> = {
   "/notes.xml": () =>
     `<?xml version="1.0"?><rss version="2.0"><channel><title>Show</title><item><title>Episode 42</title><link>https://example.org/episodes/42</link>` +
     `<pubDate>Wed, 30 Sep 2026 00:00:00 GMT</pubDate><description>How leaders build confidence with their team.</description></item></channel></rss>`,
+  // Bluesky-style RSS 2.0 items omit <title> and carry only <description>.
+  "/bsky.xml": () =>
+    `<?xml version="1.0"?><rss version="2.0"><channel><title>@wario64.bsky.social</title>` +
+    `<item><link>https://bsky.app/profile/wario64.bsky.social/post/abc</link>` +
+    `<description>Metaphor: ReFantazio is &lt;b&gt;$19.99&lt;/b&gt; on Amazon today.</description>` +
+    `<pubDate>Sun, 27 Dec 2026 16:01:00 +0000</pubDate></item>` +
+    `<item><link>https://bsky.app/profile/wario64.bsky.social/post/empty</link></item></channel></rss>`,
   "/notes.atom": () =>
     `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Episode 42</title><link rel="alternate" href="https://example.org/episodes/42"/>` +
     `<published>2026-09-30T00:00:00Z</published><summary type="html">How leaders build confidence with their team.</summary></entry></feed>`,
@@ -316,23 +323,38 @@ test("industry/sources.json uses only supported configs and platform rules cover
     assert.deepEqual(unsupportedConfig(s.kind, s.config), [], s.id);
     if (s.selection_class != null) assert.ok(Object.hasOwn(SELECTION.classes, s.selection_class), `${s.id} selection_class ${s.selection_class}`);
   }
-  const expectedReddit = [
+  assert.deepEqual(COMMUNITY_FEEDS.reddit, []);
+  assert.deepEqual(COMMUNITY_FEEDS.hn, ["rss-hn-gamedev"]);
+  for (const removedRedditId of [
     "rss-reddit-games",
     "rss-reddit-pcgaming",
     "rss-reddit-nintendoswitch",
     "rss-reddit-ps5",
     "rss-reddit-xboxseriesx",
     "rss-reddit-steam",
+  ]) {
+    assert.equal(sources.some((s) => s.id === removedRedditId), false, `blocked Reddit source ${removedRedditId} must be removed`);
+  }
+  const expectedSignalFeeds = [
+    "rss-bsky-wario64",
+    "rss-bsky-steamdb",
+    "rss-bsky-jasonschreier",
+    "rss-bsky-geoffkeighley",
+    "rss-bsky-shinobi602",
+    "rss-lemmy-gaming",
+    "rss-hn-gamedev",
+    "rss-lobsters-games",
   ];
-  assert.deepEqual(COMMUNITY_FEEDS.reddit, expectedReddit);
-  for (const redditId of expectedReddit) {
-    const entry = sources.find((s) => s.id === redditId);
-    assert.ok(entry, `missing ${redditId}`);
+  for (const signalId of expectedSignalFeeds) {
+    const entry = sources.find((s) => s.id === signalId);
+    assert.ok(entry, `missing ${signalId}`);
     assert.equal(entry.kind, "rss");
     assert.equal(entry.tier, "T2");
     assert.equal(entry.participation_mode, "hot_signal");
     assert.equal(entry.interval_minutes, 60);
-    assert.match(String(entry.config.feedUrl), /^https:\/\/www\.reddit\.com\/r\/[A-Za-z0-9_]+\/\.rss$/);
+    if (signalId.startsWith("rss-bsky-")) {
+      assert.equal(entry.config.summaryIsBody, true, `${signalId} must set summaryIsBody`);
+    }
   }
   for (const t15Id of ["rss-unreal-engine", "rss-unity-blog", "rss-godot-blog", "rss-khronos-news"]) {
     const entry = sources.find((s) => s.id === t15Id);
@@ -616,4 +638,12 @@ test("industry/sources.json uses only supported configs and platform rules cover
       changed: true,
     },
   );
+});
+
+test("fetchRss falls back to description when RSS 2.0 items omit <title> (Bluesky format)", async () => {
+  const res = await fetchRss({ id: "rss-bsky-test", kind: "rss", participation_mode: "hot_signal", uses: [], config: { feedUrl: `${site}/bsky.xml`, summaryIsBody: true } } as unknown as SourceRow);
+  assert.equal(res.candidates.length, 1);
+  assert.equal(res.candidates[0]!.url, "https://bsky.app/profile/wario64.bsky.social/post/abc");
+  assert.equal(res.candidates[0]!.title, "Metaphor: ReFantazio is $19.99 on Amazon today.");
+  assert.equal(res.candidates[0]!.bodyStatus, "ok");
 });

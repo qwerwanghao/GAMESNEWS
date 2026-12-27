@@ -601,6 +601,10 @@ test("different owners of identical scoring inputs do not inherit refusals, whil
 test("MiniMax 422 new_sensitive is a final content refusal and is not sent again", async () => {
   const body = JSON.stringify({ code: "unprocessable_entity_error", message: "input new_sensitive (1026)" });
   assert.throws(() => assertAccepted("llm", 422, body), isContentFilter);
+  assert.throws(() => assertAccepted("llm", 422, JSON.stringify({ code: "unprocessable_entity_error", message: "output new_sensitive (1027)" })), isContentFilter);
+  assert.throws(() => assertAccepted("llm", 422, JSON.stringify({ code: "1027", message: "output new_sensitive (1027)" })), isContentFilter);
+  assert.throws(() => assertAccepted("llm", 422, JSON.stringify({ code: 1027, message: "sensitive content blocked (1027)" })), isContentFilter);
+  assert.throws(() => assertAccepted("llm", 422, JSON.stringify({ code: 1026, message: "input new_sensitive (1026)" })), isContentFilter);
   assert.throws(() => assertAccepted("llm", 422, JSON.stringify({ code: "unprocessable_entity_error", message: "input new_sensitive (999)" })), isContentFilter);
   assert.throws(() => assertAccepted("llm", 422, JSON.stringify({ code: "unprocessable_entity_error", message: "bad request" })), (e: unknown) => !isContentFilter(e));
   assert.throws(() => assertAccepted("zhipu", 422, body), (e: unknown) => !isContentFilter(e));

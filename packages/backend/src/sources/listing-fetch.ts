@@ -63,12 +63,17 @@ export function formatSourceError(error: unknown, maxLen = 1000): string {
 
 export async function fetchListing(input: string, opts: GuardedFetchOptions = {}): Promise<GuardedResponse> {
   const repeatable = (opts.method ?? "GET").toUpperCase() === "GET" && opts.body === undefined;
-  const deadline = Date.now() + (opts.timeoutMs ?? 20_000);
+  const totalTimeoutMs = opts.timeoutMs ?? 20_000;
+  const deadline = Date.now() + totalTimeoutMs;
+  // Cap attempt 0 so a dead connect IP cannot consume the entire budget before the single retry.
+  const firstAttemptCap = Math.min(totalTimeoutMs, Math.max(8_000, Math.floor(totalTimeoutMs * 0.55)));
   for (let attempt = 0; ; attempt++) {
     const canRetry = () => repeatable && attempt === 0 && deadline - Date.now() > RETRY_DELAY_MS;
+    const remaining = Math.max(1, deadline - Date.now());
+    const timeoutMs = repeatable && attempt === 0 ? Math.min(remaining, firstAttemptCap) : remaining;
     try {
       // Listing addresses come from the source configuration, so a listed private feed host may serve them.
-      const res = await guardedFetch(input, { ...opts, privateFeedHost: true, timeoutMs: Math.max(1, deadline - Date.now()) });
+      const res = await guardedFetch(input, { ...opts, privateFeedHost: true, timeoutMs });
       if (!canRetry() || !transientResponse(input, res)) return res;
     } catch (error) {
       if (!canRetry() || !transientTransport(error)) throw error;

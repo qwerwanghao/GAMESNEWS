@@ -119,8 +119,8 @@ test("eval-selection --engine harness: 5D rescore, receipt reuse, error accounti
   assert.ok(firstReportPath && firstRunId, first.stdout + first.stderr);
   createdReports.push(firstReportPath);
 
-  // border (first + rescore = 2) + low (1) + bad (1) + block (0) = 4 HTTP calls.
-  assert.equal(provider.hits(), 4);
+  // border (first + rescore = 2) + low (1) + bad (first + 2 repairs = 3) + block (0) = 6 HTTP calls.
+  assert.equal(provider.hits(), 6);
 
   const report = JSON.parse(readFileSync(firstReportPath, "utf8")) as {
     meta: { engine?: string; rescoreBand?: number; promptVersion: string };
@@ -173,7 +173,7 @@ test("eval-selection --engine harness: 5D rescore, receipt reuse, error accounti
 
   const receipts = await sql<{ purpose: string; status: string }[]>`
     SELECT purpose, status FROM receipts WHERE purpose = ${HARNESS_EVAL_PURPOSE} AND subject LIKE ${`gold-%-${T}%`} ORDER BY id`;
-  assert.ok(receipts.length >= 4);
+  assert.ok(receipts.length >= 6);
   assert.equal(receipts.filter((r) => r.status === "completed").length, 3);
-  assert.equal(receipts.filter((r) => r.status === "failed").length, 1);
+  assert.equal(receipts.filter((r) => r.status === "failed").length, 3);
 });

@@ -259,10 +259,11 @@ export function isContentFilter(error: unknown): boolean {
       && detail.message.includes("不安全或敏感内容");
   }
   if (error.status === 422 && /^llm HTTP 422: /.test(error.message)) {
-    const code = typeof detail?.code === "string" ? detail.code : "";
+    const code = detail?.code !== undefined && detail?.code !== null ? String(detail.code) : "";
     const message = typeof detail?.message === "string" ? detail.message : "";
-    return (code === "unprocessable_entity_error" || code === "contentFilter" || code === "1026")
-      && /\b(?:input|output|prompt|content)[ _-]?new_sensitive\b|\bnew_sensitive\b/i.test(message);
+    return ["unprocessable_entity_error", "contentFilter", "content_filter", "1026", "1027"].includes(code)
+      && (/\b(?:input|output|prompt|content)[ _-]?new_sensitive\b|\bnew_sensitive\b|\bsensitive\b.*(?:1026|1027)|\bcontent[ _-]?filter\b/i.test(message)
+        || message.includes("不安全或敏感内容"));
   }
   return false;
 }

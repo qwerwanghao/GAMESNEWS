@@ -25,6 +25,8 @@ afterEach(async () => {
   globalThis.fetch = originalFetch;
   config.baiduPushEnabled = false;
   config.baiduPushToken = null;
+  config.baiduPushLocalePrefix = '';
+  config.baiduPushTrailingSlash = false;
   installModules([]);
   await sql`DELETE FROM settings WHERE key = 'baidu-push.state'`;
 });
@@ -168,12 +170,12 @@ async function material(id: string, at: string) {
     VALUES (${id},'baidu-editorial','公开报道','公开摘要',${`https://example.org/${id}`},${at},${at},${at},true,true,true,${at},${at},'news','releases')`;
 }
 
-test('the report goes first, then pages that answer lasting searches, then stories and single articles, newer before older', async () => {
+test('the report goes first, then topics, then stories and single articles, newer before older', async () => {
   const { requests } = baidu(100);
   let lasting: string[] = [];
   pages(() => lasting);
   await submitBaiduPush(DAY1);
-  lasting = ['/about-new', '/topics/baidu-topic', '/leaderboard/prices'];
+  lasting = ['/about-new', '/topics/baidu-topic'];
   await material('baidu-older', '2026-10-09T02:10:00Z');
   await material('baidu-older-also', '2026-10-09T02:10:00Z');
   await material('baidu-newer', '2026-10-09T02:20:00Z');
@@ -196,11 +198,37 @@ test('the report goes first, then pages that answer lasting searches, then stori
   const sent = requests.flat().map(url => new URL(url).pathname);
   const at = (path: string) => sent.indexOf(path);
   assert.equal(sent[0], '/daily/2026-10-09', 'the one URL that learns the quota is the most valuable one');
-  assert.ok(at('/leaderboard/prices') > 0 && at('/leaderboard/prices') < at('/topics/baidu-topic'));
-  assert.ok(at('/topics/baidu-topic') < at(`/story/${publicId}`), 'pages for lasting searches before the day\'s news');
+  assert.ok(at('/topics/baidu-topic') > 0 && at('/topics/baidu-topic') < at(`/story/${publicId}`), 'pages for lasting searches before the day\'s news');
   assert.ok(at(`/story/${publicId}`) > 0);
   assert.ok(at(`/story/${publicId}`) < at(`/story/${olderStory}`), 'the newer story first');
   assert.ok(at(`/story/${olderStory}`) < at('/items/baidu-newer'));
   assert.ok(at('/items/baidu-newer') < at('/items/baidu-older'));
   assert.ok(at('/items/baidu-older') < at('/about-new'), 'any other page last');
+});
+
+test('Pages mode pushes trailing-slashed /zh/ canonical URLs, skips non-localized routes, and deduplicates accepted paths', async () => {
+  config.baiduPushLocalePrefix = '/zh';
+  config.baiduPushTrailingSlash = true;
+  const { requests } = baidu(100);
+  let lasting: string[] = [];
+  pages(() => lasting);
+  await submitBaiduPush(DAY1);
+  lasting = ['/topics/baidu-topic', '/topics/baidu-topic/page/2', '/items/baidu-one/original', '/feed.xml'];
+  await material('baidu-one', '2026-10-09T02:10:00Z');
+  await material('baidu-two', '2026-10-09T02:10:00Z');
+  const publicId = 'eeeeeeee-eeee-4eee-beee-eeeeeeeeeeee';
+  const [row] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title,latest_at,created_at,updated_at)
+    VALUES (${publicId},'事件','2026-10-09T02:10:00Z','2026-10-09T02:10:00Z','2026-10-09T02:10:00Z') RETURNING id`;
+  const [fact] = await sql<{ id: number }[]>`INSERT INTO facts (public_id,story_id,title) VALUES (${randomUUID()},${row!.id},'事实') RETURNING id`;
+  await sql`INSERT INTO fact_articles (fact_id,article_id,role) VALUES (${fact!.id},'baidu-one','primary'), (${fact!.id},'baidu-two','primary')`;
+  await sql`INSERT INTO reports (kind,key,window_start,window_end,content,generated_at,updated_at)
+    VALUES ('daily','2026-10-10','2026-10-09','2026-10-10','{}','2026-10-09T02:30:00Z','2026-10-09T02:30:00Z')`;
+  assert.equal((await submitBaiduPush(DAY1_LATER)).status, 'sent');
+  const sent = requests.flat().map((url) => new URL(url).pathname);
+  assert.equal(sent[0], '/zh/daily/2026-10-10/');
+  assert.ok(sent.indexOf('/zh/topics/baidu-topic/') > 0);
+  assert.ok(sent.indexOf(`/zh/story/${publicId}/`) > sent.indexOf('/zh/topics/baidu-topic/'));
+  assert.ok(sent.indexOf('/zh/items/baidu-one/') > sent.indexOf(`/zh/story/${publicId}/`));
+  assert.equal(sent.some((p) => p.includes('/page/2') || p.includes('/original') || p.endsWith('.xml')), false);
+  assert.equal((await submitBaiduPush(DAY1_LATER)).status, 'empty');
 });

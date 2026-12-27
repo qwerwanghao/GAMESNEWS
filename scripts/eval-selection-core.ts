@@ -5,6 +5,7 @@ import { SUBTYPE_TO_CATEGORY } from "@gamesnews/industry/taxonomy";
 import { awaitsMaterial, scoresSelect, selectionThreshold, type AnalysisRun, type AnalyzeInputArticle } from "@gamesnews/backend/editorial/analyze";
 import { buildHarnessPayload, type HarnessArticlePayload } from "@gamesnews/backend/editorial/harness/input";
 import {
+  HARNESS_MAX_REPAIRS,
   HARNESS_MAX_TOKENS,
   HARNESS_REQUEST_EXTRA,
   HARNESS_RESCORE_MAX_TOKENS,
@@ -276,6 +277,7 @@ export interface HarnessFirstEvalEntry {
   category?: string | null;
   reasonZh?: string | null;
   receiptId: number | null;
+  receiptIds?: number[];
   reused: boolean;
   error: string | null;
 }
@@ -311,6 +313,7 @@ export interface EvaluateHarnessSelectionOptions {
   input: AnalyzeInputArticle;
   model: string;
   rescoreBand: number;
+  maxRepairs?: number;
   callTurn: (opts: ChatTurnOptions) => Promise<ChatTurnResult>;
   onCompleteReceipt?: (receiptId: number) => Promise<void>;
   onRejectReceipt?: (receiptId: number, reason: string) => Promise<void>;
@@ -344,7 +347,7 @@ function emptyHarnessOutcome(relevance: HarnessSelectionCaseOutcome["relevance"]
  * optional borderline rescore. `callTurn` is injectable for standalone tests; the CLI passes `chatTurn`.
  */
 export async function evaluateHarnessSelectionCase(opts: EvaluateHarnessSelectionOptions): Promise<HarnessSelectionCaseOutcome> {
-  const { input, model, rescoreBand, callTurn, onCompleteReceipt, onRejectReceipt } = opts;
+  const { input, model, rescoreBand, maxRepairs = HARNESS_MAX_REPAIRS, callTurn, onCompleteReceipt, onRejectReceipt } = opts;
   if (awaitsMaterial(input)) return emptyHarnessOutcome("unknown");
   const prefilter = rulePrefilter(input);
   if (prefilter.label === "BLOCK") return emptyHarnessOutcome("block");
@@ -359,52 +362,95 @@ export async function evaluateHarnessSelectionCase(opts: EvaluateHarnessSelectio
     sharedFirstHit = true;
   } else {
     firstPromise = (async (): Promise<HarnessFirstEvalEntry> => {
-      const baseMessages = buildHarnessEvalMessages(payload);
-      let result: ChatTurnResult;
-      try {
-        result = await callTurn({
-          model,
-          purpose: HARNESS_EVAL_PURPOSE,
-          subject: input.id,
-          promptVersion: HARNESS_PROMPT_VERSION,
-          messages: baseMessages,
-          tools: HARNESS_TOOLS,
-          temperature: 0.2,
-          maxTokens: HARNESS_MAX_TOKENS,
-          omitReasoningHeadroom: true,
-          extra: { ...HARNESS_REQUEST_EXTRA },
-          timeoutMs: 120_000,
-          json: false,
-        });
-      } catch (error) {
-        return { ok: false, receiptId: failedReceiptId(error), reused: false, error: String(error).slice(0, 200) };
-      }
-      const parsed = parseHarnessEvalAnalysis(result);
-      if (!parsed.ok) {
+      let messages = buildHarnessEvalMessages(payload);
+      const firstReceiptIds: number[] = [];
+      let reusedAny = false;
+      for (let attempt = 0; attempt <= maxRepairs; attempt += 1) {
+        const subject = attempt === 0 ? input.id : `${input.id}:repair:${attempt}`;
+        let result: ChatTurnResult;
+        try {
+          result = await callTurn({
+            model,
+            purpose: HARNESS_EVAL_PURPOSE,
+            subject,
+            promptVersion: HARNESS_PROMPT_VERSION,
+            messages,
+            tools: HARNESS_TOOLS,
+            temperature: 0.2,
+            maxTokens: HARNESS_MAX_TOKENS,
+            omitReasoningHeadroom: true,
+            extra: { ...HARNESS_REQUEST_EXTRA },
+            timeoutMs: 120_000,
+            json: false,
+          });
+        } catch (error) {
+          const errId = failedReceiptId(error);
+          if (errId !== null) firstReceiptIds.push(errId);
+          return {
+            ok: false,
+            receiptId: errId,
+            receiptIds: firstReceiptIds,
+            reused: reusedAny,
+            error: String(error).slice(0, 200),
+          };
+        }
+        firstReceiptIds.push(result.receiptId);
+        reusedAny = reusedAny || result.reused;
+        const parsed = parseHarnessEvalAnalysis(result);
+        if (parsed.ok) {
+          await onCompleteReceipt?.(result.receiptId);
+          return {
+            ok: true,
+            result,
+            baseMessages: messages,
+            submitCallId: parsed.submitCallId,
+            itemType: parsed.itemType,
+            dimensions: parsed.dimensions,
+            firstScore: parsed.firstScore,
+            category: parsed.category,
+            reasonZh: parsed.reasonZh,
+            receiptId: result.receiptId,
+            receiptIds: firstReceiptIds,
+            reused: result.reused,
+            error: null,
+          };
+        }
         await onRejectReceipt?.(result.receiptId, `unusable harness eval output: ${parsed.error.slice(0, 500)}`);
-        return { ok: false, receiptId: result.receiptId, reused: result.reused, error: parsed.error.slice(0, 200) };
+        if (attempt >= maxRepairs) {
+          return {
+            ok: false,
+            receiptId: result.receiptId,
+            receiptIds: firstReceiptIds,
+            reused: reusedAny,
+            error: parsed.error.slice(0, 200),
+          };
+        }
+        messages = [
+          ...messages,
+          {
+            role: "assistant",
+            content: result.message.content ?? null,
+            ...(result.toolCalls.length ? { tool_calls: result.toolCalls } : {}),
+          },
+          ...result.toolCalls.map((tc) => ({
+            role: "tool" as const,
+            tool_call_id: tc.id,
+            name: tc.function.name,
+            content: JSON.stringify({ ok: false, error: parsed.error.slice(0, 300) }),
+          })),
+          {
+            role: "user",
+            content: `上一次提交解析失败（${parsed.error.slice(0, 240)}）。请重新调用 submit_analysis，确保工具参数是严格合法 JSON 对象，不要包含多余文本或尾随字符。`,
+          },
+        ];
       }
-      await onCompleteReceipt?.(result.receiptId);
-      return {
-        ok: true,
-        result,
-        baseMessages,
-        submitCallId: parsed.submitCallId,
-        itemType: parsed.itemType,
-        dimensions: parsed.dimensions,
-        firstScore: parsed.firstScore,
-        category: parsed.category,
-        reasonZh: parsed.reasonZh,
-        receiptId: result.receiptId,
-        reused: result.reused,
-        error: null,
-      };
+      return { ok: false, receiptId: null, receiptIds: firstReceiptIds, reused: reusedAny, error: "exhausted repairs" };
     })();
     opts.sharedFirst?.set(key, firstPromise);
   }
 
   const first = await firstPromise;
-  const receiptIds: number[] = first.receiptId !== null ? [first.receiptId] : [];
+  const receiptIds: number[] = first.receiptIds ? [...first.receiptIds] : first.receiptId !== null ? [first.receiptId] : [];
   if (!first.ok || first.firstScore === undefined || !first.itemType || !first.dimensions || !first.result || !first.baseMessages || !first.submitCallId) {
     return { ...emptyHarnessOutcome(null, first.error ?? "harness analysis failed", receiptIds), reused: sharedFirstHit || first.reused };
   }

@@ -191,3 +191,19 @@ test("formatSourceError preserves sanitized error.cause for fetch failed and sta
 
   assert.equal(formatSourceError(new Error("feed parse error: unexpected token")), "feed parse error: unexpected token");
 });
+
+test("connect timeout on attempt 0 leaves retry budget and recovers on attempt 1", async () => {
+  const err = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("Connect Timeout Error"), { code: "UND_ERR_CONNECT_TIMEOUT" }),
+  });
+  const pool = mockAgent.get(origin);
+  pool.intercept({ path: "/mihoyo-slow" }).replyWithError(err);
+  pool.intercept({ path: "/mihoyo-slow" }).reply(200, JSON.stringify([{ title: "Genshin Update", url: origin + "/genshin" }]));
+  const items = await fetchJsonList(source("json_list", {
+    url: origin + "/mihoyo-slow",
+    titlePaths: ["title"],
+    urlTemplate: "{raw:url}",
+  }));
+  assert.equal(items.length, 1);
+  assert.equal(items[0]!.title, "Genshin Update");
+});

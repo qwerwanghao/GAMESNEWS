@@ -188,10 +188,12 @@ export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}
       // which a browser plays. Its identity stays the one its guid gives, and it has no page to read a body from.
       const mediaFile = !page && guid ? enclosures.find((e) => /^(audio|video)\//.test(e?.["@type"] ?? ""))?.["@url"] ?? "" : "";
       const link = page || mediaFile || guid;
-      const title = collapseWhitespace(stripTags(text(it.title)));
+      const description = text(it.description);
+      const rawTitle = collapseWhitespace(stripTags(text(it.title)));
+      const fallbackTitle = description ? Array.from(collapseWhitespace(stripTags(description))).slice(0, 140).join("") : "";
+      const title = rawTitle || fallbackTitle;
       if (!link || !title) continue;
       const contentEncoded = text(it["content:encoded"]);
-      const description = text(it.description);
       const video = isVideoPageUrl(link);
       const videoExcerpt = video ? mediaDescription(it) : null;
       const bodyHtmlRaw = contentEncoded || (summaryIsBody && !video ? description : "");

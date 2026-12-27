@@ -18,23 +18,62 @@ type State = { known: string[]; day: string; remain: number | null };
 type Entry = Awaited<ReturnType<typeof loadDiscoveryEntries>>[number];
 
 // A new site's quota is a handful of URLs a day: a report issue or a story stands for a whole day's or a
-// whole event's coverage, so they go before single articles; within each, newer first. A new model-board
-// page (a model, a board's prices) or topic answers searches for months and comes a few a week, so it goes
-// right after the report instead of waiting behind each day's news for good. Stories carry no date in the
-// full inventory, which lists them newest first; the sort is stable and keeps that order.
-const RANK: [RegExp, number][] = [[/^\/(daily|weekly|monthly)\//, 0], [/^\/leaderboard\//, 1], [/^\/topics\//, 2], [/^\/story\//, 3], [/^\/items\//, 4]];
-const rank = (loc: string) => RANK.find(([pattern]) => pattern.test(loc))?.[1] ?? 5;
+// whole event's coverage, so they go before single articles; within each, newer first. Topics answer
+// searches for months and come a few a week, so they go right after reports instead of waiting behind
+// each day's news for good. Stories carry no date in the full inventory, which lists them newest first;
+// the sort is stable and keeps that order.
+const RANK: [RegExp, number][] = [
+  [/^\/(daily|weekly|monthly)\//, 0],
+  [/^\/topics\//, 1],
+  [/^\/story\//, 2],
+  [/^\/items\//, 3],
+];
+const rank = (loc: string) => RANK.find(([pattern]) => pattern.test(loc))?.[1] ?? 4;
 const time = (e: Entry) => e.newsAt?.getTime() ?? e.lastmod?.getTime() ?? 0;
+
+/**
+ * Formats an inventory path for Baidu push according to static-host routing rules.
+ * When `localePrefix` is configured (e.g. "/zh" on GitHub Pages), routes not exported under
+ * that locale prefix (topic pagination, original article views, files with extensions) return null.
+ */
+export function baiduPushPath(
+  loc: string,
+  opts: { localePrefix?: string; trailingSlash?: boolean } = {},
+): string | null {
+  const normalized = loc.startsWith("/") ? loc : `/${loc}`;
+  const hasFileExt = /\/[^/]+\.[a-z0-9]{1,8}$/i.test(normalized);
+  const rawPrefix = (opts.localePrefix ?? "").trim().replace(/^\/+|\/+$/g, "");
+  const localePrefix = rawPrefix ? `/${rawPrefix}` : "";
+  let out = normalized;
+  if (localePrefix) {
+    if (hasFileExt || /^\/topics\/[^/]+\/page\/\d+\/?$/.test(out) || /^\/items\/[^/]+\/original\/?$/.test(out)) {
+      return null;
+    }
+    if (out === "/") {
+      out = localePrefix;
+    } else if (out !== localePrefix && !out.startsWith(`${localePrefix}/`)) {
+      out = `${localePrefix}${out}`;
+    }
+  }
+  if (opts.trailingSlash && !hasFileExt && !out.endsWith("/")) {
+    out += "/";
+  }
+  return out;
+}
 
 export async function submitBaiduPush(now = new Date()) {
   const [row] = await sql<{ value: State }[]>`SELECT value FROM settings WHERE key = ${KEY}`;
-  const entries = await loadDiscoveryEntries(now);
+  const formatOpts = { localePrefix: config.baiduPushLocalePrefix, trailingSlash: config.baiduPushTrailingSlash };
+  const entries = (await loadDiscoveryEntries(now)).flatMap((e) => {
+    const pushPath = baiduPushPath(e.loc, formatOpts);
+    return pushPath === null ? [] : [{ ...e, pushPath }];
+  });
   if (!row) {
-    await save({ known: entries.map((e) => e.loc), day: "", remain: null });
+    await save({ known: entries.map((e) => e.pushPath), day: "", remain: null });
     return { status: "baseline" as const, urls: 0, more: false };
   }
   const known = new Set(row.value.known);
-  const fresh = entries.filter((e) => !known.has(e.loc))
+  const fresh = entries.filter((e) => !known.has(e.pushPath))
     .sort((a, b) => rank(a.loc) - rank(b.loc) || time(b) - time(a));
   if (!fresh.length) return { status: "empty" as const, urls: 0, more: false };
   const token = config.baiduPushToken;
@@ -45,7 +84,7 @@ export async function submitBaiduPush(now = new Date()) {
   // Paths that left the inventory are dropped, so the list stays as long as the inventory; one that comes
   // back later (a page withdrawn and restored) is new to Baidu again. Progress is saved after every reply,
   // so a failure further on cannot make a retry submit what Baidu already accepted.
-  const current = new Set(entries.map((e) => e.loc));
+  const current = new Set(entries.map((e) => e.pushPath));
   const kept = [...known].filter((loc) => current.has(loc));
   const accepted: string[] = [];
   const progress = () => save({ known: [...kept, ...accepted], day: today, remain });
@@ -55,12 +94,12 @@ export async function submitBaiduPush(now = new Date()) {
     const res = await fetch(`${ENDPOINT}?site=${config.siteUrl}&token=${encodeURIComponent(token)}`, {
       method: "POST",
       headers: { "content-type": "text/plain" },
-      body: batch.map((e) => siteUrl(e.loc)).join("\n"),
+      body: batch.map((e) => siteUrl(e.pushPath)).join("\n"),
       signal: AbortSignal.timeout(30_000),
     });
     const reply = await res.json().catch(() => null) as { remain?: number; message?: string } | null;
     if (res.ok && typeof reply?.remain === "number") {
-      accepted.push(...batch.map((e) => e.loc));
+      accepted.push(...batch.map((e) => e.pushPath));
       remain = reply.remain;
       await progress();
     } else if (res.status === 400 && reply?.message === "over quota") {

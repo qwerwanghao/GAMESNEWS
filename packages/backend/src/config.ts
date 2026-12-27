@@ -39,6 +39,11 @@ function timestamp(name: string): Date | null {
   return new Date(parsed);
 }
 
+function pathPrefix(raw: string | undefined): string {
+  const cleaned = (raw ?? "").trim().replace(/^\/+|\/+$/g, "");
+  return cleaned ? `/${cleaned}` : "";
+}
+
 const productionNode = env.NODE_ENV === "production";
 
 /** GAMESNEWS_CREDENTIALS_DIR, else the site's own default (relative to the repository). */
@@ -62,6 +67,10 @@ export const config = {
   baiduPushEnabled: bool("BAIDU_PUSH_ENABLED", false),
   /** The token in Baidu's push address (搜索资源平台 · 普通收录 · API提交) for SITE_URL; a secret. */
   baiduPushToken: env.BAIDU_PUSH_TOKEN || null,
+  /** Optional locale path prefix for Baidu push (e.g. "/zh" for GitHub Pages Chinese canonical pages). */
+  baiduPushLocalePrefix: pathPrefix(env.BAIDU_PUSH_LOCALE_PREFIX),
+  /** Append trailing slashes to extensionless Baidu push URLs (avoids 301 redirects on GitHub Pages). */
+  baiduPushTrailingSlash: bool("BAIDU_PUSH_TRAILING_SLASH", false),
   /** Optional directory of per-group dotenv files (models.env, collectors.env, …); normally everything is in .env. */
   credentialsDir: credentialsDir ? path.resolve(REPO_ROOT, credentialsDir) : null,
   dataDir: str("GAMESNEWS_DATA_DIR", path.join(REPO_ROOT, ".data")),

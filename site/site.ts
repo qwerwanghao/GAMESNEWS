@@ -370,15 +370,8 @@ export const SOURCE_DEFAULTS = {
  */
 export const COMMUNITY_FEEDS: { dev: string[]; hn: string[]; reddit: string[] } = {
   dev: [],
-  hn: [],
-  reddit: [
-    "rss-reddit-games",
-    "rss-reddit-pcgaming",
-    "rss-reddit-nintendoswitch",
-    "rss-reddit-ps5",
-    "rss-reddit-xboxseriesx",
-    "rss-reddit-steam",
-  ],
+  hn: ["rss-hn-gamedev"],
+  reddit: [],
 };
 
 /** 各页分享图（/og/pages/*.png）上的文字。主题目录页的那张按主题数自动生成。 */

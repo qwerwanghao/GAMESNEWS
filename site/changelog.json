@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-27T21:31",
+  "latestVersion": "2026-12-28T00:14",
   "releases": [
+    {
+      "date": "2026-12-28",
+      "time": "00:14",
+      "kind": "优化",
+      "title": "非游戏强拦截、422/抓取超时加固、百度中文页推送、替换 8 个免费信号源与 Harness 评分校准",
+      "titleEn": "Non-game prefilter hardening, 422/fetch timeout retry fixes, Baidu /zh/ push, 8 free signal feeds, and Harness scoring calibration",
+      "body": [
+        "1) 规则预筛新增繁/英文标题级非游戏拦截（动漫番剧、演唱会、特展/原画展、真人电影等），正文含品牌名亦直接拦截，同时保留带发售/更新/DLC/联动等游戏动作词的合法资讯；2) 加固 MiniMax/LLM HTTP 422 内容审核拒绝识别（补齐 1027 / content_filter / 数字码兜底）；3) 出网连接超时收紧至 8s 且 listing-fetch 首轮按比例预留重试预算，降低米哈游官方 API 偶发慢 IP 导致的超时失败；4) 百度推送支持 BAIDU_PUSH_LOCALE_PREFIX 与 BAIDU_PUSH_TRAILING_SLASH（适配 GitHub Pages 中文 200 规范页与尾斜杠，跳过未导出的分页/原文/扩展名文件），并清理遗留的 /leaderboard/ 优先级；5) 移除被 Reddit IP 限流的 6 个订阅源，替换为 8 个实测可用免费 hot_signal 信号源（Wario64 / SteamDB / Jason Schreier / Geoff Keighley / Shinobi602 的 Bluesky RSS 及 Lemmy c/gaming、HN GameDev、Lobste.rs Games），并支持 RSS 2.0 无 <title> 条目按 <description> 兜底标题；6) 评测脚本 eval-selection-core.ts 补齐最多 2 轮 JSON 修复重试并校准 harness-editor.md 评分锚点（保持 selection.ts 门槛不变）：141 条开发集从基线 F1 0.814 / cov 0.970 提升至 F1 0.941 / acc 0.947 / cov 1.000（sb-20261227-b56bff），39 条盲测集达到 F1 0.971 / acc 0.974 / cov 1.000（sb-20261227-c9f495）。"
+      ],
+      "bodyEn": [
+        "1) Adds strong title-level Traditional Chinese/English non-game prefiltering (anime series, concerts, exhibitions, live-action movies) even when brand names appear in body text, while keeping legitimate game releases/updates/DLC/collabs; 2) Hardens HTTP 422 content-moderation refusal detection (covering 1027, content_filter, and numeric codes); 3) Caps outbound connectTimeout at 8s and reserves attempt-1 retry budget in listing-fetch to smooth transient slow-IP timeouts on Mihoyo APIs; 4) Adds BAIDU_PUSH_LOCALE_PREFIX and BAIDU_PUSH_TRAILING_SLASH for GitHub Pages /zh/ trailing-slash canonical URLs (skipping non-localized routes and files with extensions) and removes legacy /leaderboard/ ranking; 5) Replaces the 6 IP-blocked Reddit feeds with 8 live-verified free hot_signal feeds (5 Bluesky gaming accounts plus Lemmy c/gaming, HN GameDev, and Lobste.rs Games) and adds RSS 2.0 description-based title fallback for titleless items; 6) Adds 2-turn JSON repair retries to eval-selection-core.ts and calibrates harness-editor.md scoring anchors (keeping selection.ts thresholds unchanged): 141-case dev jumped from F1 0.814 / cov 0.970 to F1 0.941 / acc 0.947 / cov 1.000 (sb-20261227-b56bff), and 39-case holdout reached F1 0.971 / acc 0.974 / cov 1.000 (sb-20261227-c9f495)."
+      ]
+    },
     {
       "date": "2026-12-27",
       "time": "21:31",

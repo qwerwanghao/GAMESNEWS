@@ -15,13 +15,16 @@ export interface RulePrefilter {
   reason: string;
 }
 
-const OFF_TOPIC = /(?:电影|电视剧|综艺|明星八卦|彩票|加密货币|股票推荐|天气预报|菜谱|旅游攻略)/u;
+const OFF_TOPIC = /(?:电影|電影|电视剧|電視劇|综艺|綜藝|明星八卦|彩票|加密货币|加密貨幣|股票推荐|天气预报|天氣預報|菜谱|食譜|旅游攻略|旅遊攻略|动画|動畫|番剧|番劇|漫画|漫畫|原画展|原畫展|纪念展|紀念展|巡回展|巡迴展|巡迴展覽|特展|(?:animation|anime|works)\s*展|演唱会|演唱會|声优|聲優|真人电影|真人電影|live-action\s+(?:movie|film|series|show)|anime\s+series|manga\s+series)/iu;
+const TITLE_OFF_TOPIC = /(?:真人(?:版|电[影視]|電影)|电[影視]版|電影|电视剧|電視劇|富士電視台|電視台|动画(?:化|第\d+季|剧场版|劇場版|電影|电影|电影版)?|動畫(?:化|第\d+季|劇場版|電影)?|番剧|番劇|剧场版|劇場版|漫画(?:单行本|單行本|连载|連載|新作|第\d+卷)?|漫畫(?:單行本|連載|新作|第\d+卷)?|原画展|原畫展|纪念展|紀念展|巡回展|巡迴展|巡迴展覽|特展|(?:animation|anime|works)\s*展|演唱会|演唱會|音乐会|音樂會|交响乐|交響樂|舞台剧|舞台劇|声优|聲優|live-action\s+(?:movie|film|series|show|adaptation)|(?:\banime\b|\bmanga\b)\s+(?:series|season|film|movie|adaptation|exhibition)|\bmovie\b.*\b(?:streaming|peacock|netflix|hulu|disney\+|theaters|box office|leaving|blu-ray)\b)/iu;
+const STRONG_GAME_ACTION_HINT = /(?:游戏|遊戲|手游|手遊|端游|主机|主機|掌机|掌機|发售|發售|上市|开售|開售|抢先体验|搶先體驗|试玩|試玩|测试|測試|实机|實機|补丁|補丁|更新|版本|赛季|賽季|资料片|資料片|停服|关服|關服|限免|免费领|免費領|折扣|史低|联动|聯動|合作活动|合作活動|显卡|顯卡|驱动|驅動|\bDLC\b|\bSteam\b|\bPlayStation\b|\bPS[45]\b|\bXbox\b|\bSwitch\s*2?\b|\bEGS\b|\bGOG\b|\bRPG\b|\bMMO\b|\bFPS\b|\bVR\b|\bGPU\b|\bPC\b|game\s+release|video\s+game|gameplay|patch|update|expansion|demo|beta|playtest|early\s+access|remake|remaster|cross-?play|collab(?:oration)?)/iu;
 const GAME_HINT = /游戏|主机|掌机|手游|电竞|Steam|PlayStation|Xbox|Nintendo|Switch|显卡|GPU|CPU|VR|DLC|更新|发售|测试|试玩|补丁|赛事|工作室|任天堂|索尼|微软|Valve|Riot|Epic|Blizzard|Capcom|Square Enix|SEGA|Ubisoft|EA|NVIDIA|AMD|FromSoftware|Larian|KRAFTON|Genshin|原神|崩坏|绝区零|黑神话|indie|game|gaming|release|patch|update|demo|beta|console|hardware/iu;
 
 /** Wide-recall deterministic prefilter: keep material with evidence unless clearly off-domain. */
 export function rulePrefilter(a: AnalyzeInputArticle): RulePrefilter {
   const text = `${a.title}\n${a.xPost ? `${a.xPost.text ?? ""}\n${a.xPost.quoted?.text ?? ""}` : a.bodyText ?? a.excerpt ?? ""}`;
   if (!text.trim()) return { label: "UNKNOWN", reason: "无有效文本" };
+  if (TITLE_OFF_TOPIC.test(a.title) && !STRONG_GAME_ACTION_HINT.test(a.title)) return { label: "BLOCK", reason: "非游戏影视动漫/展演资讯" };
   if (OFF_TOPIC.test(text) && !GAME_HINT.test(text)) return { label: "BLOCK", reason: "非游戏资讯" };
   return { label: "PASS", reason: "规则预筛保留" };
 }
