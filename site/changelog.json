@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-25T22:55",
+  "latestVersion": "2026-12-27T15:15",
   "releases": [
+    {
+      "date": "2026-12-27",
+      "time": "15:15",
+      "kind": "优化",
+      "title": "搜索引擎收录优化：IndexNow 密钥文件",
+      "titleEn": "Search indexing: IndexNow key file at the site root",
+      "body": [
+        "站点根目录新增 IndexNow 密钥文件，Bing 等搜索引擎在抓取新页面时可直接确认网站所有权。静态快照与动态站保持同一份密钥，首页验证标签的输出方式不变。"
+      ],
+      "bodyEn": [
+        "The site root now serves the IndexNow key file so search engines such as Bing can confirm ownership when new pages are crawled. The static snapshot and dynamic site share the same key; how the home page emits verification tags is unchanged."
+      ]
+    },
     {
       "date": "2026-12-25",
       "time": "22:55",

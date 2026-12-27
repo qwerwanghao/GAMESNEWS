@@ -118,6 +118,8 @@ if (mediaBase.protocol !== "https:" || mediaBase.username || mediaBase.password 
 }
 mediaBase.pathname = mediaBase.pathname.replace(/\/?$/, "/");
 const mediaUrl = (file: string) => new URL(file, mediaBase).href;
+// IndexNow proves key ownership with a plain-text file at the site root; publish the public copy.
+const indexNowKey = /^[0-9a-f]{32}$/.test(process.env.INDEXNOW_KEY ?? "") ? process.env.INDEXNOW_KEY! : null;
 const previousRoot = values.previous ? await realpath(values.previous) : null;
 async function readPrevious(file: string) {
   if (!previousRoot) throw new Error("Previous Pages snapshot unavailable");
@@ -876,7 +878,7 @@ const bilingualCandidates = new Set([...pages.keys()].filter((route) =>
 fileReservations.reserve([
   ...[...pages.keys()].map((route) => `${route}index.html`),
   "about-data.json", "search-index.json", "search-feed.json", "search/index.html", ".nojekyll",
-  "robots.txt", "sitemap.xml", ...(cname ? ["CNAME"] : []),
+  "robots.txt", "sitemap.xml", ...(cname ? ["CNAME"] : []), ...(indexNowKey ? [`${indexNowKey}.txt`] : []),
   ...homeChunkSlots, ...(homeChunkSlots.length ? [homeTimelineBucket + "index"] : []),
 ]);
 // Probe the actual localized response before optional assets can consume its slot.
@@ -2063,6 +2065,7 @@ const robotsTxt = [
   "",
 ].join("\n");
 await emit("robots.txt", robotsTxt);
+if (indexNowKey) await emit(`${indexNowKey}.txt`, indexNowKey);
 if (cname !== null) {
   await emit("CNAME", `${cname}\n`);
 }

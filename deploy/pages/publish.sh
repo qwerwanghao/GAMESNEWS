@@ -176,6 +176,7 @@ require_space "$scratch" "$((site_limit + old_kib + 128 * mib))" before-export
 runtime_args=(
   --rm --read-only --cap-drop ALL --security-opt no-new-privileges
   --env MEDIA_BASE_URL
+  --env INDEXNOW_KEY
   --network gamesnews_default --user "$(id -u):$(id -g)" --workdir /app
   --mount "type=bind,source=$scratch/site,target=/snapshot"
   --mount "type=bind,source=$checkout,target=/previous,readonly"
