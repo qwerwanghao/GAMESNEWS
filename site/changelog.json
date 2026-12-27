@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-27T15:15",
+  "latestVersion": "2026-12-27T17:10",
   "releases": [
+    {
+      "date": "2026-12-27",
+      "time": "17:10",
+      "kind": "优化",
+      "title": "首页输出百度站长平台验证标签",
+      "titleEn": "Baidu webmaster verification meta on the home page",
+      "body": [
+        "首页 head 增加百度搜索资源平台（ziyuan.baidu.com）的 HTML 标签验证代码，用于确认 gamesnews.top 的站点所有权；验证后在平台提交新页面收录。"
+      ],
+      "bodyEn": [
+        "The home page head now includes the Baidu Search Resource Platform (ziyuan.baidu.com) HTML verification tag used to confirm ownership of gamesnews.top before submitting new pages for indexing."
+      ]
+    },
     {
       "date": "2026-12-27",
       "time": "15:15",
