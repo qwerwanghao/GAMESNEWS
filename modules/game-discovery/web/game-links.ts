@@ -27,3 +27,9 @@ export function gameNewsHref(rawTitle: string): string {
   const query = gameSearchQuery(rawTitle);
   return query ? `/all?q=${encodeURIComponent(query)}` : "/all";
 }
+
+/** 优先跳转到站内游戏详情聚合页（/games/:slug），无 slug 时回退到动态搜索。 */
+export function gameHubHref(slug: string | undefined | null, fallbackTitle: string): string {
+  const clean = slug?.trim();
+  return clean ? `/games/${encodeURIComponent(clean)}` : gameNewsHref(fallbackTitle);
+}

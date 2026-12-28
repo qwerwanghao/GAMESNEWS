@@ -6,7 +6,7 @@ import { siteCopy } from "@gamesnews/site";
 import { data as routeData, Link, useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "react-router";
 import { apiGet, cachedPage } from "@gamesnews/web/lib/api.server.ts";
 import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
-import { gameNewsHref } from "../game-links.ts";
+import { gameHubHref, gameNewsHref } from "../game-links.ts";
 import { pageReuse } from "@gamesnews/web/lib/page-reuse.ts";
 import { fullDateTime } from "@gamesnews/web/lib/format.ts";
 import { pageMeta, titled } from "@gamesnews/web/lib/seo.ts";
@@ -363,14 +363,12 @@ export default function RankingsPage() {
                     />
                     <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-                        <a
-                          href={game.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <IntentLink
+                          to={gameHubHref(game.slug, game.title)}
                           className="min-w-0 break-words text-[15px] font-semibold leading-snug text-ink hover:text-accent hover:underline sm:text-[16px]"
                         >
                           {game.title}
-                        </a>
+                        </IntentLink>
                         <PriceBlock game={game} />
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-ink-3">

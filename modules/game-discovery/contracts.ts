@@ -14,6 +14,7 @@ export interface FreeOffer {
   sourceId?: "epic" | "steam";
   /** True when the store hides the upcoming free title behind an Epic Vault / mystery entry. */
   mystery?: boolean;
+  slug?: string;
   image?: ImageView | null;
 }
 
@@ -50,6 +51,7 @@ export interface SteamHistoricalLowDeal {
   itadId: string;
   /** ITAD game page for attribution. */
   itadUrl: string;
+  slug?: string;
   image?: ImageView | null;
 }
 
@@ -67,6 +69,7 @@ export interface SteamPriceWatch {
   /** True only when this reading is below an earlier one; the first snapshot is not a new low. */
   isNewLow?: boolean;
   historicalLow?: SteamHistoricalLow | null;
+  slug?: string;
   image?: ImageView | null;
 }
 
@@ -84,6 +87,7 @@ export interface PickReviewView {
 export interface PickNomineeView {
   name: string;
   zh?: string;
+  slug?: string;
   image?: ImageView | null;
 }
 
@@ -91,6 +95,7 @@ export interface PickYearView {
   year: number;
   winner: string;
   winnerZh?: string;
+  slug?: string;
   winnerImage?: ImageView | null;
   review: PickReviewView;
   nominees: PickNomineeView[];
@@ -144,6 +149,7 @@ export interface GenreRankingGame {
   percentPositive: number | null;
   reviewCount: number | null;
   releaseDate: string | null;
+  slug?: string;
   image: ImageView | null;
 }
 
@@ -209,4 +215,121 @@ export interface OffersResponse extends RegionalOffersView {
     en: RegionalOffersView;
     zh: RegionalOffersView;
   };
+}
+
+/** 发售日历：Steam 即将发售与近期发售条目 + 人工维护的主机/多平台重磅前瞻。 */
+export interface ReleaseCalendarItem {
+  slug: string;
+  appid?: number | null;
+  title: string;
+  titleEn?: string;
+  releaseDate: string | null;
+  releaseWindow?: string | null;
+  comingSoon: boolean;
+  platforms: string[];
+  genres?: string[];
+  genresEn?: string[];
+  developers?: string[];
+  publishers?: string[];
+  storeUrl?: string | null;
+  source: "steam" | "curated";
+  image?: ImageView | null;
+  relatedNewsCount?: number;
+  summary?: string | null;
+  summaryEn?: string | null;
+}
+
+export interface ReleasesResponse {
+  fetchedAt: string | null;
+  items: ReleaseCalendarItem[];
+  total: number;
+}
+
+/** 游戏详情聚合页（Game Detail Hub）契约。 */
+export interface GameHubPricePoint {
+  at: string;
+  price: number;
+  discountPercent: number;
+}
+
+export interface GameHubNewsItem {
+  id: string;
+  title: string;
+  titleEn?: string | null;
+  summary: string;
+  summaryEn?: string | null;
+  category: string;
+  timelineAt: string;
+  sourceName: string;
+  selected: boolean;
+}
+
+export interface GameHubRankingBadge {
+  genreSlug: string;
+  genreLabel: string;
+  genreLabelEn: string;
+  rank: number;
+}
+
+export interface GameHubPickBadge {
+  pickSlug: string;
+  pickTitle: string;
+  pickTitleEn: string;
+  rank?: number;
+  year?: number;
+  isWinner?: boolean;
+  note?: string;
+  noteEn?: string;
+  review?: PickReviewView;
+}
+
+export interface GameHubSummary {
+  slug: string;
+  appid?: number | null;
+  title: string;
+  titleEn: string;
+  platforms: string[];
+  genres: string[];
+  genresEn: string[];
+  releaseDate?: string | null;
+  releaseWindow?: string | null;
+  comingSoon?: boolean;
+  image?: ImageView | null;
+  hasFreebie?: boolean;
+  hasSteamLow?: boolean;
+  discountPercent?: number | null;
+  finalPrice?: number | null;
+  normalPrice?: number | null;
+  currency?: string | null;
+  inRankings?: boolean;
+  inPicks?: boolean;
+  inReleases?: boolean;
+  topRank?: number | null;
+}
+
+export interface GamesIndexResponse {
+  updatedAt: string | null;
+  total: number;
+  games: GameHubSummary[];
+}
+
+export interface GameHubDetail extends GameHubSummary {
+  developers: string[];
+  publishers: string[];
+  storeUrl?: string | null;
+  shortDescription?: string | null;
+  shortDescriptionEn?: string | null;
+  freebie?: FreeOffer | null;
+  steamLow?: SteamHistoricalLowDeal | null;
+  steamWatch?: SteamPriceWatch | null;
+  priceHistory: GameHubPricePoint[];
+  rankings: GameHubRankingBadge[];
+  picks: GameHubPickBadge[];
+  news: GameHubNewsItem[];
+  related: GameHubSummary[];
+  searchQuery: string;
+}
+
+export interface GameDetailResponse {
+  game: GameHubDetail;
 }

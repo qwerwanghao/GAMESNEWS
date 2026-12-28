@@ -1,0 +1,510 @@
+// 游戏详情聚合页（/games/:slug）：串联基础信息、价格/史低趋势、榜单与评测、站内报道以及相关游戏推荐。
+import { Link, useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "react-router";
+import { isChineseSource, type SiteLang } from "@gamesnews/contracts/locale";
+import { beijingDate } from "@gamesnews/contracts/time";
+import type { GameDetailResponse, GameHubDetail, GameHubPricePoint, GameHubSummary } from "../../contracts.ts";
+import { siteCopy } from "@gamesnews/site";
+import { cachedPage, loadOr404 } from "@gamesnews/web/lib/api.server.ts";
+import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
+import { gameNewsHref } from "../game-links.ts";
+import { pageReuse } from "@gamesnews/web/lib/page-reuse.ts";
+import { breadcrumbLd, pageMeta, siteUrl, titled } from "@gamesnews/web/lib/seo.ts";
+import { PhoneBar } from "@gamesnews/web/components/shell/PhoneBar.tsx";
+import { IntentLink } from "@gamesnews/web/components/ui/IntentLink.tsx";
+import { ContentImage } from "@gamesnews/web/components/ui/ContentImage.tsx";
+import { EmptyState } from "@gamesnews/web/components/ui/Page.tsx";
+import { IconChart, IconChevronRight, IconExternal, IconGamepad, IconGift, IconSearch } from "@gamesnews/web/components/icons.tsx";
+import type { Screen } from "@gamesnews/web/components/shell/screens.ts";
+
+export const handle: Screen = { home: "me", name: "游戏详情", nameEn: "Game Detail" };
+export { pageHeaders as headers } from "@gamesnews/web/lib/api.server.ts";
+export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
+
+export async function loader({ params, request }: LoaderFunctionArgs) {
+  const slug = params.slug ?? "";
+  const data = await loadOr404<GameDetailResponse>(`/api/site/games/${encodeURIComponent(slug)}`, { signal: request.signal });
+  return cachedPage(300, data);
+}
+
+function displayTitle(game: Pick<GameHubDetail, "title" | "titleEn">, lang: SiteLang): string {
+  return lang === "en" ? (game.titleEn || game.title) : game.title;
+}
+
+export function meta({ loaderData, matches, location }: MetaArgs & { loaderData?: Awaited<ReturnType<typeof loader>>["data"] }) {
+  const lang = metaLang(matches, location);
+  const game = loaderData?.game;
+  if (!game) {
+    return pageMeta({ lang, title: lang === "en" ? "Game Not Found" : "未找到游戏", path: "/games", noindex: true });
+  }
+  const title = displayTitle(game, lang);
+  const sub = lang === "zh" && game.titleEn && game.titleEn !== game.title ? ` (${game.titleEn})` : "";
+  const desc = (lang === "en" ? (game.shortDescriptionEn || game.shortDescription) : (game.shortDescription || game.shortDescriptionEn))
+    || (lang === "en"
+      ? `${title}: price history, Steam genre rankings, critic reviews, release details, and related ${siteCopy(lang).name} coverage.`
+      : `${title}${sub} 的价格史低、Steam 类型排名、权威媒体评测、发售信息与站内相关动态汇总。`);
+  const base = siteUrl();
+  const gameLd: Record<string, unknown> = {
+    "@context": "https://schema.org",
+    "@type": "VideoGame",
+    name: title,
+    ...(game.titleEn && game.titleEn !== title ? { alternateName: game.titleEn } : {}),
+    url: `${base}/games/${game.slug}`,
+    description: desc,
+    ...(game.platforms.length ? { gamePlatform: game.platforms } : {}),
+    ...(game.genresEn.length || game.genres.length ? { genre: lang === "en" ? game.genresEn : game.genres } : {}),
+    ...(game.developers.length ? { author: game.developers.map((name) => ({ "@type": "Organization", name })) } : {}),
+    ...(game.publishers.length ? { publisher: game.publishers.map((name) => ({ "@type": "Organization", name })) } : {}),
+    ...(game.releaseDate ? { datePublished: game.releaseDate } : {}),
+    ...(game.image?.url ? { image: game.image.url.startsWith("http") ? game.image.url : `${base}${game.image.url}` } : {}),
+  };
+  return pageMeta({
+    lang,
+    title: `${title}${sub}`,
+    description: desc,
+    path: `/games/${game.slug}`,
+    image: "/og/pages/games.png",
+    jsonLd: [
+      breadcrumbLd([
+        { name: lang === "en" ? "Game Hub" : "游戏库", path: "/games" },
+        { name: title, path: `/games/${game.slug}` },
+      ]),
+      gameLd,
+    ],
+  });
+}
+
+function formatPrice(cents: number, currency: string | null | undefined, lang: SiteLang): string {
+  const code = currency || (lang === "en" ? "USD" : "CNY");
+  try {
+    return new Intl.NumberFormat(lang === "zh" ? "zh-CN" : "en-US", { style: "currency", currency: code, maximumFractionDigits: 2 }).format(cents / 100);
+  } catch {
+    return `${(cents / 100).toFixed(2)} ${code}`;
+  }
+}
+
+function PriceTrendChart({ points, currency, lang }: { points: GameHubPricePoint[]; currency: string | null | undefined; lang: SiteLang }) {
+  if (points.length < 2) return null;
+  const width = 520;
+  const height = 148;
+  const padX = 28;
+  const padY = 20;
+  const prices = points.map((p) => p.price);
+  const minP = Math.min(...prices);
+  const maxP = Math.max(...prices);
+  const span = Math.max(maxP - minP, 100);
+  const innerW = width - padX * 2;
+  const innerH = height - padY * 2;
+
+  const coords = points.map((p, idx) => {
+    const x = padX + (idx / Math.max(points.length - 1, 1)) * innerW;
+    const y = padY + (1 - (p.price - minP) / span) * innerH;
+    return { ...p, x, y };
+  });
+  const polyline = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+
+  return (
+    <div className="mt-4 border-t border-line-soft pt-3.5">
+      <div className="mb-2 flex items-baseline justify-between gap-2 text-[12px] text-ink-4">
+        <span className="font-medium text-ink-3">{t(lang, "Recorded Price Trend", "已记录价格变化")}</span>
+        <span className="num">
+          {t(lang, "Range", "区间")} {formatPrice(minP, currency, lang)} – {formatPrice(maxP, currency, lang)}
+        </span>
+      </div>
+      <div className="rounded-control border border-line-soft bg-bg-sunk/50 p-2">
+        <svg viewBox={`0 0 ${width} ${height}`} className="h-32 w-full" role="img" aria-label={t(lang, "Recorded price trend chart", "已记录价格变化折线图")}>
+          <line x1={padX} y1={padY} x2={width - padX} y2={padY} stroke="currentColor" strokeOpacity="0.1" strokeDasharray="4 4" />
+          <line x1={padX} y1={height - padY} x2={width - padX} y2={height - padY} stroke="currentColor" strokeOpacity="0.1" />
+          <polyline fill="none" stroke="var(--color-accent)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" points={polyline} />
+          {coords.map((c) => (
+            <g key={`${c.at}-${c.price}`}>
+              <circle cx={c.x} cy={c.y} r="4" fill="var(--color-accent)" />
+              <title>{`${beijingDate(c.at)}: ${formatPrice(c.price, currency, lang)}${c.discountPercent > 0 ? ` (-${c.discountPercent}%)` : ""}`}</title>
+            </g>
+          ))}
+        </svg>
+        <div className="mt-1 flex items-center justify-between px-2 text-[11px] text-ink-4 num">
+          <span>{beijingDate(points[0]!.at)} · {formatPrice(points[0]!.price, currency, lang)}</span>
+          <span>{beijingDate(points[points.length - 1]!.at)} · {formatPrice(points[points.length - 1]!.price, currency, lang)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RelatedCard({ game }: { game: GameHubSummary }) {
+  const lang = useLang();
+  const title = displayTitle(game, lang);
+  return (
+    <li className="card overflow-hidden transition-colors hover:border-line-strong">
+      <IntentLink to={`/games/${encodeURIComponent(game.slug)}`} className="group flex items-center gap-3 p-3">
+        {game.image ? (
+          <ContentImage image={game.image} alt={title} linked={false} maxWidth={336} className="w-20 shrink-0" sizes="80px" />
+        ) : (
+          <div className="flex aspect-video w-20 shrink-0 items-center justify-center rounded-control border border-line-soft bg-bg-sunk text-ink-4">
+            <IconGamepad size={18} />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-ink group-hover:text-accent group-hover:underline">{title}</p>
+          <p className="mt-0.5 truncate text-[11.5px] text-ink-4">
+            {(lang === "en" ? game.genresEn : game.genres).slice(0, 2).join(" · ") || game.platforms.slice(0, 2).join(" / ")}
+          </p>
+        </div>
+      </IntentLink>
+    </li>
+  );
+}
+
+export default function GameDetailPage() {
+  const lang = useLang();
+  const { game } = useLoaderData<typeof loader>();
+  const title = displayTitle(game, lang);
+  const subTitle = lang === "zh" && game.titleEn && game.titleEn !== game.title ? game.titleEn : null;
+  const description = lang === "en" ? (game.shortDescriptionEn || game.shortDescription) : (game.shortDescription || game.shortDescriptionEn);
+  const genres = lang === "en" ? game.genresEn : game.genres;
+  const newsHref = gameNewsHref(game.searchQuery || title);
+  useDocumentTitle(titled(title, lang));
+
+  const hasPricePanel = Boolean(game.freebie || game.steamLow || game.steamWatch || game.priceHistory.length >= 2);
+  const hasRankOrPicks = game.rankings.length > 0 || game.picks.length > 0;
+
+  return (
+    <div className="pb-14">
+      <PhoneBar back={{ to: "/games", label: t(lang, "Games", "游戏库") }} title={title} />
+
+      <nav aria-label={t(lang, "Breadcrumb", "面包屑")} className="mb-3 hidden items-center gap-1.5 text-[12.5px] text-ink-4 lg:flex">
+        <IntentLink to="/games" className="hover:text-accent">{t(lang, "Game Hub", "游戏库")}</IntentLink>
+        <IconChevronRight size={12} />
+        <span className="truncate text-ink-2">{title}</span>
+      </nav>
+
+      {/* 1. Hero & Basic Info */}
+      <section className="card p-4 sm:p-6">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+          {game.image ? (
+            <ContentImage
+              image={game.image}
+              alt={title}
+              priority
+              maxWidth={1200}
+              className="w-full shrink-0 sm:w-64 lg:w-80"
+              sizes="(min-width: 1024px) 320px, (min-width: 640px) 256px, calc(100vw - 64px)"
+            />
+          ) : (
+            <div className="flex aspect-video w-full shrink-0 items-center justify-center rounded-control border border-line-soft bg-bg-sunk text-ink-4 sm:w-64 lg:w-80">
+              <IconGamepad size={32} />
+            </div>
+          )}
+
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+              {game.hasFreebie && (
+                <span className="rounded-full bg-accent px-2.5 py-0.5 font-semibold text-accent-contrast">
+                  {t(lang, "Free to Keep", "限时免费")}
+                </span>
+              )}
+              {game.hasSteamLow && (
+                <span className="rounded-full bg-hot/10 px-2.5 py-0.5 font-semibold text-hot">
+                  {t(lang, "Historical Low", "当前史低")}
+                </span>
+              )}
+              {game.comingSoon && (
+                <span className="rounded-full border border-accent/25 bg-accent-soft px-2.5 py-0.5 font-medium text-accent">
+                  {t(lang, "Upcoming", "即将发售")}
+                </span>
+              )}
+              {game.topRank !== null && game.topRank !== undefined && (
+                <span className="num rounded-full border border-line bg-bg-sunk px-2.5 py-0.5 font-medium text-ink-2">
+                  {t(lang, `Steam Top #${game.topRank}`, `热销第 ${game.topRank} 名`)}
+                </span>
+              )}
+            </div>
+
+            <h1 data-page-title="" className="mt-2 break-words text-[24px] font-bold leading-[1.25] text-ink sm:text-[28px]">
+              {title}
+            </h1>
+            {subTitle && <p className="mt-1 text-[14px] font-medium text-ink-4">{subTitle}</p>}
+
+            {description && (
+              <p className="mt-3 max-w-[56ch] text-[14px] leading-relaxed text-ink-2">{description}</p>
+            )}
+
+            <dl className="mt-4 grid grid-cols-1 gap-2 text-[12.5px] sm:grid-cols-2">
+              {(game.releaseDate || game.releaseWindow) && (
+                <div className="flex gap-2">
+                  <dt className="shrink-0 text-ink-4">{t(lang, "Release", "发售日期")}</dt>
+                  <dd className="num font-medium text-ink-2">{game.releaseDate ?? game.releaseWindow}</dd>
+                </div>
+              )}
+              {game.platforms.length > 0 && (
+                <div className="flex gap-2">
+                  <dt className="shrink-0 text-ink-4">{t(lang, "Platforms", "平台")}</dt>
+                  <dd className="font-medium text-ink-2">{game.platforms.join(" / ")}</dd>
+                </div>
+              )}
+              {game.developers.length > 0 && (
+                <div className="flex gap-2">
+                  <dt className="shrink-0 text-ink-4">{t(lang, "Developer", "开发商")}</dt>
+                  <dd className="font-medium text-ink-2">{game.developers.join(", ")}</dd>
+                </div>
+              )}
+              {game.publishers.length > 0 && (
+                <div className="flex gap-2">
+                  <dt className="shrink-0 text-ink-4">{t(lang, "Publisher", "发行商")}</dt>
+                  <dd className="font-medium text-ink-2">{game.publishers.join(", ")}</dd>
+                </div>
+              )}
+            </dl>
+
+            {genres.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {genres.map((g) => (
+                  <span key={g} className="rounded-mark border border-line-soft bg-bg-sunk/70 px-2 py-0.5 text-[11.5px] text-ink-3">
+                    {g}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap items-center gap-2.5">
+              {game.storeUrl && (
+                <a
+                  href={game.storeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-accent px-4 text-[13px] font-semibold text-white hover:opacity-90"
+                >
+                  {t(lang, "Open Store Page", "前往商店页面")}
+                  <IconExternal size={13} />
+                </a>
+              )}
+              <Link
+                to={newsHref}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line px-4 text-[13px] font-medium text-ink-2 hover:border-accent hover:text-accent"
+              >
+                <IconSearch size={13} />
+                {t(lang, "Search Site News", "站内搜索相关资讯")}
+              </Link>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Price / Historical Low / Freebie Panel */}
+      {hasPricePanel && (
+        <section className="card mt-5 p-4 sm:p-5" aria-labelledby="price-panel-heading">
+          <h2 id="price-panel-heading" className="text-[16px] font-bold text-ink">
+            {t(lang, "Price, Deals & Historical Low", "价格、限免与史低记录")}
+          </h2>
+
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {game.freebie && (
+              <div className="rounded-tile border border-accent/25 bg-accent-soft/40 p-3.5">
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-accent">
+                  <IconGift size={14} />
+                  <span>{game.freebie.storeName} · {t(lang, "Free Promotion", "限时免费")}</span>
+                </div>
+                <p className="mt-1.5 text-[14px] text-ink">
+                  {game.freebie.originalPrice !== null && (
+                    <span className="num mr-2 text-ink-4 line-through">{formatPrice(game.freebie.originalPrice, game.freebie.currency, lang)}</span>
+                  )}
+                  <span className="font-bold text-accent">{t(lang, "Free", "免费领取")}</span>
+                </p>
+                {game.freebie.endsAt && (
+                  <p className="mt-1 text-[12px] text-ink-3">
+                    {t(lang, "Ends", "截止")} <span className="num">{beijingDate(game.freebie.endsAt)}</span>
+                  </p>
+                )}
+                <a href={game.freebie.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+                  {t(lang, "Claim at store", "前往领取")}
+                  <IconExternal size={12} />
+                </a>
+              </div>
+            )}
+
+            {game.steamLow && (
+              <div className="rounded-tile border border-line bg-bg-sunk/50 p-3.5">
+                <p className="text-[12px] font-semibold text-hot">{t(lang, "ITAD Steam Historical Low", "ITAD 记录 Steam 史低")}</p>
+                <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
+                  <span className="num rounded-mark bg-hot/10 px-1.5 py-0.5 text-[12px] font-bold text-hot">-{game.steamLow.discountPercent}%</span>
+                  <span className="num text-[19px] font-bold text-ink">{formatPrice(game.steamLow.finalPrice, game.steamLow.currency, lang)}</span>
+                  <span className="num text-[12.5px] text-ink-4 line-through">{formatPrice(game.steamLow.normalPrice, game.steamLow.currency, lang)}</span>
+                </div>
+                <p className="mt-1 text-[12px] text-ink-3">
+                  {t(lang, "Recorded low", "记录史低")}: <span className="num font-medium">{formatPrice(game.steamLow.lowPrice, game.steamLow.currency, lang)}</span>
+                  {" · "}
+                  <time dateTime={game.steamLow.lowAt} className="num">{beijingDate(game.steamLow.lowAt)}</time>
+                </p>
+                <a href={game.steamLow.itadUrl} target="_blank" rel="noopener noreferrer nofollow" className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+                  {t(lang, "View on IsThereAnyDeal", "查看 ITAD 原始页")}
+                  <IconExternal size={12} />
+                </a>
+              </div>
+            )}
+
+            {!game.steamLow && game.steamWatch && (
+              <div className="rounded-tile border border-line bg-bg-sunk/50 p-3.5">
+                <p className="text-[12px] font-semibold text-ink-3">{t(lang, "Steam Price Watch", "Steam 热门价格跟踪")}</p>
+                <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
+                  {game.steamWatch.discountPercent > 0 && (
+                    <span className="num rounded-mark bg-accent px-1.5 py-0.5 text-[11.5px] font-bold text-accent-contrast">-{game.steamWatch.discountPercent}%</span>
+                  )}
+                  <span className="num text-[19px] font-bold text-ink">{formatPrice(game.steamWatch.finalPrice, game.steamWatch.currency, lang)}</span>
+                  {game.steamWatch.normalPrice > game.steamWatch.finalPrice && (
+                    <span className="num text-[12.5px] text-ink-4 line-through">{formatPrice(game.steamWatch.normalPrice, game.steamWatch.currency, lang)}</span>
+                  )}
+                </div>
+                <p className="mt-1 text-[12px] text-ink-3">
+                  {t(lang, "Tracked low", "本站跟踪最低")}: <span className="num font-medium">{formatPrice(game.steamWatch.trackedLow, game.steamWatch.currency, lang)}</span>
+                  {" · "}
+                  <span className="num">{beijingDate(game.steamWatch.trackedLowAt)}</span>
+                </p>
+              </div>
+            )}
+          </div>
+
+          <PriceTrendChart points={game.priceHistory} currency={game.steamLow?.currency ?? game.steamWatch?.currency ?? game.currency} lang={lang} />
+        </section>
+      )}
+
+      {/* 3. Genre Rankings & Picks / Reviews */}
+      {hasRankOrPicks && (
+        <section className="card mt-5 p-4 sm:p-5" aria-labelledby="honors-heading">
+          <h2 id="honors-heading" className="text-[16px] font-bold text-ink">
+            {t(lang, "Rankings, Awards & Critic Reviews", "榜单表现、荣誉与权威评测")}
+          </h2>
+
+          {game.rankings.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {game.rankings.map((badge) => (
+                <IntentLink
+                  key={badge.genreSlug}
+                  to={`/rankings/${encodeURIComponent(badge.genreSlug)}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft px-3 py-1 text-[12.5px] font-medium text-accent hover:border-accent"
+                >
+                  <IconChart size={13} />
+                  <span>{t(lang, badge.genreLabelEn, badge.genreLabel)}</span>
+                  <span className="num font-bold">#{badge.rank}</span>
+                </IntentLink>
+              ))}
+            </div>
+          )}
+
+          {game.picks.length > 0 && (
+            <div className="mt-4 space-y-3">
+              {game.picks.map((pick, idx) => {
+                const pickTitle = t(lang, pick.pickTitleEn, pick.pickTitle);
+                const pickHref = pick.year ? `/picks/${encodeURIComponent(pick.pickSlug)}/${pick.year}` : `/picks/${encodeURIComponent(pick.pickSlug)}`;
+                const note = t(lang, pick.noteEn ?? pick.note ?? "", pick.note ?? "");
+                return (
+                  <article key={`${pick.pickSlug}-${pick.year ?? pick.rank ?? idx}`} className="rounded-tile border border-line-soft bg-bg-sunk/40 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <IntentLink to={pickHref} className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-accent hover:underline">
+                        <span>{pickTitle}</span>
+                        {pick.year ? <span className="num">· {pick.year}</span> : null}
+                        {pick.rank ? <span className="num">· #{pick.rank}</span> : null}
+                      </IntentLink>
+                      {pick.isWinner !== undefined && (
+                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          pick.isWinner ? "bg-accent text-accent-contrast" : "border border-line bg-surface text-ink-3"
+                        }`}>
+                          {pick.isWinner ? t(lang, "Winner", "获奖") : t(lang, "Nominee", "提名")}
+                        </span>
+                      )}
+                    </div>
+                    {note && <p className="mt-2 text-[13px] leading-relaxed text-ink-2">{note}</p>}
+                    {pick.review && (
+                      <figure className="mt-2.5 border-l-2 border-accent/25 pl-3">
+                        <figcaption className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-ink-4">
+                          <span className="font-semibold text-accent">{t(lang, pick.review.sourceEn ?? pick.review.source, pick.review.source)}</span>
+                          {lang === "en" && (pick.review.zhSource || isChineseSource({ url: pick.review.url, title: pick.review.title })) && (
+                            <span className="rounded-mark border border-line bg-surface px-1 text-[10px]">(ZH)</span>
+                          )}
+                        </figcaption>
+                        <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{t(lang, pick.review.summaryEn ?? pick.review.summary, pick.review.summary)}</p>
+                        <a href={pick.review.url} target="_blank" rel="noopener noreferrer" className="mt-1.5 inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline">
+                          {t(lang, "Read full review", "阅读评测原文")}
+                          <IconExternal size={11} />
+                        </a>
+                      </figure>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 4. Matched Site News (up to 12) */}
+      <section className="card mt-5 p-4 sm:p-5" aria-labelledby="news-heading">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="news-heading" className="text-[16px] font-bold text-ink">
+            {t(lang, "Related Site News", "站内相关动态")}
+          </h2>
+          <Link to={newsHref} className="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+            {t(lang, "View all matches", "查看更多")}
+            <IconChevronRight size={13} />
+          </Link>
+        </div>
+
+        {game.news.length === 0 ? (
+          <div className="mt-2">
+            <EmptyState title={t(lang, "No matched articles yet", "暂无直接命中的站内报道")}>
+              {t(lang, "Try broadening your search across the full feed.", "可前往全部动态搜索更宽泛的关键词。")}
+            </EmptyState>
+          </div>
+        ) : (
+          <ul className="mt-3 divide-y divide-line-soft">
+            {game.news.map((item) => {
+              const itemTitle = lang === "en" ? (item.titleEn || item.title) : item.title;
+              const itemSummary = lang === "en" ? (item.summaryEn || item.summary) : item.summary;
+              return (
+                <li key={item.id} className="py-3 first:pt-1 last:pb-1">
+                  <IntentLink to={`/items/${encodeURIComponent(item.id)}`} className="group block">
+                    <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-ink-4">
+                      {item.selected && (
+                        <span className="rounded-mark bg-accent-soft px-1.5 py-px font-semibold text-accent">
+                          {t(lang, "Featured", "精选")}
+                        </span>
+                      )}
+                      <span>{item.sourceName}</span>
+                      <span aria-hidden="true">·</span>
+                      <time dateTime={item.timelineAt} className="num">{beijingDate(item.timelineAt)}</time>
+                    </div>
+                    <h3 className="mt-1 text-[15px] font-semibold leading-snug text-ink group-hover:text-accent group-hover:underline">
+                      {itemTitle}
+                    </h3>
+                    {itemSummary && (
+                      <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-ink-3">{itemSummary}</p>
+                    )}
+                  </IntentLink>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {/* 5. Related Games (up to 6) */}
+      {game.related.length > 0 && (
+        <section className="mt-6" aria-labelledby="related-heading">
+          <div className="mb-3 flex items-center justify-between gap-2 px-0.5">
+            <h2 id="related-heading" className="text-[16px] font-bold text-ink">
+              {t(lang, "Related Games", "相关游戏推荐")}
+            </h2>
+            <IntentLink to="/games" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-ink-3 hover:text-accent">
+              {t(lang, "Browse all", "浏览全部")}
+              <IconChevronRight size={13} />
+            </IntentLink>
+          </div>
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {game.related.map((rel) => (
+              <RelatedCard key={rel.slug} game={rel} />
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}

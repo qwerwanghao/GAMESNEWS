@@ -458,6 +458,15 @@ function projectRegionView(
   };
 }
 
+export function projectOffersSnapshot(snapshot: OffersSnapshot): OffersResponse {
+  const zh = projectRegionView(snapshot, "CN", "CNY");
+  const en = projectRegionView(snapshot.en, "US", "USD");
+  return {
+    ...zh,
+    regions: { en, zh },
+  };
+}
+
 export async function loadOffers(): Promise<OffersResponse> {
   let snapshot: OffersSnapshot;
   try {
@@ -468,12 +477,14 @@ export async function loadOffers(): Promise<OffersResponse> {
     console.error(JSON.stringify({ level: "warn", msg: "offers snapshot unreadable; serving an empty page", err: logError(error) }));
     return emptyOffers();
   }
-  const zh = projectRegionView(snapshot, "CN", "CNY");
-  const en = projectRegionView(snapshot.en, "US", "USD");
-  return {
-    ...zh,
-    regions: { en, zh },
-  };
+  const projected = projectOffersSnapshot(snapshot);
+  const hasAny = projected.free.length > 0 || projected.steam.length > 0 || projected.steamLows.length > 0
+    || (projected.regions?.en.free.length ?? 0) > 0
+    || (projected.regions?.en.steam.length ?? 0) > 0
+    || (projected.regions?.en.steamLows.length ?? 0) > 0;
+  if (!hasAny) return projected;
+  const { attachOfferSlugs } = await import("./games.ts");
+  return attachOfferSlugs(projected);
 }
 
 /** Lock and update the snapshot in the same transaction as its durable write. */

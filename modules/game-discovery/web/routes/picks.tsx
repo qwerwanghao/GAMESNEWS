@@ -5,7 +5,7 @@ import type { PickCollectionView, PickItemView, PickResponse, PickReviewView, Pi
 import { SITE } from "@gamesnews/site";
 import { apiGet, cachedPage, loadOr404 } from "@gamesnews/web/lib/api.server.ts";
 import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
-import { gameNewsHref } from "../game-links.ts";
+import { gameHubHref, gameNewsHref } from "../game-links.ts";
 import { pageReuse } from "@gamesnews/web/lib/page-reuse.ts";
 import { pageMeta, titled } from "@gamesnews/web/lib/seo.ts";
 import { PhoneBar } from "@gamesnews/web/components/shell/PhoneBar.tsx";
@@ -234,14 +234,16 @@ function YearHeading({ year, count }: { year: number; count: number }) {
   );
 }
 
-function NomineeTile({ name, zh, image, eager = true }: { name: string; zh?: string; image?: PickYearView["nominees"][number]["image"]; eager?: boolean }) {
+function NomineeTile({ name, zh, slug, image, eager = true }: { name: string; zh?: string; slug?: string; image?: PickYearView["nominees"][number]["image"]; eager?: boolean }) {
   const lang = useLang();
   const { main, original } = gameName(zh, name, lang);
   return (
     <li className="min-w-0">
-      <ContentImage image={image} alt={main} eager={eager} maxWidth={720} className="w-full" sizes="(min-width: 1536px) 320px, (min-width: 1280px) 240px, (min-width: 641px) 18vw, 31vw" />
-      <p className="mt-1.5 line-clamp-2 break-words text-[13px] font-medium leading-snug text-ink-2">{main}</p>
-      {original && <p className="mt-0.5 truncate text-[11.5px] font-normal leading-snug text-ink-4">{original}</p>}
+      <IntentLink to={gameHubHref(slug, main)} className="group block">
+        <ContentImage image={image} alt={main} linked={false} eager={eager} maxWidth={720} className="w-full" sizes="(min-width: 1536px) 320px, (min-width: 1280px) 240px, (min-width: 641px) 18vw, 31vw" />
+        <p className="mt-1.5 line-clamp-2 break-words text-[13px] font-medium leading-snug text-ink-2 group-hover:text-accent group-hover:underline">{main}</p>
+        {original && <p className="mt-0.5 truncate text-[11.5px] font-normal leading-snug text-ink-4">{original}</p>}
+      </IntentLink>
       <NewsLink query={main} className="mt-1 text-[11.5px]" />
     </li>
   );
@@ -266,7 +268,9 @@ function YearSection({ year }: { year: PickYearView }) {
           <div className="min-w-0 flex-1 self-center">
             <p className="text-[11px] font-semibold tracking-[0.18em] text-accent">{t(lang, "GAME OF THE YEAR", "年度游戏")}</p>
             <h3 className="mt-1 break-words text-[17px] font-bold leading-snug text-ink lg:text-[22px]">
-              {main}
+              <IntentLink to={gameHubHref(year.slug, main)} className="hover:text-accent hover:underline">
+                {main}
+              </IntentLink>
               {original && <span className="mt-0.5 block text-[12.5px] font-medium text-ink-4">{original}</span>}
             </h3>
             {year.sourceUrl && (
@@ -291,7 +295,7 @@ function YearSection({ year }: { year: PickYearView }) {
           </p>
           <ul className="grid grid-cols-3 gap-2.5 sm:grid-cols-5 sm:gap-3">
             {year.nominees.map((nominee) => (
-              <NomineeTile key={nominee.name} name={nominee.name} zh={nominee.zh} image={nominee.image} eager />
+              <NomineeTile key={nominee.name} name={nominee.name} zh={nominee.zh} slug={nominee.slug} image={nominee.image} eager />
             ))}
           </ul>
         </div>
@@ -322,7 +326,9 @@ function PickCard({ item, index }: { item: PickItemView; index: number }) {
           <div className="flex items-baseline gap-2">
             <span className={`num shrink-0 text-[13px] font-black tabular-nums ${top ? "text-accent" : "text-ink-4"}`}>{item.rank}</span>
             <h3 className="min-w-0 break-words text-[15.5px] font-semibold leading-snug text-ink lg:text-[16.5px]">
-              {main}
+              <IntentLink to={gameHubHref(item.slug, main)} className="hover:text-accent hover:underline">
+                {main}
+              </IntentLink>
               {original && <span className="mt-0.5 block truncate text-[12px] font-normal text-ink-4">{original}</span>}
             </h3>
           </div>
