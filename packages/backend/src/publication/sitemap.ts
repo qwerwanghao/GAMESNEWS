@@ -22,7 +22,7 @@ import { storyTexts } from "./story-text.ts";
 import { topicPageCounts } from "./topics.ts";
 import { serverModules, type SitemapEntry } from "../modules.ts";
 
-const MAX_URLS = 45_000;
+export const MAX_SITEMAP_URLS = 45_000;
 const TTL_MS = 5 * 60 * 1000;
 const CACHE_FILE = path.join(config.dataDir, "sitemap-last.json");
 const INDEX = "sitemap.xml";
@@ -134,7 +134,7 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
   return limits ? entries.slice(0, limits.urls) : entries;
 }
 
-function sectionOf(e: Entry): string {
+export function sectionOf(e: Entry): string {
   if (e.section) return e.section;
   if (e.loc.startsWith("/story/")) return "stories";
   if (e.loc.startsWith("/items/")) return "items";
@@ -157,7 +157,7 @@ function urlset(entries: Entry[]): string {
 }
 
 async function build(at: Date): Promise<Record<string, string>> {
-  const entries = await loadDiscoveryEntries(at, { urls: MAX_URLS });
+  const entries = await loadDiscoveryEntries(at, { urls: MAX_SITEMAP_URLS });
   // What is new, newest first, from the pages the other sections list: events by their latest report or
   // digest, selections by their release, reports by their publication or correction. A report that cites
   // articles is undated in its own section (a cited article can change it unannounced); here its own date

@@ -10,6 +10,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { load } from "cheerio";
 import { mediaIdentity } from "./pages-media.ts";
 import { resolvePagesCname } from "./pages-domain.ts";
+import { cfBeaconScript, parseCfWebAnalyticsToken, restoreVerificationMetaForm } from "./pages-seo.ts";
 import { BLOCK, LIMITS, SnapshotFileReservations, allocatedFileBytes, directoriesOf, type DimensionKey } from "./pages-budget.ts";
 import { SITE, siteCopy } from "@gamesnews/site";
 import { PAGES_MODULES } from "@gamesnews/site/modules/pages";
@@ -136,6 +137,7 @@ const indexNowKey = rawIndexNowKey === "" ? null : rawIndexNowKey;
 if (indexNowKey !== null && !/^[0-9a-f]{32}$/.test(indexNowKey)) {
   throw new Error("INDEXNOW_KEY must be 32 lowercase hexadecimal characters");
 }
+const cfAnalyticsToken = parseCfWebAnalyticsToken(process.env.CF_WEB_ANALYTICS_TOKEN);
 const previousRoot = values.previous ? await realpath(values.previous) : null;
 async function readPrevious(file: string) {
   if (!previousRoot) throw new Error("Previous Pages snapshot unavailable");
@@ -207,16 +209,9 @@ async function readDetailHtml(route: string): Promise<string> {
   if (!content.includes('id="main"')) throw new Error(`${route}: no reader page`);
   return content;
 }
-// Baidu's HTML-tag site verification expects the meta exactly as its console prints it (self-closing " />");
-// cheerio serializes HTML5 void elements without the slash, so put the verification tags back in that form.
-const verificationMetaNames = new Set([...Object.keys(SITE.siteVerification), "baidu-site-verification", "msvalidate.01"]);
-function restoreVerificationMetaForm(html: string): string {
-  if (!verificationMetaNames.size) return html;
-  return html.replace(/<meta name="([^"]+)" content="([^"]*)">/g, (all, name: string, value: string) =>
-    verificationMetaNames.has(name) ? `<meta name="${name}" content="${value}" />` : all);
-}
+const verificationMetaNames = new Set([...Object.keys(SITE.siteVerification), "baidu-site-verification", "msvalidate.01", "google-site-verification"]);
 async function emit(file: string, content: string | Uint8Array, reservation = file) {
-  if (typeof content === "string" && file.endsWith(".html")) content = restoreVerificationMetaForm(content);
+  if (typeof content === "string" && file.endsWith(".html")) content = restoreVerificationMetaForm(content, verificationMetaNames);
   const destination = path.join(output, file);
   if (path.relative(output, destination).startsWith("..")) throw new Error("Unsafe output path");
   if (typeof content === "string" && [origin, "http://localhost:3000", "http://127.0.0.1:3000"].some((address) => content.includes(address))) {
@@ -1646,12 +1641,13 @@ await batches([...pages.keys()].sort(), async (route) => {
   $("script, link[rel=modulepreload], link[rel=manifest], meta[name=gamesnews-release]").remove();
   $("html").attr({ lang: "en", "data-lang": "en" });
   $("head").prepend(`<script>${bootInit}</script>`);
-  $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script><script type="speculationrules">${speculationRules}</script>`);
+  $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script>${cfAnalyticsToken ? cfBeaconScript(cfAnalyticsToken) : ""}<script type="speculationrules">${speculationRules}</script>`);
   if (mediaBase.href !== site.href) $("head").append($("<meta>").attr({ name: "snapshot-media-root", content: mediaBase.href }));
   if (route === "") {
     const verificationTags: Array<[string, string | undefined]> = [
       ["baidu-site-verification", process.env.BAIDU_SITE_VERIFICATION?.trim()],
       ["msvalidate.01", process.env.BING_SITE_VERIFICATION?.trim()],
+      ["google-site-verification", process.env.GOOGLE_SITE_VERIFICATION?.trim()],
     ];
     for (const [name, content] of verificationTags) {
       if (content && !$(`meta[name="${name}"]`).length) {

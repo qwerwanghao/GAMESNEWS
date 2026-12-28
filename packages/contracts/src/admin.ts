@@ -439,3 +439,58 @@ export interface AdminSelectBenchCases {
   rows: Array<{ case_id: string; title: string; stratum: string | null; gold: "select" | "reject" | "either"; by_model: Record<string, AdminSelectBenchDecision> }>;
   strata: Array<{ stratum: string | null; n: number }>;
 }
+
+// SEO and analytics
+
+export interface AdminSeoJobRun {
+  status: string;
+  startedAt: Timestamp;
+  finishedAt: Timestamp | null;
+  detail: string | null;
+}
+
+export interface AdminSeoOverview {
+  siteUrl: string;
+  verification: {
+    baidu: boolean;
+    bing: boolean;
+    google: boolean;
+    sources: {
+      baidu: "env" | "site" | null;
+      bing: "env" | "site" | null;
+      google: "env" | "site" | null;
+    };
+  };
+  analytics: {
+    cloudflareWebAnalytics: boolean;
+  };
+  indexNow: {
+    enabled: boolean;
+    keyConfigured: boolean;
+    trackedUrls: number;
+    acceptedAt: Timestamp | null;
+    lastRun: AdminSeoJobRun | null;
+  };
+  baiduPush: {
+    enabled: boolean;
+    tokenConfigured: boolean;
+    localePrefix: string;
+    trailingSlash: boolean;
+    knownUrls: number;
+    day: string | null;
+    remain: number | null;
+    lastRun: AdminSeoJobRun | null;
+  };
+  sitemap: {
+    totalUrls: number;
+    sections: Array<{ name: string; count: number }>;
+  };
+}
+
+export interface AdminSeoTriggerResult {
+  status: "sent" | "disabled" | "empty" | "failed" | "baseline" | "quota";
+  urls: number;
+  more: boolean;
+  httpStatus?: number | null;
+  sample?: string[];
+}

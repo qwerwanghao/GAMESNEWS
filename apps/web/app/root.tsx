@@ -32,19 +32,29 @@ export const links: Route.LinksFunction = () => [
   { rel: "alternate", type: "application/rss+xml", title: `${SITE.name} — 精选 (中文)`, href: "/feed/zh.xml" },
 ];
 
+const CF_TOKEN_PATTERN = /^[0-9a-f]{32}$/i;
+
+function isAdminPath(pathname: string): boolean {
+  return pathname === "/admin" || pathname.startsWith("/admin/");
+}
+
 /** The release rendering this document: once a newer one is deployed, a render error reloads the page (entry.client). */
 export async function loader({ request }: Route.LoaderArgs) {
   const release = process.env.GAMESNEWS_RELEASE ?? null;
-  const rawLang = new URL(request.url).searchParams.get("lang");
+  const url = new URL(request.url);
+  const rawLang = url.searchParams.get("lang");
   const initialLang: SiteLang = rawLang === "zh" ? "zh" : "en";
+  const isAdmin = isAdminPath(url.pathname);
+  const rawCfToken = process.env.CF_WEB_ANALYTICS_TOKEN?.trim() ?? "";
+  const cfAnalyticsToken = !isAdmin && CF_TOKEN_PATTERN.test(rawCfToken) ? rawCfToken : null;
   try {
     const meta = await apiGet<SiteMeta>("/api/site/meta", {
       headers: Object.assign({}, ...webModules().map((m) => m.root?.documentHeaders?.(request) ?? {})),
       signal: request.signal,
     });
-    return { ...meta, release, initialLang };
+    return { ...meta, release, initialLang, cfAnalyticsToken };
   } catch {
-    return { changelogVersion: null, release, initialLang };
+    return { changelogVersion: null, release, initialLang, cfAnalyticsToken };
   }
 }
 
@@ -52,8 +62,10 @@ export const shouldRevalidate: ShouldRevalidateFunction = () => false;
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const site = useRouteLoaderData<typeof loader>("root");
+  const { pathname } = useLocation();
   const [documentRelease] = useState(site?.release ?? null);
   const lang: SiteLang = site?.initialLang === "zh" ? "zh" : "en";
+  const cfAnalyticsToken = !isAdminPath(pathname) ? (site?.cfAnalyticsToken ?? null) : null;
   return (
     <html lang={lang === "zh" ? "zh-CN" : "en"} data-lang={lang} suppressHydrationWarning>
       <head>
@@ -72,6 +84,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {children}
         <ScrollRestoration getKey={(location) => location.key} />
         <Scripts />
+        {cfAnalyticsToken && (
+          <script
+            defer
+            src="https://static.cloudflareinsights.com/beacon.min.js"
+            data-cf-beacon={JSON.stringify({ token: cfAnalyticsToken })}
+          />
+        )}
       </body>
     </html>
   );
