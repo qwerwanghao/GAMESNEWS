@@ -11,6 +11,7 @@
 import { z } from "zod";
 import { describePublicationTime } from "../sources/dates.ts";
 import { promptText, promptVersion } from "../editorial/prompts.ts";
+import { toSimplifiedZh } from "../lib/zh-simplified.ts";
 
 export const RELATE_PROMPT_VERSION = promptVersion("group-pair", "group-signal");
 export const BATCH_PROMPT_VERSION = promptVersion("group-batch");
@@ -211,7 +212,7 @@ const GENERIC_LATIN = new Set([
 ]);
 
 function normalizeLexical(s: string): string {
-  return s.toLowerCase().replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return toSimplifiedZh(s).toLowerCase().replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 function quotedTitles(s: string): Set<string> {
@@ -288,7 +289,7 @@ export function ruleTextSimilarity(
   const full = symmetricBigramSimilarity(`${a.title}。${a.summary ?? ""}`, `${b.title}。${b.summary ?? ""}`);
   const titleSim = symmetricBigramSimilarity(a.title, b.title);
   const titlesEqual = ta === tb;
-  const recurring = RECURRING_TITLE.test(a.title) || RECURRING_TITLE.test(b.title);
+  const recurring = RECURRING_TITLE.test(toSimplifiedZh(a.title)) || RECURRING_TITLE.test(toSimplifiedZh(b.title));
   if (titlesEqual) {
     if (sa && sb) {
       const bodySim = symmetricBigramSimilarity(a.summary!, b.summary!);

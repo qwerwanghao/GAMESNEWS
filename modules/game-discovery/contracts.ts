@@ -293,6 +293,7 @@ export interface GameHubRegionSummary {
 }
 
 export interface GameHubRegionDetail extends GameHubRegionSummary {
+  storeUrl?: string | null;
   freebie?: FreeOffer | null;
   steamLow?: SteamHistoricalLowDeal | null;
   steamWatch?: SteamPriceWatch | null;
@@ -330,6 +331,7 @@ export interface GameHubSummary {
 
 export interface GamesIndexResponse {
   updatedAt: string | null;
+  asOfDay?: string;
   total: number;
   games: GameHubSummary[];
 }

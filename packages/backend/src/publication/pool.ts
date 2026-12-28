@@ -3,6 +3,7 @@ import type { GroupInfo, PoolResponse, TimelineFilters } from "@gamesnews/contra
 import { beijingDate, beijingMidnight } from "@gamesnews/contracts/time";
 import { one, sql, withCustomPlans, type Db } from "../db.ts";
 import { cachedByKey, sharedSearch } from "../lib/cache.ts";
+import { toSimplifiedZh } from "../lib/zh-simplified.ts";
 import {
   categoryCondition, channelCondition, FULL_BODY_CONDITION, ITEM_COLUMNS, ITEM_FROM, seatHolders, tagCondition, toFeedItemSummary,
   type ItemRow,
@@ -56,7 +57,7 @@ export async function withSearchCapacity<T>(fn: (db: Db) => Promise<T>): Promise
 
 /** Search terms: whitespace separated, lower-cased, LIKE metacharacters escaped. */
 export function searchTerms(q: string): string[] {
-  return q
+  return toSimplifiedZh(q)
     .toLowerCase()
     // "多模态RAG" means 多模态 and rag: split where Han meets a Latin word. Digits alone stay attached,
     // so "10月" is still one term rather than 10 and 月.
@@ -75,7 +76,7 @@ export function directMatchCondition(terms: string[]) {
   return terms.reduce((acc, t) => sql`${acc} AND p.search_text LIKE ${"%" + t + "%"}`, sql``);
 }
 
-const normalizeAlias = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
+const normalizeAlias = (value: string) => toSimplifiedZh(value).trim().replace(/\s+/g, " ").toLowerCase();
 
 /**
  * The company a whole query names: a company topic's slug, full name,

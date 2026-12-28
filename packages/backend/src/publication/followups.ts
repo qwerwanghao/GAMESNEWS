@@ -1,6 +1,7 @@
 // "事件后续" on an article page: the news facts of its event that made 精选, newest first.
 import type { StoryFollowupsResponse } from "@gamesnews/contracts/site";
 import { sql } from "../db.ts";
+import { toSimplifiedZh } from "../lib/zh-simplified.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity } from "./representative.ts";
 import { publicSourceName } from "./rules.ts";
 import { ownFactEvidenceCondition, selectedCondition } from "./scope.ts";
@@ -36,7 +37,7 @@ export async function loadStoryFollowups(storyPublicId: string, now = new Date()
   return {
     items: facts.slice(0, SHOWN).map(({ factId, representative: r }) => ({
       factId,
-      representative: { id: r.id, title: r.title, titleEn: r.title_en, source: { name: publicSourceName(r.source_name) }, timelineAt: r.timeline_at.toISOString() },
+      representative: { id: r.id, title: toSimplifiedZh(r.title), titleEn: r.title_en, source: { name: publicSourceName(r.source_name) }, timelineAt: r.timeline_at.toISOString() },
     })),
     more: facts.length > SHOWN,
   };

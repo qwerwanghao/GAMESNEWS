@@ -8,7 +8,7 @@ import { EDITION_TIMES, EDITION_WHEN, FEED_COPY, REPORTS, SITE, subjectAfter } f
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
 import { escapeXml } from "../lib/text.ts";
-import { toSimplifiedZh, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
+import { toSimplifiedZhHtml, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
 import { proxyBodyImages } from "../media/imgproxy.ts";
 import { withCover, type Cover } from "../content/cover.ts";
 import { feedIssues, type FeedIssue, type ReportKind } from "./reports.ts";
@@ -107,7 +107,7 @@ const FEED_IMAGE_SECONDS = 7 * 86400;
  * The body a full feed carries: in Chinese for `"zh"` (translation when available), or the original
  * article/post text for `"en"` (falling back to available body/translation). Ends with an attribution line.
  */
-function fullContent(r: FeedRow, readerUrl: string, lang: SiteLang): string | null {
+export function fullContent(r: FeedRow, readerUrl: string, lang: SiteLang): string | null {
   let html: string | null = null;
   const x = r.channel === "x" ? xView({ x_post: r.x_post ?? null, x_article: r.x_article ?? null, zh_text: r.zh_text ?? null, quoted_zh: r.quoted_zh ?? null }) : null;
   if (x) {
@@ -137,19 +137,24 @@ function fullContent(r: FeedRow, readerUrl: string, lang: SiteLang): string | nu
     html = withCover(bodyHtml, r.cover, r.body_html);
   }
   if (!html) return null;
+  if (lang === "zh") html = toSimplifiedZhHtml(html);
   const footer = lang === "en"
     ? `<p>— Curated by ${escapeXml(SITE.name)}. Full coverage at <a href="${readerUrl}">${readerUrl}</a></p>`
     : `<p>—— 本文由 ${escapeXml(SITE.name)} 聚合整理，完整版与${escapeXml(subjectAfter("更多", "动态"))}见 <a href="${readerUrl}">${readerUrl}</a></p>`;
   return `${proxyBodyImages(html, true, FEED_IMAGE_SECONDS)}${footer}`;
 }
 
-function itemXml(r: FeedRow, includeContent: boolean, lang: SiteLang): string {
+export function itemXml(r: FeedRow, includeContent: boolean, lang: SiteLang): string {
   const readerUrl = itemUrl(r.id);
   const enTitleFallback = !isChineseSource({ language: r.language, title: r.original_title ?? r.title, url: r.url })
     ? r.original_title
     : null;
-  const title = lang === "en" ? pickLocalized(lang, r.title_en ?? enTitleFallback, r.title) : toSimplifiedZh(r.title);
-  const summary = lang === "en" ? pickLocalized(lang, r.summary_en, r.summary) : (toSimplifiedZhNullable(r.summary) ?? "");
+  const title = lang === "en"
+    ? pickLocalized(lang, r.title_en ?? enTitleFallback, r.title)
+    : pickLocalized(lang, r.title_en ?? enTitleFallback, toSimplifiedZhNullable(r.title));
+  const summary = lang === "en"
+    ? pickLocalized(lang, r.summary_en, r.summary)
+    : pickLocalized(lang, r.summary_en, toSimplifiedZhNullable(r.summary));
   const readOriginalLabel = lang === "en" ? "Read original" : "阅读原文";
   const description = `<p>${escapeXml(summary)}</p>\n<p>🔗 <a href="${escapeXml(r.url)}">${readOriginalLabel}</a></p>\n<p>via ${escapeXml(SITE.name)} · <a href="${readerUrl}">${readerUrl}</a></p>`;
   const publicCategory = toPublicApiCategory(r.category);

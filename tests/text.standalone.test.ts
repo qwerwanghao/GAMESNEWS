@@ -4,6 +4,8 @@ import { looksZh } from "@gamesnews/backend/editorial/writing";
 import { isChineseBody, exportTranslation } from "@gamesnews/backend/publication/items";
 import { stripTags } from "@gamesnews/backend/lib/text";
 import { simplifyReportContent, toSimplifiedZh, toSimplifiedZhHtml } from "@gamesnews/backend/lib/zh-simplified";
+import { fullContent, itemXml } from "@gamesnews/backend/publication/feeds";
+import { searchTerms } from "@gamesnews/backend/publication/pool";
 
 // Regression coverage for HTML attributes that contain `>` in real source pages.
 test("stripTags ignores > inside quoted HTML attributes", () => {
@@ -91,4 +93,73 @@ test("toSimplifiedZh and simplifyReportContent convert Traditional Chinese witho
   assert.equal(report.sections[0]!.items[0]!.title, "《传说对决》AIC 2026 总决赛");
   assert.equal(report.sections[0]!.items[0]!.titleEn, "AoV AIC 2026 Finals");
   assert.equal(report.sections[0]!.items[0]!.summary, "官方公布总决赛赛程与奖金池。");
+});
+
+test("toSimplifiedZhHtml uses DOM traversal to preserve attributes, code blocks, comments, URLs, and pure English entities", () => {
+  assert.equal(
+    toSimplifiedZhHtml('<a title="A > 繁體" href="https://example.com/繁體">《傳說對決》</a>'),
+    '<a title="A > 繁體" href="https://example.com/繁體">《传说对决》</a>',
+  );
+  const mixed = toSimplifiedZhHtml(
+    '<p>&nbsp;&#39636;&#32232; &amp; <!-- 繁體註解 --> <code><span>const 繁體 = 1;</span></code> <kbd>繁體</kbd> <samp>繁體</samp> <var>繁體</var> <textarea>繁體</textarea> <script>var s="繁體"</script> <style>.x{content:"繁體"}</style> 詳見 https://example.com/繁體?q=1&amp;b=繁體。後續總決賽！</p><pre>const 繁體 = 2;</pre>',
+  );
+  assert.ok(mixed.includes("&nbsp;体编 &amp;"));
+  assert.ok(mixed.includes("<!-- 繁體註解 -->"));
+  assert.ok(mixed.includes("<code><span>const 繁體 = 1;</span></code>"));
+  assert.ok(mixed.includes("<kbd>繁體</kbd>"));
+  assert.ok(mixed.includes("<samp>繁體</samp>"));
+  assert.ok(mixed.includes("<var>繁體</var>"));
+  assert.ok(mixed.includes("<textarea>繁體</textarea>"));
+  assert.ok(mixed.includes('<script>var s="繁體"</script>'));
+  assert.ok(mixed.includes('<style>.x{content:"繁體"}</style>'));
+  assert.ok(mixed.includes("<pre>const 繁體 = 2;</pre>"));
+  assert.ok(mixed.includes("详见 https://example.com/繁體?q=1&amp;b=繁體。后续总决赛！"));
+
+  assert.equal(toSimplifiedZhHtml("<p>Hello &#8217; world</p>"), "<p>Hello &#8217; world</p>");
+  assert.equal(toSimplifiedZhHtml('<p title="&#39636;"><code>&#39636;</code></p>'), '<p title="&#39636;"><code>&#39636;</code></p>');
+  assert.equal(toSimplifiedZhHtml("<p>&#39636;&#32232;</p>"), "<p>体编</p>");
+});
+
+test("searchTerms normalizes Traditional Chinese queries while keeping Han/Latin splitting and LIKE escaping", () => {
+  assert.deepEqual(searchTerms("傳說對決總決賽"), ["传说对决总决赛"]);
+  assert.deepEqual(searchTerms("多模態RAG"), ["多模态", "rag"]);
+  assert.deepEqual(searchTerms("總決賽 100%_\\test"), ["总决赛", "100\\%\\_\\\\test"]);
+});
+
+test("RSS itemXml and fullContent restore Chinese fallback to English and simplify only zh readable HTML", () => {
+  const missingZh = {
+    id: "item-1",
+    title: "",
+    title_en: "English Title",
+    original_title: "English Title",
+    summary: null,
+    summary_en: "English summary fallback",
+    url: "https://example.com/news",
+    category: "news",
+    published_at: new Date("2026-12-01T00:00:00Z"),
+    source_name: "Example",
+    language: "en",
+  };
+  const zhMissingXml = itemXml(missingZh, false, "zh");
+  assert.ok(zhMissingXml.includes("<![CDATA[English Title]]>"));
+  assert.ok(zhMissingXml.includes("English summary fallback"));
+
+  const tradRow = {
+    ...missingZh,
+    id: "item-2",
+    title: "《傳說對決》總決賽",
+    summary: "官方公布總決賽賽程。",
+    language: "zh-Hant",
+    channel: "news" as const,
+    syndicate: true,
+    body_html: '<p title="A > 繁體">總決賽開幕 <code>const 繁體 = 1;</code></p>',
+    body_text: "總決賽開幕",
+  };
+  const zhXml = itemXml(tradRow, true, "zh");
+  assert.ok(zhXml.includes("<![CDATA[《传说对决》总决赛]]>"));
+  assert.ok(zhXml.includes("官方公布总决赛赛程。"));
+  assert.ok(zhXml.includes('<p title="A > 繁體">总决赛开幕 <code>const 繁體 = 1;</code></p>'));
+
+  const enBody = fullContent(tradRow, "https://site.example/items/item-2", "en");
+  assert.ok(enBody?.includes('<p title="A > 繁體">總決賽開幕 <code>const 繁體 = 1;</code></p>'));
 });

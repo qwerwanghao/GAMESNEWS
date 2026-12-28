@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "react-router";
 import type { SiteLang } from "@gamesnews/contracts/locale";
 import type { GameHubRegionSummary, GameHubSummary, GamesIndexResponse } from "../../contracts.ts";
-import { sortGamesForDisplay } from "../../games.ts";
+import { regionSummaryFor, sortGamesForDisplay } from "../../games-sort.ts";
 import { siteCopy } from "@gamesnews/site";
 import { apiGet, cachedPage } from "@gamesnews/web/lib/api.server.ts";
 import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
@@ -37,7 +37,9 @@ function pageTitle(lang: SiteLang): string {
 export function meta({ loaderData, matches, location }: MetaArgs & { loaderData?: Awaited<ReturnType<typeof loader>>["data"] }) {
   const lang = metaLang(matches, location);
   const copy = siteCopy(lang);
-  const titles = (loaderData?.games ?? []).slice(0, 30).map((g) => (lang === "en" ? g.titleEn : g.title));
+  const titles = sortGamesForDisplay(loaderData?.games ?? [], lang, loaderData?.asOfDay)
+    .slice(0, 30)
+    .map((g) => (lang === "en" ? g.titleEn : g.title));
   return pageMeta({
     lang,
     title: pageTitle(lang),
@@ -57,21 +59,6 @@ function formatPrice(cents: number, currency: string | null | undefined, lang: S
   } catch {
     return `${(cents / 100).toFixed(2)} ${code}`;
   }
-}
-
-function regionSummaryFor(game: GameHubSummary, lang: SiteLang): GameHubRegionSummary {
-  const region = game.regions?.[lang];
-  if (region) return region;
-  const expected = lang === "zh" ? "CNY" : "USD";
-  const matches = !game.currency || game.currency.toUpperCase() === expected;
-  return {
-    hasFreebie: matches && Boolean(game.hasFreebie),
-    hasSteamLow: matches && Boolean(game.hasSteamLow),
-    discountPercent: matches ? (game.discountPercent ?? null) : null,
-    finalPrice: matches ? (game.finalPrice ?? null) : null,
-    normalPrice: matches ? (game.normalPrice ?? null) : null,
-    currency: matches ? (game.currency ?? null) : null,
-  };
 }
 
 function gameFlagsFor(game: GameHubSummary, region: GameHubRegionSummary): string {
@@ -191,7 +178,10 @@ export default function GamesPage() {
   const [query, setQuery] = useState("");
   useDocumentTitle(titled(pageTitle(lang), lang));
 
-  const sortedGames = useMemo(() => sortGamesForDisplay(data.games, lang), [data.games, lang]);
+  const sortedGames = useMemo(
+    () => sortGamesForDisplay(data.games, lang, data.asOfDay),
+    [data.games, lang, data.asOfDay],
+  );
 
   const counts = useMemo(() => {
     let deals = 0;

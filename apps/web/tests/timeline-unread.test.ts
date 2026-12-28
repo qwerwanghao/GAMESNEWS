@@ -209,3 +209,30 @@ test("all-read pages stop at the automatic bound and can continue manually witho
     assert.equal(await page.evaluate(() => localStorage.getItem("gamesnews-read-items")), raw);
   } finally { await context.close(); }
 });
+
+test("on phones, Unread only and the first day's collapse button work independently", async () => {
+  const context = await readerWith(["c1"]);
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await page.goto(`${origin}/`);
+    const unread = page.getByRole("button", { name: "Unread only" });
+    const collapse = page.locator("section[aria-label='2026-10-04'] > div").first().locator("button[aria-expanded]").filter({ visible: true });
+    await expect(unread).toBeVisible();
+    await expect(collapse).toHaveAttribute("aria-expanded", "true");
+    await unread.click();
+    await expect(unread).toHaveAttribute("aria-pressed", "true");
+    await expect(collapse).toHaveAttribute("aria-expanded", "true");
+    assert.equal(await page.getByRole("link", { name: "第一页文章甲", exact: true }).count(), 0, "the read card is hidden");
+    await expect(page.getByRole("link", { name: "第一页文章乙", exact: true })).toBeVisible();
+    await collapse.click();
+    await expect(collapse).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("link", { name: "第一页文章乙", exact: true })).toBeHidden();
+    await collapse.click();
+    await expect(collapse).toHaveAttribute("aria-expanded", "true");
+    await expect(unread).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("link", { name: "第一页文章乙", exact: true })).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});

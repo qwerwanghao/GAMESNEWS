@@ -339,12 +339,16 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   ];
   const tagEnTerms = displayTags(tags).map((tag) => TAG_LABELS_EN[tag] ?? null);
   const subjectTerms = (analysis?.subjects ?? []).flatMap((s) => (ENTITIES[s] ? [s, ...entityNames(ENTITIES[s]!)] : [s]));
+  const rawTitleVariant = rawTitle && rawTitle !== title && rawTitle !== originalTitle ? rawTitle : null;
+  const rawSummaryVariant = rawSummary && rawSummary !== summary ? rawSummary : null;
   const searchText = collapseWhitespace(
     [
       title,
       titleEn,
       originalTitle,
+      rawTitleVariant,
       summary,
+      rawSummaryVariant,
       summaryEn,
       publicSourceName(source.name),
       ...displayTags(tags),
@@ -434,7 +438,7 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
 
   // The pool search row follows eligibility; its body part only covers full text the site may show.
   if (eligible) {
-    const body = bodyMode === "full" ? (article.body_text ?? "").slice(0, 12000).toLowerCase() : "";
+    const body = bodyMode === "full" ? toSimplifiedZh((article.body_text ?? "").slice(0, 12000)).toLowerCase() : "";
     await tx`INSERT INTO pool_search (article_id, direct, body) VALUES (${articleId}, ${searchText}, ${body})
              ON CONFLICT (article_id) DO UPDATE SET direct = EXCLUDED.direct, body = EXCLUDED.body
              WHERE pool_search.direct IS DISTINCT FROM EXCLUDED.direct OR pool_search.body IS DISTINCT FROM EXCLUDED.body`;

@@ -1,6 +1,5 @@
 // 游戏实体归一、URL slug 生成与站内检索词提取（纯函数，无数据库与网络副作用）。
 import { createHash } from "node:crypto";
-import type { SiteLang } from "@gamesnews/contracts/locale";
 import { beijingDate } from "@gamesnews/contracts/time";
 import type {
   FreeOffer,
@@ -20,6 +19,9 @@ import type {
   SteamHistoricalLowDeal,
   SteamPriceWatch,
 } from "./contracts.ts";
+import { regionSummaryFor, sortGamesForDisplay } from "./games-sort.ts";
+
+export { regionSummaryFor, sortGamesForDisplay };
 
 export const MAX_CATALOG_GAMES = 400;
 
@@ -56,6 +58,16 @@ export function extractSteamAppid(url: string | null | undefined): number | null
   if (!match) return null;
   const id = Number.parseInt(match[1]!, 10);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/** 从 Epic 商店商品 URL 提取去地区规范键（/zh-CN/p/<slug> 与 /en-US/p/<slug> 统一映射为 epic:<slug>）。 */
+export function extractEpicProductKey(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const parsed = URL.parse(url.trim());
+  if (!parsed || parsed.protocol !== "https:" || parsed.hostname !== "store.epicgames.com") return null;
+  const match = /^(?:\/[a-z]{2}(?:-[a-z]{2})?)?\/p\/([a-z0-9_-]+)(?:\/home)?\/?$/i.exec(parsed.pathname);
+  if (!match) return null;
+  return `epic:${match[1]!.toLowerCase()}`;
 }
 
 /** 归一游戏名用于跨源去重匹配：剥离版本后缀、商标符号、标点并统一小写与单空格。 */
@@ -128,6 +140,7 @@ export interface CatalogSources {
 }
 
 interface MutableRegionState {
+  storeUrl: string | null;
   freebie: FreeOffer | null;
   steamLow: SteamHistoricalLowDeal | null;
   steamWatch: SteamPriceWatch | null;
@@ -260,6 +273,7 @@ function toRegionSummary(region: MutableRegionState): GameHubRegionSummary {
 function toRegionDetail(region: MutableRegionState): GameHubRegionDetail {
   return {
     ...toRegionSummary(region),
+    storeUrl: region.storeUrl,
     freebie: region.freebie,
     steamLow: region.steamLow,
     steamWatch: region.steamWatch,
@@ -277,6 +291,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
   let seq = 0;
 
   function mergeRegionState(target: MutableRegionState, incoming: MutableRegionState): void {
+    if (!target.storeUrl && incoming.storeUrl) target.storeUrl = incoming.storeUrl;
     if (!target.freebie && incoming.freebie) target.freebie = incoming.freebie;
     if (!target.steamLow && incoming.steamLow) target.steamLow = incoming.steamLow;
     if (!target.steamWatch && incoming.steamWatch) target.steamWatch = incoming.steamWatch;
@@ -284,6 +299,9 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
 
   function absorb(target: MutableGame, donor: MutableGame): MutableGame {
     if (target === donor || !alive.has(donor)) return target;
+    // Never collapse two distinct curated picks or two distinct Steam appids via a mismatched bridge record.
+    if (target.picks.length > 0 && donor.picks.length > 0) return target;
+    if (target.appid !== null && donor.appid !== null && target.appid !== donor.appid) return target;
     target.tier = Math.min(target.tier, donor.tier);
     target.order = Math.min(target.order, donor.order);
     if (!target.appid && donor.appid) {
@@ -294,7 +312,8 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     target.titleEn = mergeTitle(target.titleEn, donor.titleEn, false);
     for (const k of donor.keys) {
       target.keys.add(k);
-      byKeyInternal.set(k, target);
+      const owner = byKeyInternal.get(k);
+      if (!owner || owner === donor) byKeyInternal.set(k, target);
     }
     for (const v of donor.platforms) target.platforms.add(v);
     for (const v of donor.genres) target.genres.add(v);
@@ -337,9 +356,14 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     appid?: number | null;
     title?: string | null;
     titleEn?: string | null;
+    extraKeys?: readonly string[];
   }): MutableGame {
     const appid = Number.isSafeInteger(opts.appid) && (opts.appid ?? 0) > 0 ? opts.appid! : null;
-    const keys = pickKey(opts.title, opts.titleEn);
+    const keys = [...pickKey(opts.title, opts.titleEn)];
+    for (const extra of opts.extraKeys ?? []) {
+      const clean = extra?.trim().toLowerCase();
+      if (clean && !keys.includes(clean)) keys.push(clean);
+    }
     const matched: MutableGame[] = [];
     const seen = new Set<MutableGame>();
     const pushMatch = (candidate: MutableGame | undefined) => {
@@ -349,14 +373,25 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       seen.add(candidate);
       matched.push(candidate);
     };
-    if (appid) pushMatch(byAppidInternal.get(appid));
+    const appidMatch = appid ? byAppidInternal.get(appid) : undefined;
+    if (appidMatch) pushMatch(appidMatch);
     for (const k of keys) pushMatch(byKeyInternal.get(k));
 
-    let existing = matched[0];
+    // If a single bilingual record matches two distinct curated picks and did not match uniquely by appid,
+    // keep both picks untouched by creating an isolated entry instead of bridging and losing a pick slug.
+    const distinctPickMatches = matched.filter((entry) => entry.picks.length > 0);
+    const hasPickBridgeConflict = !appidMatch && distinctPickMatches.length >= 2;
+
+    let existing = hasPickBridgeConflict ? undefined : matched[0];
     if (existing) {
-      // Secondary-merge any previously split entries that now match via a newly learned English or Chinese key.
+      // Secondary-merge any previously split entries that now match via a newly learned English, Chinese, or store key.
+      const blockedByPick = new Set<MutableGame>();
       for (const other of matched.slice(1)) {
         if (existing.appid !== null && other.appid !== null && existing.appid !== other.appid) continue;
+        if (existing.picks.length > 0 && other.picks.length > 0) {
+          blockedByPick.add(other);
+          continue;
+        }
         const primary = existing.tier < other.tier || (existing.tier === other.tier && existing.order <= other.order) ? existing : other;
         const donor = primary === existing ? other : existing;
         existing = absorb(primary, donor);
@@ -367,8 +402,10 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
         byAppidInternal.set(appid, existing);
       }
       for (const k of keys) {
+        const owner = byKeyInternal.get(k);
+        if (owner && blockedByPick.has(owner)) continue;
         existing.keys.add(k);
-        if (!byKeyInternal.has(k)) byKeyInternal.set(k, existing);
+        if (!owner) byKeyInternal.set(k, existing);
       }
       existing.title = mergeTitle(existing.title, opts.title, true);
       existing.titleEn = mergeTitle(existing.titleEn, opts.titleEn, false);
@@ -383,7 +420,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       appid,
       title,
       titleEn,
-      keys: new Set(keys),
+      keys: new Set(hasPickBridgeConflict ? [] : keys),
       platforms: new Set(),
       genres: new Set(),
       genresEn: new Set(),
@@ -396,8 +433,8 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       shortDescription: null,
       shortDescriptionEn: null,
       image: null,
-      zh: { freebie: null, steamLow: null, steamWatch: null },
-      en: { freebie: null, steamLow: null, steamWatch: null },
+      zh: { storeUrl: null, freebie: null, steamLow: null, steamWatch: null },
+      en: { storeUrl: null, freebie: null, steamLow: null, steamWatch: null },
       rankings: new Map(),
       picks: [],
       inReleases: false,
@@ -406,8 +443,12 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     };
     entries.push(created);
     alive.add(created);
-    if (appid) byAppidInternal.set(appid, created);
-    for (const k of keys) byKeyInternal.set(k, created);
+    if (appid && !byAppidInternal.has(appid)) byAppidInternal.set(appid, created);
+    if (!hasPickBridgeConflict) {
+      for (const k of keys) {
+        if (!byKeyInternal.has(k)) byKeyInternal.set(k, created);
+      }
+    }
     return created;
   }
 
@@ -474,17 +515,20 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     if (offer.mystery) return;
     const isEn = region === "en";
     const appid = offer.store === "steam" ? extractSteamAppid(offer.url) : null;
+    const epicKey = offer.store === "epic" ? extractEpicProductKey(offer.url) : null;
     const entry = findOrCreate({
       tier: 2,
       appid,
       title: isEn ? undefined : offer.title,
       titleEn: isEn ? offer.title : (!HAN_RE.test(offer.title) ? offer.title : undefined),
+      extraKeys: epicKey ? [epicKey] : undefined,
     });
     if (offer.store === "steam" || offer.store === "epic" || offer.store === "gog") entry.platforms.add("PC");
     if (!entry.storeUrl) entry.storeUrl = offer.url;
     if (!entry.image && offer.image) entry.image = offer.image;
-    if (pickOfferCurrency(offer, region) && !entry[region].freebie) {
-      entry[region].freebie = offer;
+    if (pickOfferCurrency(offer, region)) {
+      if (!entry[region].storeUrl) entry[region].storeUrl = offer.url;
+      if (!entry[region].freebie) entry[region].freebie = offer;
     }
   };
   for (const offer of offers.zhFree) attachFreebie(offer, "zh");
@@ -502,8 +546,14 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     entry.platforms.add("PC");
     if (!entry.storeUrl) entry.storeUrl = zh?.url ?? en?.url ?? null;
     if (!entry.image && (zh?.image || en?.image)) entry.image = zh?.image ?? en?.image ?? null;
-    if (zh && zh.currency === "CNY" && !entry.zh.steamLow) entry.zh.steamLow = zh;
-    if (en && en.currency === "USD" && !entry.en.steamLow) entry.en.steamLow = en;
+    if (zh && zh.currency === "CNY") {
+      if (!entry.zh.storeUrl) entry.zh.storeUrl = zh.url;
+      if (!entry.zh.steamLow) entry.zh.steamLow = zh;
+    }
+    if (en && en.currency === "USD") {
+      if (!entry.en.storeUrl) entry.en.storeUrl = en.url;
+      if (!entry.en.steamLow) entry.en.steamLow = en;
+    }
   }
 
   // Tier 4: Release Calendar (upcoming prioritized over recent releases).
@@ -565,6 +615,8 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       entry.genresEn.add(genre.labelEn);
       if (!entry.releaseDate && (zh?.releaseDate || en?.releaseDate)) entry.releaseDate = zh?.releaseDate ?? en?.releaseDate ?? null;
       if (!entry.storeUrl) entry.storeUrl = zh?.url ?? en?.url ?? null;
+      if (zh && !entry.zh.storeUrl) entry.zh.storeUrl = zh.url;
+      if (en && !entry.en.storeUrl) entry.en.storeUrl = en.url;
       if (!entry.image && (zh?.image || en?.image)) entry.image = zh?.image ?? en?.image ?? null;
       const existingBadge = entry.rankings.get(genre.slug);
       if (!existingBadge || rank < existingBadge.rank) {
@@ -592,8 +644,14 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     entry.platforms.add("PC");
     if (!entry.storeUrl) entry.storeUrl = zh?.url ?? en?.url ?? null;
     if (!entry.image && (zh?.image || en?.image)) entry.image = zh?.image ?? en?.image ?? null;
-    if (zh && zh.currency === "CNY" && !entry.zh.steamWatch) entry.zh.steamWatch = zh;
-    if (en && en.currency === "USD" && !entry.en.steamWatch) entry.en.steamWatch = en;
+    if (zh && zh.currency === "CNY") {
+      if (!entry.zh.storeUrl) entry.zh.storeUrl = zh.url;
+      if (!entry.zh.steamWatch) entry.zh.steamWatch = zh;
+    }
+    if (en && en.currency === "USD") {
+      if (!entry.en.storeUrl) entry.en.storeUrl = en.url;
+      if (!entry.en.steamWatch) entry.en.steamWatch = en;
+    }
   }
 
   // Normalize stale comingSoon flags for any entry whose release date has already passed.
@@ -630,12 +688,13 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
   const bySlug = new Map<string, GameHubDetail>();
   const byAppid = new Map<number, string>();
   const byKey = new Map<string, string>();
+  const ambiguousKeys = new Set<string>();
   const games: GameHubDetail[] = [];
 
   for (const entry of kept) {
     const slug = slugByEntry.get(entry)!;
     const zhSummary = toRegionSummary(entry.zh);
-    const rankings = [...entry.rankings.values()].sort((a, b) => a.rank - b.rank || a.genreSlug.localeCompare(b.genreSlug));
+    const rankings = [...entry.rankings.values()].sort((a, b) => a.rank - b.rank || a.genreSlug.localeCompare(b.genreSlug, "en-US"));
     const searchQuery = (entry.title && HAN_RE.test(entry.title) ? entry.title : entry.titleEn).trim();
     const detail: GameHubDetail = {
       slug,
@@ -684,115 +743,66 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     bySlug.set(slug, detail);
     if (entry.appid) byAppid.set(entry.appid, slug);
     for (const k of entry.keys) {
-      if (!byKey.has(k)) byKey.set(k, slug);
+      const existingSlug = byKey.get(k);
+      if (!existingSlug) byKey.set(k, slug);
+      else if (existingSlug !== slug) ambiguousKeys.add(k);
     }
   }
+  for (const k of ambiguousKeys) byKey.delete(k);
 
-  const summaries: GameHubSummary[] = sortGamesForDisplay(games.map((g) => ({
-    slug: g.slug,
-    appid: g.appid,
-    title: g.title,
-    titleEn: g.titleEn,
-    platforms: g.platforms,
-    genres: g.genres,
-    genresEn: g.genresEn,
-    releaseDate: g.releaseDate,
-    releaseWindow: g.releaseWindow,
-    comingSoon: g.comingSoon,
-    image: g.image,
-    hasFreebie: g.hasFreebie,
-    hasSteamLow: g.hasSteamLow,
-    discountPercent: g.discountPercent,
-    finalPrice: g.finalPrice,
-    normalPrice: g.normalPrice,
-    currency: g.currency,
-    inRankings: g.inRankings,
-    inPicks: g.inPicks,
-    inReleases: g.inReleases,
-    topRank: g.topRank,
-    latestPickYear: g.latestPickYear,
-    regions: {
-      zh: toRegionSummary(kept.find((e) => slugByEntry.get(e) === g.slug)!.zh),
-      en: toRegionSummary(kept.find((e) => slugByEntry.get(e) === g.slug)!.en),
-    },
-  })), "zh", today);
+  const summaries: GameHubSummary[] = sortGamesForDisplay(games.map((g, i) => {
+    const entry = kept[i]!;
+    return {
+      slug: g.slug,
+      appid: g.appid,
+      title: g.title,
+      titleEn: g.titleEn,
+      platforms: g.platforms,
+      genres: g.genres,
+      genresEn: g.genresEn,
+      releaseDate: g.releaseDate,
+      releaseWindow: g.releaseWindow,
+      comingSoon: g.comingSoon,
+      image: g.image,
+      hasFreebie: g.hasFreebie,
+      hasSteamLow: g.hasSteamLow,
+      discountPercent: g.discountPercent,
+      finalPrice: g.finalPrice,
+      normalPrice: g.normalPrice,
+      currency: g.currency,
+      inRankings: g.inRankings,
+      inPicks: g.inPicks,
+      inReleases: g.inReleases,
+      topRank: g.topRank,
+      latestPickYear: g.latestPickYear,
+      regions: {
+        zh: toRegionSummary(entry.zh),
+        en: toRegionSummary(entry.en),
+      },
+    };
+  }), "zh", today);
 
   const resolveSlug: BuiltCatalog["resolveSlug"] = (input) => {
     const appid = Number.isSafeInteger(input.appid) && (input.appid ?? 0) > 0
       ? input.appid!
       : extractSteamAppid(input.url);
-    if (appid && byAppid.has(appid)) return byAppid.get(appid);
-    for (const key of pickKey(input.title, input.titleEn)) {
-      if (byKey.has(key)) return byKey.get(key);
+    if (appid !== null && byAppid.has(appid)) return byAppid.get(appid);
+    const epicKey = extractEpicProductKey(input.url);
+    const lookupKeys = epicKey ? [epicKey, ...pickKey(input.title, input.titleEn)] : pickKey(input.title, input.titleEn);
+    for (const key of lookupKeys) {
+      const candidateSlug = byKey.get(key);
+      if (!candidateSlug) continue;
+      const candidate = bySlug.get(candidateSlug);
+      // Do not fall back to an entry bound to a different Steam appid (e.g., after the 400-game cap).
+      if (appid !== null && candidate?.appid !== null && candidate?.appid !== undefined && candidate.appid !== appid) {
+        return undefined;
+      }
+      return candidateSlug;
     }
     return undefined;
   };
 
   return { games, summaries, bySlug, byAppid, byKey, resolveSlug };
-}
-
-/** 按指定语言区域的商业活跃度排序：限免 > 本区史低 > 热销上榜 > 近期即将发售 > 推荐/TGA 近作 > 跟踪价/TBA > 无图无价老旧项沉底。 */
-export function sortGamesForDisplay(games: readonly GameHubSummary[], lang: SiteLang, today = beijingDate(Date.now())): GameHubSummary[] {
-  const regionOf = (g: GameHubSummary) => {
-    const r = g.regions?.[lang];
-    if (r) return r;
-    const expected = lang === "zh" ? "CNY" : "USD";
-    const match = !g.currency || g.currency.toUpperCase() === expected;
-    return {
-      hasFreebie: match && Boolean(g.hasFreebie),
-      hasSteamLow: match && Boolean(g.hasSteamLow),
-      discountPercent: match ? (g.discountPercent ?? null) : null,
-      finalPrice: match ? (g.finalPrice ?? null) : null,
-      normalPrice: match ? (g.normalPrice ?? null) : null,
-      currency: match ? (g.currency ?? null) : null,
-    };
-  };
-
-  const bucketOf = (g: GameHubSummary): number => {
-    const r = regionOf(g);
-    const hasPrice = r.finalPrice !== null && r.finalPrice !== undefined;
-    const upcoming = Boolean(g.comingSoon) && !(g.releaseDate && g.releaseDate < today);
-    if (r.hasFreebie) return 0;
-    if (r.hasSteamLow) return 1;
-    if (g.inRankings) return 2;
-    if (upcoming && g.releaseDate) return 3;
-    if (g.inPicks && (g.image || hasPrice || (g.latestPickYear ?? 0) >= 2020)) return 4;
-    if (hasPrice || upcoming) return 5;
-    return 6;
-  };
-
-  return [...games].sort((a, b) => {
-    const ba = bucketOf(a);
-    const bb = bucketOf(b);
-    if (ba !== bb) return ba - bb;
-    const ra = regionOf(a);
-    const rb = regionOf(b);
-    if (ba === 1) {
-      return (rb.discountPercent ?? 0) - (ra.discountPercent ?? 0)
-        || (a.topRank ?? 999) - (b.topRank ?? 999);
-    }
-    if (ba === 2) {
-      return (a.topRank ?? 999) - (b.topRank ?? 999)
-        || Number(rb.hasSteamLow) - Number(ra.hasSteamLow);
-    }
-    if (ba === 3) {
-      return (a.releaseDate ?? "9999-99-99").localeCompare(b.releaseDate ?? "9999-99-99");
-    }
-    if (ba === 4 || ba === 6) {
-      const hasPriceA = ra.finalPrice !== null && ra.finalPrice !== undefined ? 0 : 1;
-      const hasPriceB = rb.finalPrice !== null && rb.finalPrice !== undefined ? 0 : 1;
-      return (b.latestPickYear ?? 0) - (a.latestPickYear ?? 0)
-        || hasPriceA - hasPriceB
-        || Number(Boolean(b.image)) - Number(Boolean(a.image))
-        || (a.titleEn || a.title).localeCompare(b.titleEn || b.title);
-    }
-    if (ba === 5) {
-      return Number(Boolean(b.image)) - Number(Boolean(a.image))
-        || (rb.discountPercent ?? 0) - (ra.discountPercent ?? 0)
-        || (a.titleEn || a.title).localeCompare(b.titleEn || b.title);
-    }
-    return (a.titleEn || a.title).localeCompare(b.titleEn || b.title);
-  });
 }
 
 /** 提取用于站内 publications 检索的中英文关键词（中文至少 2 字、英文至少 4 字符，过滤泛词）。 */

@@ -1931,6 +1931,7 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
 // The search page shares the original list shell and is populated locally from public snapshot data.
 {
   const $ = load(await readFile(path.join(output, "all/index.html"), "utf8"));
+  $('head script[type="application/ld+json"]').remove();
   const enCopy = siteCopy("en");
   const searchTitle = `Search · ${enCopy.name}`;
   const searchDescription = `Search archived gaming news, categories, and tags in the ${enCopy.name} static snapshot.`;
@@ -1978,6 +1979,57 @@ for (const route of bilingualCandidates) {
   if (!pairedRoutes.has(route)) fileReservations.writtenFile(`${zhRoute(route)}index.html`);
 }
 
+const JSON_LD_URL_KEYS = new Set(["url", "@id", "item", "mainEntityOfPage"]);
+
+function localizeJsonLdUrl(raw: string, pairedRoutes: ReadonlySet<string>): string {
+  const parsed = URL.parse(raw);
+  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return raw;
+  let rel: string | null = null;
+  if (parsed.origin === site.origin) {
+    const baseNoSlash = site.pathname.slice(0, -1);
+    if (parsed.pathname.startsWith(site.pathname)) rel = parsed.pathname.slice(site.pathname.length);
+    else if (baseNoSlash && parsed.pathname === baseNoSlash) rel = "";
+  } else if (
+    parsed.origin === origin ||
+    ((parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") && parsed.port === "3000")
+  ) {
+    rel = parsed.pathname.slice(1);
+  }
+  if (rel === null) return raw;
+  const normalized = rel.replace(/^\/+/, "");
+  const route = normalized === "" ? "" : normalized.replace(/\/?$/, "/");
+  if (!pairedRoutes.has(route)) return raw;
+  const target = new URL(zhRoute(route), site);
+  target.search = parsed.search;
+  target.hash = parsed.hash;
+  return target.href;
+}
+
+function localizeJsonLd(raw: string, pairedRoutes: ReadonlySet<string>): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const rewrite = (value: unknown, key?: string): unknown => {
+    if (typeof value === "string") {
+      return key && JSON_LD_URL_KEYS.has(key) ? localizeJsonLdUrl(value, pairedRoutes) : value;
+    }
+    if (Array.isArray(value)) {
+      return value.map((entry) => rewrite(entry, key));
+    }
+    if (value && typeof value === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value)) out[k] = rewrite(v, k);
+      return out;
+    }
+    return value;
+  };
+  return JSON.stringify(rewrite(parsed)).replace(/<\/script/gi, "<\\/script");
+}
+
 function setPageLocale($: ReturnType<typeof load>, route: string, lang: SiteLang) {
   const chinese = lang === "zh";
   const enUrl = publicUrl(route);
@@ -2006,12 +2058,11 @@ function setPageLocale($: ReturnType<typeof load>, route: string, lang: SiteLang
       const name = selector.split('"')[1]!;
       $("head").append($("<meta>").attr({ [key]: name, content }));
     }
-    const localizedLd = zhJsonLd.get(route);
-    if (localizedLd?.length) {
-      $('head script[type="application/ld+json"]').remove();
-      for (const ld of localizedLd) {
-        $("head").append(`<script type="application/ld+json">${ld.replace(/<\/script/gi, "<\\/script")}</script>`);
-      }
+    $('head script[type="application/ld+json"]').remove();
+    for (const ld of zhJsonLd.get(route) ?? []) {
+      const localized = localizeJsonLd(ld, pairedRoutes);
+      if (!localized) continue;
+      $("head").append(`<script type="application/ld+json">${localized}</script>`);
     }
     const root = publicUrl();
     $("a[href], form[action]").each((_i, el) => {

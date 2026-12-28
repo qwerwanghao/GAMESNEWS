@@ -8,7 +8,8 @@ import { test } from "node:test";
 import vm from "node:vm";
 import sharp from "sharp";
 import { load } from "cheerio";
-import { chromium, type Route } from "@playwright/test";
+import { chromium, expect, type Route } from "@playwright/test";
+import { renderTimelineSection } from "../deploy/pages/timeline-renderer.bundle.mjs";
 import { SITE_ROOT_META } from "../deploy/pages/site-root.ts";
 
 const published = "https://example.invalid/gamesnews/";
@@ -2819,9 +2820,314 @@ test("static.js filters /zh/games/ and /zh/releases/, translates Releases/Games 
   }
 });
 
-test("export-pages.ts preserves application/ld+json and localizes it for /zh/ pages", async () => {
-  const exporter = await readFile("scripts/export-pages.ts", "utf8");
-  assert.ok(exporter.includes('script:not([type="application/ld+json"])'), "main HTML script strip must preserve JSON-LD");
-  assert.ok(exporter.includes("zhJsonLd.set(route, ldScripts)"), "zh fragment must capture localized JSON-LD before stripping scripts");
-  assert.ok(exporter.includes("const localizedLd = zhJsonLd.get(route);"), "setPageLocale(zh) must replace head JSON-LD with zh copy");
+test("export-pages.ts localizes /zh/ JSON-LD URLs safely, skips missing/invalid zh LD, and strips ItemList from search", async () => {
+  const siteBase = published.slice(0, -1);
+  const enItemLd = JSON.stringify([
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      "@id": `${siteBase}/#organization`,
+      name: "GAMESNEWS",
+      url: siteBase,
+      logo: { "@type": "ImageObject", url: `${siteBase}/icon.png` },
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "NewsArticle",
+      "@id": `${siteBase}/items/a1#article`,
+      url: `${siteBase}/items/a1`,
+      isPartOf: { "@id": `${siteBase}/#website` },
+      mainEntityOfPage: { "@type": "WebPage", "@id": `${siteBase}/items/a1` },
+      isBasedOn: "https://external.example/news/1",
+      headline: "English Story",
+    },
+  ]);
+  const zhItemLd = JSON.stringify([
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      "@id": `${siteBase}/#organization`,
+      name: "GAMESNEWS",
+      url: siteBase,
+      logo: { "@type": "ImageObject", url: `${siteBase}/icon.png` },
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "@id": `${siteBase}/#website`,
+      url: `${siteBase}/`,
+      publisher: { "@id": `${siteBase}/#organization` },
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "Dataset",
+      "@id": `${siteBase}/#dataset`,
+      url: siteBase,
+      distribution: [
+        { "@type": "DataDownload", encodingFormat: "application/rss+xml", contentUrl: `${siteBase}/feed.xml` },
+        { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: `${siteBase}/api/v1/items` },
+      ],
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "NewsArticle",
+      "@id": `${siteBase}/items/a1#article`,
+      url: `${siteBase}/items/a1`,
+      isPartOf: { "@id": `${siteBase}/#website` },
+      mainEntityOfPage: { "@type": "WebPage", "@id": "http://127.0.0.1:3000/items/a1" },
+      isBasedOn: "https://external.example/news/1",
+      sameAs: `${siteBase}/items/a1`,
+      headline: "中文标题 </script><script>alert(1)</script>",
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "首页", item: `${siteBase}/` },
+        { "@type": "ListItem", position: 2, name: "报道", item: `${siteBase}/items/a1` },
+        { "@type": "ListItem", position: 3, name: "未配对", item: `${siteBase}/items/unpaired` },
+      ],
+    },
+  ]);
+  const allItemListLd = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: "All News",
+    url: `${siteBase}/all`,
+  });
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, "http://127.0.0.1");
+    if (url.pathname === "/assets/site.css") { res.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
+    if (url.pathname === "/og/site.png") { res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])); return; }
+    if (url.pathname === "/api/v1/items") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schemaVersion: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/timeline") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } })); return; }
+    if (url.pathname === "/api/site/pool") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ pageCount: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/hot") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [] })); return; }
+    if (url.pathname === "/api/site/stats") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ latest: [], sampleSources: [] })); return; }
+    if (url.pathname.startsWith("/api/")) { res.writeHead(200, { "content-type": "application/json" }).end("{}"); return; }
+    if (url.pathname.startsWith("/feed")) { res.writeHead(404).end(); return; }
+    const isZh = url.searchParams.get("lang") === "zh";
+    let ldTags = "";
+    let body = `<a href="/items/a1">A1</a><a href="/items/no-zh-ld">NoZh</a><a href="/items/bad-zh-ld">BadZh</a>`;
+    if (url.pathname === "/all") {
+      ldTags = `<script type="application/ld+json">${allItemListLd}</script>`;
+      body = `<div data-feed-page="" class="pb-6"><div data-feed-list="" class="transition-opacity"></div></div>`;
+    } else if (url.pathname === "/items/a1") {
+      ldTags = `<script type="application/ld+json">${(isZh ? zhItemLd : enItemLd).replace(/<\/script/gi, "<\\/script")}</script>`;
+      body = `<h1>${isZh ? "中文" : "EN"}</h1>`;
+    } else if (url.pathname === "/items/no-zh-ld") {
+      ldTags = isZh ? "" : `<script type="application/ld+json">${enItemLd}</script>`;
+      body = `<h1>${isZh ? "中文无LD" : "EN with LD"}</h1>`;
+    } else if (url.pathname === "/items/bad-zh-ld") {
+      ldTags = isZh ? `<script type="application/ld+json">{bad json</script>` : `<script type="application/ld+json">${enItemLd}</script>`;
+      body = `<h1>${isZh ? "中文坏LD" : "EN bad LD"}</h1>`;
+    }
+    res.writeHead(200, { "content-type": "text/html" }).end(
+      `<!DOCTYPE html><html lang="${isZh ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>GAMESNEWS</title><meta name="description" content="desc">${ldTags}<link rel="canonical" href="http://127.0.0.1:3000${url.pathname}"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main">${body}</main></body></html>`,
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const root = await mkdtemp(path.join(tmpdir(), "gamesnews-pages-jsonld-"));
+  const output = path.join(root, "snapshot");
+  try {
+    const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", published, "--output", output], {
+      env: { ...process.env, MEDIA_BASE_URL: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const status = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
+    assert.equal(status, 0, stderr);
+
+    const $zhA1 = load(await readFile(path.join(output, "zh/items/a1/index.html"), "utf8"));
+    const zhScripts = $zhA1('head script[type="application/ld+json"]').toArray();
+    assert.equal(zhScripts.length, 1);
+    const parsedZh = JSON.parse($zhA1(zhScripts[0]!).html()!) as Array<Record<string, any>>;
+    assert.equal(parsedZh[0]!["@id"], `${published}zh/#organization`);
+    assert.equal(parsedZh[0]!.url, `${published}zh/`);
+    assert.equal(parsedZh[0]!.logo.url, `${siteBase}/icon.png`);
+    assert.equal(parsedZh[1]!["@id"], `${published}zh/#website`);
+    assert.equal(parsedZh[1]!.url, `${published}zh/`);
+    assert.equal(parsedZh[1]!.publisher["@id"], `${published}zh/#organization`);
+    assert.equal(parsedZh[2]!.distribution[0].contentUrl, `${siteBase}/feed.xml`);
+    assert.equal(parsedZh[2]!.distribution[1].contentUrl, `${siteBase}/api/v1/items`);
+    assert.equal(parsedZh[3]!["@id"], `${published}zh/items/a1/#article`);
+    assert.equal(parsedZh[3]!.url, `${published}zh/items/a1/`);
+    assert.equal(parsedZh[3]!.isPartOf["@id"], `${published}zh/#website`);
+    assert.equal(parsedZh[3]!.mainEntityOfPage["@id"], `${published}zh/items/a1/`);
+    assert.equal(parsedZh[3]!.isBasedOn, "https://external.example/news/1");
+    assert.equal(parsedZh[3]!.sameAs, `${siteBase}/items/a1`);
+    assert.equal(parsedZh[3]!.headline, "中文标题 </script><script>alert(1)</script>");
+    assert.deepEqual(parsedZh[4]!.itemListElement.map((el: { item: string }) => el.item), [
+      `${published}zh/`,
+      `${published}zh/items/a1/`,
+      `${siteBase}/items/unpaired`,
+    ]);
+
+    const $enA1 = load(await readFile(path.join(output, "items/a1/index.html"), "utf8"));
+    const parsedEn = JSON.parse($enA1('head script[type="application/ld+json"]').html()!) as Array<Record<string, any>>;
+    assert.equal(parsedEn[1]!.url, `${siteBase}/items/a1`);
+
+    const $noZhLd = load(await readFile(path.join(output, "zh/items/no-zh-ld/index.html"), "utf8"));
+    assert.equal($noZhLd('head script[type="application/ld+json"]').length, 0, "zh page without LD must not inherit EN LD");
+
+    const $badZhLd = load(await readFile(path.join(output, "zh/items/bad-zh-ld/index.html"), "utf8"));
+    assert.equal($badZhLd('head script[type="application/ld+json"]').length, 0, "invalid zh LD must be skipped safely");
+
+    const $search = load(await readFile(path.join(output, "search/index.html"), "utf8"));
+    assert.equal($search('head script[type="application/ld+json"]').length, 0, "search page must not inherit all/index.html ItemList");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("static.js keeps Unread only visible on phones from renderTimelineSection without collapsing the day", async () => {
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    const published = "https://example.invalid/";
+    await page.addInitScript(() => {
+      try { localStorage.setItem("gamesnews.read.v1", JSON.stringify(["read-1"])); } catch { /* ignore */ }
+    });
+    const baseCss = `
+      .hidden { display: none; }
+      .flex { display: flex; }
+      [hidden] { display: none !important; }
+      @media (min-width: 1024px) {
+        .lg\\:flex { display: flex; }
+        .lg\\:hidden { display: none; }
+      }
+    `;
+    for (const [lang, label] of [["en", "Unread only"], ["zh", "只看未读"]] as const) {
+      const rendered = load(renderTimelineSection("2026-10-04", "2026-10-04", 2, true, lang), {}, false);
+      rendered("ol").append(
+        '<li><article data-item-id="read-1"><h2>Read story</h2></article></li>',
+        '<li><article data-item-id="unread-2"><h2>Unread story</h2></article></li>',
+      );
+      const html = `<!doctype html>
+<html lang="${lang === "zh" ? "zh-CN" : "en"}" data-lang="${lang}" data-snapshot-locale="${lang}">
+<head><meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><style>${baseCss}</style></head>
+<body><main id="main">${rendered.html()}</main></body>
+</html>`;
+      await page.unroute(`${published}**`).catch(() => {});
+      await page.route(`${published}**`, async (route) => {
+        await route.fulfill({ contentType: "text/html", body: html });
+      });
+      await page.goto(`${published}${lang === "zh" ? "zh/" : ""}`);
+      await page.addScriptTag({ path: "deploy/pages/static.js" });
+
+      const toggle = page.getByRole("button", { name: label }).filter({ visible: true });
+      await expect(toggle).toHaveCount(1);
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator('article[data-item-id="read-1"]')).toBeHidden();
+      await expect(page.locator('article[data-item-id="unread-2"]')).toBeVisible();
+      const fold = page.locator("section[aria-label='2026-10-04'] > div").first().locator("button[aria-expanded]").filter({ visible: true });
+      await expect(fold).toHaveAttribute("aria-expanded", "true");
+    }
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+});
+
+test("static.js reveals sticky PhoneBar title on scroll, syncs initial counts with singular English label, and rebinds after lang swap", async () => {
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    const published = "https://example.invalid/";
+    const css = `
+      :root { --bar-h: 48px; }
+      body { margin: 0; }
+      .sticky { position: sticky; top: 0; }
+      .opacity-0 { opacity: 0; }
+      .opacity-100 { opacity: 1; }
+      [hidden] { display: none !important; }
+    `;
+    const phoneBarHtml = (title: string, releasesCount: number, withLangSwitch = false) => `
+      ${withLangSwitch ? '<button type="button" data-lang-choice="zh">中文</button>' : ""}
+      <header data-phone-bar="" class="sticky top-0 z-40">
+        <div class="grid items-center">
+          <div><button type="button" data-phone-back="">Back</button></div>
+          <div class="flex min-w-0 justify-center max-w-[calc(100vw-184px)]" style="max-width: 0">
+            <span aria-hidden="true" class="truncate text-[15.5px] font-semibold text-ink translate-y-1 opacity-0">${title}</span>
+          </div>
+          <div></div>
+        </div>
+      </header>
+      <div class="pb-3 pt-0.5"><h1 data-page-title="" style="margin: 16px 0; height: 40px;">${title}</h1></div>
+      <div data-releases-calendar="">
+        <div data-releases-buckets=""><div role="tablist">
+          <button type="button" role="tab" data-tab-key="all" aria-selected="true" class="text-ink"><span class="absolute rounded-full bg-surface"></span><span>All</span></button>
+          <button type="button" role="tab" data-tab-key="recent" aria-selected="false" class="text-ink-3 hover:text-ink"><span>Recent</span></button>
+        </div></div>
+        <button type="button" data-release-platform="all" aria-pressed="false">All</button>
+        <button type="button" data-release-platform="Switch" aria-pressed="true">Switch</button>
+        <div data-releases-empty="" hidden>Empty</div>
+        <div data-releases-groups="">
+          <section data-release-group="">
+            <span data-release-group-count="">99 titles</span>
+            <ul>
+              <li data-release-card="" data-release-bucket="upcoming" data-release-platforms="nintendo switch">Switch Only</li>
+              ${releasesCount > 1 ? '<li data-release-card="" data-release-bucket="upcoming" data-release-platforms="nintendo switch">Switch Two</li>' : ""}
+              <li data-release-card="" data-release-bucket="upcoming" data-release-platforms="pc">PC Only</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+      <div style="height: 1600px;"></div>
+    `;
+    const html = `<!doctype html>
+<html lang="en" data-lang="en">
+<head><meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"><style>${css}</style></head>
+<body>
+  <main id="main">${phoneBarHtml("Releases", 1, true)}</main>
+  <template id="snapshot-lang-zh" data-title="发售日历">${phoneBarHtml("发售日历", 2)}</template>
+</body>
+</html>`;
+    await page.route(`${published}**`, async (route) => {
+      await route.fulfill({ contentType: "text/html", body: html });
+    });
+    await page.goto(`${published}releases/`);
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+
+    // Initial apply() ran on load and formatted singular English count as "1 title".
+    await expect(page.locator("[data-release-group-count]")).toHaveText("1 title");
+    assert.equal(await page.locator("[data-release-card]:not([hidden])").count(), 1);
+    assert.equal(await page.locator("[data-releases-calendar]").evaluate((el) => el.getAttribute("data-snapshot-bound")), null);
+
+    // Sticky title starts hidden, appears after scrolling past [data-page-title], hides back at top.
+    const barTitle = page.locator("header[data-phone-bar] div.justify-center > span");
+    const barWrap = page.locator("header[data-phone-bar] div.justify-center");
+    await expect(barTitle).toHaveAttribute("aria-hidden", "true");
+    await expect(barTitle).toHaveClass(/opacity-0/);
+    assert.equal(await barWrap.evaluate((el) => (el as HTMLElement).style.maxWidth), "0px");
+
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await expect(barTitle).toHaveAttribute("aria-hidden", "false");
+    await expect(barTitle).toHaveClass(/opacity-100/);
+    await expect(barTitle).toHaveClass(/translate-y-0/);
+    assert.equal(await barWrap.evaluate((el) => (el as HTMLElement).style.maxWidth), "");
+
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(barTitle).toHaveAttribute("aria-hidden", "true");
+    await expect(barTitle).toHaveClass(/opacity-0/);
+
+    // Switch language (replaces <main> with zh template) and verify WeakSet rebinds both PhoneBar and ReleasesCalendar.
+    await page.getByRole("button", { name: "中文" }).click();
+    await expect(page.locator("[data-release-group-count]")).toHaveText("2 款");
+    await page.locator('[data-release-platform="all"]').click();
+    await expect(page.locator("[data-release-group-count]")).toHaveText("3 款");
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await expect(page.locator("header[data-phone-bar] div.justify-center > span")).toHaveAttribute("aria-hidden", "false");
+    await expect(page.locator("header[data-phone-bar] div.justify-center > span")).toHaveText("发售日历");
+    await context.close();
+  } finally {
+    await browser.close();
+  }
 });

@@ -5,6 +5,7 @@ import { guardedFetch, requireOk } from "@gamesnews/backend/lib/http-fetch";
 import { shutdownSignal } from "@gamesnews/backend/lib/shutdown";
 import {
   extractAppidsFromSteamSearchHtml,
+  interleaveUniqueAppids,
   parseSteamReleaseItems,
   RELEASES_SOURCE,
   type SteamBrowseReleaseItem,
@@ -39,7 +40,7 @@ async function fetchBrowseItems(
 ): Promise<SteamBrowseReleaseItem[]> {
   if (!appids.length) return [];
   const all: SteamBrowseReleaseItem[] = [];
-  const batchSize = 50;
+  const batchSize = RELEASES_SOURCE.browseBatchSize;
   for (let i = 0; i < appids.length; i += batchSize) {
     const batch = appids.slice(i, i + batchSize);
     const inputJson = JSON.stringify({
@@ -76,35 +77,59 @@ export async function refreshReleases(signal: AbortSignal = shutdownSignal.signa
   if (pauseMs > 0) await sleep(pauseMs, undefined, { signal });
   const recentEn = await fetchSearchAppids(RELEASES_SOURCE.recentReleasesEn, signal);
 
-  // Independent quotas so upcoming releases cannot starve recent launches.
-  const seen = new Set<number>();
-  const upcomingAppids: number[] = [];
-  for (const id of [...upcomingZh, ...upcomingEn]) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    upcomingAppids.push(id);
-    if (upcomingAppids.length >= RELEASES_SOURCE.maxUpcomingSteamItems) break;
-  }
-  const recentAppids: number[] = [];
-  for (const id of [...recentZh, ...recentEn]) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    recentAppids.push(id);
-    if (recentAppids.length >= RELEASES_SOURCE.maxRecentSteamItems) break;
-  }
-  const orderedAppids = [...upcomingAppids, ...recentAppids].slice(0, RELEASES_SOURCE.maxSteamItems);
+  // Interleave ZH/EN search candidates so neither storefront starves the other, keeping separate pools
+  // while reserving a candidate fetch budget larger than the final 45+25 output caps for bounded backfill.
+  const upcomingPool = interleaveUniqueAppids(upcomingZh, upcomingEn);
+  const upcomingSet = new Set(upcomingPool);
+  const recentPool = interleaveUniqueAppids(recentZh, recentEn).filter((id) => !upcomingSet.has(id));
 
-  if (!orderedAppids.length) {
+  const initialUpcoming = upcomingPool.splice(0, RELEASES_SOURCE.maxUpcomingSteamItems);
+  const initialRecent = recentPool.splice(0, RELEASES_SOURCE.maxRecentSteamItems);
+  const initialBatch = [...initialUpcoming, ...initialRecent].slice(0, RELEASES_SOURCE.maxCandidateFetchBudget);
+
+  if (!initialBatch.length) {
     throw new Error("Steam releases search returned no appids");
   }
 
+  const fetchedCount = initialBatch.length;
+  let totalFetched = fetchedCount;
   if (pauseMs > 0) await sleep(pauseMs, undefined, { signal });
-  const zhItems = await fetchBrowseItems(orderedAppids, "schinese", "CN", signal);
+  const zhItems = await fetchBrowseItems(initialBatch, "schinese", "CN", signal);
   if (pauseMs > 0) await sleep(pauseMs, undefined, { signal });
-  const enItems = await fetchBrowseItems(orderedAppids, "english", "US", signal);
+  const enItems = await fetchBrowseItems(initialBatch, "english", "US", signal);
 
   signal.throwIfAborted();
-  const items = parseSteamReleaseItems(zhItems, enItems);
+  let items = parseSteamReleaseItems(zhItems, enItems);
+
+  // Bounded backfill rounds when filtered detail items fall short of the 45 upcoming / 25 recent caps.
+  for (let round = 0; round < RELEASES_SOURCE.maxBackfillBatches; round++) {
+    const remainingBudget = RELEASES_SOURCE.maxCandidateFetchBudget - totalFetched;
+    if (remainingBudget <= 0) break;
+    const upcomingCount = items.filter((item) => item.comingSoon).length;
+    const recentCount = items.length - upcomingCount;
+    const needUpcoming = Math.max(0, RELEASES_SOURCE.maxUpcomingSteamItems - upcomingCount);
+    const needRecent = Math.max(0, RELEASES_SOURCE.maxRecentSteamItems - recentCount);
+    if (needUpcoming === 0 && needRecent === 0) break;
+
+    const takeRecent = needRecent > 0 ? recentPool.splice(0, Math.min(remainingBudget, Math.max(needRecent, 15))) : [];
+    const budgetAfterRecent = remainingBudget - takeRecent.length;
+    const takeUpcoming = needUpcoming > 0 && budgetAfterRecent > 0
+      ? upcomingPool.splice(0, Math.min(budgetAfterRecent, Math.max(needUpcoming, 15)))
+      : [];
+    const extraBatch = [...takeRecent, ...takeUpcoming];
+    if (!extraBatch.length) break;
+
+    totalFetched += extraBatch.length;
+    if (pauseMs > 0) await sleep(pauseMs, undefined, { signal });
+    const zhExtra = await fetchBrowseItems(extraBatch, "schinese", "CN", signal);
+    if (pauseMs > 0) await sleep(pauseMs, undefined, { signal });
+    const enExtra = await fetchBrowseItems(extraBatch, "english", "US", signal);
+    zhItems.push(...zhExtra);
+    enItems.push(...enExtra);
+    signal.throwIfAborted();
+    items = parseSteamReleaseItems(zhItems, enItems);
+  }
+
   if (!items.length) {
     throw new Error("Steam releases browse returned no valid games");
   }

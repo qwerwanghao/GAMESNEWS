@@ -22,7 +22,7 @@ export function renderTimelineSection(day: string, today: string, count: number,
   return renderToStaticMarkup(
     <LanguageProvider initialLang={lang}>
       <section aria-label={day} className="lg:mb-1">
-        <DayHeader day={day} today={today} count={count} collapsed={false} onToggle={() => {}} asideOnPhone={false}
+        <DayHeader day={day} today={today} count={count} collapsed={false} onToggle={() => {}} asideOnPhone={first}
           aside={first ? <ToggleChip on={false} onToggle={() => {}}>{lang === "zh" ? "只看未读" : "Unread only"}</ToggleChip> : undefined} />
         <div className="grid grid-cols-[minmax(0,1fr)]" style={{ "--anim-ms": "240ms" } as React.CSSProperties}>
           <div className="min-h-0 overflow-x-visible overflow-y-clip"><ol className="lg:pt-1" /></div>

@@ -226,22 +226,22 @@ export async function exportMarkdown(id: string): Promise<{ filename: string; bo
   const row = await loadRow(id);
   if (!row || !markdownAvailable(row)) return null;
   const lines: string[] = [];
-  lines.push(`# ${row.title}`, "");
+  lines.push(`# ${toSimplifiedZh(row.title)}`, "");
   if (row.original_title) lines.push(`> 原标题：${row.original_title}`, "");
   lines.push(`- 来源：${publicSourceName(row.source_name)}`);
   // Without a reliable date from the original, the time it was collected says so.
   lines.push(row.published_at ? `- 发布时间：${row.published_at.toISOString()}` : `- 收录时间：${row.discovered_at.toISOString()}`);
   lines.push(`- ${SITE.name}：${itemUrl(row.id)}`);
   lines.push(`- 原文：${row.url}`, "");
-  if (row.summary) lines.push("## 摘要", "", row.summary, "");
-  if (row.reason && (!row.selected || row.seat)) lines.push(`## ${ITEM_COPY.reasonLabel}`, "", row.reason, "");
+  if (row.summary) lines.push("## 摘要", "", toSimplifiedZh(row.summary), "");
+  if (row.reason && (!row.selected || row.seat)) lines.push(`## ${ITEM_COPY.reasonLabel}`, "", toSimplifiedZh(row.reason), "");
   if (showsPost(row) && row.x_post) {
     const post = xView(row);
     if (row.x_article_html) {
       // As an article's body is exported: a complete translation first, then the article as its page reads it.
       const written = { language: row.language, body_text: row.x_article?.text ?? "" };
       const translation = exportTranslation({ ...written, tr_html: row.tr_html, tr_complete: row.tr_complete });
-      if (translation) lines.push("## 正文 · 中文译文", "", bodyToMarkdown(translation, row.url), "");
+      if (translation) lines.push("## 正文 · 中文译文", "", bodyToMarkdown(toSimplifiedZhHtml(translation), row.url), "");
       lines.push(isChineseBody(written) ? "## 正文" : "## 正文 · 原文", "", bodyToMarkdown(xArticleBody(String(row.x_post.text ?? ""), row.x_article_html), row.url), "");
     } else if (post?.text) lines.push("## 正文", "", post.text, "");
     if (post?.translation) lines.push("## 中文译文", "", post.translation, "");
@@ -254,7 +254,7 @@ export async function exportMarkdown(id: string): Promise<{ filename: string; bo
     if (q?.text && q.translation) lines.push("### 引用中文译文", "", ...q.translation.split("\n").map((l) => `> ${l}`), "");
   } else if (row.body_mode === "full" && row.body_html) {
     const translation = exportTranslation(row);
-    if (translation) lines.push("## 正文 · 中文译文", "", bodyToMarkdown(withCover(translation, row.cover, row.body_html), row.url), "");
+    if (translation) lines.push("## 正文 · 中文译文", "", bodyToMarkdown(withCover(toSimplifiedZhHtml(translation), row.cover, row.body_html), row.url), "");
     lines.push(isChineseBody(row) ? "## 正文" : "## 正文 · 原文", "", bodyToMarkdown(withCover(row.body_html, row.cover, row.body_html), row.url), "");
   }
   return { filename: `${SITE.mcpPrefix}-${row.id}.md`, body: lines.join("\n").replace(/\n{3,}/g, "\n\n") };

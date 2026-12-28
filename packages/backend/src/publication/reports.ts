@@ -6,7 +6,7 @@ import type { ReportCitation, ReportDetail, ReportIndexEntry, ReportNavigationEn
 import { REPORTS, SITE, withSubject } from "@gamesnews/site";
 import { sql } from "../db.ts";
 import { cached, type Cached } from "../lib/cache.ts";
-import { simplifyReportContent, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
+import { toSimplifiedZh, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
 import { isoWeekRange, monthRange } from "@gamesnews/contracts/time";
 import { dailyUrl, itemUrl, periodUrl, siteUrl } from "./links.ts";
@@ -264,10 +264,19 @@ const goneIn = (avail: Map<string, Availability>) => new Set([...avail].filter((
 /** Items absent from this database (older than the imported window) stay cited as they were published. */
 const stillPublic = (raw: StoredCitation, avail: Map<string, Availability>) => !raw.itemId || (avail.get(raw.itemId)?.available ?? true);
 
+function simplifyCitationView(item: ReportCitation): ReportCitation {
+  return {
+    ...item,
+    title: toSimplifiedZh(item.title),
+    summary: toSimplifiedZhNullable(item.summary),
+    ...(item.related ? { related: item.related.map((rel) => ({ ...rel, title: toSimplifiedZh(rel.title) })) } : {}),
+  };
+}
+
 /** Frozen citation fields, with current source metadata and a public summary only if none was saved. */
 function citationMetadata(raw: StoredCitation, a: Availability | undefined) {
   return {
-    summary: toSimplifiedZhNullable(raw.summary ?? a?.summary ?? null),
+    summary: raw.summary ?? a?.summary ?? null,
     summaryEn: raw.summaryEn ?? a?.summaryEn ?? null,
     sourceName: String(a?.sourceName ?? raw.sourceName ?? raw.source?.name ?? ""),
     sourceUrl: String(raw.sourceUrl ?? raw.links?.original ?? ""),
@@ -427,8 +436,8 @@ function issueAvailability(c: StoredContent): Promise<Map<string, Availability>>
 function issueAsShown(kind: ReportKind, c: StoredContent, avail: Map<string, Availability>) {
   const cite = (raw: StoredCitation) => entryCitation(raw, avail);
   const sections: ReportDetail["sections"] = kind === "daily"
-    ? (c.sections ?? []).map((s) => ({ label: String(s.label), labelEn: s.labelEn ?? sectionEnOf(String(s.label)), summary: null, summaryEn: null, items: (s.items ?? []).map(cite) }))
-    : (c.themes ?? []).map((t) => ({ label: String(t.heading), labelEn: t.headingEn ?? sectionEnOf(String(t.heading)), summary: sectionSummary(t, avail), summaryEn: sectionSummaryEn(t, avail), items: (t.storyRefs ?? []).map(cite) }));
+    ? (c.sections ?? []).map((s) => ({ label: String(s.label), labelEn: s.labelEn ?? sectionEnOf(toSimplifiedZh(String(s.label))), summary: null, summaryEn: null, items: (s.items ?? []).map(cite) }))
+    : (c.themes ?? []).map((t) => ({ label: String(t.heading), labelEn: t.headingEn ?? sectionEnOf(toSimplifiedZh(String(t.heading))), summary: sectionSummary(t, avail), summaryEn: sectionSummaryEn(t, avail), items: (t.storyRefs ?? []).map(cite) }));
   const all = sections.flatMap((s) => s.items);
   // A thin daily's highlights also name the reports it was filled with (picks), which never lead it.
   const highlightable = [...all, ...(c.picks ?? []).map(cite)];
@@ -453,7 +462,7 @@ export async function loadReport(kind: ReportKind, key: string): Promise<ReportD
     SELECT r.content, r.generated_at, (SELECT count(*)::int FROM reports earlier WHERE earlier.kind = r.kind AND earlier.key <= r.key) AS issue_number
     FROM reports r WHERE r.kind = ${kind} AND r.key = ${key}`;
   if (!r) return null;
-  const c = simplifyReportContent(r.content);
+  const c = r.content;
   const avail = await issueAvailability(c);
   const { sections, all, highlights, flashes, gone, hasCitedLead, named, leadItem, leadItemId } = issueAsShown(kind, c, avail);
   const text = [c.lead?.leadParagraph ?? "", c.overview ?? "", ...all.flatMap((i: ReportCitation) => [`${i.title}${i.summary ?? ""}`, ...(i.related ?? []).map((r) => r.title)])].join("");
@@ -463,7 +472,7 @@ export async function loadReport(kind: ReportKind, key: string): Promise<ReportD
   const [{ prev, next }, picture] = await Promise.all([neighbors(kind, key), leadItem?.itemId && leadItem.available ? leadCover(leadItem.itemId) : null]);
   const cover = picture && leadItem ? {
     ...picture,
-    caption: kind === "daily" || c.leadItemId ? null : leadItem.title,
+    caption: kind === "daily" || c.leadItemId ? null : toSimplifiedZh(leadItem.title),
     ...(kind === "daily" || c.leadItemId ? {} : leadItem.titleEn ? { captionEn: leadItem.titleEn } : {}),
   } : null;
   const headline = kind === "daily" ? null : periodicHeadline(c);
@@ -485,22 +494,32 @@ export async function loadReport(kind: ReportKind, key: string): Promise<ReportD
     : String((hasCitedLead && c.title === headline ? named?.title : c.title) ?? (kind === "weekly" ? `${SITE.name} 周报 · ${key}` : `${SITE.name} 月报 · ${key}`));
   const titleEn = kind === "daily" ? `${SITE.name} Daily · ${key}`
     : String((hasCitedLead && c.title === headline ? (named?.titleEn ?? leadItem?.titleEn) : c.titleEn) ?? (kind === "weekly" ? `${SITE.name} Weekly · ${key}` : `${SITE.name} Monthly · ${key}`));
+  const shownLead = lead ? { title: toSimplifiedZh(lead.title), leadParagraph: toSimplifiedZh(lead.leadParagraph) } : null;
+  const shownOverview = toSimplifiedZhNullable(overview);
+  const shownSections = sections.map((s) => ({
+    ...s,
+    label: toSimplifiedZh(s.label),
+    summary: toSimplifiedZhNullable(s.summary),
+    items: s.items.map(simplifyCitationView),
+  }));
+  const shownHighlights = highlights.map(simplifyCitationView);
+  const shownFlashes = flashes.map(simplifyCitationView);
   return {
     kind,
     key,
     issueNumber: r.issue_number,
-    title,
+    title: toSimplifiedZh(title),
     titleEn,
     generatedAt: r.generated_at.toISOString(),
-    lead,
+    lead: shownLead,
     leadTitleEn,
     leadParagraphEn,
     leadItemId,
-    overview,
+    overview: shownOverview,
     overviewEn,
-    highlights,
-    sections,
-    flashes,
+    highlights: shownHighlights,
+    sections: shownSections,
+    flashes: shownFlashes,
     cover,
     metrics: {
       ...c.metrics,
@@ -511,7 +530,7 @@ export async function loadReport(kind: ReportKind, key: string): Promise<ReportD
     prev,
     next,
     // The texts the issue's page draws: its lead, overview and each section's summary and stories.
-    mentions: await mentionsIn([lead?.leadParagraph, overview, ...sections.flatMap((s) => [s.summary, ...s.items.map((i) => i.summary)])]),
+    mentions: await mentionsIn([shownLead?.leadParagraph, shownOverview, ...shownSections.flatMap((s) => [s.summary, ...s.items.map((i) => i.summary)])]),
   };
 }
 
@@ -611,7 +630,7 @@ export async function dailyWithNotes(date: string | "latest") {
     ? await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = 'daily' ORDER BY key DESC LIMIT 1`
     : await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = 'daily' AND key = ${date}`;
   if (!r) return null;
-  const c = simplifyReportContent(r.content);
+  const c = r.content;
   const items = (c.sections ?? []).flatMap((s) => s.items ?? []);
   const raw = [...items, ...(c.flashes ?? [])];
   const picks = c.picks ?? [];
@@ -628,7 +647,7 @@ export async function dailyWithNotes(date: string | "latest") {
     .filter((i): i is StoredCitation => !!i && i.itemId !== lead?.itemId).slice(0, 3).filter(ok);
   const notes = new Map<string, DailyNote>();
   for (const i of raw.filter(ok)) {
-    const related = (i.related ?? []).filter((x) => x.itemId && ok(x)).map((x) => ({ title: String(x.title), link: itemUrl(x.itemId) }));
+    const related = (i.related ?? []).filter((x) => x.itemId && ok(x)).map((x) => ({ title: toSimplifiedZh(String(x.title)), link: itemUrl(x.itemId) }));
     const otherSources = Number(i.sources) > 1 ? Number(i.sources) - 1 : 0;
     if (otherSources || related.length || i.followUp) notes.set(links(i).aihot ?? links(i).original, { otherSources, related, followUp: i.followUp ?? null });
   }
@@ -641,27 +660,27 @@ export async function dailyWithNotes(date: string | "latest") {
       windowEnd: r.window_end.toISOString(),
       links: { aihot: url },
       attribution: attribution(url),
-      lead: lead ? { title: lead.title, leadParagraph: lead.leadParagraph ?? "" } : null,
+      lead: lead ? { title: toSimplifiedZh(lead.title), leadParagraph: toSimplifiedZh(lead.leadParagraph ?? "") } : null,
       sections: (c.sections ?? []).map((s) => ({
-        label: String(s.label),
+        label: toSimplifiedZh(String(s.label)),
         items: (s.items ?? []).filter(ok).map((i) => ({
-          title: String(i.title),
-          summary: String(metadata(i).summary ?? ""),
+          title: toSimplifiedZh(String(i.title)),
+          summary: toSimplifiedZh(String(metadata(i).summary ?? "")),
           source: { name: metadata(i).sourceName },
           links: links(i),
           attribution: attribution(i.itemId ? itemUrl(i.itemId) : url),
         })),
       })),
       flashes: (c.flashes ?? []).filter(ok).map((i) => ({
-        title: String(i.title),
+        title: toSimplifiedZh(String(i.title)),
         source: { name: metadata(i).sourceName },
         links: links(i),
         publishedAt: metadata(i).publishedAt ?? r.generated_at.toISOString(),
         attribution: attribution(i.itemId ? itemUrl(i.itemId) : url),
       })),
       highlights: highlights.map((i) => ({
-        title: String(i.title),
-        summary: String(metadata(i).summary ?? ""),
+        title: toSimplifiedZh(String(i.title)),
+        summary: toSimplifiedZh(String(metadata(i).summary ?? "")),
         source: { name: metadata(i).sourceName },
         links: links(i),
         attribution: attribution(i.itemId ? itemUrl(i.itemId) : url),
@@ -722,7 +741,7 @@ export async function feedIssues(kind: ReportKind, limit: number): Promise<FeedI
   return rows.map((r) => {
     const lead = leads ? leads.get(r.key) : issueLead(r.content, shape, gone);
     const leadEn = lead?.itemId ? enById.get(lead.itemId) : undefined;
-    const content = simplifyReportContent(r.content);
+    const content = r.content;
     const groups: Array<{ label: unknown; labelEn?: unknown; items?: StoredCitation[] }> = kind === "daily"
       ? (content.sections ?? []).map((s) => ({ label: s.label, labelEn: s.labelEn, items: s.items }))
       : (content.themes ?? []).map((t) => ({ label: t.heading, labelEn: t.headingEn, items: t.storyRefs }));
@@ -736,10 +755,10 @@ export async function feedIssues(kind: ReportKind, limit: number): Promise<FeedI
         ? (lead?.leadParagraphEn ?? leadEn?.summary_en ?? null)
         : periodOverviewEn(content, kind, gone),
       sections: groups.map((g) => ({
-        label: String(g.label),
-        labelEn: typeof g.labelEn === "string" && g.labelEn ? g.labelEn : sectionEnOf(String(g.label)),
+        label: toSimplifiedZh(String(g.label)),
+        labelEn: typeof g.labelEn === "string" && g.labelEn ? g.labelEn : sectionEnOf(toSimplifiedZh(String(g.label))),
         items: (g.items ?? []).filter((i) => i.itemId && !gone.has(i.itemId)).map((i) => ({
-          title: String(i.title),
+          title: toSimplifiedZh(String(i.title)),
           titleEn: i.titleEn ?? enById.get(i.itemId)?.title_en ?? null,
           link: itemUrl(i.itemId),
         })),
@@ -788,7 +807,7 @@ export async function v1Period(kind: PeriodKind, key: string | "latest") {
     ? await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = ${kind} ORDER BY key DESC LIMIT 1`
     : await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = ${kind} AND key = ${key}`;
   if (!r) return null;
-  const c = simplifyReportContent(r.content);
+  const c = r.content;
   const raw: StoredCitation[] = (c.themes ?? []).flatMap((t) => t.storyRefs ?? []);
   const avail = await availability([...new Set(raw.map((i) => i.itemId).filter(Boolean))] as string[]);
   const ok = (i: StoredCitation) => !i.itemId || (avail.get(i.itemId)?.available ?? true);
@@ -803,16 +822,16 @@ export async function v1Period(kind: PeriodKind, key: string | "latest") {
       windowEnd: r.window_end.toISOString(),
       links: { aihot: url },
       attribution: attribution(url),
-      headline: issueLead(c, "periodic", gone)?.title ?? null,
-      overview: periodOverview(c, kind, gone),
+      headline: toSimplifiedZhNullable(issueLead(c, "periodic", gone)?.title ?? null),
+      overview: toSimplifiedZhNullable(periodOverview(c, kind, gone)),
       sections: (c.themes ?? []).map((t) => ({
-        label: String(t.heading),
-        summary: sectionSummary(t, avail),
+        label: toSimplifiedZh(String(t.heading)),
+        summary: toSimplifiedZhNullable(sectionSummary(t, avail)),
         items: (t.storyRefs ?? []).filter(ok).map((i) => {
           const metadata = citationMetadata(i, avail.get(i.itemId));
           return {
-            title: String(i.title),
-            summary: String(metadata.summary ?? ""),
+            title: toSimplifiedZh(String(i.title)),
+            summary: toSimplifiedZh(String(metadata.summary ?? "")),
             source: { name: metadata.sourceName },
             links: { aihot: i.itemId ? itemUrl(i.itemId) : null, original: metadata.sourceUrl },
             publishedAt: metadata.publishedAt,

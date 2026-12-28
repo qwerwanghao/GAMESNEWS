@@ -22,7 +22,7 @@ import { addDays, beijingAt, beijingDate, beijingTime, isoWeekLabel, isoWeekRang
 import { sql } from "../db.ts";
 import { listedCondition } from "../publication/scope.ts";
 import { logError } from "../lib/log-error.ts";
-import { simplifyReportContent } from "../lib/zh-simplified.ts";
+import { simplifyReportContent, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
 import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
@@ -61,8 +61,30 @@ async function savedReport(kind: ReportKind, key: string) {
  * it is. With a reason (an explicit regeneration) the issue is replaced and the edition it replaces is
  * kept as a revision. Says whether the issue was written.
  */
-async function saveReport(kind: ReportKind, key: string, start: Date, end: Date, content: Record<string, unknown>, reason: string | undefined, model: string | null, receiptIds: number[]): Promise<{ written: boolean; revision: number | null }> {
-  const simplifiedContent = simplifyReportContent(content);
+/**
+ * 旧刊若缺失 leadItemId，重存时不能先改写标题/引文再写库，否则会破坏基于原始文本的
+ * writtenLeadId / leadItemOf 引用匹配；新刊已冻结 leadItemId，可安全简化显示字段。
+ */
+export function prepareReportContentForSave(
+  content: Record<string, unknown>,
+  options: { simplify?: boolean } = {},
+): Record<string, unknown> {
+  const shouldSimplify = options.simplify ?? (typeof content.leadItemId === "string" && content.leadItemId.length > 0);
+  return shouldSimplify ? simplifyReportContent(content) : content;
+}
+
+async function saveReport(
+  kind: ReportKind,
+  key: string,
+  start: Date,
+  end: Date,
+  content: Record<string, unknown>,
+  reason: string | undefined,
+  model: string | null,
+  receiptIds: number[],
+  options: { simplify?: boolean } = {},
+): Promise<{ written: boolean; revision: number | null }> {
+  const simplifiedContent = prepareReportContentForSave(content, options);
   return sql.begin(async (tx) => {
     const insert = async () => {
       const [inserted] = await tx<{ revision: number }[]>`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at, model, origin)
@@ -506,10 +528,10 @@ export async function backfillPendingHarnessReports(
     }
     const updatedContent: Record<string, unknown> = {
       ...row.content,
-      overview: h2.value.overview,
+      overview: toSimplifiedZhNullable(h2.value.overview),
       overviewEn: h2.value.overviewEn,
       themes: themes.map((t) => {
-        const sZh = t.storyRefs && t.storyRefs.length >= INTRO_EVENTS ? (h2.value.sections[t.heading] ?? null) : null;
+        const sZh = t.storyRefs && t.storyRefs.length >= INTRO_EVENTS ? toSimplifiedZhNullable(h2.value.sections[t.heading] ?? null) : null;
         const sEn = t.storyRefs && t.storyRefs.length >= INTRO_EVENTS ? (h2.value.sectionsEn[t.heading] ?? null) : null;
         return {
           ...t,
@@ -524,7 +546,7 @@ export async function backfillPendingHarnessReports(
         written: true,
       },
     };
-    const saved = await saveReport(item.kind, item.key, row.window_start, row.window_end, updatedContent, "harness-offpeak-overview", h2.model, h2.receiptIds);
+    const saved = await saveReport(item.kind, item.key, row.window_start, row.window_end, updatedContent, "harness-offpeak-overview", h2.model, h2.receiptIds, { simplify: false });
     await removePendingHarnessReport(item.kind, item.key);
     backfilled += 1;
     const peak = evaluatePeakWindow((opts.now ?? Date.now)());

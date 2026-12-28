@@ -3,7 +3,16 @@
 import './standalone.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { batchUser, describeReport, lexicalSimilarity, reportText, type ReportView } from '@gamesnews/backend/events/relate';
+import {
+  CARD_RULE_MIN_SIM,
+  batchUser,
+  cardSimilarity,
+  describeReport,
+  lexicalSimilarity,
+  reportText,
+  ruleTextSimilarity,
+  type ReportView,
+} from '@gamesnews/backend/events/relate';
 
 test('grouping includes late evidence from both sides within its eight-thousand-character allowance',()=>{
   const sourceText='前'.repeat(6500)+'后半部的独立分析证据'+'后'.repeat(3500)+'上限之外';
@@ -40,5 +49,38 @@ test('lexicalSimilarity recalls cross-language and differently summarized report
       reportText('《仙剑奇侠传四》重制版定于2027年5月28日发售，数字版售价198元', '官方公布发售日与数字版定价。'),
       reportText('《堡垒之夜》确认加场 Treasure Hours，提高海盗代币掉率', '官方宣布本周继续开启活动。'),
     ) < 0.25,
+  );
+});
+
+test('grouping similarities normalize Traditional and Simplified Chinese symmetrically without relaxing thresholds', () => {
+  const trad = { title: '傳說對決總決賽開賽', summary: '總決賽賽程與獎金池' };
+  const simp = { title: '传说对决总决赛开赛', summary: '总决赛赛程与奖金池' };
+
+  assert.equal(lexicalSimilarity(reportText(trad.title, trad.summary), reportText(simp.title, simp.summary)), 1);
+  assert.equal(ruleTextSimilarity(trad, simp), 1);
+  assert.equal(cardSimilarity(trad, simp), 1);
+  assert.ok(lexicalSimilarity(reportText(trad.title, trad.summary), reportText(simp.title, simp.summary)) >= 0.25);
+  assert.ok(cardSimilarity(trad, simp) >= CARD_RULE_MIN_SIM);
+
+  // Traditional recurring titles keep the same suppression against differing summaries.
+  assert.ok(
+    ruleTextSimilarity(
+      { title: 'Steam 週銷量榜', summary: '第一款射擊新作連續三週登頂全球熱銷榜。' },
+      { title: 'Steam 周销量榜', summary: '另一款策略资料片周末上线后跻身榜首。' },
+    ) < CARD_RULE_MIN_SIM,
+  );
+
+  // Unrelated Traditional vs Simplified stories stay below both recall and card dedupe thresholds.
+  assert.ok(
+    lexicalSimilarity(
+      reportText('《仙劍奇俠傳四》重製版定於2027年5月28日發售', '官方公布發售日與數位版定價。'),
+      reportText('《堡垒之夜》确认加场 Treasure Hours，提高海盗代币掉率', '官方宣布本周继续开启活动。'),
+    ) < 0.25,
+  );
+  assert.ok(
+    cardSimilarity(
+      { title: '《仙劍奇俠傳四》重製版定於2027年5月28日發售', summary: '官方公布發售日與數位版定價。' },
+      { title: '《堡垒之夜》确认加场 Treasure Hours', summary: '官方宣布本周继续开启活动。' },
+    ) < CARD_RULE_MIN_SIM,
   );
 });

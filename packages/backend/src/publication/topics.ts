@@ -15,6 +15,7 @@ import { sql } from "../db.ts";
 import { ENTITIES, entityNames } from "../editorial/vocabulary.ts";
 import { cached, type Cached } from "../lib/cache.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
+import { toSimplifiedZh } from "../lib/zh-simplified.ts";
 import { serverModules } from "../modules.ts";
 import { ITEM_COLUMNS, ITEM_FROM, toFeedItemSummary, type ItemRow } from "./items.ts";
 import { evidenceCondition, listedCondition, ownFactEvidenceCondition, seatedCondition, selectedCondition, storyReportCondition } from "./scope.ts";
@@ -217,7 +218,7 @@ async function readSeats(now: Date, ids?: string[], topics: Topic[] = TOPICS): P
     SELECT seats.*, dates.fact_published_at FROM seats LEFT JOIN dates ON dates.fact_id = seats.fact_id
     ORDER BY seats.at DESC, seats.id DESC`;
   return rows.map((r) => ({
-    id: r.id, revision: r.revision, at: r.at, released: r.released, title: r.title, titleEn: r.title_en, topics: r.topics,
+    id: r.id, revision: r.revision, at: r.at, released: r.released, title: toSimplifiedZh(r.title), titleEn: r.title_en, topics: r.topics,
     score: r.score, firstParty: r.first_party, category: r.category, factId: r.fact_id, story: r.story,
     originalTitle: r.original_title, publishedAt: r.published_at, factPublishedAt: r.fact_published_at, tags: r.tags,
     factSubject: r.fact_subject, factAction: r.fact_action, factOccurredAt: r.fact_occurred_at, scope: r.scope,
@@ -287,7 +288,7 @@ function summarize(t: Topic, seats: TopicMember[], now: Date, brands: Map<string
     total: seats.length,
     recent,
     indexable: isIndexable(seats.length, recent),
-    latest: latest ? { title: latest.title, titleEn: latest.titleEn ?? null, at: latest.at.toISOString() } : null,
+    latest: latest ? { title: toSimplifiedZh(latest.title), titleEn: latest.titleEn ?? null, at: latest.at.toISOString() } : null,
   };
 }
 

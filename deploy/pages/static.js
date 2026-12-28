@@ -1361,10 +1361,12 @@
     if (thumb) button.prepend(thumb);
   }
 
+  /** @type {WeakSet<HTMLElement>} */
+  const boundTablists = new WeakSet();
   function setupTablists() {
     document.querySelectorAll('[role="tablist"]').forEach((group) => {
-      if (!(group instanceof HTMLElement) || group.dataset.snapshotTabBound === "1") return;
-      group.dataset.snapshotTabBound = "1";
+      if (!(group instanceof HTMLElement) || boundTablists.has(group)) return;
+      boundTablists.add(group);
       const tabs = [...group.querySelectorAll('[role="tab"]')].filter((el) => el instanceof HTMLElement);
       if (!tabs.length) return;
       const activeIndex = Math.max(0, tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true"));
@@ -1390,11 +1392,13 @@
     });
   }
 
+  /** @type {WeakSet<HTMLElement>} */
+  const boundStories = new WeakSet();
   function setupStory() {
     const storyRoot = document.querySelector("#event-reports");
     const tabs = [...document.querySelectorAll("[data-story-filter]")].filter((el) => el instanceof HTMLButtonElement);
-    if (!(storyRoot instanceof HTMLElement) || !tabs.length || storyRoot.dataset.snapshotBound === "1") return;
-    storyRoot.dataset.snapshotBound = "1";
+    if (!(storyRoot instanceof HTMLElement) || !tabs.length || boundStories.has(storyRoot)) return;
+    boundStories.add(storyRoot);
     const rows = [...storyRoot.querySelectorAll("[data-story-report]")].filter((el) => el instanceof HTMLElement);
     const days = [...storyRoot.querySelectorAll("[data-story-day]")].filter((el) => el instanceof HTMLElement);
     const afterDays = days.at(-1)?.nextSibling || null;
@@ -1438,6 +1442,74 @@
       tabs.find((button) => button.dataset.storyFilter === "official")?.click();
       storyRoot.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
     });
+  }
+
+  /** @type {WeakSet<HTMLElement>} */
+  const boundPhoneBars = new WeakSet();
+  /** @type {IntersectionObserver | null} */
+  let phoneBarObserver = null;
+  /** @type {HTMLElement | null} */
+  let phoneBarHeading = null;
+  function setupPhoneBarTitle() {
+    const header = document.querySelector("header[data-phone-bar]");
+    const titleSpan = header instanceof HTMLElement ? header.querySelector("div.justify-center > span[aria-hidden]") : null;
+    if (!(header instanceof HTMLElement) || !(titleSpan instanceof HTMLElement)) {
+      phoneBarObserver?.disconnect();
+      phoneBarObserver = null;
+      phoneBarHeading = null;
+      return;
+    }
+    const heading = [...document.querySelectorAll("[data-page-title]")].filter(
+      (el) => el instanceof HTMLElement,
+    ).find((el) => el.getClientRects().length > 0) || null;
+    if (boundPhoneBars.has(header) && heading === phoneBarHeading) return;
+    phoneBarObserver?.disconnect();
+    phoneBarObserver = null;
+    phoneBarHeading = heading;
+    boundPhoneBars.add(header);
+    const titleWrap = titleSpan.parentElement;
+    /** @param {boolean} shown */
+    const setShown = (shown) => {
+      if (titleWrap instanceof HTMLElement) {
+        if (shown) titleWrap.style.removeProperty("max-width");
+        else titleWrap.style.maxWidth = "0px";
+      }
+      titleSpan.setAttribute("aria-hidden", String(!shown));
+      titleSpan.classList.toggle("opacity-100", shown);
+      titleSpan.classList.toggle("translate-y-0", shown);
+      titleSpan.classList.toggle("opacity-0", !shown);
+      titleSpan.classList.toggle("translate-y-1", !shown);
+    };
+    if (!heading) {
+      setShown(true);
+      return;
+    }
+    const bar = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar-h")) || 48;
+    setShown(heading.getBoundingClientRect().bottom <= bar);
+    if ("IntersectionObserver" in window) {
+      phoneBarObserver = new IntersectionObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setShown(!entry.isIntersecting && entry.boundingClientRect.top < bar);
+      }, { rootMargin: `-${bar}px 0px 0px 0px` });
+      phoneBarObserver.observe(heading);
+    }
+  }
+
+  function initPageWidgets() {
+    syncStars();
+    syncUnread();
+    setupTimeline();
+    setupChangelog();
+    setupStory();
+    setupTablists();
+    setupGamesHub();
+    setupReleasesCalendar();
+    setupPhoneBarTitle();
+    setupBackToTop();
+    setupCountdowns();
+    if (document.body.dataset.snapshotView === "search") void searchCollection();
+    else if (document.body.dataset.snapshotView === "starred") void collection("starred");
   }
 
   let backToTopBound = false;
@@ -1501,16 +1573,7 @@
       theme(chosenTheme);
       bindFontSelects();
       font(chosenFont);
-      syncStars();
-      syncUnread();
-      setupTimeline();
-      setupChangelog();
-      setupStory();
-      setupTablists();
-      setupBackToTop();
-      setupCountdowns();
-      if (document.body.dataset.snapshotView === "search") void searchCollection();
-      else if (document.body.dataset.snapshotView === "starred") void collection("starred");
+      initPageWidgets();
       window.dispatchEvent(new CustomEvent("gamesnews:langchange", { detail: { lang: nextLang } }));
     };
 
@@ -1719,10 +1782,12 @@
     }
   }
 
+  /** @type {WeakSet<HTMLElement>} */
+  const boundGamesHubs = new WeakSet();
   function setupGamesHub() {
     const rootEl = document.querySelector("[data-games-hub]");
-    if (!(rootEl instanceof HTMLElement) || rootEl.dataset.snapshotBound === "1") return;
-    rootEl.dataset.snapshotBound = "1";
+    if (!(rootEl instanceof HTMLElement) || boundGamesHubs.has(rootEl)) return;
+    boundGamesHubs.add(rootEl);
     const filterTabs = [...rootEl.querySelectorAll('[data-games-filters] [role="tab"]')].filter((el) => el instanceof HTMLElement);
     const tablist = rootEl.querySelector('[data-games-filters] [role="tablist"]');
     const searchInput = rootEl.querySelector("[data-games-search]");
@@ -1759,12 +1824,15 @@
     if (searchInput instanceof HTMLInputElement) {
       searchInput.addEventListener("input", apply);
     }
+    apply();
   }
 
+  /** @type {WeakSet<HTMLElement>} */
+  const boundReleasesCalendars = new WeakSet();
   function setupReleasesCalendar() {
     const rootEl = document.querySelector("[data-releases-calendar]");
-    if (!(rootEl instanceof HTMLElement) || rootEl.dataset.snapshotBound === "1") return;
-    rootEl.dataset.snapshotBound = "1";
+    if (!(rootEl instanceof HTMLElement) || boundReleasesCalendars.has(rootEl)) return;
+    boundReleasesCalendars.add(rootEl);
     const bucketTabs = [...rootEl.querySelectorAll('[data-releases-buckets] [role="tab"]')].filter((el) => el instanceof HTMLElement);
     const tablist = rootEl.querySelector('[data-releases-buckets] [role="tablist"]');
     const platformBtns = [...rootEl.querySelectorAll("[data-release-platform]")].filter((el) => el instanceof HTMLButtonElement);
@@ -1806,7 +1874,7 @@
         }
         group.hidden = groupVisible === 0;
         const countEl = group.querySelector("[data-release-group-count]");
-        if (countEl) countEl.textContent = lang === "en" ? `${groupVisible} titles` : `${groupVisible} 款`;
+        if (countEl) countEl.textContent = lang === "en" ? `${groupVisible} ${groupVisible === 1 ? "title" : "titles"}` : `${groupVisible} 款`;
         totalVisible += groupVisible;
       }
       if (groupsWrap instanceof HTMLElement) groupsWrap.hidden = totalVisible === 0;
@@ -1836,20 +1904,11 @@
         apply();
       });
     }
+    apply();
   }
 
   translateChrome(getLang());
-  syncStars();
-  setupTimeline();
-  setupChangelog();
-  setupStory();
-  setupTablists();
-  setupGamesHub();
-  setupReleasesCalendar();
-  setupBackToTop();
-  setupCountdowns();
-  if (document.body.dataset.snapshotView === "search") void searchCollection();
-  else if (document.body.dataset.snapshotView === "starred") void collection("starred");
+  initPageWidgets();
 
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {

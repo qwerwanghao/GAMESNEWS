@@ -5,6 +5,7 @@ import { beijingDate } from '@gamesnews/contracts/time';
 import { ITEM_COPY, withSubject } from '@gamesnews/site';
 import type { OgCard } from '../media/og.ts';
 import { sql } from '../db.ts';
+import { toSimplifiedZh, toSimplifiedZhNullable } from '../lib/zh-simplified.ts';
 import { hasItemPage, publicSourceName } from './rules.ts';
 
 export async function loadItemShare(id: string) {
@@ -16,7 +17,7 @@ export async function loadItemShare(id: string) {
     FROM publications p JOIN sources s ON s.id = p.source_id WHERE p.article_id = ${id}`;
   if (!row || !hasItemPage({ visibility: row.visibility, sourceMode: row.source_mode })) return null;
   const summaryOnly = row.visibility === 'summary-only';
-  return { id: row.id, title: row.title, summary: row.summary, category: summaryOnly ? null : row.category, selected: !summaryOnly && row.selected,
+  return { id: row.id, title: toSimplifiedZh(row.title), summary: toSimplifiedZhNullable(row.summary), category: summaryOnly ? null : row.category, selected: !summaryOnly && row.selected,
     score: summaryOnly || row.score === null ? null : Math.round(Number(row.score)), timelineAt: row.timeline_at.toISOString(),
     source: { name: publicSourceName(row.source_name) } };
 }

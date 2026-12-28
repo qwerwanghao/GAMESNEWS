@@ -3029,7 +3029,7 @@ function renderTimelineSection(day, today, count, first, lang = "en") {
 				count,
 				collapsed: false,
 				onToggle: () => {},
-				asideOnPhone: false,
+				asideOnPhone: first,
 				aside: first ? /* @__PURE__ */ jsx(ToggleChip, {
 					on: false,
 					onToggle: () => {},

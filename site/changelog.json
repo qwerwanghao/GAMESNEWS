@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-28T16:06",
+  "latestVersion": "2026-12-28T21:57",
   "releases": [
+    {
+      "date": "2026-12-28",
+      "time": "21:57",
+      "kind": "修复",
+      "title": "修复代码审查全部 17 项缺陷：旧日报撤回头条、静态手机端未读按钮、繁简归组去重、发售日历与价格历史及 JSON-LD 本地化",
+      "titleEn": "Fix all 17 code review findings across reports, grouping, game discovery, and static Pages",
+      "body": [
+        "修复 3 项高危问题：1) 日报/周月报所有读写入口统一先基于原始 content 判定引用身份、撤回与替补，再在输出字段执行繁转简，修复缺 leadItemId 的旧繁体日报撤回后导语错位；2) 静态首页时间线渲染器恢复首日手机端「只看未读」入口并重建 bundle，修复手机端静态页未读按钮丢失；3) 事件归组相似度（lexicalSimilarity / ruleTextSimilarity / cardSimilarity）与周期重复标题统一先做简体规范化，保留原始证据与既有门槛，防止繁简不对称导致漏召回与重复精选。",
+        "修复 14 项中低危问题并完成核心优化：发售日历先合并 Steam 与官方前瞻再按 45 天窗口截断并统一过期策略、Steam 双区并集交错按真实分桶限额（45+25）支持有界补拉、确期月份严格按 YYYY-MM 升序不倒置、过滤规则保护 DLC Quest/试玩具并补齐繁体变体与 Play Test；游戏详情页仅同价显示「暂无波动」（两点异价展示首末价变化），旧无币种数据隐藏价格面板，价格历史按北京时间分桶且仅本轮现价行写入 pricesFetchedAt，截断后已知 AppID 禁止回退冲突同名键，Epic 免费项按去地区键合并并分流商店链接与预告文案；HTML 繁转简改用 cheerio 遍历可读文本节点保护属性/代码/注释/裸 URL，检索词与搜索投影繁简统一，游戏相关动态改用 WITH matched + ILIKE ANY；中文 JSON-LD URL 按 /zh/ 配对路径重写且移除 search 页继承的 ItemList；补齐中文 RSS 英文回退及全文/Markdown 译文/og/topics/followups 漏口；静态站 PhoneBar 恢复滚动吸顶标题，static.js 改用 WeakSet 支持切语重绑，英文单数改 1 title；抽离零 node:crypto 依赖的 games-sort.ts（固定 asOfDay 与显式 localeCompare），保护不同推荐项不被错配桥接并消除 O(n²) 查找，GameCoverPlaceholder 改用字素切分并提升对比度。"
+      ],
+      "bodyEn": [
+        "Fixes 3 high-severity issues: 1) Report read/write paths now resolve citations, withdrawals, and fallback leads against raw content before converting display fields to Simplified Chinese, preventing misaligned leads on legacy dailies without leadItemId; 2) Restores the mobile Unread-only toggle on the first day header in static Pages timeline exports and rebuilds the bundle; 3) Normalizes both sides to Simplified Chinese inside grouping similarity helpers (lexicalSimilarity, ruleTextSimilarity, cardSimilarity) and recurring-title checks while preserving raw evidence and thresholds.",
+        "Fixes 14 medium/low-severity issues plus core optimizations: merges Steam and curated releases before applying the 45-day cutoff with unified past-date handling, interleaves bilingual Steam candidates with real post-fetch 45+25 bucketing and bounded top-up fetches, orders upcoming months strictly by YYYY-MM, and refines low-signal title filtering (protecting DLC Quest/试玩具 while catching Traditional variants and Play Test); distinguishes two-point price changes from flat histories, hides uncurrencied legacy price panels, buckets price history by Beijing date without stamping stale rows with pricesFetchedAt, stops known Steam appids from falling back to conflicting title slugs after truncation, pairs Epic freebies by locale-free product keys with regional store links and upcoming copy; switches HTML conversion to cheerio text-node traversal preserving attributes/code/comments/raw URLs, normalizes search terms and projections, optimizes related-news matching with ILIKE ANY; localizes zh JSON-LD URLs and strips inherited ItemList from search pages; restores zh RSS English fallbacks and closes remaining simplification gaps; adds IntersectionObserver sticky PhoneBar titles on static Pages, WeakSet widget binding for language swaps, and singular `1 title`; extracts browser-safe games-sort.ts with explicit asOfDay and localeCompare, guards distinct picks from cross-bridging merges, removes O(n²) lookups, and upgrades GameCoverPlaceholder to grapheme segmentation with higher contrast."
+      ]
+    },
     {
       "date": "2026-12-28",
       "time": "16:06",

@@ -1,6 +1,7 @@
 // 游戏详情聚合页（Game Detail Hub）只读发布层：
 // 聚合 picks、offers、releases、rankings 构建统一目录（60s TTL + settings updated_at 校验），
-// 并在详情页按 listedCondition() 严格匹配站内近期资讯。
+// 并在详情页按 listedCondition() 匹配站内标题、摘要与 search_text（不含正文全文扫描）。
+import { beijingDate } from "@gamesnews/contracts/time";
 import type {
   GameDetailResponse,
   GameHubDetail,
@@ -14,7 +15,7 @@ import type {
   ReleasesResponse,
   SteamPriceWatch,
 } from "../../contracts.ts";
-import { buildGameCatalog, gameSearchTerms, type BuiltCatalog } from "../../games.ts";
+import { buildGameCatalog, gameSearchTerms, sortGamesForDisplay, type BuiltCatalog } from "../../games.ts";
 import { sql } from "@gamesnews/backend/db";
 import { toSimplifiedZh, toSimplifiedZhNullable } from "@gamesnews/backend/lib/zh-simplified";
 import { listedCondition } from "@gamesnews/backend/publication/scope";
@@ -73,7 +74,7 @@ async function loadCatalog(): Promise<CachedCatalog> {
   const releases = projectReleasesSnapshot(releasesSnapshot, now);
   const { picks } = loadPicks();
 
-  const catalog = buildGameCatalog({ offers, rankings, releases, picks });
+  const catalog = buildGameCatalog({ offers, rankings, releases, picks }, now);
   cachedCatalog = {
     builtAt: now,
     stamp,
@@ -84,13 +85,16 @@ async function loadCatalog(): Promise<CachedCatalog> {
   return cachedCatalog;
 }
 
-/** 获取全部游戏目录摘要（最多 400 款，空库安全返回 HTTP 200）。 */
+/** 获取全部游戏目录摘要（最多 400 款，空库安全返回 HTTP 200），附带北京基准日 asOfDay 供 SSR/CSR 一致排序。 */
 export async function loadGamesIndex(): Promise<GamesIndexResponse> {
   const { catalog, updatedAt } = await loadCatalog();
+  const asOfDay = beijingDate(Date.now());
+  const games = sortGamesForDisplay(catalog.summaries, "zh", asOfDay);
   return {
     updatedAt,
-    total: catalog.summaries.length,
-    games: catalog.summaries,
+    asOfDay,
+    total: games.length,
+    games,
   };
 }
 
@@ -98,57 +102,103 @@ function escapeLike(term: string): string {
   return `%${term.replace(/[\\%_]/g, "\\$&")}%`;
 }
 
-function extractPriceHistoryForRegion(
-  game: GameHubDetail,
+/** 将游戏检索词经繁转简规范化并保留不同于简体的原词，构造 LIKE/ILIKE 模式。 */
+export function expandedGameSearchPatterns(game: { title: string; titleEn: string }): string[] {
+  const rawTerms = gameSearchTerms({ title: game.title, titleEn: game.titleEn });
+  const out = new Set<string>();
+  for (const term of rawTerms) {
+    const simplified = toSimplifiedZh(term);
+    if (simplified) out.add(simplified);
+    if (term && term !== simplified) out.add(term);
+  }
+  return [...out].map(escapeLike);
+}
+
+/**
+ * 提取指定区域的价格历史时间序列：
+ * - 仅本轮 steam 有效现价行生成 pricesFetchedAt 现价点；
+ * - steamHistory 历史行仅提取明确带时间戳的 historicalLow.at 与 trackedLowAt；
+ * - 按北京日期 beijingDate(at) 分桶，同日保留时间戳最新的有效观察值。
+ */
+export function extractPriceHistoryForRegion(
+  game: Pick<GameHubDetail, "appid" | "regions" | "steamLow">,
   offersSnapshot: OffersSnapshot | null,
   region: "zh" | "en",
 ): GameHubPricePoint[] {
   if (!game.appid || !offersSnapshot) return [];
   const expectedCurrency = region === "zh" ? "CNY" : "USD";
-  const matches = (list: SteamPriceWatch[] | undefined) => (list ?? []).filter((row) => row.appid === game.appid && row.currency === expectedCurrency);
-  const rows = region === "zh"
-    ? [...matches(offersSnapshot.steamHistory), ...matches(offersSnapshot.steam)]
-    : [...matches(offersSnapshot.en?.steamHistory), ...matches(offersSnapshot.en?.steam)];
+  const matches = (list: SteamPriceWatch[] | undefined) =>
+    (list ?? []).filter((row) => row.appid === game.appid && row.currency === expectedCurrency);
+  const currentRows = region === "zh" ? matches(offersSnapshot.steam) : matches(offersSnapshot.en?.steam);
+  const historyRows = region === "zh" ? matches(offersSnapshot.steamHistory) : matches(offersSnapshot.en?.steamHistory);
+  const fetchedAt = region === "en" ? offersSnapshot.en?.pricesFetchedAt : offersSnapshot.pricesFetchedAt;
   const regionLow = game.regions?.[region]?.steamLow ?? (region === "zh" ? game.steamLow : null);
   const validLow = regionLow && regionLow.currency === expectedCurrency ? regionLow : null;
-  if (!rows.length && !validLow) return [];
+  if (!currentRows.length && !historyRows.length && !validLow) return [];
 
   const points = new Map<string, GameHubPricePoint>();
   const push = (at: string | null | undefined, price: number | null | undefined, discountPercent: number | null | undefined) => {
-    if (!at || !Number.isFinite(Date.parse(at)) || typeof price !== "number" || !Number.isSafeInteger(price) || price < 0) return;
-    const key = new Date(at).toISOString().slice(0, 10);
+    if (!at || typeof price !== "number" || !Number.isSafeInteger(price) || price < 0) return;
+    const ms = Date.parse(at);
+    if (!Number.isFinite(ms)) return;
+    const key = beijingDate(ms);
     const prev = points.get(key);
     const next: GameHubPricePoint = {
-      at: new Date(at).toISOString(),
+      at: new Date(ms).toISOString(),
       price,
       discountPercent: typeof discountPercent === "number" && Number.isFinite(discountPercent) ? discountPercent : 0,
     };
-    if (!prev || next.price < prev.price) points.set(key, next);
+    const prevMs = prev ? Date.parse(prev.at) : -Infinity;
+    if (!prev || ms > prevMs || (ms === prevMs && next.price < prev.price)) {
+      points.set(key, next);
+    }
   };
 
-  for (const row of rows) {
+  for (const row of historyRows) {
     if (row.historicalLow?.at && row.historicalLow.currency === expectedCurrency) {
-      push(row.historicalLow.at, row.historicalLow.price, row.normalPrice > 0 ? Math.max(0, Math.round((1 - row.historicalLow.price / row.normalPrice) * 100)) : 0);
+      push(
+        row.historicalLow.at,
+        row.historicalLow.price,
+        row.normalPrice > 0 ? Math.max(0, Math.round((1 - row.historicalLow.price / row.normalPrice) * 100)) : 0,
+      );
     }
-    push(row.trackedLowAt, row.trackedLow, row.normalPrice > 0 ? Math.max(0, Math.round((1 - row.trackedLow / row.normalPrice) * 100)) : 0);
     push(
-      region === "en" ? offersSnapshot.en?.pricesFetchedAt : offersSnapshot.pricesFetchedAt,
-      row.finalPrice,
-      row.discountPercent,
+      row.trackedLowAt,
+      row.trackedLow,
+      row.normalPrice > 0 ? Math.max(0, Math.round((1 - row.trackedLow / row.normalPrice) * 100)) : 0,
     );
   }
+  for (const row of currentRows) {
+    if (row.historicalLow?.at && row.historicalLow.currency === expectedCurrency) {
+      push(
+        row.historicalLow.at,
+        row.historicalLow.price,
+        row.normalPrice > 0 ? Math.max(0, Math.round((1 - row.historicalLow.price / row.normalPrice) * 100)) : 0,
+      );
+    }
+    push(
+      row.trackedLowAt,
+      row.trackedLow,
+      row.normalPrice > 0 ? Math.max(0, Math.round((1 - row.trackedLow / row.normalPrice) * 100)) : 0,
+    );
+    push(fetchedAt, row.finalPrice, row.discountPercent);
+  }
   if (validLow) {
-    push(validLow.lowAt, validLow.lowPrice, validLow.normalPrice > 0 ? Math.max(0, Math.round((1 - validLow.lowPrice / validLow.normalPrice) * 100)) : validLow.discountPercent);
+    push(
+      validLow.lowAt,
+      validLow.lowPrice,
+      validLow.normalPrice > 0 ? Math.max(0, Math.round((1 - validLow.lowPrice / validLow.normalPrice) * 100)) : validLow.discountPercent,
+    );
     push(validLow.checkedAt, validLow.finalPrice, validLow.discountPercent);
   }
 
   return [...points.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+/** 查询与游戏相关的公开资讯（仅匹配 p.search_text / title / title_en，并按 title / summary 优先级排序；不扫描正文全文）。 */
 async function queryRelatedNews(game: GameHubDetail): Promise<GameHubNewsItem[]> {
-  const terms = gameSearchTerms({ title: game.title, titleEn: game.titleEn });
-  if (!terms.length) return [];
-  const patterns = terms.map(escapeLike);
+  const patterns = expandedGameSearchPatterns({ title: game.title, titleEn: game.titleEn });
+  if (!patterns.length) return [];
   const now = new Date();
   const rows = await sql<{
     id: string;
@@ -161,31 +211,29 @@ async function queryRelatedNews(game: GameHubDetail): Promise<GameHubNewsItem[]>
     source_name: string;
     selected: boolean;
   }[]>`
-    SELECT p.article_id AS id, p.title, p.title_en, p.summary, p.summary_en,
-           p.category, p.timeline_at, s.name AS source_name, p.selected
-    FROM publications p
-    JOIN sources s ON s.id = p.source_id
-    WHERE ${listedCondition(now)}
-      AND EXISTS (
-        SELECT 1 FROM unnest(${patterns}::text[]) AS pat
-        WHERE p.search_text ILIKE pat ESCAPE '\\'
-           OR p.title ILIKE pat ESCAPE '\\'
-           OR COALESCE(p.title_en, '') ILIKE pat ESCAPE '\\'
-      )
+    WITH matched AS (
+      SELECT p.article_id AS id, p.title, p.title_en, p.summary, p.summary_en,
+             p.category, p.timeline_at, s.name AS source_name, p.selected
+      FROM publications p
+      JOIN sources s ON s.id = p.source_id
+      WHERE ${listedCondition(now)}
+        AND (
+          p.search_text ILIKE ANY(${patterns}::text[])
+          OR p.title ILIKE ANY(${patterns}::text[])
+          OR COALESCE(p.title_en, '') ILIKE ANY(${patterns}::text[])
+        )
+    )
+    SELECT id, title, title_en, summary, summary_en, category, timeline_at, source_name, selected
+    FROM matched
     ORDER BY
       CASE
-        WHEN EXISTS (
-          SELECT 1 FROM unnest(${patterns}::text[]) AS pat
-          WHERE p.title ILIKE pat ESCAPE '\\' OR COALESCE(p.title_en, '') ILIKE pat ESCAPE '\\'
-        ) THEN 0
-        WHEN EXISTS (
-          SELECT 1 FROM unnest(${patterns}::text[]) AS pat
-          WHERE COALESCE(p.summary, '') ILIKE pat ESCAPE '\\' OR COALESCE(p.summary_en, '') ILIKE pat ESCAPE '\\'
-        ) THEN 1
+        WHEN title ILIKE ANY(${patterns}::text[]) OR COALESCE(title_en, '') ILIKE ANY(${patterns}::text[]) THEN 0
+        WHEN COALESCE(summary, '') ILIKE ANY(${patterns}::text[]) OR COALESCE(summary_en, '') ILIKE ANY(${patterns}::text[]) THEN 1
         ELSE 2
       END ASC,
-      p.selected DESC,
-      p.timeline_at DESC
+      selected DESC,
+      timeline_at DESC,
+      id DESC
     LIMIT 12`;
   return rows.map((r) => ({
     id: r.id,
@@ -205,6 +253,7 @@ function findRelatedGames(game: GameHubDetail, catalog: BuiltCatalog): GameHubSu
   const picks = new Set(game.picks.map((p) => p.pickSlug));
   const devs = new Set(game.developers.map((d) => d.toLowerCase()));
   const platforms = new Set(game.platforms.map((p) => p.toLowerCase()));
+  const summaryBySlug = new Map(catalog.summaries.map((s) => [s.slug, s]));
 
   const scored: Array<{ summary: GameHubSummary; score: number }> = [];
   for (const candidate of catalog.games) {
@@ -216,10 +265,8 @@ function findRelatedGames(game: GameHubDetail, catalog: BuiltCatalog): GameHubSu
     for (const pl of candidate.platforms) if (platforms.has(pl.toLowerCase())) score += 1;
     if (candidate.image) score += 0.5;
     if (score >= 3) {
-      scored.push({
-        summary: catalog.summaries.find((s) => s.slug === candidate.slug)!,
-        score,
-      });
+      const summary = summaryBySlug.get(candidate.slug);
+      if (summary) scored.push({ summary, score });
     }
   }
   return scored
