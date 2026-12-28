@@ -44,6 +44,17 @@ function pathPrefix(raw: string | undefined): string {
   return cleaned ? `/${cleaned}` : "";
 }
 
+const HEX_TOKEN_32 = /^[0-9a-f]{32}$/i;
+
+function hexToken32(name: string): string | null {
+  const value = env[name]?.trim() ?? "";
+  if (value === "") return null;
+  if (!HEX_TOKEN_32.test(value)) {
+    throw new Error(`Environment variable ${name} must be 32 hexadecimal characters`);
+  }
+  return value;
+}
+
 const productionNode = env.NODE_ENV === "production";
 
 /** GAMESNEWS_CREDENTIALS_DIR, else the site's own default (relative to the repository). */
@@ -71,6 +82,11 @@ export const config = {
   baiduPushLocalePrefix: pathPrefix(env.BAIDU_PUSH_LOCALE_PREFIX),
   /** Append trailing slashes to extensionless Baidu push URLs (avoids 301 redirects on GitHub Pages). */
   baiduPushTrailingSlash: bool("BAIDU_PUSH_TRAILING_SLASH", false),
+  baiduSiteVerification: env.BAIDU_SITE_VERIFICATION?.trim() || null,
+  bingSiteVerification: env.BING_SITE_VERIFICATION?.trim() || null,
+  googleSiteVerification: env.GOOGLE_SITE_VERIFICATION?.trim() || null,
+  /** Cloudflare Web Analytics site token (32 hex chars); injected into public reader HTML only. */
+  cfWebAnalyticsToken: hexToken32("CF_WEB_ANALYTICS_TOKEN"),
   /** Optional directory of per-group dotenv files (models.env, collectors.env, …); normally everything is in .env. */
   credentialsDir: credentialsDir ? path.resolve(REPO_ROOT, credentialsDir) : null,
   dataDir: str("GAMESNEWS_DATA_DIR", path.join(REPO_ROOT, ".data")),

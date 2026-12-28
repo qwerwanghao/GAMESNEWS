@@ -35,6 +35,10 @@ export async function loader({ request }: Route.LoaderArgs) {
   if (bingVerification && !Object.hasOwn(siteVerification, "msvalidate.01")) {
     siteVerification["msvalidate.01"] = bingVerification;
   }
+  const googleVerification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
+  if (googleVerification && !Object.hasOwn(siteVerification, "google-site-verification")) {
+    siteVerification["google-site-verification"] = googleVerification;
+  }
   // A minute at most, here and on /all: new selections must not wait longer at the edge or in a browser.
   return cachedPage(60, { data, filters, siteVerification }, upstream);
 }

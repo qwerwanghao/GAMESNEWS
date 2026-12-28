@@ -202,6 +202,8 @@ runtime_args=(
   --env INDEXNOW_KEY
   --env BAIDU_SITE_VERIFICATION
   --env BING_SITE_VERIFICATION
+  --env GOOGLE_SITE_VERIFICATION
+  --env CF_WEB_ANALYTICS_TOKEN
   --network gamesnews_default --user "$(id -u):$(id -g)" --workdir /app
   --mount "type=bind,source=$scratch/site,target=/snapshot"
   --mount "type=bind,source=$checkout,target=/previous,readonly"

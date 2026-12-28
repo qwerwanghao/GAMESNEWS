@@ -15,6 +15,7 @@ import { requeueFailedArticles, runsOverview } from "@gamesnews/backend/admin/ru
 import { resolveDelivery } from "@gamesnews/backend/notify/deliver";
 import { releaseReceipt } from "@gamesnews/backend/operations/recover";
 import { replaceContactQr, setTargetEnabled, settingsOverview, updateBudget } from "@gamesnews/backend/admin/settings";
+import { seoOverview, triggerBaiduPush, triggerIndexNow } from "@gamesnews/backend/admin/seo";
 import { createSource, fetchNow, listSources, previewSource, previewStoredSource, sourceDetail, updateSource } from "@gamesnews/backend/admin/sources";
 import { sendProblem } from "@gamesnews/backend/http/respond";
 import { adminHandler } from "./admin-auth.ts";
@@ -129,6 +130,11 @@ export function registerAdmin(app: FastifyInstance) {
     const b = body<{ label: string; report: unknown }>(req);
     return importSelectBenchRun(b.report, String(b.label || "导入的对比运行"), actorOf(admin));
   }));
+
+  // SEO and analytics
+  app.get("/api/admin/seo", adminHandler(async () => seoOverview()));
+  app.post("/api/admin/seo/indexnow", adminHandler(async (_req, _reply, admin) => triggerIndexNow(actorOf(admin))));
+  app.post("/api/admin/seo/baidu-push", adminHandler(async (_req, _reply, admin) => triggerBaiduPush(actorOf(admin))));
 
   // Attention counts for the navigation, and the audit trail.
   app.get("/api/admin/nav-counts", adminHandler(async () => navCounts()));
