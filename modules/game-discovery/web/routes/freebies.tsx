@@ -8,12 +8,13 @@ import { siteCopy } from "@gamesnews/site";
 import { OFFERS, steamLowPageCount } from "../../offers.ts";
 import { apiGet, cachedPage } from "@gamesnews/web/lib/api.server.ts";
 import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
-import { gameNewsHref } from "../game-links.ts";
+import { gameHubHref, gameNewsHref } from "../game-links.ts";
 import { pageReuse } from "@gamesnews/web/lib/page-reuse.ts";
 import { pageMeta, titled } from "@gamesnews/web/lib/seo.ts";
 import { fullDateTime, monthDayTime } from "@gamesnews/web/lib/format.ts";
 import { beijingDate, beijingDay } from "@gamesnews/contracts/time";
 import { PhoneBar } from "@gamesnews/web/components/shell/PhoneBar.tsx";
+import { IntentLink } from "@gamesnews/web/components/ui/IntentLink.tsx";
 import { PillTabs } from "@gamesnews/web/components/ui/Tabs.tsx";
 import { EmptyState } from "@gamesnews/web/components/ui/Page.tsx";
 import { ContentImage } from "@gamesnews/web/components/ui/ContentImage.tsx";
@@ -172,7 +173,13 @@ function FreeCard({ offer, index, fallbackZh }: { offer: FreeOffer; index: numbe
           ? <span className="text-ink-4">{mystery ? t(lang, "Unlocking soon", "等待解锁") : t(lang, "Starting soon", "即将开始")}</span>
           : <span className="text-ok">{t(lang, "Claim now", "现在可领")}</span>}
       </div>
-      <h2 className="text-[17px] font-semibold leading-snug text-ink">{offer.title}</h2>
+      <h2 className="text-[17px] font-semibold leading-snug text-ink">
+        {mystery ? offer.title : (
+          <IntentLink to={gameHubHref(offer.slug, offer.title)} className="hover:text-accent hover:underline">
+            {offer.title}
+          </IntentLink>
+        )}
+      </h2>
       <div className="mt-auto flex flex-wrap items-end justify-between gap-3">
         <div className="text-[13px] text-ink-3">
           {offer.originalPrice !== null && (
@@ -210,9 +217,9 @@ function LowRow({ deal, index }: { deal: SteamHistoricalLowDeal; index: number }
     <li className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_56px_110px_minmax(0,200px)] lg:px-5${index >= 4 ? " cv-row" : ""}`}>
       <div className="flex min-w-0 items-center gap-3">
         <ContentImage image={deal.image} alt={deal.title} priority={index === 0} eager={index > 0 && index < 5} maxWidth={336} className="w-20 sm:w-24" sizes="96px" />
-        <a href={deal.url} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent">
+        <IntentLink to={gameHubHref(deal.slug, deal.title)} className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent hover:underline">
           <span className="line-clamp-2">{deal.title}</span>
-        </a>
+        </IntentLink>
       </div>
       <span className="justify-self-end rounded-full bg-hot/10 px-2 py-0.5 text-[12px] font-bold text-hot lg:justify-self-center">-{deal.discountPercent}%</span>
       <div className="col-span-2 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px] text-ink-3 lg:col-span-1 lg:justify-end">
@@ -258,9 +265,9 @@ function SteamRow({ game }: { game: SteamPriceWatch }) {
     <li className="cv-row grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_48px_100px_minmax(0,180px)] lg:px-5">
       <div className="flex min-w-0 items-center gap-3">
         <ContentImage image={game.image} alt={game.title} maxWidth={336} className="w-20 sm:w-24" sizes="96px" />
-        <a href={game.url} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent">
+        <IntentLink to={gameHubHref(game.slug, game.title)} className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent hover:underline">
           <span className="line-clamp-2">{game.title}</span>
-        </a>
+        </IntentLink>
       </div>
       <span className="justify-self-end rounded-full bg-hot/10 px-2 py-0.5 text-[12px] font-bold text-hot lg:justify-self-center">-{game.discountPercent}%</span>
       <div className="col-span-2 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px] text-ink-3 lg:col-span-1 lg:justify-end">

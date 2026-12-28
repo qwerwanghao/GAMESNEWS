@@ -85,8 +85,7 @@ export async function loadRankingsSnapshot(): Promise<RankingsSnapshot> {
   return row ? normalizeSnapshot(row.value) : emptyRankingsSnapshot();
 }
 
-export async function loadRankings(): Promise<RankingsResponse> {
-  const snapshot = await loadRankingsSnapshot();
+export function projectRankingsSnapshot(snapshot: RankingsSnapshot): RankingsResponse {
   const projectItems = (list: StoredGenreGame[] | undefined): GenreRankingGame[] => (list ?? []).map((item) => ({
     ...item,
     image: item.image ? imageView(item.image, item.url) : null,
@@ -119,6 +118,15 @@ export async function loadRankings(): Promise<RankingsResponse> {
     groups: [...RANKING_GROUPS],
     genres,
   };
+}
+
+export async function loadRankings(): Promise<RankingsResponse> {
+  const snapshot = await loadRankingsSnapshot();
+  const projected = projectRankingsSnapshot(snapshot);
+  const hasAny = projected.genres.some((g) => g.items.length > 0 || (g.itemsEn?.length ?? 0) > 0);
+  if (!hasAny) return projected;
+  const { attachRankingsSlugs } = await import("./games.ts");
+  return attachRankingsSlugs(projected);
 }
 
 export async function loadRanking(slug: string): Promise<RankingResponse | null> {

@@ -5,9 +5,10 @@ import type { Scheduled } from "@gamesnews/backend/modules";
 import { importLegacyOffers } from "../publication/offers.ts";
 import { primeOffers, refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "./offers.ts";
 import { primeRankings, refreshGenreRankings } from "./rankings.ts";
+import { primeReleases, refreshReleases } from "./releases.ts";
 
 const collecting = () => process.env.COLLECT_ENABLED === "true";
-type Surface = "offers" | "rankings" | "picks";
+type Surface = "offers" | "rankings" | "picks" | "releases";
 
 function warm(surface: Surface) {
   return enqueue(QUEUES.prepareMedia, { surface }, { singletonKey: `surface-media:${surface}` });
@@ -35,6 +36,7 @@ export const schedules: Scheduled[] = [
   { name: "offers.steam-prices", cron: "10 9 * * *", missed: "once", when: collecting, run: scheduled("offers", (signal) => refreshSteamPrices(signal)) },
   { name: "offers.steam-lows", cron: "40 9 * * *", missed: "once", when: collecting, run: scheduled("offers", (signal) => refreshSteamStoreLows(signal)) },
   { name: "rankings.steam-genres", cron: "25 9 * * *", missed: "once", when: collecting, run: scheduled("rankings", (signal) => refreshGenreRankings({ signal })) },
+  { name: "releases.steam-upcoming", cron: "50 9 * * *", missed: "once", when: collecting, run: scheduled("releases", (signal) => refreshReleases(signal)) },
 ];
 
 /** Prime the first snapshots alongside normal work so they do not wait until the next cron slot. */
@@ -48,6 +50,7 @@ export async function primeGameDiscovery(): Promise<void> {
   await Promise.allSettled([
     primeOffers().then(() => warm("offers")).catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "offers", err: logError(error) }))),
     primeRankings().then(() => warm("rankings")).catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "rankings", err: logError(error) }))),
+    primeReleases().then(() => warm("releases")).catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "releases", err: logError(error) }))),
     warm("picks").catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "picks", err: logError(error) }))),
   ]);
 }
