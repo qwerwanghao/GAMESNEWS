@@ -2682,3 +2682,146 @@ test("publish.sh runs external media export and sync before push and aborts push
     await rm(fixture, { recursive: true, force: true });
   }
 });
+
+test("static.js filters /zh/games/ and /zh/releases/, translates Releases/Games sidebar labels, and leaves report 本期版面 untouched", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const published = "https://example.invalid/";
+
+    // 1) /zh/daily/: sidebar Releases/Games translate to Chinese while <main> aside ("本期版面") stays intact.
+    const dailyHtml = `<!doctype html>
+<html lang="zh-CN" data-lang="zh" data-snapshot-locale="zh">
+<head><meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"></head>
+<body>
+  <aside class="w-60">
+    <nav aria-label="Primary navigation">
+      <a href="${published}daily/"><span>Daily</span></a>
+      <a href="${published}releases/"><span>Releases</span></a>
+      <a href="${published}games/"><span>Games</span></a>
+    </nav>
+  </aside>
+  <main id="main">
+    <aside>
+      <nav aria-label="本期版面">
+        <ol>
+          <li><a href="#sec-1"><span>01</span><span>版本更新</span><span>3</span></a></li>
+          <li><a href="#sec-2"><span>02</span><span>业界动态</span><span>2</span></a></li>
+        </ol>
+      </nav>
+    </aside>
+  </main>
+</body>
+</html>`;
+    await page.route(`${published}**`, async (route) => {
+      await route.fulfill({ contentType: "text/html", body: dailyHtml });
+    });
+    await page.goto(`${published}zh/daily/`);
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    assert.equal(await page.locator('body > aside a[href$="releases/"] span').textContent(), "发售日历");
+    assert.equal(await page.locator('body > aside a[href$="games/"] span').textContent(), "游戏库");
+    assert.equal(await page.locator('main aside nav[aria-label="本期版面"] a[href="#sec-1"]').textContent(), "01版本更新3");
+    assert.equal(await page.locator('main aside nav[aria-label="本期版面"] a[href="#sec-2"]').textContent(), "02业界动态2");
+
+    // 2) /zh/games/: filter pill and search input toggle card visibility and empty state without reload.
+    const gamesHtml = `<!doctype html>
+<html lang="zh-CN" data-lang="zh" data-snapshot-locale="zh">
+<head><meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"></head>
+<body>
+  <main id="main">
+    <div data-games-hub="">
+      <div data-games-filters="">
+        <div role="tablist">
+          <button type="button" role="tab" data-tab-key="all" aria-selected="true" class="text-ink"><span class="absolute inset-0 rounded-full bg-surface"></span><span>全部 (3)</span></button>
+          <button type="button" role="tab" data-tab-key="deals" aria-selected="false" class="text-ink-3 hover:text-ink"><span>喜加一·史低 (1)</span></button>
+        </div>
+      </div>
+      <input type="search" data-games-search="">
+      <div data-games-empty="" hidden>没有匹配的游戏</div>
+      <ul data-games-list="">
+        <li data-game-card="" data-game-flags="deals,rankings" data-game-search="漫威蜘蛛侠 marvels spider-man pc">Spider-Man</li>
+        <li data-game-card="" data-game-flags="picks" data-game-search="艾尔登法环 elden ring pc">Elden Ring</li>
+        <li data-game-card="" data-game-flags="releases" data-game-search="巫师 iv the witcher iv pc">Witcher IV</li>
+      </ul>
+    </div>
+  </main>
+</body>
+</html>`;
+    await page.unroute(`${published}**`);
+    await page.route(`${published}**`, async (route) => {
+      await route.fulfill({ contentType: "text/html", body: gamesHtml });
+    });
+    await page.goto(`${published}zh/games/`);
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    await page.locator('[data-games-filters] button[data-tab-key="deals"]').click();
+    assert.equal(await page.locator("[data-game-card]:not([hidden])").count(), 1);
+    await page.locator('[data-games-filters] button[data-tab-key="all"]').click();
+    assert.equal(await page.locator("[data-game-card]:not([hidden])").count(), 3);
+    await page.locator("[data-games-search]").fill("蜘蛛侠");
+    assert.equal(await page.locator("[data-game-card]:not([hidden])").count(), 1);
+    await page.locator("[data-games-search]").fill("不存在的游戏xyz");
+    assert.equal(await page.locator("[data-game-card]:not([hidden])").count(), 0);
+    assert.equal(await page.locator("[data-games-empty]").isVisible(), true);
+
+    // 3) /zh/releases/: platform button and bucket tab filter cards and update group counts.
+    const releasesHtml = `<!doctype html>
+<html lang="zh-CN" data-lang="zh" data-snapshot-locale="zh">
+<head><meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"></head>
+<body>
+  <main id="main">
+    <div data-releases-calendar="">
+      <div data-releases-buckets="">
+        <div role="tablist">
+          <button type="button" role="tab" data-tab-key="all" aria-selected="true" class="text-ink"><span class="absolute inset-0 rounded-full bg-surface"></span><span>全部 (3)</span></button>
+          <button type="button" role="tab" data-tab-key="recent" aria-selected="false" class="text-ink-3 hover:text-ink"><span>近期发售 (1)</span></button>
+        </div>
+      </div>
+      <nav data-releases-platforms="">
+        <button type="button" data-release-platform="all" aria-pressed="true" class="border-accent bg-accent font-semibold text-accent-contrast">全部平台</button>
+        <button type="button" data-release-platform="Switch" aria-pressed="false" class="border-line bg-surface text-ink-2">Switch</button>
+      </nav>
+      <div data-releases-empty="" hidden>空</div>
+      <div data-releases-groups="">
+        <section data-release-group="">
+          <span data-release-group-count="">2 款</span>
+          <ul>
+            <li data-release-card="" data-release-bucket="upcoming" data-release-platforms="pc,playstation">PC/PS</li>
+            <li data-release-card="" data-release-bucket="upcoming" data-release-platforms="nintendo switch">Switch Game</li>
+          </ul>
+        </section>
+        <section data-release-group="">
+          <span data-release-group-count="">1 款</span>
+          <ul>
+            <li data-release-card="" data-release-bucket="recent" data-release-platforms="pc">Recent PC</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>`;
+    await page.unroute(`${published}**`);
+    await page.route(`${published}**`, async (route) => {
+      await route.fulfill({ contentType: "text/html", body: releasesHtml });
+    });
+    await page.goto(`${published}zh/releases/`);
+    await page.addScriptTag({ path: "deploy/pages/static.js" });
+    await page.locator('[data-release-platform="Switch"]').click();
+    assert.equal(await page.locator("[data-release-card]:not([hidden])").count(), 1);
+    assert.equal(await page.locator("[data-release-group]:not([hidden])").count(), 1);
+    assert.equal(await page.locator("[data-release-group]:not([hidden]) [data-release-group-count]").textContent(), "1 款");
+    await page.locator('[data-release-platform="all"]').click();
+    await page.locator('[data-releases-buckets] button[data-tab-key="recent"]').click();
+    assert.equal(await page.locator("[data-release-card]:not([hidden])").count(), 1);
+    assert.equal(await page.locator("[data-release-group]:not([hidden]) [data-release-group-count]").textContent(), "1 款");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("export-pages.ts preserves application/ld+json and localizes it for /zh/ pages", async () => {
+  const exporter = await readFile("scripts/export-pages.ts", "utf8");
+  assert.ok(exporter.includes('script:not([type="application/ld+json"])'), "main HTML script strip must preserve JSON-LD");
+  assert.ok(exporter.includes("zhJsonLd.set(route, ldScripts)"), "zh fragment must capture localized JSON-LD before stripping scripts");
+  assert.ok(exporter.includes("const localizedLd = zhJsonLd.get(route);"), "setPageLocale(zh) must replace head JSON-LD with zh copy");
+});

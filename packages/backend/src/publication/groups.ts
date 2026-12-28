@@ -8,6 +8,7 @@ import { categoryCondition, channelCondition, tagCondition } from "./items.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
 import { publicSourceName } from "./rules.ts";
 import { imageView } from "./images.ts";
+import { toSimplifiedZh } from "../lib/zh-simplified.ts";
 
 export interface GroupReportsQuery {
   factPublicId: string;
@@ -35,7 +36,7 @@ export async function loadGroupReports(q: GroupReportsQuery, now = new Date()): 
     factId: q.factPublicId,
     reports: members.map((m) => ({
       id: m.id,
-      title: m.title,
+      title: toSimplifiedZh(m.title),
       titleEn: m.title_en ?? null,
       sourceLanguage: detectSourceLanguage({ language: m.language, title: m.original_title ?? m.title, url: m.url }),
       source: { name: publicSourceName(m.source_name) },

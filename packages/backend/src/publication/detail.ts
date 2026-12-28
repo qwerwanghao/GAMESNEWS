@@ -5,6 +5,7 @@ import { bodyToMarkdown } from "../content/markdown.ts";
 import { withCover, type Cover } from "../content/cover.ts";
 import { sql } from "../db.ts";
 import { isChineseText, stripTagMarkup } from "../lib/text.ts";
+import { toSimplifiedZh, toSimplifiedZhHtml } from "../lib/zh-simplified.ts";
 import { proxyBodyImages } from "../media/imgproxy.ts";
 import { textToHtml } from "../content/sanitize.ts";
 import { xArticleBody } from "../content/posts.ts";
@@ -72,7 +73,9 @@ function readingBody(
   page: (html: string) => { html: string; outline: OutlineEntry[] },
 ): Pick<SiteItemDetail, "body" | "outline" | "hasTranslation" | "bodyLanguage"> {
   const bodyLanguage = language === "original" && original ? "original" : zh?.html ? "zh" : "original";
-  const shown = bodyLanguage === "zh" ? zh!.html : original;
+  const shown = bodyLanguage === "zh"
+    ? (language !== "original" ? toSimplifiedZhHtml(zh!.html) : zh!.html)
+    : original;
   const sent = shown ? page(shown) : { html: shown, outline: [] };
   return {
     body: { zh: bodyLanguage === "zh" ? sent.html : null, original: bodyLanguage === "original" ? sent.html : null, zhKind: zh?.kind ?? null, complete },
@@ -193,7 +196,7 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
     author: row.author,
     body: reading.body,
     outline: reading.outline,
-    relatedStories: related,
+    relatedStories: related.map((r) => ({ ...r, title: toSimplifiedZh(r.title) })),
     topics: topicLinks(row.topics),
     tagTopics: tagTopics(summary.tags),
     daily: await firstDaily(id),

@@ -16,6 +16,7 @@ import type {
 } from "../../contracts.ts";
 import { buildGameCatalog, gameSearchTerms, type BuiltCatalog } from "../../games.ts";
 import { sql } from "@gamesnews/backend/db";
+import { toSimplifiedZh, toSimplifiedZhNullable } from "@gamesnews/backend/lib/zh-simplified";
 import { listedCondition } from "@gamesnews/backend/publication/scope";
 import { publicSourceName } from "@gamesnews/backend/publication/rules";
 import { emptyOffers, loadOffersSnapshot, projectOffersSnapshot, type OffersSnapshot } from "./offers.ts";
@@ -97,17 +98,20 @@ function escapeLike(term: string): string {
   return `%${term.replace(/[\\%_]/g, "\\$&")}%`;
 }
 
-function extractPriceHistory(
+function extractPriceHistoryForRegion(
   game: GameHubDetail,
   offersSnapshot: OffersSnapshot | null,
+  region: "zh" | "en",
 ): GameHubPricePoint[] {
   if (!game.appid || !offersSnapshot) return [];
-  const matches = (list: SteamPriceWatch[] | undefined) => (list ?? []).filter((row) => row.appid === game.appid);
-  const zhRows = [...matches(offersSnapshot.steamHistory), ...matches(offersSnapshot.steam)];
-  const enRows = [...matches(offersSnapshot.en?.steamHistory), ...matches(offersSnapshot.en?.steam)];
-  const preferredCurrency = game.currency === "USD" ? "USD" : "CNY";
-  const rows = (preferredCurrency === "USD" && enRows.length ? enRows : zhRows.length ? zhRows : enRows);
-  if (!rows.length && !game.steamLow) return [];
+  const expectedCurrency = region === "zh" ? "CNY" : "USD";
+  const matches = (list: SteamPriceWatch[] | undefined) => (list ?? []).filter((row) => row.appid === game.appid && row.currency === expectedCurrency);
+  const rows = region === "zh"
+    ? [...matches(offersSnapshot.steamHistory), ...matches(offersSnapshot.steam)]
+    : [...matches(offersSnapshot.en?.steamHistory), ...matches(offersSnapshot.en?.steam)];
+  const regionLow = game.regions?.[region]?.steamLow ?? (region === "zh" ? game.steamLow : null);
+  const validLow = regionLow && regionLow.currency === expectedCurrency ? regionLow : null;
+  if (!rows.length && !validLow) return [];
 
   const points = new Map<string, GameHubPricePoint>();
   const push = (at: string | null | undefined, price: number | null | undefined, discountPercent: number | null | undefined) => {
@@ -123,19 +127,19 @@ function extractPriceHistory(
   };
 
   for (const row of rows) {
-    if (row.historicalLow?.at) {
+    if (row.historicalLow?.at && row.historicalLow.currency === expectedCurrency) {
       push(row.historicalLow.at, row.historicalLow.price, row.normalPrice > 0 ? Math.max(0, Math.round((1 - row.historicalLow.price / row.normalPrice) * 100)) : 0);
     }
     push(row.trackedLowAt, row.trackedLow, row.normalPrice > 0 ? Math.max(0, Math.round((1 - row.trackedLow / row.normalPrice) * 100)) : 0);
     push(
-      preferredCurrency === "USD" ? offersSnapshot.en?.pricesFetchedAt : offersSnapshot.pricesFetchedAt,
+      region === "en" ? offersSnapshot.en?.pricesFetchedAt : offersSnapshot.pricesFetchedAt,
       row.finalPrice,
       row.discountPercent,
     );
   }
-  if (game.steamLow) {
-    push(game.steamLow.lowAt, game.steamLow.lowPrice, game.steamLow.normalPrice > 0 ? Math.max(0, Math.round((1 - game.steamLow.lowPrice / game.steamLow.normalPrice) * 100)) : game.steamLow.discountPercent);
-    push(game.steamLow.checkedAt, game.steamLow.finalPrice, game.steamLow.discountPercent);
+  if (validLow) {
+    push(validLow.lowAt, validLow.lowPrice, validLow.normalPrice > 0 ? Math.max(0, Math.round((1 - validLow.lowPrice / validLow.normalPrice) * 100)) : validLow.discountPercent);
+    push(validLow.checkedAt, validLow.finalPrice, validLow.discountPercent);
   }
 
   return [...points.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -168,13 +172,26 @@ async function queryRelatedNews(game: GameHubDetail): Promise<GameHubNewsItem[]>
            OR p.title ILIKE pat ESCAPE '\\'
            OR COALESCE(p.title_en, '') ILIKE pat ESCAPE '\\'
       )
-    ORDER BY p.selected DESC, p.timeline_at DESC
+    ORDER BY
+      CASE
+        WHEN EXISTS (
+          SELECT 1 FROM unnest(${patterns}::text[]) AS pat
+          WHERE p.title ILIKE pat ESCAPE '\\' OR COALESCE(p.title_en, '') ILIKE pat ESCAPE '\\'
+        ) THEN 0
+        WHEN EXISTS (
+          SELECT 1 FROM unnest(${patterns}::text[]) AS pat
+          WHERE COALESCE(p.summary, '') ILIKE pat ESCAPE '\\' OR COALESCE(p.summary_en, '') ILIKE pat ESCAPE '\\'
+        ) THEN 1
+        ELSE 2
+      END ASC,
+      p.selected DESC,
+      p.timeline_at DESC
     LIMIT 12`;
   return rows.map((r) => ({
     id: r.id,
-    title: r.title,
+    title: toSimplifiedZh(r.title),
     titleEn: r.title_en,
-    summary: r.summary ?? "",
+    summary: toSimplifiedZhNullable(r.summary) ?? "",
     summaryEn: r.summary_en,
     category: r.category ?? "",
     timelineAt: new Date(r.timeline_at).toISOString(),
@@ -222,13 +239,20 @@ export async function loadGameDetail(slug: string): Promise<GameDetailResponse |
   const [news] = await Promise.all([
     queryRelatedNews(base).catch(() => [] as GameHubNewsItem[]),
   ]);
-  const priceHistory = extractPriceHistory(base, offersSnapshot);
+  const zhPriceHistory = extractPriceHistoryForRegion(base, offersSnapshot, "zh");
+  const enPriceHistory = extractPriceHistoryForRegion(base, offersSnapshot, "en");
   const related = findRelatedGames(base, catalog);
 
   return {
     game: {
       ...base,
-      priceHistory,
+      priceHistory: zhPriceHistory,
+      ...(base.regions ? {
+        regions: {
+          zh: { ...base.regions.zh, priceHistory: zhPriceHistory },
+          en: { ...base.regions.en, priceHistory: enPriceHistory },
+        },
+      } : {}),
       news,
       related,
     },

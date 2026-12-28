@@ -8,6 +8,7 @@ import { EDITION_TIMES, EDITION_WHEN, FEED_COPY, REPORTS, SITE, subjectAfter } f
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
 import { escapeXml } from "../lib/text.ts";
+import { toSimplifiedZh, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
 import { proxyBodyImages } from "../media/imgproxy.ts";
 import { withCover, type Cover } from "../content/cover.ts";
 import { feedIssues, type FeedIssue, type ReportKind } from "./reports.ts";
@@ -147,8 +148,8 @@ function itemXml(r: FeedRow, includeContent: boolean, lang: SiteLang): string {
   const enTitleFallback = !isChineseSource({ language: r.language, title: r.original_title ?? r.title, url: r.url })
     ? r.original_title
     : null;
-  const title = pickLocalized(lang, r.title_en ?? enTitleFallback, r.title);
-  const summary = pickLocalized(lang, r.summary_en, r.summary);
+  const title = lang === "en" ? pickLocalized(lang, r.title_en ?? enTitleFallback, r.title) : toSimplifiedZh(r.title);
+  const summary = lang === "en" ? pickLocalized(lang, r.summary_en, r.summary) : (toSimplifiedZhNullable(r.summary) ?? "");
   const readOriginalLabel = lang === "en" ? "Read original" : "阅读原文";
   const description = `<p>${escapeXml(summary)}</p>\n<p>🔗 <a href="${escapeXml(r.url)}">${readOriginalLabel}</a></p>\n<p>via ${escapeXml(SITE.name)} · <a href="${readerUrl}">${readerUrl}</a></p>`;
   const publicCategory = toPublicApiCategory(r.category);

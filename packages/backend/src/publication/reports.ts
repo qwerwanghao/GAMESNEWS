@@ -6,6 +6,7 @@ import type { ReportCitation, ReportDetail, ReportIndexEntry, ReportNavigationEn
 import { REPORTS, SITE, withSubject } from "@gamesnews/site";
 import { sql } from "../db.ts";
 import { cached, type Cached } from "../lib/cache.ts";
+import { simplifyReportContent, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
 import { isoWeekRange, monthRange } from "@gamesnews/contracts/time";
 import { dailyUrl, itemUrl, periodUrl, siteUrl } from "./links.ts";
@@ -266,7 +267,7 @@ const stillPublic = (raw: StoredCitation, avail: Map<string, Availability>) => !
 /** Frozen citation fields, with current source metadata and a public summary only if none was saved. */
 function citationMetadata(raw: StoredCitation, a: Availability | undefined) {
   return {
-    summary: raw.summary ?? a?.summary ?? null,
+    summary: toSimplifiedZhNullable(raw.summary ?? a?.summary ?? null),
     summaryEn: raw.summaryEn ?? a?.summaryEn ?? null,
     sourceName: String(a?.sourceName ?? raw.sourceName ?? raw.source?.name ?? ""),
     sourceUrl: String(raw.sourceUrl ?? raw.links?.original ?? ""),
@@ -452,7 +453,7 @@ export async function loadReport(kind: ReportKind, key: string): Promise<ReportD
     SELECT r.content, r.generated_at, (SELECT count(*)::int FROM reports earlier WHERE earlier.kind = r.kind AND earlier.key <= r.key) AS issue_number
     FROM reports r WHERE r.kind = ${kind} AND r.key = ${key}`;
   if (!r) return null;
-  const c = r.content;
+  const c = simplifyReportContent(r.content);
   const avail = await issueAvailability(c);
   const { sections, all, highlights, flashes, gone, hasCitedLead, named, leadItem, leadItemId } = issueAsShown(kind, c, avail);
   const text = [c.lead?.leadParagraph ?? "", c.overview ?? "", ...all.flatMap((i: ReportCitation) => [`${i.title}${i.summary ?? ""}`, ...(i.related ?? []).map((r) => r.title)])].join("");
@@ -563,7 +564,7 @@ export async function listReports(kind: ReportKind, limit = INDEX_LIMIT): Promis
     return {
       key: r.key,
       issueNumber: r.issue_number,
-      title: lead?.title ?? null,
+      title: toSimplifiedZhNullable(lead?.title ?? null),
       titleEn: lead?.titleEn ?? null,
       count: entriesOf(r.content, shape).length,
     };
@@ -585,8 +586,8 @@ export async function v1Dailies(limit: number) {
     return {
       date: r.key,
       generatedAt: r.generated_at.toISOString(),
-      leadTitle: lead?.title ?? null,
-      leadParagraph: lead?.leadParagraph ?? null,
+      leadTitle: toSimplifiedZhNullable(lead?.title ?? null),
+      leadParagraph: toSimplifiedZhNullable(lead?.leadParagraph ?? null),
       links: { aihot: url },
       attribution: attribution(url),
     };
@@ -610,7 +611,7 @@ export async function dailyWithNotes(date: string | "latest") {
     ? await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = 'daily' ORDER BY key DESC LIMIT 1`
     : await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = 'daily' AND key = ${date}`;
   if (!r) return null;
-  const c = r.content;
+  const c = simplifyReportContent(r.content);
   const items = (c.sections ?? []).flatMap((s) => s.items ?? []);
   const raw = [...items, ...(c.flashes ?? [])];
   const picks = c.picks ?? [];
@@ -721,18 +722,19 @@ export async function feedIssues(kind: ReportKind, limit: number): Promise<FeedI
   return rows.map((r) => {
     const lead = leads ? leads.get(r.key) : issueLead(r.content, shape, gone);
     const leadEn = lead?.itemId ? enById.get(lead.itemId) : undefined;
+    const content = simplifyReportContent(r.content);
     const groups: Array<{ label: unknown; labelEn?: unknown; items?: StoredCitation[] }> = kind === "daily"
-      ? (r.content.sections ?? []).map((s) => ({ label: s.label, labelEn: s.labelEn, items: s.items }))
-      : (r.content.themes ?? []).map((t) => ({ label: t.heading, labelEn: t.headingEn, items: t.storyRefs }));
+      ? (content.sections ?? []).map((s) => ({ label: s.label, labelEn: s.labelEn, items: s.items }))
+      : (content.themes ?? []).map((t) => ({ label: t.heading, labelEn: t.headingEn, items: t.storyRefs }));
     return {
       key: r.key,
       generatedAt: r.generated_at,
-      headline: lead?.title ?? null,
+      headline: toSimplifiedZhNullable(lead?.title ?? null),
       headlineEn: lead?.titleEn ?? leadEn?.title_en ?? null,
-      leadParagraph: kind === "daily" ? lead?.leadParagraph ?? null : periodOverview(r.content, kind, gone),
+      leadParagraph: toSimplifiedZhNullable(kind === "daily" ? lead?.leadParagraph ?? null : periodOverview(content, kind, gone)),
       leadParagraphEn: kind === "daily"
         ? (lead?.leadParagraphEn ?? leadEn?.summary_en ?? null)
-        : periodOverviewEn(r.content, kind, gone),
+        : periodOverviewEn(content, kind, gone),
       sections: groups.map((g) => ({
         label: String(g.label),
         labelEn: typeof g.labelEn === "string" && g.labelEn ? g.labelEn : sectionEnOf(String(g.label)),
@@ -769,7 +771,7 @@ export async function v1Periods(kind: PeriodKind, limit: number) {
     return {
       ...periodOf(kind, r.key),
       generatedAt: r.generated_at.toISOString(),
-      headline: issueLead(r.content, "periodic", index.gone)?.title ?? null,
+      headline: toSimplifiedZhNullable(issueLead(r.content, "periodic", index.gone)?.title ?? null),
       links: { aihot: url },
       attribution: attribution(url),
     };
@@ -786,7 +788,7 @@ export async function v1Period(kind: PeriodKind, key: string | "latest") {
     ? await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = ${kind} ORDER BY key DESC LIMIT 1`
     : await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = ${kind} AND key = ${key}`;
   if (!r) return null;
-  const c = r.content;
+  const c = simplifyReportContent(r.content);
   const raw: StoredCitation[] = (c.themes ?? []).flatMap((t) => t.storyRefs ?? []);
   const avail = await availability([...new Set(raw.map((i) => i.itemId).filter(Boolean))] as string[]);
   const ok = (i: StoredCitation) => !i.itemId || (avail.get(i.itemId)?.available ?? true);

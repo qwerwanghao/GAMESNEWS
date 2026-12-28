@@ -7,6 +7,7 @@ import { SITE } from "@gamesnews/site";
 import { one, sql, type Tx } from "../db.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { collapseWhitespace, isChineseText } from "../lib/text.ts";
+import { toSimplifiedZh, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
 import { entityNames } from "../editorial/vocabulary.ts";
 import type { XPostData } from "../content/materials.ts";
 import { originalPostCopy } from "../content/posts.ts";
@@ -146,9 +147,9 @@ export function v1Payload(p: {
   const readerUrl = itemUrl(p.articleId);
   return {
     id: p.articleId,
-    title: p.title,
+    title: toSimplifiedZh(p.title),
     originalTitle: p.originalTitle,
-    summary: p.summary,
+    summary: toSimplifiedZhNullable(p.summary),
     source: { name: p.sourceName },
     links: { aihot: readerUrl, original: p.url },
     publishedAt: p.publishedAt ? p.publishedAt.toISOString() : null,
@@ -156,7 +157,7 @@ export function v1Payload(p: {
     category: toPublicApiCategory(p.category),
     score: p.score === null ? null : Math.round(p.score),
     selected: p.selected,
-    reason: p.selected ? p.reason : null,
+    reason: p.selected ? toSimplifiedZhNullable(p.reason) : null,
     attribution: { name: SITE.name, url: readerUrl },
   };
 }
@@ -287,8 +288,10 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   // text is the title, where an article would still be a half-finished card.
   const zhTitle = analysis?.title_zh?.trim() ? analysis.title_zh : null;
   const original = originalPostCopy(article.x_post, article.url, article.x_article);
-  const title = pickString(f.title, original?.title ?? zhTitle ?? (isChineseTitle || article.x_post ? collapseWhitespace(article.title) : null));
-  const summary = pickString(f.summary, original ? original.summary : analysis?.summary_zh ?? null);
+  const rawTitle = pickString(f.title, original?.title ?? zhTitle ?? (isChineseTitle || article.x_post ? collapseWhitespace(article.title) : null));
+  const title = rawTitle ? (original ? rawTitle : toSimplifiedZh(rawTitle)) : null;
+  const rawSummary = pickString(f.summary, original ? original.summary : analysis?.summary_zh ?? null);
+  const summary = rawSummary ? (original ? rawSummary : toSimplifiedZh(rawSummary)) : null;
   const analysisTitleEn = analysis?.title_en?.trim() ? collapseWhitespace(analysis.title_en) : null;
   const fallbackTitleEn = !isChineseTitle ? collapseWhitespace(article.title) : null;
   const titleEn = pickString(f.titleEn, analysisTitleEn ?? fallbackTitleEn);
@@ -312,7 +315,7 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   // A historical import already has its public decision. Preserve that confirmed state on rebuild.
   const selected = selectionCandidate && article.grouping_status === "complete"
     && (f.selected === true || article.selection_adds_value !== false);
-  const reason = pickString(f.reason, original ? null : analysis?.reason_zh ?? null);
+  const reason = toSimplifiedZhNullable(pickString(f.reason, original ? null : analysis?.reason_zh ?? null));
   const reasonEn = pickString(f.reasonEn, original ? null : analysis?.reason_en?.trim() || null);
   const hasXPost = !!article.x_post;
   const channel = channelOf(source.kind, hasXPost);
@@ -365,7 +368,7 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   const next = {
     source_id: source.id, first_party: source.tier === "T1",
     visibility, eligible, selected, selection_candidate: selectionCandidate,
-    title: title ?? collapseWhitespace(article.title), title_en: titleEn,
+    title: title ?? (isChineseTitle ? toSimplifiedZh(collapseWhitespace(article.title)) : collapseWhitespace(article.title)), title_en: titleEn,
     original_title: originalTitle, summary, summary_en: summaryEn, reason, reason_en: reasonEn,
     category, tags, score: round1(score), body_mode: bodyMode, story_id: membership?.story_id ?? null, fact_id: membership?.fact_id ?? null,
     indexable, url: article.url, channel, syndicate, published_at: article.published_at, discovered_at: article.discovered_at,

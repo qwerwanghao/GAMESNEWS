@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { looksZh } from "@gamesnews/backend/editorial/writing";
 import { isChineseBody, exportTranslation } from "@gamesnews/backend/publication/items";
 import { stripTags } from "@gamesnews/backend/lib/text";
+import { simplifyReportContent, toSimplifiedZh, toSimplifiedZhHtml } from "@gamesnews/backend/lib/zh-simplified";
 
 // Regression coverage for HTML attributes that contain `>` in real source pages.
 test("stripTags ignores > inside quoted HTML attributes", () => {
@@ -62,4 +63,32 @@ test("writing and public reading agree about Chinese, including Japanese with ka
   assert.equal(isChineseBody({ language: null, body_text: "新的游戏版本发布了。" }), true);
   assert.equal(isChineseBody({ language: "zh-Hans", body_text: "API" }), true);
   assert.equal(isChineseBody({ language: "en", body_text: "An English article quoting 主机游戏." }), false);
+});
+
+test("toSimplifiedZh and simplifyReportContent convert Traditional Chinese without altering English or HTML attrs", () => {
+  assert.equal(toSimplifiedZh("《傳說對決》AIC 2026 總決賽開打"), "《传说对决》AIC 2026 总决赛开打");
+  assert.equal(toSimplifiedZh("賽博朋克2077 更新後效能表現提升"), "赛博朋克2077 更新后效能表现提升");
+  assert.equal(toSimplifiedZh("PlayStation 5 Pro Review"), "PlayStation 5 Pro Review");
+  assert.equal(
+    toSimplifiedZhHtml('<p><a href="https://example.com/繁體">《傳說對決》總決賽</a></p>'),
+    '<p><a href="https://example.com/繁體">《传说对决》总决赛</a></p>',
+  );
+  const report = simplifyReportContent({
+    headline: "遊戲日報總覽",
+    headlineEn: "Daily Overview",
+    sections: [{
+      label: "版本更新",
+      items: [{
+        itemId: "id-1",
+        title: "《傳說對決》AIC 2026 總決賽",
+        titleEn: "AoV AIC 2026 Finals",
+        summary: "官方公布總決賽賽程與獎金池。",
+      }],
+    }],
+  });
+  assert.equal(report.headline, "游戏日报总览");
+  assert.equal(report.headlineEn, "Daily Overview");
+  assert.equal(report.sections[0]!.items[0]!.title, "《传说对决》AIC 2026 总决赛");
+  assert.equal(report.sections[0]!.items[0]!.titleEn, "AoV AIC 2026 Finals");
+  assert.equal(report.sections[0]!.items[0]!.summary, "官方公布总决赛赛程与奖金池。");
 });

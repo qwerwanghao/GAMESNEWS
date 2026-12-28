@@ -6,6 +6,7 @@ import { STORY_INDEX_MIN_REPORTS, type FeedItemSummary, type ItemSummary, type M
 import { POLICY } from "@gamesnews/site";
 import { sql, type Db } from "../db.ts";
 import { isChineseText } from "../lib/text.ts";
+import { toSimplifiedZh, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
 import { isEmptyOrLinkOnly, withXArticle } from "../content/posts.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
 import type { StoredMedia } from "../media/stored.ts";
@@ -133,7 +134,7 @@ export function xView(row: Pick<ItemRow, "x_post" | "zh_text"> & Partial<Pick<It
   const quoted = x.quoted && typeof x.quoted === "object"
     ? {
       authorName: String(x.quoted.authorName ?? ""), handle: String(x.quoted.handle ?? ""), text: String(x.quoted.text ?? ""), url: String(x.quoted.url ?? ""),
-      translation: !isEmptyOrLinkOnly(String(x.quoted.text ?? "")) && row.quoted_zh && row.quoted_zh.trim() !== String(x.quoted.text ?? "").trim() ? row.quoted_zh : null,
+      translation: !isEmptyOrLinkOnly(String(x.quoted.text ?? "")) && row.quoted_zh && row.quoted_zh.trim() !== String(x.quoted.text ?? "").trim() ? toSimplifiedZh(row.quoted_zh) : null,
     }
     : null;
   const media = ((x.media ?? []) as StoredMedia[])
@@ -148,7 +149,7 @@ export function xView(row: Pick<ItemRow, "x_post" | "zh_text"> & Partial<Pick<It
     ...(avatarSrcSet ? { avatarSrcSet } : {}),
     text: String(x.text ?? ""),
     // Stored X translations cover the post alone. Never label that introduction as the whole long article.
-    translation: !row.x_article?.text && !isEmptyOrLinkOnly(String(x.text ?? "")) && row.zh_text && row.zh_text.trim() !== String(x.text ?? "").trim() ? row.zh_text : null,
+    translation: !row.x_article?.text && !isEmptyOrLinkOnly(String(x.text ?? "")) && row.zh_text && row.zh_text.trim() !== String(x.text ?? "").trim() ? toSimplifiedZh(row.zh_text) : null,
     quoted,
     article: !!row.x_article?.text,
     // A multi-image list grid is 112 CSS px wide; one image can be 240 px. Keep 3x pixels for both.
@@ -205,12 +206,12 @@ export function toItemSummary(row: ItemRow): ItemSummary {
   const sourceLanguage = detectSourceLanguage({ language: row.language, title: row.original_title ?? row.title, url: row.url });
   return {
     id: row.id,
-    title: row.title,
+    title: toSimplifiedZh(row.title),
     titleEn: row.title_en ?? null,
     originalTitle: row.original_title,
-    summary: row.summary,
+    summary: toSimplifiedZhNullable(row.summary),
     summaryEn: row.summary_en ?? null,
-    reason: row.reason ?? null,
+    reason: toSimplifiedZhNullable(row.reason),
     reasonEn: row.reason_en ?? null,
     sourceLanguage,
     source: { name: publicSourceName(row.source_name) },
@@ -223,7 +224,7 @@ export function toItemSummary(row: ItemRow): ItemSummary {
     score: row.score === null ? null : Math.round(Number(row.score)),
     selected: row.selected,
     channel: row.channel,
-    story: row.story_public_id ? { publicId: row.story_public_id, title: row.story_title ?? "", titleEn: row.story_title_en ?? null } : null,
+    story: row.story_public_id ? { publicId: row.story_public_id, title: toSimplifiedZh(row.story_title ?? ""), titleEn: row.story_title_en ?? null } : null,
     image: imageView(row.card_image, row.url),
   };
 }
@@ -269,6 +270,6 @@ export async function seatHolders(rows: ItemRow[], now: Date, db: Db = sql): Pro
   const holders = await db<{ fact_id: number; id: string; title: string; title_en: string | null }[]>`
     SELECT p.fact_id, p.article_id AS id, p.title, p.title_en FROM publications p
     WHERE p.fact_id IN ${db([...new Set(yielding.map((r) => r.fact_id!))])} AND ${seatedCondition(now)} AND ${foldableSelectionCondition()}`;
-  const byFact = new Map(holders.map((h) => [Number(h.fact_id), { id: h.id, title: h.title, titleEn: h.title_en }]));
+  const byFact = new Map(holders.map((h) => [Number(h.fact_id), { id: h.id, title: toSimplifiedZh(h.title), titleEn: h.title_en }]));
   return new Map(yielding.flatMap((r) => (byFact.has(Number(r.fact_id)) ? [[r.id, byFact.get(Number(r.fact_id))!] as const] : [])));
 }

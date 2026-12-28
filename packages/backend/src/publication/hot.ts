@@ -5,6 +5,7 @@ import { HOT_FACE_LIMIT, type HotParticipant, type HotStripEntry } from "@gamesn
 import { sql } from "../db.ts";
 import { storedHotRanking, tierRank, type HotEntry, type HotRanking } from "../events/hot.ts";
 import { shared } from "../lib/cache.ts";
+import { toSimplifiedZh } from "../lib/zh-simplified.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
 import { publicSourceName } from "./rules.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
@@ -58,7 +59,7 @@ async function queryLatestHotRanking(): Promise<HotRanking | null> {
     return report
       ? [{
         ...entry,
-        title: report.story_title,
+        title: toSimplifiedZh(report.story_title),
         ...(report.story_title_en ? { titleEn: report.story_title_en } : {}),
         latestAt: report.latest_at.toISOString(),
         representativeUrl: report.url,

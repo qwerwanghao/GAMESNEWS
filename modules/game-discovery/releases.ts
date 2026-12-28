@@ -14,7 +14,9 @@ export const RELEASES_SOURCE = {
   recentReleasesEn: "https://store.steampowered.com/search/results/?query&start=0&count=35&dynamic_data=&sort_by=Released_DESC&infinite=1&cc=us&l=english&category1=998&filter=topsellers",
   steamBrowseItems: "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/",
   steamCdnBase: "https://shared.fastly.steamstatic.com/store_item_assets/",
-  maxSteamItems: 60,
+  maxUpcomingSteamItems: 45,
+  maxRecentSteamItems: 25,
+  maxSteamItems: 70,
   recentDays: 45,
   pauseMs: 500,
   userAgent: "GAMESNEWSBot/1.0 (+release-calendar)",
@@ -311,6 +313,17 @@ export const CURATED_RELEASES: readonly Omit<ReleaseCalendarItem, "slug" | "rela
   },
 ];
 
+const LOW_SIGNAL_RELEASE_EN_RE = /\b(?:prologue|demo|playtest|soundtrack|ost|artbook|digital art ?book|dlc|season pass|expansion pass|supporter pack)\b/i;
+const LOW_SIGNAL_RELEASE_ZH_RE = /(?:序章|试玩版|试玩|测试版|原声带|原声集|美术集|设定集|季票|扩充票)/;
+
+/** 过滤非游戏本体的低信号条目（序章、Demo、Playtest、原声带、美术集、季票/DLC 等）。 */
+export function isLowSignalReleaseTitle(title: string, titleEn?: string | null): boolean {
+  return [title, titleEn ?? ""].some((raw) => {
+    const clean = raw.trim();
+    return Boolean(clean) && (LOW_SIGNAL_RELEASE_EN_RE.test(clean) || LOW_SIGNAL_RELEASE_ZH_RE.test(clean));
+  });
+}
+
 /** 从 Steam 搜索结果的 results_html 中按出现顺序提取正整数 AppID。 */
 export function extractAppidsFromSteamSearchHtml(html: string): number[] {
   const $ = cheerio.load(html || "");
@@ -387,6 +400,7 @@ export function parseSteamReleaseItems(
     const titleZh = zh.name?.trim() || en?.name?.trim();
     const titleEn = en?.name?.trim() || titleZh;
     if (!titleZh || !titleEn) continue;
+    if (isLowSignalReleaseTitle(titleZh, titleEn)) continue;
 
     const rel = zh.release ?? en?.release;
     const comingSoon = Boolean(zh.is_coming_soon ?? en?.is_coming_soon ?? rel?.is_coming_soon);
@@ -432,6 +446,52 @@ export function parseSteamReleaseItems(
 }
 
 /** 合并 Steam 抓取结果与人工前瞻（按 appid / 归一标题去重），并按即将发售日期 -> TBA -> 近期发售排序。 */
+export function sortReleases<T extends {
+  title: string;
+  titleEn?: string;
+  releaseDate: string | null;
+  releaseWindow?: string | null;
+  comingSoon: boolean;
+  source: "steam" | "curated";
+  relatedNewsCount?: number;
+}>(items: readonly T[]): T[] {
+  const bucket = (item: T) => {
+    if (item.comingSoon && item.releaseDate) return 0;
+    if (item.comingSoon) return 1;
+    return 2;
+  };
+  return [...items].sort((a, b) => {
+    const ba = bucket(a);
+    const bb = bucket(b);
+    if (ba !== bb) return ba - bb;
+    const na = a.relatedNewsCount ?? 0;
+    const nb = b.relatedNewsCount ?? 0;
+    const newsA = na > 0 ? 0 : 1;
+    const newsB = nb > 0 ? 0 : 1;
+    if (newsA !== newsB) return newsA - newsB;
+    if (na !== nb) return nb - na;
+    if (ba === 0) {
+      const sa = a.source === "curated" ? 0 : 1;
+      const sb = b.source === "curated" ? 0 : 1;
+      return (a.releaseDate ?? "").localeCompare(b.releaseDate ?? "")
+        || sa - sb
+        || (a.titleEn ?? a.title).localeCompare(b.titleEn ?? b.title);
+    }
+    if (ba === 1) {
+      const sa = a.source === "curated" ? 0 : 1;
+      const sb = b.source === "curated" ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      return (a.releaseWindow ?? "ZZZ").localeCompare(b.releaseWindow ?? "ZZZ")
+        || (a.titleEn ?? a.title).localeCompare(b.titleEn ?? b.title);
+    }
+    const sa = a.source === "curated" ? 0 : 1;
+    const sb = b.source === "curated" ? 0 : 1;
+    return (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "")
+      || sa - sb
+      || (a.titleEn ?? a.title).localeCompare(b.titleEn ?? b.title);
+  });
+}
+
 export function mergeReleases<T extends {
   slug?: string;
   appid?: number | null;
@@ -456,7 +516,8 @@ export function mergeReleases<T extends {
   curatedItems: readonly T[],
   nowMs = Date.now(),
 ): T[] {
-  const cutoff = addDays(beijingDate(nowMs), -RELEASES_SOURCE.recentDays);
+  const today = beijingDate(nowMs);
+  const cutoff = addDays(today, -RELEASES_SOURCE.recentDays);
   const merged: T[] = [];
   const byAppid = new Map<number, number>();
   const byKey = new Map<string, number>();
@@ -469,9 +530,12 @@ export function mergeReleases<T extends {
     }
   };
 
-  for (const item of steamItems) {
+  for (const rawItem of steamItems) {
+    if (isLowSignalReleaseTitle(rawItem.title, rawItem.titleEn)) continue;
+    const comingSoon = rawItem.releaseDate && rawItem.releaseDate < today ? false : rawItem.comingSoon;
     // Keep upcoming items and releases within the last 45 days.
-    if (!item.comingSoon && item.releaseDate && item.releaseDate < cutoff) continue;
+    if (!comingSoon && rawItem.releaseDate && rawItem.releaseDate < cutoff) continue;
+    const item: T = { ...rawItem, comingSoon, platforms: [...rawItem.platforms] };
     const keys = [item.titleEn, item.title].map((s) => (s ? normalizeGameKey(s) : "")).filter((k) => k.length >= 2);
     const matchIdx = (item.appid && byAppid.get(item.appid)) ?? keys.map((k) => byKey.get(k)).find((i) => {
       if (i === undefined) return false;
@@ -480,11 +544,14 @@ export function mergeReleases<T extends {
     });
     if (matchIdx !== undefined) continue;
     const idx = merged.length;
-    merged.push({ ...item, platforms: [...item.platforms] });
+    merged.push(item);
     register(item, idx);
   }
 
-  for (const curated of curatedItems) {
+  for (const rawCurated of curatedItems) {
+    const comingSoon = rawCurated.releaseDate && rawCurated.releaseDate < today ? false : rawCurated.comingSoon;
+    if (!comingSoon && rawCurated.releaseDate && rawCurated.releaseDate < cutoff) continue;
+    const curated: T = { ...rawCurated, comingSoon, platforms: [...rawCurated.platforms] };
     const keys = [curated.titleEn, curated.title].map((s) => (s ? normalizeGameKey(s) : "")).filter((k) => k.length >= 2);
     const matchIdx = (curated.appid && byAppid.get(curated.appid)) ?? keys.map((k) => byKey.get(k)).find((i) => i !== undefined);
     if (matchIdx !== undefined) {
@@ -493,6 +560,8 @@ export function mergeReleases<T extends {
       merged[matchIdx] = {
         ...target,
         title: !/\p{Script=Han}/u.test(target.title) && /\p{Script=Han}/u.test(curated.title) ? curated.title : target.title,
+        // Never overwrite an already-released item back to comingSoon.
+        comingSoon: target.comingSoon && (!target.releaseDate || target.releaseDate >= today),
         platforms,
         genres: target.genres?.length ? target.genres : curated.genres,
         genresEn: target.genresEn?.length ? target.genresEn : curated.genresEn,
@@ -508,27 +577,9 @@ export function mergeReleases<T extends {
     merged.push({
       ...curated,
       slug: curated.slug ?? toGameSlug(curated.titleEn ?? curated.title, curated.title, curated.appid),
-      platforms: [...curated.platforms],
     });
     register(curated, idx);
   }
 
-  return merged.sort((a, b) => {
-    const bucket = (item: T) => {
-      if (item.comingSoon && item.releaseDate) return 0;
-      if (item.comingSoon) return 1;
-      return 2;
-    };
-    const ba = bucket(a);
-    const bb = bucket(b);
-    if (ba !== bb) return ba - bb;
-    if (ba === 0) return (a.releaseDate ?? "").localeCompare(b.releaseDate ?? "") || (a.titleEn ?? a.title).localeCompare(b.titleEn ?? b.title);
-    if (ba === 1) {
-      const sa = a.source === "curated" ? 0 : 1;
-      const sb = b.source === "curated" ? 0 : 1;
-      if (sa !== sb) return sa - sb;
-      return (a.releaseWindow ?? "ZZZ").localeCompare(b.releaseWindow ?? "ZZZ") || (a.titleEn ?? a.title).localeCompare(b.titleEn ?? b.title);
-    }
-    return (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "") || (a.titleEn ?? a.title).localeCompare(b.titleEn ?? b.title);
-  });
+  return sortReleases(merged);
 }

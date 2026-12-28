@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { beijingDate, beijingTime } from "@gamesnews/contracts/time";
 import { sql } from "../db.ts";
+import { toSimplifiedZh } from "../lib/zh-simplified.ts";
 import {
   checkHarnessH2Gate,
   isDeferrableH2Reason,
@@ -295,13 +296,16 @@ export async function processPendingHarnessDigests(
         for (const id of res.receiptIds) await completeReceipt(tx, id);
         return false;
       }
+      const zhDigest = toSimplifiedZh(res.value.digest);
+      const zhLatest = toSimplifiedZh(res.value.latest);
+      const zhTitle = toSimplifiedZh(res.value.title);
       await tx`
         INSERT INTO story_digests (story_id, version, digest, digest_en, latest, latest_en, receipt_id, article_ids, inputs_hash)
-        VALUES (${item.storyId}, ${version}, ${res.value.digest}, ${res.value.digestEn}, ${res.value.latest}, ${res.value.latestEn}, ${res.receiptIds[0] ?? null}, ${ids}, ${currentHash})`;
+        VALUES (${item.storyId}, ${version}, ${zhDigest}, ${res.value.digestEn}, ${zhLatest}, ${res.value.latestEn}, ${res.receiptIds[0] ?? null}, ${ids}, ${currentHash})`;
       await tx`
-        UPDATE stories SET digest = ${res.value.digest}, digest_en = ${res.value.digestEn},
-               latest = ${res.value.latest}, latest_en = ${res.value.latestEn}, digest_updated_at = now(),
-               title = CASE WHEN origin = 'manual' OR ${res.value.title} = '' THEN title ELSE ${res.value.title} END,
+        UPDATE stories SET digest = ${zhDigest}, digest_en = ${res.value.digestEn},
+               latest = ${zhLatest}, latest_en = ${res.value.latestEn}, digest_updated_at = now(),
+               title = CASE WHEN origin = 'manual' OR ${zhTitle} = '' THEN title ELSE ${zhTitle} END,
                title_en = CASE WHEN origin = 'manual' OR ${res.value.titleEn} = '' THEN title_en ELSE ${res.value.titleEn} END,
                version = ${version}, updated_at = now()
         WHERE id = ${item.storyId}`;

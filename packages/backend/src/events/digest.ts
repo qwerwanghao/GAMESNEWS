@@ -4,6 +4,7 @@ import { z } from "zod";
 import { modelFor } from "../editorial/models.ts";
 import { beijingDate, beijingTime } from "@gamesnews/contracts/time";
 import { sql } from "../db.ts";
+import { toSimplifiedZh } from "../lib/zh-simplified.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
 import { digestFactEvidence, digestInputsHash, digestReports, type DigestReport } from "../publication/story-evidence.ts";
@@ -176,10 +177,13 @@ export async function composeStoryDigest(
       for (const id of receiptIds) await completeReceipt(tx, id);
       return false;
     }
+    const zhDigest = toSimplifiedZh(digestData.digest);
+    const zhTitle = toSimplifiedZh(digestData.title);
+    const zhLatest = digestLatest ? toSimplifiedZh(digestLatest) : digestLatest;
     await tx`INSERT INTO story_digests (story_id, version, digest, digest_en, latest, latest_en, receipt_id, article_ids, inputs_hash)
-             VALUES (${storyId}, ${version}, ${digestData.digest}, ${digestEn}, ${digestLatest}, ${digestLatestEn}, ${primaryReceiptId}, ${ids}, ${inputsHash})`;
-    await tx`UPDATE stories SET digest = ${digestData.digest}, digest_en = ${digestEn}, latest = ${digestLatest}, latest_en = ${digestLatestEn}, digest_updated_at = now(),
-               title = CASE WHEN origin = 'manual' OR ${digestData.title} = '' THEN title ELSE ${digestData.title} END,
+             VALUES (${storyId}, ${version}, ${zhDigest}, ${digestEn}, ${zhLatest}, ${digestLatestEn}, ${primaryReceiptId}, ${ids}, ${inputsHash})`;
+    await tx`UPDATE stories SET digest = ${zhDigest}, digest_en = ${digestEn}, latest = ${zhLatest}, latest_en = ${digestLatestEn}, digest_updated_at = now(),
+               title = CASE WHEN origin = 'manual' OR ${zhTitle} = '' THEN title ELSE ${zhTitle} END,
                title_en = CASE WHEN origin = 'manual' OR ${titleEn} = '' THEN title_en ELSE ${titleEn} END,
                version = ${version}, updated_at = now()
              WHERE id = ${storyId}`;

@@ -4,6 +4,7 @@ import { gameSearchTerms } from "../../games.ts";
 import {
   CURATED_RELEASES,
   mergeReleases,
+  sortReleases,
   type ReleasesSnapshot,
   type SteamReleaseRawImage,
   type StoredReleaseItem,
@@ -146,7 +147,7 @@ export async function loadReleases(nowMs = Date.now()): Promise<ReleasesResponse
   ]);
   const withCounts: ReleasesResponse = {
     ...base,
-    items: base.items.map((item, idx) => ({ ...item, relatedNewsCount: counts[idx] ?? 0 })),
+    items: sortReleases(base.items.map((item, idx) => ({ ...item, relatedNewsCount: counts[idx] ?? 0 }))),
   };
   return attachReleaseSlugs(withCounts);
 }

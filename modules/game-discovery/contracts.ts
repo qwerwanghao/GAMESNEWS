@@ -283,6 +283,22 @@ export interface GameHubPickBadge {
   review?: PickReviewView;
 }
 
+export interface GameHubRegionSummary {
+  hasFreebie: boolean;
+  hasSteamLow: boolean;
+  discountPercent: number | null;
+  finalPrice: number | null;
+  normalPrice: number | null;
+  currency: string | null;
+}
+
+export interface GameHubRegionDetail extends GameHubRegionSummary {
+  freebie?: FreeOffer | null;
+  steamLow?: SteamHistoricalLowDeal | null;
+  steamWatch?: SteamPriceWatch | null;
+  priceHistory: GameHubPricePoint[];
+}
+
 export interface GameHubSummary {
   slug: string;
   appid?: number | null;
@@ -305,6 +321,11 @@ export interface GameHubSummary {
   inPicks?: boolean;
   inReleases?: boolean;
   topRank?: number | null;
+  latestPickYear?: number | null;
+  regions?: {
+    zh: GameHubRegionSummary;
+    en: GameHubRegionSummary;
+  };
 }
 
 export interface GamesIndexResponse {
@@ -323,6 +344,10 @@ export interface GameHubDetail extends GameHubSummary {
   steamLow?: SteamHistoricalLowDeal | null;
   steamWatch?: SteamPriceWatch | null;
   priceHistory: GameHubPricePoint[];
+  regions?: {
+    zh: GameHubRegionDetail;
+    en: GameHubRegionDetail;
+  };
   rankings: GameHubRankingBadge[];
   picks: GameHubPickBadge[];
   news: GameHubNewsItem[];

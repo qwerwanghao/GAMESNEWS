@@ -121,6 +121,8 @@
     "rankings/": "Rankings",
     "picks/": "Game Picks",
     "freebies/": "Freebies",
+    "releases/": "Releases",
+    "games/": "Games",
     "topics/": "Topics",
     "starred/": "Saved",
     "more/": "More",
@@ -138,6 +140,8 @@
     "rankings/": "排行榜",
     "picks/": "游戏推荐",
     "freebies/": "喜加一",
+    "releases/": "发售日历",
+    "games/": "游戏库",
     "topics/": "主题",
     "starred/": "收藏",
     "more/": "我的",
@@ -340,6 +344,8 @@
     if (backTop) backTop.setAttribute("aria-label", lang === "zh" ? "回到顶部" : "Back to top");
 
     document.querySelectorAll("aside").forEach((aside) => {
+      // Never rewrite content asides inside <main> (e.g. a daily report's "本期版面" section index).
+      if (aside.closest("main")) return;
       const isRail = aside.className.includes("w-16");
       const logo = aside.querySelector(':scope > a');
       if (logo) logo.setAttribute("aria-label", lang === "zh" ? "GAMESNEWS 首页" : "GAMESNEWS Home");
@@ -348,6 +354,7 @@
         nav.setAttribute("aria-label", lang === "zh" ? "主导航" : "Primary navigation");
         nav.querySelectorAll("a[href]").forEach((el) => {
           if (!(el instanceof HTMLAnchorElement)) return;
+          if ((el.getAttribute("href") || "").startsWith("#")) return;
           const rel = relativeSnapshotRoute(el);
           if (rel === null) return;
           if (isRail) {
@@ -1692,12 +1699,153 @@
     }
   }
 
+  /**
+   * @param {Element} tablist
+   * @param {HTMLElement} targetTab
+   */
+  function movePillThumb(tablist, targetTab) {
+    const tabs = [...tablist.querySelectorAll('[role="tab"]')].filter((el) => el instanceof HTMLElement);
+    const thumb = tablist.querySelector('span[class*="rounded-full"][class*="bg-surface"]');
+    for (const tab of tabs) {
+      const active = tab === targetTab;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      tab.classList.toggle("text-ink", active);
+      tab.classList.toggle("text-ink-3", !active);
+      tab.classList.toggle("hover:text-ink", !active);
+    }
+    if (thumb && targetTab.firstChild !== thumb) {
+      targetTab.insertBefore(thumb, targetTab.firstChild);
+    }
+  }
+
+  function setupGamesHub() {
+    const rootEl = document.querySelector("[data-games-hub]");
+    if (!(rootEl instanceof HTMLElement) || rootEl.dataset.snapshotBound === "1") return;
+    rootEl.dataset.snapshotBound = "1";
+    const filterTabs = [...rootEl.querySelectorAll('[data-games-filters] [role="tab"]')].filter((el) => el instanceof HTMLElement);
+    const tablist = rootEl.querySelector('[data-games-filters] [role="tablist"]');
+    const searchInput = rootEl.querySelector("[data-games-search]");
+    const listEl = rootEl.querySelector("[data-games-list]");
+    const emptyEl = rootEl.querySelector("[data-games-empty]");
+    const cards = [...rootEl.querySelectorAll("[data-game-card]")].filter((el) => el instanceof HTMLElement);
+    if (!cards.length) return;
+
+    let activeFilter = filterTabs.find((tab) => tab.getAttribute("aria-selected") === "true")?.dataset.tabKey || "all";
+
+    function apply() {
+      const q = searchInput instanceof HTMLInputElement ? searchInput.value.trim().toLowerCase() : "";
+      let visible = 0;
+      for (const card of cards) {
+        const flags = (card.dataset.gameFlags || "").split(",").filter(Boolean);
+        const search = card.dataset.gameSearch || "";
+        const matchFilter = activeFilter === "all" || flags.includes(activeFilter);
+        const matchQuery = !q || search.includes(q);
+        const show = matchFilter && matchQuery;
+        card.hidden = !show;
+        if (show) visible++;
+      }
+      if (listEl instanceof HTMLElement) listEl.hidden = visible === 0;
+      if (emptyEl instanceof HTMLElement) emptyEl.hidden = visible > 0;
+    }
+
+    for (const tab of filterTabs) {
+      tab.addEventListener("click", () => {
+        activeFilter = tab.dataset.tabKey || "all";
+        if (tablist) movePillThumb(tablist, tab);
+        apply();
+      });
+    }
+    if (searchInput instanceof HTMLInputElement) {
+      searchInput.addEventListener("input", apply);
+    }
+  }
+
+  function setupReleasesCalendar() {
+    const rootEl = document.querySelector("[data-releases-calendar]");
+    if (!(rootEl instanceof HTMLElement) || rootEl.dataset.snapshotBound === "1") return;
+    rootEl.dataset.snapshotBound = "1";
+    const bucketTabs = [...rootEl.querySelectorAll('[data-releases-buckets] [role="tab"]')].filter((el) => el instanceof HTMLElement);
+    const tablist = rootEl.querySelector('[data-releases-buckets] [role="tablist"]');
+    const platformBtns = [...rootEl.querySelectorAll("[data-release-platform]")].filter((el) => el instanceof HTMLButtonElement);
+    const groups = [...rootEl.querySelectorAll("[data-release-group]")].filter((el) => el instanceof HTMLElement);
+    const groupsWrap = rootEl.querySelector("[data-releases-groups]");
+    const emptyEl = rootEl.querySelector("[data-releases-empty]");
+    if (!groups.length) return;
+
+    let activeBucket = bucketTabs.find((tab) => tab.getAttribute("aria-selected") === "true")?.dataset.tabKey || "all";
+    let activePlatform = platformBtns.find((btn) => btn.getAttribute("aria-pressed") === "true")?.dataset.releasePlatform || "all";
+
+    /**
+     * @param {string} platformsAttr
+     * @param {string} target
+     * @returns {boolean}
+     */
+    function matchPlatform(platformsAttr, target) {
+      if (target === "all") return true;
+      const lowerTarget = target.toLowerCase();
+      return platformsAttr.split(",").filter(Boolean).some((p) => {
+        if (lowerTarget === "switch") return p.includes("switch") || p.includes("nintendo");
+        if (lowerTarget === "playstation") return p.includes("playstation") || p.startsWith("ps");
+        return p.includes(lowerTarget);
+      });
+    }
+
+    function apply() {
+      const lang = getLang();
+      let totalVisible = 0;
+      for (const group of groups) {
+        const cards = [...group.querySelectorAll("[data-release-card]")].filter((el) => el instanceof HTMLElement);
+        let groupVisible = 0;
+        for (const card of cards) {
+          const cardBucket = card.dataset.releaseBucket || "";
+          const matchBucket = activeBucket === "all" || cardBucket === activeBucket;
+          const ok = matchBucket && matchPlatform(card.dataset.releasePlatforms || "", activePlatform);
+          card.hidden = !ok;
+          if (ok) groupVisible++;
+        }
+        group.hidden = groupVisible === 0;
+        const countEl = group.querySelector("[data-release-group-count]");
+        if (countEl) countEl.textContent = lang === "en" ? `${groupVisible} titles` : `${groupVisible} 款`;
+        totalVisible += groupVisible;
+      }
+      if (groupsWrap instanceof HTMLElement) groupsWrap.hidden = totalVisible === 0;
+      if (emptyEl instanceof HTMLElement) emptyEl.hidden = totalVisible > 0;
+    }
+
+    for (const tab of bucketTabs) {
+      tab.addEventListener("click", () => {
+        activeBucket = tab.dataset.tabKey || "all";
+        if (tablist) movePillThumb(tablist, tab);
+        apply();
+      });
+    }
+    for (const btn of platformBtns) {
+      btn.addEventListener("click", () => {
+        activePlatform = btn.dataset.releasePlatform || "all";
+        for (const candidate of platformBtns) {
+          const active = candidate === btn;
+          candidate.setAttribute("aria-pressed", String(active));
+          for (const cls of ["border-accent", "bg-accent", "font-semibold", "text-accent-contrast"]) {
+            candidate.classList.toggle(cls, active);
+          }
+          for (const cls of ["border-line", "bg-surface", "text-ink-2", "hover:border-line-strong", "hover:text-ink"]) {
+            candidate.classList.toggle(cls, !active);
+          }
+        }
+        apply();
+      });
+    }
+  }
+
   translateChrome(getLang());
   syncStars();
   setupTimeline();
   setupChangelog();
   setupStory();
   setupTablists();
+  setupGamesHub();
+  setupReleasesCalendar();
   setupBackToTop();
   setupCountdowns();
   if (document.body.dataset.snapshotView === "search") void searchCollection();

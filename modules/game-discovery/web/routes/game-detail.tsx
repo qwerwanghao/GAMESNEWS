@@ -2,7 +2,7 @@
 import { Link, useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "react-router";
 import { isChineseSource, type SiteLang } from "@gamesnews/contracts/locale";
 import { beijingDate } from "@gamesnews/contracts/time";
-import type { GameDetailResponse, GameHubDetail, GameHubPricePoint, GameHubSummary } from "../../contracts.ts";
+import type { GameDetailResponse, GameHubDetail, GameHubPricePoint, GameHubRegionDetail, GameHubSummary } from "../../contracts.ts";
 import { siteCopy } from "@gamesnews/site";
 import { cachedPage, loadOr404 } from "@gamesnews/web/lib/api.server.ts";
 import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
@@ -13,7 +13,8 @@ import { PhoneBar } from "@gamesnews/web/components/shell/PhoneBar.tsx";
 import { IntentLink } from "@gamesnews/web/components/ui/IntentLink.tsx";
 import { ContentImage } from "@gamesnews/web/components/ui/ContentImage.tsx";
 import { EmptyState } from "@gamesnews/web/components/ui/Page.tsx";
-import { IconChart, IconChevronRight, IconExternal, IconGamepad, IconGift, IconSearch } from "@gamesnews/web/components/icons.tsx";
+import { IconChart, IconChevronRight, IconExternal, IconGift, IconSearch } from "@gamesnews/web/components/icons.tsx";
+import { GameCoverPlaceholder } from "../GameCoverPlaceholder.tsx";
 import type { Screen } from "@gamesnews/web/components/shell/screens.ts";
 
 export const handle: Screen = { home: "me", name: "游戏详情", nameEn: "Game Detail" };
@@ -82,15 +83,57 @@ function formatPrice(cents: number, currency: string | null | undefined, lang: S
   }
 }
 
+function regionDetailFor(game: GameHubDetail, lang: SiteLang): GameHubRegionDetail {
+  const region = game.regions?.[lang];
+  if (region) return region;
+  const expected = lang === "zh" ? "CNY" : "USD";
+  const matchOffer = (currency: string | null | undefined) => !currency || currency.toUpperCase() === expected;
+  const freebie = game.freebie && matchOffer(game.freebie.currency) ? game.freebie : null;
+  const steamLow = game.steamLow && matchOffer(game.steamLow.currency) ? game.steamLow : null;
+  const steamWatch = game.steamWatch && matchOffer(game.steamWatch.currency) ? game.steamWatch : null;
+  const matchPrice = matchOffer(game.currency);
+  return {
+    hasFreebie: Boolean(freebie),
+    hasSteamLow: Boolean(steamLow),
+    discountPercent: matchPrice ? (game.discountPercent ?? null) : null,
+    finalPrice: matchPrice ? (game.finalPrice ?? null) : null,
+    normalPrice: matchPrice ? (game.normalPrice ?? null) : null,
+    currency: matchPrice ? (game.currency ?? null) : null,
+    freebie,
+    steamLow,
+    steamWatch,
+    priceHistory: matchPrice ? game.priceHistory : [],
+  };
+}
+
 function PriceTrendChart({ points, currency, lang }: { points: GameHubPricePoint[]; currency: string | null | undefined; lang: SiteLang }) {
   if (points.length < 2) return null;
+  const prices = points.map((p) => p.price);
+  const minP = Math.min(...prices);
+  const maxP = Math.max(...prices);
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+
+  // Collapse sparse or flat price histories into a compact single-line summary instead of drawing a flat horizontal line.
+  if (points.length < 3 || minP === maxP) {
+    return (
+      <div className="mt-4 border-t border-line-soft pt-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line-soft bg-bg-sunk/50 px-3 py-2 text-[12px] text-ink-3">
+          <span className="num">
+            {beijingDate(first.at)} – {beijingDate(last.at)} · {formatPrice(last.price, currency, lang)}
+          </span>
+          <span className="text-ink-4">
+            {t(lang, "No price fluctuation recorded yet — tracking continues", "价格暂无波动，持续跟踪中")}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   const width = 520;
   const height = 148;
   const padX = 28;
   const padY = 20;
-  const prices = points.map((p) => p.price);
-  const minP = Math.min(...prices);
-  const maxP = Math.max(...prices);
   const span = Math.max(maxP - minP, 100);
   const innerW = width - padX * 2;
   const innerH = height - padY * 2;
@@ -123,8 +166,8 @@ function PriceTrendChart({ points, currency, lang }: { points: GameHubPricePoint
           ))}
         </svg>
         <div className="mt-1 flex items-center justify-between px-2 text-[11px] text-ink-4 num">
-          <span>{beijingDate(points[0]!.at)} · {formatPrice(points[0]!.price, currency, lang)}</span>
-          <span>{beijingDate(points[points.length - 1]!.at)} · {formatPrice(points[points.length - 1]!.price, currency, lang)}</span>
+          <span>{beijingDate(first.at)} · {formatPrice(first.price, currency, lang)}</span>
+          <span>{beijingDate(last.at)} · {formatPrice(last.price, currency, lang)}</span>
         </div>
       </div>
     </div>
@@ -140,9 +183,7 @@ function RelatedCard({ game }: { game: GameHubSummary }) {
         {game.image ? (
           <ContentImage image={game.image} alt={title} linked={false} maxWidth={336} className="w-20 shrink-0" sizes="80px" />
         ) : (
-          <div className="flex aspect-video w-20 shrink-0 items-center justify-center rounded-control border border-line-soft bg-bg-sunk text-ink-4">
-            <IconGamepad size={18} />
-          </div>
+          <GameCoverPlaceholder title={game.titleEn || title} size="sm" className="w-20" />
         )}
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-ink group-hover:text-accent group-hover:underline">{title}</p>
@@ -158,6 +199,7 @@ function RelatedCard({ game }: { game: GameHubSummary }) {
 export default function GameDetailPage() {
   const lang = useLang();
   const { game } = useLoaderData<typeof loader>();
+  const region = regionDetailFor(game, lang);
   const title = displayTitle(game, lang);
   const subTitle = lang === "zh" && game.titleEn && game.titleEn !== game.title ? game.titleEn : null;
   const description = lang === "en" ? (game.shortDescriptionEn || game.shortDescription) : (game.shortDescription || game.shortDescriptionEn);
@@ -165,7 +207,7 @@ export default function GameDetailPage() {
   const newsHref = gameNewsHref(game.searchQuery || title);
   useDocumentTitle(titled(title, lang));
 
-  const hasPricePanel = Boolean(game.freebie || game.steamLow || game.steamWatch || game.priceHistory.length >= 2);
+  const hasPricePanel = Boolean(region.freebie || region.steamLow || region.steamWatch || region.priceHistory.length >= 2);
   const hasRankOrPicks = game.rankings.length > 0 || game.picks.length > 0;
 
   return (
@@ -191,19 +233,22 @@ export default function GameDetailPage() {
               sizes="(min-width: 1024px) 320px, (min-width: 640px) 256px, calc(100vw - 64px)"
             />
           ) : (
-            <div className="flex aspect-video w-full shrink-0 items-center justify-center rounded-control border border-line-soft bg-bg-sunk text-ink-4 sm:w-64 lg:w-80">
-              <IconGamepad size={32} />
-            </div>
+            <GameCoverPlaceholder
+              title={game.titleEn || title}
+              label={game.platforms[0] ?? game.releaseWindow ?? null}
+              size="lg"
+              className="w-full sm:w-64 lg:w-80"
+            />
           )}
 
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-              {game.hasFreebie && (
+              {region.hasFreebie && (
                 <span className="rounded-full bg-accent px-2.5 py-0.5 font-semibold text-accent-contrast">
                   {t(lang, "Free to Keep", "限时免费")}
                 </span>
               )}
-              {game.hasSteamLow && (
+              {region.hasSteamLow && (
                 <span className="rounded-full bg-hot/10 px-2.5 py-0.5 font-semibold text-hot">
                   {t(lang, "Historical Low", "当前史低")}
                 </span>
@@ -298,72 +343,72 @@ export default function GameDetailPage() {
           </h2>
 
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {game.freebie && (
+            {region.freebie && (
               <div className="rounded-tile border border-accent/25 bg-accent-soft/40 p-3.5">
                 <div className="flex items-center gap-1.5 text-[12px] font-semibold text-accent">
                   <IconGift size={14} />
-                  <span>{game.freebie.storeName} · {t(lang, "Free Promotion", "限时免费")}</span>
+                  <span>{region.freebie.storeName} · {t(lang, "Free Promotion", "限时免费")}</span>
                 </div>
                 <p className="mt-1.5 text-[14px] text-ink">
-                  {game.freebie.originalPrice !== null && (
-                    <span className="num mr-2 text-ink-4 line-through">{formatPrice(game.freebie.originalPrice, game.freebie.currency, lang)}</span>
+                  {region.freebie.originalPrice !== null && (
+                    <span className="num mr-2 text-ink-4 line-through">{formatPrice(region.freebie.originalPrice, region.freebie.currency, lang)}</span>
                   )}
                   <span className="font-bold text-accent">{t(lang, "Free", "免费领取")}</span>
                 </p>
-                {game.freebie.endsAt && (
+                {region.freebie.endsAt && (
                   <p className="mt-1 text-[12px] text-ink-3">
-                    {t(lang, "Ends", "截止")} <span className="num">{beijingDate(game.freebie.endsAt)}</span>
+                    {t(lang, "Ends", "截止")} <span className="num">{beijingDate(region.freebie.endsAt)}</span>
                   </p>
                 )}
-                <a href={game.freebie.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+                <a href={region.freebie.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
                   {t(lang, "Claim at store", "前往领取")}
                   <IconExternal size={12} />
                 </a>
               </div>
             )}
 
-            {game.steamLow && (
+            {region.steamLow && (
               <div className="rounded-tile border border-line bg-bg-sunk/50 p-3.5">
                 <p className="text-[12px] font-semibold text-hot">{t(lang, "ITAD Steam Historical Low", "ITAD 记录 Steam 史低")}</p>
                 <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
-                  <span className="num rounded-mark bg-hot/10 px-1.5 py-0.5 text-[12px] font-bold text-hot">-{game.steamLow.discountPercent}%</span>
-                  <span className="num text-[19px] font-bold text-ink">{formatPrice(game.steamLow.finalPrice, game.steamLow.currency, lang)}</span>
-                  <span className="num text-[12.5px] text-ink-4 line-through">{formatPrice(game.steamLow.normalPrice, game.steamLow.currency, lang)}</span>
+                  <span className="num rounded-mark bg-hot/10 px-1.5 py-0.5 text-[12px] font-bold text-hot">-{region.steamLow.discountPercent}%</span>
+                  <span className="num text-[19px] font-bold text-ink">{formatPrice(region.steamLow.finalPrice, region.steamLow.currency, lang)}</span>
+                  <span className="num text-[12.5px] text-ink-4 line-through">{formatPrice(region.steamLow.normalPrice, region.steamLow.currency, lang)}</span>
                 </div>
                 <p className="mt-1 text-[12px] text-ink-3">
-                  {t(lang, "Recorded low", "记录史低")}: <span className="num font-medium">{formatPrice(game.steamLow.lowPrice, game.steamLow.currency, lang)}</span>
+                  {t(lang, "Recorded low", "记录史低")}: <span className="num font-medium">{formatPrice(region.steamLow.lowPrice, region.steamLow.currency, lang)}</span>
                   {" · "}
-                  <time dateTime={game.steamLow.lowAt} className="num">{beijingDate(game.steamLow.lowAt)}</time>
+                  <time dateTime={region.steamLow.lowAt} className="num">{beijingDate(region.steamLow.lowAt)}</time>
                 </p>
-                <a href={game.steamLow.itadUrl} target="_blank" rel="noopener noreferrer nofollow" className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+                <a href={region.steamLow.itadUrl} target="_blank" rel="noopener noreferrer nofollow" className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
                   {t(lang, "View on IsThereAnyDeal", "查看 ITAD 原始页")}
                   <IconExternal size={12} />
                 </a>
               </div>
             )}
 
-            {!game.steamLow && game.steamWatch && (
+            {!region.steamLow && region.steamWatch && (
               <div className="rounded-tile border border-line bg-bg-sunk/50 p-3.5">
                 <p className="text-[12px] font-semibold text-ink-3">{t(lang, "Steam Price Watch", "Steam 热门价格跟踪")}</p>
                 <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
-                  {game.steamWatch.discountPercent > 0 && (
-                    <span className="num rounded-mark bg-accent px-1.5 py-0.5 text-[11.5px] font-bold text-accent-contrast">-{game.steamWatch.discountPercent}%</span>
+                  {region.steamWatch.discountPercent > 0 && (
+                    <span className="num rounded-mark bg-accent px-1.5 py-0.5 text-[11.5px] font-bold text-accent-contrast">-{region.steamWatch.discountPercent}%</span>
                   )}
-                  <span className="num text-[19px] font-bold text-ink">{formatPrice(game.steamWatch.finalPrice, game.steamWatch.currency, lang)}</span>
-                  {game.steamWatch.normalPrice > game.steamWatch.finalPrice && (
-                    <span className="num text-[12.5px] text-ink-4 line-through">{formatPrice(game.steamWatch.normalPrice, game.steamWatch.currency, lang)}</span>
+                  <span className="num text-[19px] font-bold text-ink">{formatPrice(region.steamWatch.finalPrice, region.steamWatch.currency, lang)}</span>
+                  {region.steamWatch.normalPrice > region.steamWatch.finalPrice && (
+                    <span className="num text-[12.5px] text-ink-4 line-through">{formatPrice(region.steamWatch.normalPrice, region.steamWatch.currency, lang)}</span>
                   )}
                 </div>
                 <p className="mt-1 text-[12px] text-ink-3">
-                  {t(lang, "Tracked low", "本站跟踪最低")}: <span className="num font-medium">{formatPrice(game.steamWatch.trackedLow, game.steamWatch.currency, lang)}</span>
+                  {t(lang, "Tracked low", "本站跟踪最低")}: <span className="num font-medium">{formatPrice(region.steamWatch.trackedLow, region.steamWatch.currency, lang)}</span>
                   {" · "}
-                  <span className="num">{beijingDate(game.steamWatch.trackedLowAt)}</span>
+                  <span className="num">{beijingDate(region.steamWatch.trackedLowAt)}</span>
                 </p>
               </div>
             )}
           </div>
 
-          <PriceTrendChart points={game.priceHistory} currency={game.steamLow?.currency ?? game.steamWatch?.currency ?? game.currency} lang={lang} />
+          <PriceTrendChart points={region.priceHistory} currency={region.steamLow?.currency ?? region.steamWatch?.currency ?? region.currency} lang={lang} />
         </section>
       )}
 

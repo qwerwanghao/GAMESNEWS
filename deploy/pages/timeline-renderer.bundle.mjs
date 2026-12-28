@@ -2891,7 +2891,7 @@ function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone
 		className: "num",
 		children: count
 	}), " 条"] }));
-	const phoneRow = /* @__PURE__ */ jsxs(Fragment, { children: [
+	const phoneInner = /* @__PURE__ */ jsxs(Fragment, { children: [
 		/* @__PURE__ */ jsx("span", {
 			className: "text-[14px] font-bold text-ink",
 			children: day === today ? t(lang, "Today", "今天") : date
@@ -2906,28 +2906,34 @@ function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone
 		}),
 		/* @__PURE__ */ jsxs("span", {
 			className: "ml-auto flex items-center gap-1 text-[12.5px] text-ink-4",
-			children: [
-				asideOnPhone && aside,
-				countNode,
-				onToggle && /* @__PURE__ */ jsx(IconChevronDown, {
-					size: 15,
-					className: `transition-transform duration-200 ${collapsed ? "-rotate-90" : ""}`
-				})
-			]
+			children: [countNode, onToggle && /* @__PURE__ */ jsx(IconChevronDown, {
+				size: 15,
+				className: `transition-transform duration-200 ${collapsed ? "-rotate-90" : ""}`
+			})]
 		})
 	] });
+	const phoneAside = asideOnPhone && aside ? /* @__PURE__ */ jsx("div", {
+		className: "shrink-0 pl-1",
+		children: aside
+	}) : null;
 	return /* @__PURE__ */ jsxs("div", {
 		className: "bleed sticky top-[var(--bar-h)] z-20 bg-daybar lg:mx-0 lg:bg-bg lg:px-0",
-		children: [onToggle ? /* @__PURE__ */ jsx("button", {
-			type: "button",
-			onClick: onToggle,
-			"aria-expanded": !collapsed,
-			"aria-label": t(lang, `${collapsed ? "Expand" : "Collapse"} ${date}`, `${collapsed ? "展开" : "收起"}${date}`),
-			className: "flex h-11 w-full items-center gap-2 text-left lg:hidden",
-			children: phoneRow
-		}) : /* @__PURE__ */ jsx("div", {
+		children: [onToggle ? /* @__PURE__ */ jsxs("div", {
+			className: "flex h-11 w-full items-center gap-2 lg:hidden",
+			children: [/* @__PURE__ */ jsx("button", {
+				type: "button",
+				onClick: onToggle,
+				"aria-expanded": !collapsed,
+				"aria-label": t(lang, `${collapsed ? "Expand" : "Collapse"} ${date}`, `${collapsed ? "展开" : "收起"}${date}`),
+				className: "flex h-11 min-w-0 flex-1 items-center gap-2 text-left",
+				children: phoneInner
+			}), phoneAside]
+		}) : /* @__PURE__ */ jsxs("div", {
 			className: "flex h-9 items-center gap-2 lg:hidden",
-			children: phoneRow
+			children: [/* @__PURE__ */ jsx("div", {
+				className: "flex min-w-0 flex-1 items-center gap-2",
+				children: phoneInner
+			}), phoneAside]
 		}), /* @__PURE__ */ jsxs("div", {
 			className: "hidden h-11 items-center gap-3 lg:flex",
 			children: [

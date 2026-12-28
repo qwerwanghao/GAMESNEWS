@@ -4,6 +4,7 @@
 import { sql } from "../db.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
 import { digestInputsHash, digestReports } from "./story-evidence.ts";
+import { toSimplifiedZh, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
 
 export interface StoryText {
   digest: string | null;
@@ -53,12 +54,12 @@ export async function storyTexts(storyIds: number[], now = new Date()): Promise<
     const current = r.current && saved.size > 0 && !!r.inputs_hash
       && digestInputsHash(reports.filter((p) => Number(p.story_id) === Number(r.id) && saved.has(p.id))) === r.inputs_hash;
     return [Number(r.id), {
-      digest: current ? r.digest : null,
+      digest: current ? toSimplifiedZhNullable(r.digest) : null,
       digestEn: current ? r.digest_en : null,
       digestUpdatedAt: current ? r.digest_updated_at : null,
-      summary: r.summary,
+      summary: toSimplifiedZhNullable(r.summary),
       summaryEn: r.summary_en ?? null,
-      latest: r.latest_id ? { id: r.latest_id, title: r.latest_title, titleEn: r.latest_title_en ?? null, at: r.latest_at } : null,
+      latest: r.latest_id ? { id: r.latest_id, title: toSimplifiedZh(r.latest_title), titleEn: r.latest_title_en ?? null, at: r.latest_at } : null,
     }];
   }));
 }

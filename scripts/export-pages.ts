@@ -1595,6 +1595,7 @@ const localizedMetadata = [
   'meta[property="og:locale"]', 'meta[name="twitter:title"]', 'meta[name="twitter:description"]',
 ];
 const zhMetadata = new Map<string, Map<string, string>>();
+const zhJsonLd = new Map<string, string[]>();
 const zhGoogleIndexBlocked = new Set<string>();
 const enGoogleIndexBlocked = new Set<string>();
 async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title: string } | null> {
@@ -1604,6 +1605,10 @@ async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title
     const raw = staged ? gunzipSync(staged).toString("utf8") : await detailHtml(withLangZh(inputFor(route)));
     if (staged) { stagedBytes -= staged.length; stagedZh.delete(route); }
     const $zh = load(raw);
+    const ldScripts = $zh('head script[type="application/ld+json"]')
+      .toArray()
+      .map((el) => ($zh(el).html() ?? "").trim())
+      .filter(Boolean);
     $zh("script, link[rel=modulepreload], link[rel=manifest], meta[name=gamesnews-release], main meta, main link[rel=canonical]").remove();
     const currentTimeline = timelines.get(route);
     if (currentTimeline) injectTimeline($zh, currentTimeline, route, "zh");
@@ -1624,6 +1629,7 @@ async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title
         if (value) meta.set(selector, value);
       }
       zhMetadata.set(route, meta);
+      if (ldScripts.length) zhJsonLd.set(route, ldScripts);
       if (hasIndexBlock($zh, "googlebot")) zhGoogleIndexBlocked.add(route);
     }
     return mainHtml ? { mainHtml, title } : null;
@@ -1638,7 +1644,7 @@ const indexableRoutes = new Set<string>();
 
 await batches([...pages.keys()].sort(), async (route) => {
   const $ = load(pageMarkup(route)!.replaceAll("__GAMESNEWS_ICON_SPRITE__", publicUrl(spritePath)));
-  $("script, link[rel=modulepreload], link[rel=manifest], meta[name=gamesnews-release]").remove();
+  $('script:not([type="application/ld+json"]), link[rel=modulepreload], link[rel=manifest], meta[name=gamesnews-release]').remove();
   $("html").attr({ lang: "en", "data-lang": "en" });
   $("head").prepend(`<script>${bootInit}</script>`);
   $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script>${cfAnalyticsToken ? cfBeaconScript(cfAnalyticsToken) : ""}<script type="speculationrules">${speculationRules}</script>`);
@@ -1999,6 +2005,13 @@ function setPageLocale($: ReturnType<typeof load>, route: string, lang: SiteLang
       const key = selector.startsWith("meta[property") ? "property" : "name";
       const name = selector.split('"')[1]!;
       $("head").append($("<meta>").attr({ [key]: name, content }));
+    }
+    const localizedLd = zhJsonLd.get(route);
+    if (localizedLd?.length) {
+      $('head script[type="application/ld+json"]').remove();
+      for (const ld of localizedLd) {
+        $("head").append(`<script type="application/ld+json">${ld.replace(/<\/script/gi, "<\\/script")}</script>`);
+      }
     }
     const root = publicUrl();
     $("a[href], form[action]").each((_i, el) => {

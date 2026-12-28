@@ -22,6 +22,7 @@ import { addDays, beijingAt, beijingDate, beijingTime, isoWeekLabel, isoWeekRang
 import { sql } from "../db.ts";
 import { listedCondition } from "../publication/scope.ts";
 import { logError } from "../lib/log-error.ts";
+import { simplifyReportContent } from "../lib/zh-simplified.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
 import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
@@ -61,10 +62,11 @@ async function savedReport(kind: ReportKind, key: string) {
  * kept as a revision. Says whether the issue was written.
  */
 async function saveReport(kind: ReportKind, key: string, start: Date, end: Date, content: Record<string, unknown>, reason: string | undefined, model: string | null, receiptIds: number[]): Promise<{ written: boolean; revision: number | null }> {
+  const simplifiedContent = simplifyReportContent(content);
   return sql.begin(async (tx) => {
     const insert = async () => {
       const [inserted] = await tx<{ revision: number }[]>`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at, model, origin)
-        VALUES (${kind}, ${key}, ${start}, ${end}, ${tx.json(content as never)}, now(), ${model}, 'model') ON CONFLICT (kind, key) DO NOTHING RETURNING revision`;
+        VALUES (${kind}, ${key}, ${start}, ${end}, ${tx.json(simplifiedContent as never)}, now(), ${model}, 'model') ON CONFLICT (kind, key) DO NOTHING RETURNING revision`;
       return { written: !!inserted, revision: inserted?.revision ?? null };
     };
     let result: { written: boolean; revision: number | null };
@@ -75,7 +77,7 @@ async function saveReport(kind: ReportKind, key: string, start: Date, end: Date,
       if (existing) {
         await tx`INSERT INTO report_revisions (report_id, revision, content, generated_at, reason)
                  VALUES (${existing.id}, ${existing.revision}, ${tx.json(existing.content as never)}, ${existing.generated_at}, ${reason}) ON CONFLICT DO NOTHING`;
-        const [updated] = await tx<{ revision: number }[]>`UPDATE reports SET content = ${tx.json(content as never)}, window_start = ${start}, window_end = ${end}, generated_at = now(),
+        const [updated] = await tx<{ revision: number }[]>`UPDATE reports SET content = ${tx.json(simplifiedContent as never)}, window_start = ${start}, window_end = ${end}, generated_at = now(),
                    model = ${model}, revision = revision + 1, origin = 'model', updated_at = now() WHERE id = ${existing.id} RETURNING revision`;
         result = { written: true, revision: updated?.revision ?? existing.revision + 1 };
       } else result = await insert();

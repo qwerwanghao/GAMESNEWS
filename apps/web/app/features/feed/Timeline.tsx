@@ -49,27 +49,33 @@ export function DayHeader({ day, today, count, collapsed, onToggle, aside, aside
       ? <span><span className="num">{count}</span> {count === 1 ? "item" : "items"}</span>
       : <span><span className="num">{count}</span> 条</span>
   );
-  const phoneRow = (
+  const phoneInner = (
     <>
       <span className="text-[14px] font-bold text-ink">{day === today ? t(lang, "Today", "今天") : date}</span>
       {day === today && <span className="text-[12.5px] text-ink-4">{date}</span>}
       <span className="text-[12.5px] text-ink-4">{short}</span>
       <span className="ml-auto flex items-center gap-1 text-[12.5px] text-ink-4">
-        {asideOnPhone && aside}
         {countNode}
         {onToggle && <IconChevronDown size={15} className={`transition-transform duration-200 ${collapsed ? "-rotate-90" : ""}`} />}
       </span>
     </>
   );
+  const phoneAside = asideOnPhone && aside ? <div className="shrink-0 pl-1">{aside}</div> : null;
   return (
     <div className="bleed sticky top-[var(--bar-h)] z-20 bg-daybar lg:mx-0 lg:bg-bg lg:px-0">
-      {/* Phones: a full-width day bar; on the timeline the whole bar folds the day. */}
+      {/* Phones: a full-width day bar; keep any interactive aside beside the fold button (never nested inside it). */}
       {onToggle ? (
-        <button type="button" onClick={onToggle} aria-expanded={!collapsed} aria-label={t(lang, `${collapsed ? "Expand" : "Collapse"} ${date}`, `${collapsed ? "展开" : "收起"}${date}`)} className="flex h-11 w-full items-center gap-2 text-left lg:hidden">
-          {phoneRow}
-        </button>
+        <div className="flex h-11 w-full items-center gap-2 lg:hidden">
+          <button type="button" onClick={onToggle} aria-expanded={!collapsed} aria-label={t(lang, `${collapsed ? "Expand" : "Collapse"} ${date}`, `${collapsed ? "展开" : "收起"}${date}`)} className="flex h-11 min-w-0 flex-1 items-center gap-2 text-left">
+            {phoneInner}
+          </button>
+          {phoneAside}
+        </div>
       ) : (
-        <div className="flex h-9 items-center gap-2 lg:hidden">{phoneRow}</div>
+        <div className="flex h-9 items-center gap-2 lg:hidden">
+          <div className="flex min-w-0 flex-1 items-center gap-2">{phoneInner}</div>
+          {phoneAside}
+        </div>
       )}
       {/* Desktop: date text shares the page's left edge, regardless of how many digits it has. */}
       <div className="hidden h-11 items-center gap-3 lg:flex">
@@ -308,8 +314,8 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   );
   return (
     <div className="relative">
-      {/* Desktop puts it on the first date row; phones, and a list the filter left empty, keep its own row. */}
-      <div className={`mb-2 flex justify-end ${days.length ? "lg:hidden" : ""}`}>{unreadToggle}</div>
+      {/* When there are visible days, the control sits inside the first date row on both desktop and phone. */}
+      {days.length === 0 && <div className="mb-2 flex justify-end">{unreadToggle}</div>}
 
       {days.length === 0 && !loadingMore && (
         <div className="lg:card">
@@ -337,7 +343,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
         const count = unreadOnly ? cards.length : (state.dayCounts[day] ?? cards.length);
         return (
           <section key={day} aria-label={day} className="lg:mb-1">
-            <DayHeader day={day} today={today} count={count} collapsed={collapsed} onToggle={() => toggleDay(day)} aside={dayIndex === 0 ? unreadToggle : undefined} asideOnPhone={false} />
+            <DayHeader day={day} today={today} count={count} collapsed={collapsed} onToggle={() => toggleDay(day)} aside={dayIndex === 0 ? unreadToggle : undefined} asideOnPhone={dayIndex === 0} />
             <Collapse open={!collapsed}>
                 <ol className="lg:pt-1">
                   {cards.map((c) => {

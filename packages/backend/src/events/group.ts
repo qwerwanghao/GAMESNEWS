@@ -19,6 +19,7 @@
 // already see (cards.ts). Runs serially (queue concurrency 1).
 import { modelFor, modelRoute } from "../editorial/models.ts";
 import type { FactFrame, StructureOutput } from "../editorial/analyze.ts";
+import { toSimplifiedZh } from "../lib/zh-simplified.ts";
 import { beijingDate, beijingMidnight } from "@gamesnews/contracts/time";
 import { sql, type Db, type Tx } from "../db.ts";
 import { newShortId, newUuid } from "../lib/ids.ts";
@@ -111,7 +112,7 @@ async function confirmMerge(articleId: string, query: ReportView, cand: Candidat
 async function createStory(db: Db, title: string, at: Date, titleEn: string | null = null): Promise<number> {
   const [row] = await db<{ id: number }[]>`
     INSERT INTO stories (public_id, title, title_en, first_report_at, latest_at, origin)
-    VALUES (${newUuid()}, ${title}, ${titleEn}, ${at}, ${at}, 'model') RETURNING id`;
+    VALUES (${newUuid()}, ${toSimplifiedZh(title)}, ${titleEn}, ${at}, ${at}, 'model') RETURNING id`;
   return row!.id;
 }
 
@@ -122,7 +123,7 @@ async function createFact(db: Db, storyId: number, title: string, frame: FactFra
   const titleEn = frame?.titleEn?.trim() || null;
   const [row] = await db<{ id: number }[]>`
     INSERT INTO facts (public_id, story_id, title, title_en, subject, action, object, conditions, occurred_at, created_at)
-    VALUES (${`f${newShortId(8)}`}, ${storyId}, ${title}, ${titleEn}, ${frame?.subject ?? null}, ${frame?.action ?? null}, ${frame?.object ?? null}, ${conditions}, ${occurred}, ${at})
+    VALUES (${`f${newShortId(8)}`}, ${storyId}, ${toSimplifiedZh(title)}, ${titleEn}, ${frame?.subject ?? null}, ${frame?.action ?? null}, ${frame?.object ?? null}, ${conditions}, ${occurred}, ${at})
     RETURNING id`;
   return row!.id;
 }

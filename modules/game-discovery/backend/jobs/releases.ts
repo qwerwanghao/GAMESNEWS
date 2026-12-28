@@ -38,21 +38,30 @@ async function fetchBrowseItems(
   signal: AbortSignal,
 ): Promise<SteamBrowseReleaseItem[]> {
   if (!appids.length) return [];
-  const inputJson = JSON.stringify({
-    ids: appids.map((appid) => ({ appid })),
-    context: { language, country_code: country, steam_realm: 1 },
-    data_request: {
-      include_assets: true,
-      include_release: true,
-      include_basic_info: true,
-      include_platforms: true,
-    },
-  });
-  const url = `${RELEASES_SOURCE.steamBrowseItems}?input_json=${encodeURIComponent(inputJson)}`;
-  const data = await fetchJson<{ response?: { store_items?: SteamBrowseReleaseItem[] } }>(url, signal);
-  const items = data.response?.store_items;
-  if (!Array.isArray(items)) throw new Error(`Steam browse releases (${country}): invalid store_items response`);
-  return items;
+  const all: SteamBrowseReleaseItem[] = [];
+  const batchSize = 50;
+  for (let i = 0; i < appids.length; i += batchSize) {
+    const batch = appids.slice(i, i + batchSize);
+    const inputJson = JSON.stringify({
+      ids: batch.map((appid) => ({ appid })),
+      context: { language, country_code: country, steam_realm: 1 },
+      data_request: {
+        include_assets: true,
+        include_release: true,
+        include_basic_info: true,
+        include_platforms: true,
+      },
+    });
+    const url = `${RELEASES_SOURCE.steamBrowseItems}?input_json=${encodeURIComponent(inputJson)}`;
+    const data = await fetchJson<{ response?: { store_items?: SteamBrowseReleaseItem[] } }>(url, signal);
+    const items = data.response?.store_items;
+    if (!Array.isArray(items)) throw new Error(`Steam browse releases (${country}): invalid store_items response`);
+    all.push(...items);
+    if (i + batchSize < appids.length && RELEASES_SOURCE.pauseMs > 0) {
+      await sleep(RELEASES_SOURCE.pauseMs, undefined, { signal });
+    }
+  }
+  return all;
 }
 
 export async function refreshReleases(signal: AbortSignal = shutdownSignal.signal): Promise<ReleasesSnapshot> {
@@ -67,14 +76,23 @@ export async function refreshReleases(signal: AbortSignal = shutdownSignal.signa
   if (pauseMs > 0) await sleep(pauseMs, undefined, { signal });
   const recentEn = await fetchSearchAppids(RELEASES_SOURCE.recentReleasesEn, signal);
 
-  const orderedAppids: number[] = [];
+  // Independent quotas so upcoming releases cannot starve recent launches.
   const seen = new Set<number>();
-  for (const id of [...upcomingZh, ...upcomingEn, ...recentZh, ...recentEn]) {
+  const upcomingAppids: number[] = [];
+  for (const id of [...upcomingZh, ...upcomingEn]) {
     if (seen.has(id)) continue;
     seen.add(id);
-    orderedAppids.push(id);
-    if (orderedAppids.length >= RELEASES_SOURCE.maxSteamItems) break;
+    upcomingAppids.push(id);
+    if (upcomingAppids.length >= RELEASES_SOURCE.maxUpcomingSteamItems) break;
   }
+  const recentAppids: number[] = [];
+  for (const id of [...recentZh, ...recentEn]) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    recentAppids.push(id);
+    if (recentAppids.length >= RELEASES_SOURCE.maxRecentSteamItems) break;
+  }
+  const orderedAppids = [...upcomingAppids, ...recentAppids].slice(0, RELEASES_SOURCE.maxSteamItems);
 
   if (!orderedAppids.length) {
     throw new Error("Steam releases search returned no appids");

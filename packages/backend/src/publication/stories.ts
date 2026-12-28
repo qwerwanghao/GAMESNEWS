@@ -18,6 +18,7 @@ import { topicsOfStory } from "./topics.ts";
 import { mentionsIn } from "./mentions.ts";
 import { itemUrl, storyUrl, v1StoryApiUrl } from "./links.ts";
 import { imageView } from "./images.ts";
+import { toSimplifiedZh, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
 
 export type StoryLookup = { kind: "found"; storyId: number; publicId: string } | { kind: "merged"; target: string } | { kind: "not_found" };
 
@@ -95,9 +96,9 @@ function reportView(r: ReportRow): StoryReportView {
   return {
     id: r.id,
     image: imageView(r.card_image, r.url),
-    title: r.title,
+    title: toSimplifiedZh(r.title),
     titleEn: r.title_en ?? null,
-    summary: r.summary,
+    summary: toSimplifiedZhNullable(r.summary),
     summaryEn: r.summary_en ?? null,
     sourceLanguage: detectSourceLanguage({ language: r.language, title: r.original_title ?? r.title, url: r.url }),
     source: { name: publicSourceName(r.source_name), firstParty: r.first_party },
@@ -126,7 +127,7 @@ async function storyContent(storyId: number, now: Date) {
       const selected = members.filter((r) => r.selected);
       const rep = pickRepresentative(selected.length ? selected : members);
       const first = members.reduce((m, r) => (r.at < m ? r.at : m), members[0]!.at);
-      return { factId: f.public_id, title: f.title, titleEn: f.title_en ?? null, firstReportAt: first.toISOString(), reportCount: members.length, representative: rep };
+      return { factId: f.public_id, title: toSimplifiedZh(f.title), titleEn: f.title_en ?? null, firstReportAt: first.toISOString(), reportCount: members.length, representative: rep };
     })
     .sort((a, b) => Date.parse(b.firstReportAt) - Date.parse(a.firstReportAt));
 
@@ -180,11 +181,11 @@ export async function loadStoryDetail(storyId: number, now = new Date()): Promis
   const latestAt = latest.at;
   // Without a digest or a summary of its own, the story opens with its first development's representative report.
   const origin = developments[developments.length - 1]?.representative;
-  const excerpt = !text.digest && !text.summary && origin?.summary ? { text: origin.summary, sourceName: publicSourceName(origin.source_name) } : null;
+  const excerpt = !text.digest && !text.summary && origin?.summary ? { text: toSimplifiedZh(origin.summary), sourceName: publicSourceName(origin.source_name) } : null;
   const excerptEn = !text.digestEn && !text.summaryEn && origin?.summary_en ? { text: origin.summary_en, sourceName: publicSourceName(origin.source_name) } : null;
   return {
     publicId: s.public_id,
-    title: s.title,
+    title: toSimplifiedZh(s.title),
     titleEn: s.title_en ?? null,
     status: storyStatusFor(latestAt, now.getTime()),
     reportCount: reports.length,
@@ -198,7 +199,7 @@ export async function loadStoryDetail(storyId: number, now = new Date()): Promis
     summaryEn: text.summaryEn,
     excerpt,
     excerptEn,
-    latest: latest.title,
+    latest: toSimplifiedZh(latest.title),
     latestEn: latest.titleEn ?? null,
     latestReport: { id: latest.id },
     whyHot: {
@@ -212,7 +213,7 @@ export async function loadStoryDetail(storyId: number, now = new Date()): Promis
     officialReports: reports.filter((r) => r.role !== "mention" && r.first_party).slice(0, 12).map(reportView),
     timeline: reports.slice(0, 100).map(reportView),
     heat: heat.map((h): HeatPoint => ({ hour: h.hour.toISOString(), heat: Number(h.heat), participants: h.participants })),
-    related: related.map((r) => ({ publicId: r.public_id, title: r.title, titleEn: r.title_en ?? null, relation: r.relation })),
+    related: related.map((r) => ({ publicId: r.public_id, title: toSimplifiedZh(r.title), titleEn: r.title_en ?? null, relation: r.relation })),
     topics,
     mentions: await mentionsIn([text.digest ?? text.summary ?? excerpt?.text]),
   };
@@ -344,26 +345,26 @@ export async function v1Story(storyId: number) {
   const latestAt = latest.at;
   const neighbors = (await relatedStories(storyId, now)).map((r) => {
     const links = { aihot: storyUrl(r.public_id), api: v1StoryApiUrl(r.public_id) };
-    return { publicId: r.public_id, title: r.title, relation: r.relation, links };
+    return { publicId: r.public_id, title: toSimplifiedZh(r.title), relation: r.relation, links };
   });
   return {
     schemaVersion: 1 as const,
     story: {
       publicId: s.public_id,
-      title: s.title,
+      title: toSimplifiedZh(s.title),
       status: storyStatusFor(latestAt, now.getTime()) === "settled" ? ("settled" as const) : ("active" as const),
       sourceCount: new Set(reports.map((r) => r.source_id)).size,
       reportCount: reports.length,
       firstReportAt: firstReportAt.toISOString(),
       latestAt: latestAt.toISOString(),
-      latest: latest.title,
+      latest: toSimplifiedZh(latest.title),
       digest: text.digest,
       digestUpdatedAt: text.digestUpdatedAt?.toISOString() ?? null,
       links: { aihot: storyUrl(s.public_id) },
       reports: reports.slice(0, 50).map((r) => ({
         id: r.id,
-        title: r.title,
-        summary: r.summary,
+        title: toSimplifiedZh(r.title),
+        summary: toSimplifiedZhNullable(r.summary),
         source: { name: r.source_name, firstParty: r.first_party },
         publishedAt: r.at.toISOString(),
         links: { aihot: itemUrl(r.id), original: r.url },

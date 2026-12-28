@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-28T13:06",
+  "latestVersion": "2026-12-28T16:06",
   "releases": [
+    {
+      "date": "2026-12-28",
+      "time": "16:06",
+      "kind": "修复",
+      "title": "修复静态站筛选/侧栏/日报版面/JSON-LD、游戏拆页与价格串区、发售日历截断及繁体兜底，并优化排序与移动端",
+      "titleEn": "Fix static hub filtering, sidebar/daily-section/JSON-LD bugs, split hubs, USD bleed, release truncation, and Traditional Chinese fallback",
+      "body": [
+        "修复 9 项巡检问题：1) 静态站 /games/ 与 /releases/ 接入零请求原地筛选、搜索、分组计数与空态切换；2) 修复中英空格差异及双语后到条目导致的游戏实体拆页（如赛博朋克2077、极限竞速地平线5）；3) 游戏库与详情页按语言严格隔离价格分区（/zh/ 仅显示国区 CNY，/en/ 仅显示美区 USD，不再串区泄漏）；4) Steam 发售日历拆分为独立配额（即将发售 45 + 近期发售 25），避免近期发售被饿死；5) 按当日北京时间统一清理过期即将发售标记；6) 静态侧栏补齐发售日历/游戏库中文映射；7) 静态导出保留 application/ld+json 并在 /zh/ 页替换为中文结构化数据；8) 静态翻译限定仅作用于 <main> 外壳层侧栏并跳过锚点，修复 /zh/daily/「本期版面」被误改写为「游戏日报」；9) 引入 opencc-js 纯字形繁转简（t → cn），在写入侧与发布读取侧双重兜底（保留 originalTitle、原文页正文与证据引文原样）。",
+        "同步完成 6 项体验与性能优化：游戏库解耦入库保底与展示排序（限免/史低/热销/近期即将发售优先，无图无价老旧项沉底）并收紧无价卡片留白；发售日历过滤 Prologue/序章/Demo/Playtest/原声带/美术集/季票等低信号项并按有报道与官方前瞻优先排序；详情页价格轨迹少于 3 点或无波动时折叠为紧凑单行提示；站内相关动态按「标题命中 > 摘要命中 > 正文命中」排序；新增确定性色调首字母无图占位组件并收紧列表首屏预加载；手机端首页「只看未读」并入首日标题行右侧（避免按钮嵌套），并为 /games 与 /releases 启用移动端标题栏。"
+      ],
+      "bodyEn": [
+        "Fixes 9 audited issues: 1) Adds zero-request client-side filtering, search, group counts, and empty states to static /games/ and /releases/; 2) Unifies split game hubs across CJK/ASCII spacing differences and late bilingual entries (e.g. Cyberpunk 2077, Forza Horizon 5); 3) Strictly partitions game-hub pricing, deals, and price history by locale (/zh/ shows CN/CNY only, /en/ shows US/USD only); 4) Gives Steam upcoming (45) and recent (25) releases independent quotas so recent launches are no longer starved; 5) Clears stale coming-soon flags when releaseDate is already past today (Beijing time); 6) Adds Releases/Games translations to the static Chinese sidebar; 7) Preserves application/ld+json in static Pages exports and swaps in localized zh JSON-LD on /zh/ routes; 8) Scopes static sidebar rewriting outside <main> and skips hash links so daily report section indexes stay intact; 9) Adds deterministic opencc-js (t → cn) Traditional-to-Simplified fallback on write and public read paths while leaving originalTitle, /original bodies, and verbatim evidence quotes untouched.",
+        "Ships 6 UX and performance improvements: decouples the 400-game inclusion floor from display ranking (freebies, historical lows, top ranked, and dated upcoming first; unpriced older entries sunk) and tightens card footer spacing; filters low-signal release entries (Prologue, Demo, Playtest, OST, Artbook, DLC/Season Pass) and ranks covered/curated titles higher; collapses flat or sparse (<3 points) price charts into a compact one-line note; weights related site news by title > summary > body match; adds deterministic monogram cover placeholders and tightens eager image loading; moves the mobile home Unread-only toggle into the first day header row (sibling button, no nesting) and enables large mobile headers on /games and /releases."
+      ]
+    },
     {
       "date": "2026-12-28",
       "time": "13:06",

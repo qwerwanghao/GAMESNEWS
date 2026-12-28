@@ -2,7 +2,8 @@
 import { useMemo, useState } from "react";
 import { useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "react-router";
 import type { SiteLang } from "@gamesnews/contracts/locale";
-import type { GameHubSummary, GamesIndexResponse } from "../../contracts.ts";
+import type { GameHubRegionSummary, GameHubSummary, GamesIndexResponse } from "../../contracts.ts";
+import { sortGamesForDisplay } from "../../games.ts";
 import { siteCopy } from "@gamesnews/site";
 import { apiGet, cachedPage } from "@gamesnews/web/lib/api.server.ts";
 import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
@@ -14,7 +15,8 @@ import { IntentLink } from "@gamesnews/web/components/ui/IntentLink.tsx";
 import { PillTabs } from "@gamesnews/web/components/ui/Tabs.tsx";
 import { ContentImage } from "@gamesnews/web/components/ui/ContentImage.tsx";
 import { EmptyState } from "@gamesnews/web/components/ui/Page.tsx";
-import { IconCalendar, IconGamepad, IconSearch } from "@gamesnews/web/components/icons.tsx";
+import { IconCalendar, IconSearch } from "@gamesnews/web/components/icons.tsx";
+import { GameCoverPlaceholder } from "../GameCoverPlaceholder.tsx";
 import type { Screen } from "@gamesnews/web/components/shell/screens.ts";
 
 export const handle: Screen = { home: "me", name: "游戏库", nameEn: "Games" };
@@ -57,15 +59,55 @@ function formatPrice(cents: number, currency: string | null | undefined, lang: S
   }
 }
 
+function regionSummaryFor(game: GameHubSummary, lang: SiteLang): GameHubRegionSummary {
+  const region = game.regions?.[lang];
+  if (region) return region;
+  const expected = lang === "zh" ? "CNY" : "USD";
+  const matches = !game.currency || game.currency.toUpperCase() === expected;
+  return {
+    hasFreebie: matches && Boolean(game.hasFreebie),
+    hasSteamLow: matches && Boolean(game.hasSteamLow),
+    discountPercent: matches ? (game.discountPercent ?? null) : null,
+    finalPrice: matches ? (game.finalPrice ?? null) : null,
+    normalPrice: matches ? (game.normalPrice ?? null) : null,
+    currency: matches ? (game.currency ?? null) : null,
+  };
+}
+
+function gameFlagsFor(game: GameHubSummary, region: GameHubRegionSummary): string {
+  const flags: string[] = [];
+  if (region.hasFreebie || region.hasSteamLow) flags.push("deals");
+  if (game.inRankings) flags.push("rankings");
+  if (game.inPicks) flags.push("picks");
+  if (game.comingSoon) flags.push("releases");
+  return flags.join(",");
+}
+
+function gameSearchText(game: GameHubSummary): string {
+  return [game.title, game.titleEn, ...game.genres, ...game.genresEn, ...game.platforms]
+    .join(" ")
+    .toLowerCase();
+}
+
 function GameCard({ game, index }: { game: GameHubSummary; index: number }) {
   const lang = useLang();
+  const region = regionSummaryFor(game, lang);
   const mainTitle = lang === "en" ? (game.titleEn || game.title) : game.title;
   const subTitle = lang === "zh" && game.titleEn && game.titleEn !== game.title ? game.titleEn : null;
   const genres = lang === "en" ? game.genresEn : game.genres;
+  const metaLeft = genres.length ? genres.slice(0, 2).join(" · ") : (game.platforms.slice(0, 3).join(" / ") || (game.releaseDate ?? game.releaseWindow ?? ""));
+  const hasPrice = region.finalPrice !== null && region.finalPrice !== undefined;
+  const hasRight = hasPrice || Boolean(game.releaseDate || game.releaseWindow);
+  const hasFooter = Boolean(metaLeft || hasRight);
 
   return (
-    <li className="card overflow-hidden transition-colors hover:border-line-strong">
-      <IntentLink to={`/games/${encodeURIComponent(game.slug)}`} className="group flex h-full flex-col gap-3 p-3.5 sm:p-4">
+    <li
+      data-game-card=""
+      data-game-flags={gameFlagsFor(game, region)}
+      data-game-search={gameSearchText(game)}
+      className="card overflow-hidden transition-colors hover:border-line-strong"
+    >
+      <IntentLink to={`/games/${encodeURIComponent(game.slug)}`} className="group flex h-full flex-col gap-2.5 p-3.5 sm:p-4">
         <div className="flex items-start gap-3">
           {game.image ? (
             <ContentImage
@@ -73,15 +115,17 @@ function GameCard({ game, index }: { game: GameHubSummary; index: number }) {
               alt={mainTitle}
               linked={false}
               priority={index === 0}
-              eager={index > 0 && index < 6}
+              eager={index > 0 && index < 4}
               maxWidth={480}
               className="w-24 shrink-0 sm:w-28"
               sizes="112px"
             />
           ) : (
-            <div className="flex aspect-video w-24 shrink-0 items-center justify-center rounded-control border border-line-soft bg-bg-sunk text-ink-4 sm:w-28">
-              <IconGamepad size={20} />
-            </div>
+            <GameCoverPlaceholder
+              title={game.titleEn || mainTitle}
+              label={game.platforms[0] ?? game.releaseWindow ?? null}
+              className="w-24 sm:w-28"
+            />
           )}
           <div className="min-w-0 flex-1">
             <h2 className="line-clamp-2 break-words text-[15px] font-semibold leading-snug text-ink group-hover:text-accent group-hover:underline">
@@ -89,12 +133,12 @@ function GameCard({ game, index }: { game: GameHubSummary; index: number }) {
             </h2>
             {subTitle && <p className="mt-0.5 truncate text-[11.5px] text-ink-4">{subTitle}</p>}
             <div className="mt-1.5 flex flex-wrap gap-1 text-[11px]">
-              {game.hasFreebie && (
+              {region.hasFreebie && (
                 <span className="rounded-full bg-accent px-2 py-0.5 font-semibold text-accent-contrast">
                   {t(lang, "Free", "免费")}
                 </span>
               )}
-              {game.hasSteamLow && (
+              {region.hasSteamLow && (
                 <span className="rounded-full bg-hot/10 px-2 py-0.5 font-semibold text-hot">
                   {t(lang, "Hist. Low", "史低")}
                 </span>
@@ -118,23 +162,23 @@ function GameCard({ game, index }: { game: GameHubSummary; index: number }) {
           </div>
         </div>
 
-        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2.5 text-[12px] text-ink-4">
-          <span className="truncate">
-            {genres.length ? genres.slice(0, 2).join(" · ") : (game.platforms.slice(0, 3).join(" / ") || (game.releaseDate ?? game.releaseWindow ?? ""))}
-          </span>
-          {game.finalPrice !== null && game.finalPrice !== undefined ? (
-            <span className="flex shrink-0 items-baseline gap-1.5">
-              {game.discountPercent ? (
-                <span className="num rounded-mark bg-accent px-1.5 py-0.5 text-[10.5px] font-bold leading-none text-accent-contrast">
-                  -{game.discountPercent}%
-                </span>
-              ) : null}
-              <span className="num font-semibold text-ink">{formatPrice(game.finalPrice, game.currency, lang)}</span>
-            </span>
-          ) : (game.releaseDate || game.releaseWindow) ? (
-            <span className="num shrink-0">{game.releaseDate ?? game.releaseWindow}</span>
-          ) : null}
-        </div>
+        {hasFooter && (
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2 text-[12px] text-ink-4">
+            <span className="truncate">{metaLeft}</span>
+            {hasPrice ? (
+              <span className="flex shrink-0 items-baseline gap-1.5">
+                {region.discountPercent ? (
+                  <span className="num rounded-mark bg-accent px-1.5 py-0.5 text-[10.5px] font-bold leading-none text-accent-contrast">
+                    -{region.discountPercent}%
+                  </span>
+                ) : null}
+                <span className="num font-semibold text-ink">{formatPrice(region.finalPrice!, region.currency, lang)}</span>
+              </span>
+            ) : (game.releaseDate || game.releaseWindow) ? (
+              <span className="num shrink-0">{game.releaseDate ?? game.releaseWindow}</span>
+            ) : null}
+          </div>
+        )}
       </IntentLink>
     </li>
   );
@@ -147,30 +191,40 @@ export default function GamesPage() {
   const [query, setQuery] = useState("");
   useDocumentTitle(titled(pageTitle(lang), lang));
 
-  const counts = useMemo(() => ({
-    all: data.games.length,
-    deals: data.games.filter((g) => g.hasFreebie || g.hasSteamLow).length,
-    rankings: data.games.filter((g) => g.inRankings).length,
-    picks: data.games.filter((g) => g.inPicks).length,
-    releases: data.games.filter((g) => g.comingSoon).length,
-  }), [data.games]);
+  const sortedGames = useMemo(() => sortGamesForDisplay(data.games, lang), [data.games, lang]);
+
+  const counts = useMemo(() => {
+    let deals = 0;
+    let rankings = 0;
+    let picks = 0;
+    let releases = 0;
+    for (const g of sortedGames) {
+      const r = regionSummaryFor(g, lang);
+      if (r.hasFreebie || r.hasSteamLow) deals++;
+      if (g.inRankings) rankings++;
+      if (g.inPicks) picks++;
+      if (g.comingSoon) releases++;
+    }
+    return { all: sortedGames.length, deals, rankings, picks, releases };
+  }, [sortedGames, lang]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return data.games.filter((game) => {
-      if (filter === "deals" && !game.hasFreebie && !game.hasSteamLow) return false;
+    return sortedGames.filter((game) => {
+      const r = regionSummaryFor(game, lang);
+      if (filter === "deals" && !r.hasFreebie && !r.hasSteamLow) return false;
       if (filter === "rankings" && !game.inRankings) return false;
       if (filter === "picks" && !game.inPicks) return false;
       if (filter === "releases" && !game.comingSoon) return false;
       if (!q) return true;
-      return [game.title, game.titleEn, ...game.genres, ...game.genresEn, ...game.platforms]
-        .some((text) => text.toLowerCase().includes(q));
+      return gameSearchText(game).includes(q);
     });
-  }, [data.games, filter, query]);
+  }, [sortedGames, filter, query, lang]);
 
   return (
-    <div className="pb-12">
+    <div data-games-hub="" className="pb-12">
       <PhoneBar
+        large
         back={{ to: "/more", label: t(lang, "More", "我的") }}
         title={t(lang, "Games", "游戏库")}
         sub={t(lang, `${data.total} unified game hubs`, `共聚合 ${data.total} 款游戏详情页`)}
@@ -200,25 +254,28 @@ export default function GamesPage() {
       </div>
 
       <div className="mt-3 flex flex-col gap-3 lg:mt-4 lg:flex-row lg:items-center lg:justify-between">
-        <PillTabs
-          layoutId="games-filter"
-          size="sm"
-          wrap
-          label={t(lang, "Game hub filters", "游戏库筛选")}
-          active={filter}
-          onSelect={(key) => setFilter(key as GameFilter)}
-          items={[
-            { key: "all", label: t(lang, `All (${counts.all})`, `全部 (${counts.all})`) },
-            { key: "deals", label: t(lang, `Free & Lows (${counts.deals})`, `喜加一·史低 (${counts.deals})`) },
-            { key: "rankings", label: t(lang, `Top Ranked (${counts.rankings})`, `热销上榜 (${counts.rankings})`) },
-            { key: "picks", label: t(lang, `Picks (${counts.picks})`, `编辑推荐 (${counts.picks})`) },
-            { key: "releases", label: t(lang, `Upcoming (${counts.releases})`, `即将发售 (${counts.releases})`) },
-          ]}
-        />
+        <div data-games-filters="">
+          <PillTabs
+            layoutId="games-filter"
+            size="sm"
+            wrap
+            label={t(lang, "Game hub filters", "游戏库筛选")}
+            active={filter}
+            onSelect={(key) => setFilter(key as GameFilter)}
+            items={[
+              { key: "all", label: t(lang, `All (${counts.all})`, `全部 (${counts.all})`) },
+              { key: "deals", label: t(lang, `Free & Lows (${counts.deals})`, `喜加一·史低 (${counts.deals})`) },
+              { key: "rankings", label: t(lang, `Top Ranked (${counts.rankings})`, `热销上榜 (${counts.rankings})`) },
+              { key: "picks", label: t(lang, `Picks (${counts.picks})`, `编辑推荐 (${counts.picks})`) },
+              { key: "releases", label: t(lang, `Upcoming (${counts.releases})`, `即将发售 (${counts.releases})`) },
+            ]}
+          />
+        </div>
         <label className="relative block w-full lg:w-72">
           <IconSearch size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-4" />
           <input
             type="search"
+            data-games-search=""
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t(lang, "Filter titles, genres, platforms…", "搜索游戏名、类型或平台…")}
@@ -227,19 +284,20 @@ export default function GamesPage() {
         </label>
       </div>
 
-      {filtered.length === 0 ? (
-        <div className="card mt-5">
-          <EmptyState title={t(lang, "No matching games", "没有匹配的游戏")}>
-            {t(lang, "Try a different keyword or switch the filter tab back to All.", "请尝试更换搜索词或切换回“全部”筛选。")}
-          </EmptyState>
-        </div>
-      ) : (
-        <ul className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:gap-4">
-          {filtered.map((game, index) => (
-            <GameCard key={game.slug} game={game} index={index} />
-          ))}
-        </ul>
-      )}
+      <div data-games-empty="" hidden={filtered.length > 0} className="card mt-5">
+        <EmptyState title={t(lang, "No matching games", "没有匹配的游戏")}>
+          {t(lang, "Try a different keyword or switch the filter tab back to All.", "请尝试更换搜索词或切换回“全部”筛选。")}
+        </EmptyState>
+      </div>
+      <ul
+        data-games-list=""
+        hidden={filtered.length === 0}
+        className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:gap-4"
+      >
+        {filtered.map((game, index) => (
+          <GameCard key={game.slug} game={game} index={index} />
+        ))}
+      </ul>
     </div>
   );
 }
