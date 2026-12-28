@@ -626,7 +626,7 @@ test("navigation highlights, chip switching, sidebar order, and mobile back targ
     const desktop = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await visit(desktop, web.origin + "/picks");
     const contentHrefs = await desktop.locator('aside nav[aria-label="Primary navigation"] > div').first().locator("a").evaluateAll((els) => els.map((el) => el.getAttribute("href")));
-    assert.deepEqual(contentHrefs, ["/", "/all", "/hot", "/daily", "/rankings", "/picks", "/freebies", "/topics", "/starred"]);
+    assert.deepEqual(contentHrefs, ["/", "/all", "/hot", "/daily", "/releases", "/games", "/rankings", "/picks", "/freebies", "/topics", "/starred"]);
     await expect(desktop.locator('aside nav[aria-label="Primary navigation"] a[href="/picks"]')).toHaveAttribute("aria-current", "page");
     await expect(desktop.locator('aside nav[aria-label="Primary navigation"] a[href="/rankings"]')).toBeVisible();
     await expect(desktop.getByRole("heading", { name: tgaPick.title })).toBeVisible();

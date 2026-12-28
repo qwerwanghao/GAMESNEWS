@@ -237,13 +237,16 @@ function YearHeading({ year, count }: { year: number; count: number }) {
 function NomineeTile({ name, zh, slug, image, eager = true }: { name: string; zh?: string; slug?: string; image?: PickYearView["nominees"][number]["image"]; eager?: boolean }) {
   const lang = useLang();
   const { main, original } = gameName(zh, name, lang);
+  const label = (
+    <>
+      <p className={`mt-1.5 line-clamp-2 break-words text-[13px] font-medium leading-snug text-ink-2${slug ? " group-hover:text-accent group-hover:underline" : ""}`}>{main}</p>
+      {original && <p className="mt-0.5 truncate text-[11.5px] font-normal leading-snug text-ink-4">{original}</p>}
+    </>
+  );
   return (
     <li className="min-w-0">
-      <IntentLink to={gameHubHref(slug, main)} className="group block">
-        <ContentImage image={image} alt={main} linked={false} eager={eager} maxWidth={720} className="w-full" sizes="(min-width: 1536px) 320px, (min-width: 1280px) 240px, (min-width: 641px) 18vw, 31vw" />
-        <p className="mt-1.5 line-clamp-2 break-words text-[13px] font-medium leading-snug text-ink-2 group-hover:text-accent group-hover:underline">{main}</p>
-        {original && <p className="mt-0.5 truncate text-[11.5px] font-normal leading-snug text-ink-4">{original}</p>}
-      </IntentLink>
+      <ContentImage image={image} alt={main} eager={eager} maxWidth={720} className="w-full" sizes="(min-width: 1536px) 320px, (min-width: 1280px) 240px, (min-width: 641px) 18vw, 31vw" />
+      {slug ? <IntentLink to={gameHubHref(slug, main)} className="group block">{label}</IntentLink> : label}
       <NewsLink query={main} className="mt-1 text-[11.5px]" />
     </li>
   );
@@ -268,9 +271,11 @@ function YearSection({ year }: { year: PickYearView }) {
           <div className="min-w-0 flex-1 self-center">
             <p className="text-[11px] font-semibold tracking-[0.18em] text-accent">{t(lang, "GAME OF THE YEAR", "年度游戏")}</p>
             <h3 className="mt-1 break-words text-[17px] font-bold leading-snug text-ink lg:text-[22px]">
-              <IntentLink to={gameHubHref(year.slug, main)} className="hover:text-accent hover:underline">
-                {main}
-              </IntentLink>
+              {year.slug ? (
+                <IntentLink to={gameHubHref(year.slug, main)} className="hover:text-accent hover:underline">
+                  {main}
+                </IntentLink>
+              ) : main}
               {original && <span className="mt-0.5 block text-[12.5px] font-medium text-ink-4">{original}</span>}
             </h3>
             {year.sourceUrl && (
@@ -326,9 +331,11 @@ function PickCard({ item, index }: { item: PickItemView; index: number }) {
           <div className="flex items-baseline gap-2">
             <span className={`num shrink-0 text-[13px] font-black tabular-nums ${top ? "text-accent" : "text-ink-4"}`}>{item.rank}</span>
             <h3 className="min-w-0 break-words text-[15.5px] font-semibold leading-snug text-ink lg:text-[16.5px]">
-              <IntentLink to={gameHubHref(item.slug, main)} className="hover:text-accent hover:underline">
-                {main}
-              </IntentLink>
+              {item.slug ? (
+                <IntentLink to={gameHubHref(item.slug, main)} className="hover:text-accent hover:underline">
+                  {main}
+                </IntentLink>
+              ) : main}
               {original && <span className="mt-0.5 block truncate text-[12px] font-normal text-ink-4">{original}</span>}
             </h3>
           </div>

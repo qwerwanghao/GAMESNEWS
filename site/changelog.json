@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-28T10:55",
+  "latestVersion": "2026-12-28T13:06",
   "releases": [
+    {
+      "date": "2026-12-28",
+      "time": "13:06",
+      "kind": "新增",
+      "title": "上线游戏详情聚合页、发售日历与 SEO/统计后台闭环",
+      "titleEn": "Add Game Detail Hub, Release Calendar, and SEO/analytics admin panel",
+      "body": [
+        "新增游戏库（/games）、游戏详情聚合页（/games/:slug）与发售日历（/releases），打通 Steam 即将/近期发售、已核实跨平台前瞻、喜加一、史低与价格轨迹、榜单、编辑推荐、站内报道和相关游戏；桌面侧栏与手机“我的”工具栏已接入入口，榜单、精选和喜加一卡片直达对应游戏页（手机底栏保持 5 个入口）。",
+        "新增 Google Search Console 站长验证（GOOGLE_SITE_VERIFICATION）、Cloudflare Web Analytics 免 Cookie 统计脚本注入（CF_WEB_ANALYTICS_TOKEN，严格校验 32 位十六进制，仅公开页生效，动态站与 Pages 中英文静态页共用）及管理后台 SEO 与统计页（/admin/seo），支持查看验证/统计/Sitemap 分区并手动触发 IndexNow 与百度推送。"
+      ],
+      "bodyEn": [
+        "Adds the Game Library (/games), Game Detail Hub (/games/:slug), and Release Calendar (/releases), unifying Steam upcoming/recent releases, verified TBA multi-platform titles, freebies, historical lows and price history, genre rankings, editorial picks, related site coverage, and similar games. Desktop sidebar and mobile Me tools now link to both pages, and ranking/pick/freebie cards open the corresponding game hub while keeping the mobile bottom bar at 5 tabs.",
+        "Adds Google Search Console verification (GOOGLE_SITE_VERIFICATION), cookie-free Cloudflare Web Analytics beacon injection (CF_WEB_ANALYTICS_TOKEN, strictly validated as 32 hex characters, public reader pages only across dynamic SSR and EN/ZH static Pages), and the admin SEO & Analytics overview (/admin/seo) with section-level sitemap counts and manual IndexNow / Baidu Push triggers."
+      ]
+    },
     {
       "date": "2026-12-28",
       "time": "10:55",

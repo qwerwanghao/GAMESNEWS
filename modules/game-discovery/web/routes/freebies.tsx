@@ -231,6 +231,9 @@ function LowRow({ deal, index }: { deal: SteamHistoricalLowDeal; index: number }
         <p>{t(lang, "ITAD low", "ITAD 记录史低")} <span className="num font-semibold text-ink">{price(deal.lowPrice, deal.currency, lang)}</span></p>
         <p>{t(lang, "Low on", "低价发生")} <time dateTime={deal.lowAt}>{beijingDate(deal.lowAt)}</time></p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 lg:justify-end">
+          <a href={deal.url} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 text-ink-3 hover:text-accent hover:underline">
+            Steam <IconExternal size={12} />
+          </a>
           <a href={deal.itadUrl} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 text-accent hover:underline">
             {t(lang, "ITAD page", "ITAD 原始页面")} <IconExternal size={12} />
           </a>
@@ -288,7 +291,10 @@ function SteamRow({ game }: { game: SteamPriceWatch }) {
           <p>{t(lang, "Tracked low", "本站跟踪最低")} <span className="num">{price(game.trackedLow, game.currency, lang)}</span></p>
           <p>{beijingDay(game.trackedLowAt, lang)}{newLow ? t(lang, " · New tracked low", " · 跟踪期新低") : ""}</p>
         </div>
-        <div className="flex flex-wrap items-center lg:justify-end">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 lg:justify-end">
+          <a href={game.url} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 text-ink-3 hover:text-accent hover:underline">
+            Steam <IconExternal size={12} />
+          </a>
           <Link to={gameNewsHref(game.title)} className="inline-flex items-center gap-1 text-ink-3 hover:text-accent hover:underline">
             <IconSearch size={11} />
             {t(lang, "Site news", "站内动态")}
