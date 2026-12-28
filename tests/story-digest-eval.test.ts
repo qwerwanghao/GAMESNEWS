@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import { REPO_ROOT } from "@gamesnews/backend/config";
 import { closeDb, sql } from "@gamesnews/backend/db";
 import { composeStoryDigest } from "@gamesnews/backend/events/digest";
+import { digestInputsHash, digestReports } from "@gamesnews/backend/publication/story-evidence";
 import { parseDigestEvalJsonl } from "../scripts/eval-story-digests-core.ts";
 
 const exec = promisify(execFile);
@@ -202,4 +203,41 @@ test("an unchanged rejected digest is not bought again, new evidence and a trans
   assert.equal(provider.hits(), 3);
   const rows = await sql`SELECT subject,status,attempts FROM receipts WHERE purpose='story_digest' AND subject LIKE ${"story:" + g.id + "@%"} ORDER BY id`;
   assert.deepEqual(rows.map(r => [r.subject,r.status,r.attempts]), [[`story:${g.id}@2`,"failed",1],[`story:${g.id}@3`,"completed",2]]);
+});
+
+test("H2 audit samples public evidence, excludes stale digests and scores only reviewed labels", async (t) => {
+  const dir = scratch();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const src = await source("audit", "T1");
+  const g = await story("星海公布发售日");
+  const first = await report(src, g, { suffix: "h2-first", title: "星海公布发售日", hours: 12 });
+  await report(src, g, { suffix: "h2-second", title: "星海确认发售日", hours: 10 });
+  await report(src, g, { suffix: "h2-hidden", title: "PRIVATE_SAMPLE", hours: 8, visibility: "withdrawn" });
+  const hash = digestInputsHash(await digestReports(sql, [g.id]));
+  const [receipt] = await sql`INSERT INTO receipts (logical_key, service, purpose, status)
+    VALUES (${key}, 'llm', 'harness_digest', 'completed') RETURNING id`;
+  await sql`UPDATE stories SET version = 1, digest = '星海公布发售日' WHERE id = ${g.id}`;
+  await sql`INSERT INTO story_digests (story_id, version, digest, inputs_hash, receipt_id)
+    VALUES (${g.id}, 1, '星海公布发售日', ${hash}, ${receipt!.id})`;
+  const runAudit = async (...args: string[]) => {
+    const { stdout } = await exec(process.execPath, ["scripts/eval-harness-h2.ts", ...args], { cwd: REPO_ROOT });
+    assert.doesNotMatch(stdout, /PRIVATE_SAMPLE/);
+    return JSON.parse(stdout);
+  };
+  const snapshot = await runAudit();
+  const digest = snapshot.digests.find((d: { evidence: { caseId: string } }) => d.evidence.caseId === g.publicId);
+  assert.equal(digest.evidence.reports.length, 2);
+  assert.ok(digest.errors.length > 0, "missing English copy is caught");
+  const pair = snapshot.pairs.find((p: { a: string }) => p.a === first);
+  assert.equal(pair.grouped, true);
+  pair.sameStory = false;
+  digest.supported = true;
+  const file = path.join(dir, "review.json");
+  writeFileSync(file, JSON.stringify(snapshot));
+  const metrics = await runAudit("--score", file);
+  assert.equal(metrics.grouping.fp, 1);
+  assert.equal(metrics.labeledPairs, 1);
+  assert.equal(metrics.supported, 1);
+  await sql`UPDATE publications SET summary = '修订' WHERE article_id = ${first}`;
+  assert.equal((await runAudit()).digests.some((d: { evidence: { caseId: string } }) => d.evidence.caseId === g.publicId), false);
 });

@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-28T00:14",
+  "latestVersion": "2026-12-28T10:55",
   "releases": [
+    {
+      "date": "2026-12-28",
+      "time": "10:55",
+      "kind": "修复",
+      "title": "修复事件补处理阻塞，增强静态站发布稳定性",
+      "titleEn": "Unblock editorial catch-up and improve snapshot publishing reliability",
+      "body": [
+        "模型明确拒绝某条内容时保留独立事件或模板，继续处理后续归组、综述和报告。仅有标题的稿件等材料补齐后再进入分析，不再计入可处理积压。",
+        "详情页、外置媒体及 Git 传输遇到短暂故障时可重试一次。新增实际归组与双语综述的只读抽查工具。"
+      ],
+      "bodyEn": [
+        "Content moderation refusals leave standalone events or template text in place and allow other pending work to proceed. Title-only articles wait for supporting material before joining the analysis backlog.",
+        "Snapshot detail pages, media transfers and Git operations can retry once after transient failures. A read-only review tool samples grouping decisions and bilingual digests."
+      ]
+    },
     {
       "date": "2026-12-28",
       "time": "00:14",

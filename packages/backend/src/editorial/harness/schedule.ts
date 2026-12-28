@@ -14,6 +14,7 @@ import { evaluateOffPeakGate, evaluatePeakWindow, type PeakDayKind, type PeakWin
 import { normalizeReceiptIds } from "./commit.ts";
 import {
   defaultCheckpointPath,
+  hasHarnessMaterial,
   HarnessLockLostError,
   HarnessRunLockedError,
   NORMAL_STOP_REASONS,
@@ -398,6 +399,7 @@ export async function countEligibleHarnessBacklog(nowMs = Date.now(), discovered
     FROM articles a JOIN sources s ON s.id = a.source_id
     WHERE s.participation_mode = 'editorial'
       AND a.processing_state = 'new'
+      AND ${hasHarnessMaterial()}
       AND (${cutoff}::timestamptz IS NULL OR a.created_at >= ${cutoff}::timestamptz)
       AND (${before}::timestamptz IS NULL OR a.discovered_at <= ${before}::timestamptz)
       AND (a.processing_retry_at IS NULL OR a.processing_retry_at <= ${new Date(nowMs)})

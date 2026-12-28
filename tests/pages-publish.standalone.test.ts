@@ -15,7 +15,7 @@ const published = "https://example.invalid/gamesnews/";
 const proxy = (id: string, exp = "2000000000", mode = "card") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=${exp}&sig=${exp}`;
 const documentHtml = (body = "") => `<html><head><meta charset="utf-8"><title>GAMESNEWS</title><meta name="description" content="默认描述"><meta property="og:title" content="默认OG"><meta property="og:description" content="默认OG描述"><meta name="twitter:title" content="默认TW"><meta name="twitter:description" content="默认TW描述"><link rel="canonical" href="http://127.0.0.1:3000/"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div><div data-feed-page="" class="pb-6">${body}<div data-feed-list="" class="transition-opacity"></div></div></div></main></body></html>`;
 
-async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; statusByPath?: Record<string, number>; redirects?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; firstParty?: unknown[]; feeds?: Record<string, string>; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; fileLimit?: number; mediaBudget?: number; mediaBase?: string; padding?: number } = {}) {
+async function exportFixture(options: { home?: string; htmlByPath?: Record<string, string>; statusByPath?: Record<string, number | number[]>; redirects?: Record<string, string>; ogPages?: string[]; reportPage?: string; pool?: unknown[]; firstParty?: unknown[]; feeds?: Record<string, string>; timeline?: unknown; stats?: unknown; group?: unknown; report?: unknown; json?: Record<string, unknown>; fail?: string[]; expired?: string[]; unending?: string; budget?: number; fileLimit?: number; mediaBudget?: number; mediaBase?: string; padding?: number } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "gamesnews-pages-media-"));
   const output = path.join(directory, "snapshot");
   const requested: string[] = [];
@@ -76,7 +76,8 @@ async function exportFixture(options: { home?: string; htmlByPath?: Record<strin
         response.writeHead(301, { location: redirectLocation }).end();
         return;
       }
-      const forcedStatus = options.statusByPath?.[url.pathname + url.search] ?? options.statusByPath?.[url.pathname];
+      const statuses = options.statusByPath?.[url.pathname + url.search] ?? options.statusByPath?.[url.pathname];
+      const forcedStatus = Array.isArray(statuses) ? statuses.shift() : statuses;
       if (forcedStatus !== undefined) {
         response.writeHead(forcedStatus, { "content-type": "text/plain" }).end(`HTTP ${forcedStatus}`);
         return;
@@ -755,6 +756,17 @@ args=("${"$"}@")
 for i in "${"$"}{!args[@]}"; do
   if [[ ${"$"}{args[${"$"}i]} == ssh://git@github.com/* ]]; then args[${"$"}i]="__REMOTE__"; fi
 done
+if [[ $1 == clone && ! -e "$HOME/clone-attempt" ]]; then
+  touch "$HOME/clone-attempt"
+  echo 'ssh: Could not resolve hostname ssh.github.com: Temporary failure in name resolution' >&2
+  exit 128
+fi
+if [[ $3 == push && ! -e "$HOME/push-attempt" ]]; then
+  touch "$HOME/push-attempt"
+  if [[ $PUSH_FIXTURE != interrupted ]]; then "__REALGIT__" "${"$"}{args[@]}" || exit 1; fi
+  echo 'send-pack: unexpected disconnect while reading sideband packet' >&2
+  exit 128
+fi
 exec "__REALGIT__" "${"$"}{args[@]}"
 GIT
 sed -i "s|__REMOTE__|file://$fixture/remote.git|; s|__REALGIT__|$realgit|" "$fixture/bin/git"
@@ -807,6 +819,10 @@ printf '%s\n' "$old_head" > "$state/pages-expected-head"
 
 for version in first second; do
   printf '%s README from source\n' "$version" > "$fixture/project/deploy/pages/output-README.md"
+  if [[ $version == second ]]; then
+    export PUSH_FIXTURE=interrupted
+    rm "$HOME/push-attempt"
+  fi
   bash "$fixture/project/deploy/pages/publish.sh"
   rm -rf "$fixture/verify"
   git clone -q "$fixture/remote.git" "$fixture/verify"
@@ -1433,7 +1449,7 @@ test("Pages skips 404 and follows 3xx in-site detail merges while aborting on 5x
   const okFixture = await exportFixture({
     home: '<a href="/items/gone">已下架</a><a href="/story/old-story">旧事件</a>',
     htmlByPath: { "/story/new-story": "<h1>合并后事件</h1>" },
-    statusByPath: { "/items/gone": 404 },
+    statusByPath: { "/items/gone": 404, "/story/new-story": [503], "/story/new-story?lang=zh": [503] },
     redirects: { "/story/old-story": "/story/new-story" },
   });
   try {
@@ -2454,10 +2470,13 @@ test("pages-media-sync uploads via HEAD 404 -> PUT 200, skips via manifest/HEAD 
   const requests: Array<{ method: string; path: string }> = [];
   let failPutKey: string | null = null;
   let forceHeadStatus: number | null = null;
+  let dropHead = false;
+  let dropPutReply = false;
   const server = createServer((req, res) => {
     const reqPath = req.url ?? "/";
     requests.push({ method: req.method ?? "", path: reqPath });
     if (req.method === "HEAD") {
+      if (dropHead) { dropHead = false; req.socket.destroy(); return; }
       if (forceHeadStatus !== null) { res.writeHead(forceHeadStatus).end(); return; }
       res.writeHead(stored.has(reqPath) ? 200 : 404).end();
       return;
@@ -2473,6 +2492,7 @@ test("pages-media-sync uploads via HEAD 404 -> PUT 200, skips via manifest/HEAD 
           cacheControl: String(req.headers["cache-control"] ?? ""),
           auth: String(req.headers.authorization ?? ""),
         });
+        if (dropPutReply) { dropPutReply = false; req.socket.destroy(); return; }
         res.writeHead(200).end();
       });
       return;
@@ -2539,6 +2559,17 @@ test("pages-media-sync uploads via HEAD 404 -> PUT 200, skips via manifest/HEAD 
     assert.deepEqual(requests.map((r) => r.method), ["HEAD", "HEAD"]);
     assert.match(third.stdout, /"skippedRemote":2/);
 
+    for (const name of ["drop-head.png", "lost-put-reply.png"]) {
+      await writeFile(path.join(mediaDir, name), pngA);
+      dropHead = name === "drop-head.png";
+      dropPutReply = !dropHead;
+      requests.length = 0;
+      const retried = await runSync();
+      assert.equal(retried.status, 0, retried.stderr);
+      assert.equal(requests.filter((r) => r.method === "PUT").length, 1, "recheck existence before resending an ambiguous PUT");
+      assert.equal(requests.filter((r) => r.method === "HEAD").length, 2);
+    }
+
     // PUT 500 exits non-zero (fail-closed).
     await writeFile(path.join(mediaDir, "cccc.png"), Buffer.concat([pngA, Buffer.from([2])]));
     failPutKey = "cccc.png";
@@ -2548,10 +2579,12 @@ test("pages-media-sync uploads via HEAD 404 -> PUT 200, skips via manifest/HEAD 
 
     // HEAD 403 exits non-zero (fail-closed).
     failPutKey = null;
+    requests.length = 0;
     forceHeadStatus = 403;
     const failedHead = await runSync();
     assert.notEqual(failedHead.status, 0);
     assert.match(failedHead.stderr, /HTTP 403/);
+    assert.equal(requests.length, 1);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });

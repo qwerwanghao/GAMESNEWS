@@ -1,6 +1,8 @@
 # 事件综述提示词评测
 
-事件页的综述由 `industry/prompts/story-digest.md` 生成。改这份提示词之前，先在同一批事件上把现有提示词和候选提示词并排跑一遍，人工比较，不凭页面印象判断。
+当前 Harness 的多报道综述使用 `industry/prompts/harness-digest.md`。抽查线上结果、留存样本和统计审阅结果见[归组与综述抽查](grouping.md#抽查-harness-的实际归组与双语综述)。
+
+以下流程适用于旧 model 引擎。该引擎的事件页综述由 `industry/prompts/story-digest.md` 生成。改这份提示词之前，先在同一批事件上把现有提示词和候选提示词并排跑一遍，人工比较，不凭页面印象判断。
 
 ## 1. 准备案例
 

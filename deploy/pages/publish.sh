@@ -159,13 +159,36 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY G
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_SSH_COMMAND GIT_TERMINAL_PROMPT=0
 remote="ssh://git@github.com/$GAMESNEWS_PAGES_REPO.git"
 checkout="$scratch/checkout"
-git clone --quiet --template= --filter=blob:none --no-checkout --single-branch --branch main "$remote" "$checkout"
+# Retry one interrupted transport, never an authentication, policy or lease rejection.
+pages_git_transfer() {
+  local phase=$1 log="$scratch/git-transfer.log" current
+  shift
+  if LC_ALL=C git "$@" 2>"$log"; then
+    cat "$log" >&2
+    return 0
+  fi
+  cat "$log" >&2
+  grep -Eqi 'Temporary failure in name resolution|early EOF|unexpected disconnect|remote end hung up|connection (closed|reset|timed out)|broken pipe' "$log" || return 1
+  printf 'Pages %s transport interrupted, checking before one retry.\n' "$phase" >&2
+  sleep 2
+  if [[ $phase == push ]]; then
+    # The remote may have committed before SSH lost the reply. Never change the original lease.
+    current=$(git -C "$checkout" ls-remote --exit-code origin refs/heads/main) || return 1
+    current=${current%%[[:space:]]*}
+    if [[ $current == "$next" ]]; then return 0; fi
+    [[ $current == "$old_head" ]] || { echo 'Pages head changed, refusing to retry push.' >&2; return 1; }
+  elif [[ $phase == clone && -d "$checkout" ]]; then
+    rm -rf -- "$scratch/checkout"
+  fi
+  git "$@"
+}
+pages_git_transfer clone clone --quiet --template= --filter=blob:none --no-checkout --single-branch --branch main "$remote" "$checkout"
 old_head=$(git -C "$checkout" rev-parse HEAD)
 if [[ -n "$expected_head" && "$old_head" != "$expected_head" ]]; then
   printf 'Pages head mismatch: expected %s, read %s. No snapshot was pushed.\n' "$expected_head" "$old_head" >&2
   exit 1
 fi
-git -C "$checkout" checkout --quiet HEAD
+pages_git_transfer checkout -C "$checkout" checkout --quiet HEAD
 old_tree=$(git -C "$checkout" rev-parse 'HEAD^{tree}')
 old_kib=$(du -sk --exclude=.git "$checkout" | awk '{print $1}')
 require_space "$scratch" "$((site_limit + old_kib + 128 * mib))" before-export
@@ -287,5 +310,5 @@ if (( repo_kib >= 3 * 1024 * mib )); then
   printf '%s\n' "Warning: published repository is $((repo_kib / mib)) MiB, at or above the 3 GiB warning line." >&2
 fi
 
-git -C "$checkout" push --quiet --no-thin --force-with-lease=refs/heads/main:"$old_head" origin HEAD:refs/heads/main
+pages_git_transfer push -C "$checkout" push --quiet --no-thin --force-with-lease=refs/heads/main:"$old_head" origin HEAD:refs/heads/main
 printf '%s\n' "$next" > "$state_dir/last-published-sha"

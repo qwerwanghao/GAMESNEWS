@@ -18,7 +18,7 @@ import {
   type ChatTurnOptions,
   type ChatTurnResult,
 } from "../../providers/llm.ts";
-import { failureKind, ProviderRejectedError } from "../../providers/receipts.ts";
+import { failureKind, isContentFilter, ProviderRejectedError } from "../../providers/receipts.ts";
 import { usesHarnessPipeline } from "../engine.ts";
 import { modelFor } from "../models.ts";
 import { DEFAULT_PEAK_SAFETY_MARGIN_MS, evaluateOffPeakGate, evaluatePeakWindow } from "./calendar.ts";
@@ -52,6 +52,7 @@ export type HarnessH2DeferReason =
   | "circuit_open"
   | "auth_failed"
   | "quota_exhausted"
+  | "content_filtered"
   | "outage"
   | "unknown_receipt"
   | "unusable_output"
@@ -200,6 +201,10 @@ export async function runHarnessH2Session<T>(params: HarnessH2SessionParams<T>):
         return { ok: false, reason: "circuit_open", receiptIds: normalizeReceiptIds(receiptIds), message: msg };
       }
       if (error instanceof ProviderRejectedError) {
+        // Saved moderation refusals are replayed for identical input. Settle only this item.
+        if (isContentFilter(error)) {
+          return { ok: false, reason: "content_filtered", receiptIds: normalizeReceiptIds(receiptIds), message: msg };
+        }
         if (error.status === 401 || error.status === 403) {
           await tripHarnessStopLoss({ reason: "auth_failed", message: msg, runId: null, slot: params.purpose, at: new Date(nowFn()).toISOString(), receiptIds });
           return { ok: false, reason: "auth_failed", receiptIds: normalizeReceiptIds(receiptIds), message: msg };

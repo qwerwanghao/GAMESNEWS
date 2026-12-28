@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { fetchPagesTransfer, retryPagesTransfer } from "./pages-retry.ts";
 
 export interface PagesMediaStoreConfig {
   secretId: string;
@@ -263,7 +264,7 @@ export async function syncPagesMedia(opts: SyncPagesMediaOptions): Promise<SyncP
       secretKey: cfg.secretKey,
       payloadHash: EMPTY_SHA256,
     });
-    const headRes = await fetch(url, { method: "HEAD", headers: headHeaders, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+    const headRes = await fetchPagesTransfer(url, { method: "HEAD", headers: headHeaders, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
     if (headRes.status === 200) {
       manifest.uploaded[file.relPath] = { sha256, bytes: bytes.byteLength, uploadedAt: new Date().toISOString() };
       manifestDirty = true;
@@ -291,7 +292,7 @@ export async function syncPagesMedia(opts: SyncPagesMediaOptions): Promise<SyncP
         "cache-control": IMMUTABLE_CACHE_CONTROL,
       },
     });
-    const putRes = await fetch(url, {
+    const putRes = await fetchPagesTransfer(url, {
       method: "PUT",
       headers: putHeaders,
       body: bytes,
@@ -312,7 +313,7 @@ export async function syncPagesMedia(opts: SyncPagesMediaOptions): Promise<SyncP
   try {
     for (let i = 0; i < files.length; i += concurrency) {
       const batch = files.slice(i, i + concurrency);
-      const settled = await Promise.allSettled(batch.map(processOne));
+      const settled = await Promise.allSettled(batch.map((file) => retryPagesTransfer(file.relPath, () => processOne(file))));
       const failed = settled.find((item): item is PromiseRejectedResult => item.status === "rejected");
       if (failed) {
         firstError = failed.reason;

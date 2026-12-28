@@ -961,6 +961,11 @@ interface KeysetCursor {
   id: string;
 }
 
+// Mirrors !awaitsMaterial for automatic scans. Even textless X posts have displayable original copy.
+export function hasHarnessMaterial() {
+  return sql`(a.x_post IS NOT NULL OR a.body_text ~ '[^[:space:]]' OR a.excerpt ~ '[^[:space:]]')`;
+}
+
 function createCandidatePager(
   explicitSpecs: ParsedArticleSpec[] | null,
   retryFailed: boolean,
@@ -992,31 +997,23 @@ function createCandidatePager(
       return;
     }
     const remaining = Math.min(CANDIDATE_PAGE_SIZE, MAX_CANDIDATE_SCAN - scanned);
-    const rows = cursor
-      ? await sql<{ id: string; discovered_at: Date }[]>`
-          SELECT a.id, a.discovered_at FROM articles a JOIN sources s ON s.id = a.source_id
-          WHERE s.participation_mode = 'editorial'
-            AND (${cutoff}::timestamptz IS NULL OR a.created_at >= ${cutoff}::timestamptz)
-            AND a.processing_state IN ${sql(states)}
-            AND (a.processing_retry_at IS NULL OR a.processing_retry_at <= now())
-            AND (a.discovered_at < ${cursor.discoveredAt}
-                 OR (a.discovered_at = ${cursor.discoveredAt} AND a.id > ${cursor.id}))
-            AND NOT EXISTS (
-              SELECT 1 FROM analyses an WHERE an.article_id = a.id AND an.input_revision = a.revision AND an.relevance IS NOT NULL
-            )
-          ORDER BY a.discovered_at DESC, a.id ASC
-          LIMIT ${remaining}`
-      : await sql<{ id: string; discovered_at: Date }[]>`
-          SELECT a.id, a.discovered_at FROM articles a JOIN sources s ON s.id = a.source_id
-          WHERE s.participation_mode = 'editorial'
-            AND (${cutoff}::timestamptz IS NULL OR a.created_at >= ${cutoff}::timestamptz)
-            AND a.processing_state IN ${sql(states)}
-            AND (a.processing_retry_at IS NULL OR a.processing_retry_at <= now())
-            AND NOT EXISTS (
-              SELECT 1 FROM analyses an WHERE an.article_id = a.id AND an.input_revision = a.revision AND an.relevance IS NOT NULL
-            )
-          ORDER BY a.discovered_at DESC, a.id ASC
-          LIMIT ${remaining}`;
+    const after = cursor
+      ? sql`AND (a.discovered_at < ${cursor.discoveredAt}
+                  OR (a.discovered_at = ${cursor.discoveredAt} AND a.id > ${cursor.id}))`
+      : sql``;
+    const rows = await sql<{ id: string; discovered_at: Date }[]>`
+      SELECT a.id, a.discovered_at FROM articles a JOIN sources s ON s.id = a.source_id
+      WHERE s.participation_mode = 'editorial'
+        AND (${cutoff}::timestamptz IS NULL OR a.created_at >= ${cutoff}::timestamptz)
+        AND a.processing_state IN ${sql(states)}
+        AND (a.processing_retry_at IS NULL OR a.processing_retry_at <= now())
+        AND ${hasHarnessMaterial()}
+        ${after}
+        AND NOT EXISTS (
+          SELECT 1 FROM analyses an WHERE an.article_id = a.id AND an.input_revision = a.revision AND an.relevance IS NOT NULL
+        )
+      ORDER BY a.discovered_at DESC, a.id ASC
+      LIMIT ${remaining}`;
     scanned += rows.length;
     if (rows.length < remaining) exhausted = true;
     else if (scanned >= MAX_CANDIDATE_SCAN && !warnedLimit) {

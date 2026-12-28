@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { isIP } from "node:net";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { fetchPagesTransfer, retryPagesTransfer } from "./pages-retry.ts";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { load } from "cheerio";
 import { mediaIdentity } from "./pages-media.ts";
@@ -183,10 +184,13 @@ async function html(route: string): Promise<string> {
   if (!content.includes('id="main"')) throw new Error(`${route}: no reader page`);
   return content;
 }
-async function detailHtml(route: string): Promise<string> {
+function detailHtml(route: string): Promise<string> {
+  return retryPagesTransfer(route, () => readDetailHtml(route));
+}
+async function readDetailHtml(route: string): Promise<string> {
   const target = routeUrl(route);
   if (target.origin !== origin) throw new Error(`Invalid local route: ${route}`);
-  const response = await fetch(target, { redirect: "manual", signal: AbortSignal.timeout(20_000) });
+  const response = await fetchPagesTransfer(target, { redirect: "manual", signal: AbortSignal.timeout(20_000) });
   if (response.status === 404 || response.status === 410) {
     throw new DetailUnavailableError(`${target.pathname}: HTTP ${response.status}`);
   }

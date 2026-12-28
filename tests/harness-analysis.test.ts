@@ -29,6 +29,7 @@ import {
   HARNESS_STOP_LOSS_SETTING,
   HARNESS_TWICE_CRON,
   clearHarnessStopLoss,
+  countEligibleHarnessBacklog,
   getHarnessDailyBudget,
   getHarnessStopLoss,
   runHarnessScheduled,
@@ -53,6 +54,7 @@ import { publishArticle } from "@gamesnews/backend/publication/publish";
 import { loadItemDetail } from "@gamesnews/backend/publication/detail";
 import { loadStoryDetail } from "@gamesnews/backend/publication/stories";
 import { loadReport } from "@gamesnews/backend/publication/reports";
+import { ProviderRejectedError } from "@gamesnews/backend/providers/receipts";
 import { CircuitOpenError } from "@gamesnews/backend/providers/circuit";
 import { registerSchedules } from "../apps/worker/src/schedules.ts";
 import { config } from "@gamesnews/backend/config";
@@ -741,6 +743,15 @@ test("harness pre-checks rule BLOCK, awaitsMaterial and waitsForPage before the 
   assert.equal(awaitReport.articles.find((a) => a.articleId === waiting)?.reason, "awaits_material");
   assert.equal(await analysisCount(waiting), 0);
   assert.equal((await state(waiting)).processing_state, "new");
+
+  await sql`UPDATE articles SET body_status = 'unconfirmed', excerpt = E' \n\t' WHERE id = ${waiting}`;
+  assert.equal((await countEligibleHarnessBacklog()).count, 0);
+  const scan = await runHarness({ dryRun: true, limit: 5, checkpoint: checkpointFile("empty-scan") }, { now: offlineNow });
+  assert.equal(scan.counts.filtered, 0, "automatic scans skip rows waiting for material");
+  await sql`UPDATE articles SET excerpt = '补齐摘要后应自动入选候选' WHERE id = ${waiting}`;
+  assert.equal((await countEligibleHarnessBacklog()).count, 1);
+  await sql`UPDATE articles SET excerpt = NULL, x_post = '{"text":""}' WHERE id = ${waiting}`;
+  assert.equal((await countEligibleHarnessBacklog()).count, 1, "textless X posts keep their original copy");
 
   const pending = await makeArticle("pending-body", { title: "星海远征公布发售日期 pending", bodyText: null, excerpt: null, bodyStatus: "pending" });
   assert.equal((await state(pending)).processing_state, "new");
@@ -1469,7 +1480,7 @@ test("receiptIds are deduplicated preserving order across report, checkpoint, an
 });
 
 test("candidate keyset pagination scans beyond 500 articles and honors processing_retry_at", async () => {
-  // Insert 505 newer articles that await material (filtered out) plus 1 older eligible article and 1 backed-off article.
+  // Insert 505 newer articles waiting for page extraction (filtered after paging) plus 1 older eligible article and 1 backed-off article.
   const olderEligible = await makeArticle("page-eligible");
   await sql`UPDATE articles SET discovered_at = '2026-12-01T00:00:00Z' WHERE id = ${olderEligible}`;
   const backedOff = await makeArticle("page-backoff");
@@ -1482,10 +1493,10 @@ test("candidate keyset pagination scans beyond 500 articles and honors processin
     source_id: SOURCE,
     identity_key: `bulk-${T}-${i}`,
     url: `https://example.com/${T}-bulk-${i}`,
-    title: `只有标题 ${i}`,
+    title: `等待正文 ${i}`,
     body_text: null,
-    excerpt: null,
-    body_status: "none",
+    excerpt: "有摘要，但仍在等待正文",
+    body_status: "pending",
     discovered_at: new Date("2026-12-22T00:00:00Z"),
     timeline_at: new Date("2026-12-22T00:00:00Z"),
     processing_state: "new",
@@ -2014,6 +2025,10 @@ test("PR B & item:137 H2 whitelist double-lock: chatJson and non-whitelist chatT
   assert.equal(nonTurnAfter, nonTurnBefore, "H2 regression: zero non-whitelist receipt_attempts");
 });
 
+async function refuseH2Content(): Promise<never> {
+  throw new ProviderRejectedError('llm HTTP 422: {"code":"unprocessable_entity_error","message":"input new_sensitive (1026)"}', 422, false);
+}
+
 test("item:137 H2 Module A (grouping): short-circuits 0 calls, tool disambiguation with ID repair, peak degrade + off-peak regroup", async () => {
   await sql`DELETE FROM settings WHERE key LIKE 'harness.schedule.%' OR key LIKE 'harness.h2.%'`;
   const baseAt = new Date("2026-12-22T02:00:00Z");
@@ -2057,6 +2072,15 @@ test("item:137 H2 Module A (grouping): short-circuits 0 calls, tool disambiguati
   assert.equal(hits(), beforePeak, "peak hour grouping must make 0 calls");
   const pendingRows = await sql<{ value: Array<{ articleId: string }> }[]>`SELECT value FROM settings WHERE key = ${HARNESS_PENDING_REGROUP_SETTING}`;
   assert.equal(pendingRows[0]?.value.some((p) => p.articleId === followPeak), true, "deferred article must be queued for off-peak regroup");
+
+  const outage = await processPendingHarnessRegroups({ now: () => OFFLINE_CLOCK, callTurn: async () => {
+    throw new ProviderRejectedError("llm HTTP 503: unavailable", 503, true);
+  } });
+  assert.equal(outage.deferred, 1);
+  const refused = await processPendingHarnessRegroups({ now: () => OFFLINE_CLOCK, callTurn: refuseH2Content });
+  assert.deepEqual(refused, { checked: 1, merged: 0, settled: 1, deferred: 0 });
+  assert.equal((await processPendingHarnessRegroups({ now: () => OFFLINE_CLOCK })).checked, 0);
+  await sql`INSERT INTO settings (key, value) VALUES (${HARNESS_PENDING_REGROUP_SETTING}, ${sql.json(pendingRows[0]!.value)})`;
 
   // 3) Off-peak catch-up invokes harness_group, repairs hallucinated storyId, merges into anchorStoryId, and debits shared budget.
   let groupTurn = 0;
@@ -2112,6 +2136,10 @@ test("item:137 H2 Module B (multi-report digest): single-report 0 calls, >=2 bil
   assert.equal(hits(), beforeSingle, "peak multi-report digest must make 0 calls");
   const pendingDigest = await sql<{ value: Array<{ storyId: number }> }[]>`SELECT value FROM settings WHERE key = ${HARNESS_PENDING_DIGEST_SETTING}`;
   assert.equal(pendingDigest[0]?.value.some((p) => p.storyId === story!.id), true);
+
+  const refused = await processPendingHarnessDigests({ now: () => OFFLINE_CLOCK, callTurn: refuseH2Content });
+  assert.deepEqual(refused, { checked: 1, updated: 0, deferred: 0 });
+  assert.equal((await processPendingHarnessDigests({ now: () => OFFLINE_CLOCK })).checked, 0);
 
   // Off-peak validation exhaustion falls back cleanly (never writes invented number 999).
   scenario = {
@@ -2215,8 +2243,8 @@ test("item:137 H2 Module C (weekly/monthly report): Monday 10:00 peak 0 calls + 
     (await sql<{ value: Array<{ kind: string; key: string }> }[]>`SELECT value FROM settings WHERE key = ${HARNESS_PENDING_REPORT_SETTING}`)[0]?.value.some((p) => p.kind === "monthly" && p.key === "2026-11"),
     true,
   );
-  // Keep only weekly:2026-W52 for the targeted off-peak backfill assertion below.
-  await sql`UPDATE settings SET value = ${sql.json([{ kind: "weekly", key: "2026-W52", reason: "peak_hours", queuedAt: new Date().toISOString() }])} WHERE key = ${HARNESS_PENDING_REPORT_SETTING}`;
+  // A permanent refusal on the first issue must not strand the other one.
+  await sql`UPDATE settings SET value = jsonb_build_array(value->1, value->0) WHERE key = ${HARNESS_PENDING_REPORT_SETTING}`;
 
   // Off-peak backfill writes validated bilingual overview and section intros, keeps revision, clears marker.
   const offPeakMon = Date.parse("2026-12-28T04:30:00Z"); // Monday 12:30 Beijing (off-peak)
@@ -2233,8 +2261,15 @@ test("item:137 H2 Module C (weekly/monthly report): Monday 10:00 peak 0 calls + 
       },
     }),
   };
-  const bf = await backfillPendingHarnessReports({ now: () => offPeakMon });
-  assert.equal(bf.backfilled, 1);
+  const bf = await backfillPendingHarnessReports({
+    now: () => offPeakMon,
+    callTurn: (opts) => opts.subject.includes("monthly") ? refuseH2Content() : chatTurn(opts),
+  });
+  assert.deepEqual(bf, { checked: 2, backfilled: 1, deferred: 0 });
+  const [original] = await sql`SELECT rr.content FROM report_revisions rr JOIN reports r ON r.id = rr.report_id
+    WHERE r.kind = 'weekly' AND r.key = '2026-W52' AND rr.reason = 'harness-offpeak-overview'`;
+  assert.deepEqual(original?.content, peakRow!.content);
+  assert.equal((await sql`SELECT content->>'overview' AS overview FROM reports WHERE kind = 'monthly' AND key = '2026-11'`)[0]?.overview, null);
   const [filled] = await sql<{ revision: number; content: { overview: string; overviewEn: string; generator: { written: boolean } } }[]>`
     SELECT revision, content FROM reports WHERE kind = 'weekly' AND key = '2026-W52'`;
   assert.match(filled!.content.overview, /198 元/);

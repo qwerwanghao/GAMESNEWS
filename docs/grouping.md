@@ -9,6 +9,22 @@
 - `UNRELATED`：不同的事，即使主体、产品或话题相同。
 - `ROUNDUP`：其中一方是包含多个话题的汇总。
 
+## 抽查 Harness 的实际归组与双语综述
+
+在运行后端的环境中执行下面的命令。导出使用只读事务和公开报道证据，不调用模型。样本含原文证据，保存在本地，勿提交或公开。
+
+```bash
+mkdir -p .data/eval
+node --env-file=.env scripts/eval-harness-h2.ts --n 20 > .data/eval/h2.json
+# 审阅后在 JSON 里填写 sameStory 和 supported，再统计
+node scripts/eval-harness-h2.ts --score .data/eval/h2.json
+```
+
+- `--n` 为每类上限（1 到 50，默认 20）。从最近更新报道的 10 × n 个未合并事件中，抽取同一事件的首尾报道，以及不同事件的首篇报道中中英文词面相似度高的组合。跨事件样本每篇只用一次。两类分别用来查误合、漏合，难例集的分数不能外推全站。
+- 根据 `articles` 中的内容独立判断 `pairs[].sameStory`。同一次发生或同一具体事件的直接进展填 true，仅主体相同或综合稿填 false。保留系统原判 `grouped`。统计只计已标注对，未标注保留 null。
+- `digests` 仅收录输入指纹仍匹配、关联 Harness 综述回执的多报道事件。对照 `evidence.reports` 和原文核对双语输出的主体、数字、条件与进展，证据充分填 `supported: true`，有误填 false，不确定留 null。详见[综述评测](story-digest-evaluation.md)。`validatorPass` 仅表示通过当前代码校验，事实正确性需另行审阅。
+- 固定保留原样本及审阅后的副本。比较不同时间的快照时按报道 ID 对齐，避免把样本变化当成质量变化。
+
 ## 用自己的标注样本评测两两关系判断
 
 `scripts/eval-relations.ts` 只评测模型对两篇报道之间关系的判断。它直接复用站点归组时用的 `PAIR_SYSTEM`、`pairUser()`、`PairSchema` 和提示词版本，因此提示词变了，评测也跟着变。它不重新跑候选召回，也不把结果写回事件归组。

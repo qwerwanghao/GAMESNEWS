@@ -74,4 +74,10 @@ systemctl --user start gamesnews-pages.service
 systemctl --user enable --now gamesnews-pages.timer
 ```
 
-Ubuntu 启用了用户 linger 时，定时器可在退出登录后运行。用 `journalctl --user -u gamesnews-pages.service` 检查结果。相同资讯快照复用已有提交。导出详情页时区分正常的下架/站内合并跳转（HTTP 404/410 与有效的站内 3xx 重定向会安全跳过或跟随合并目标）与非预期上游故障（HTTP 5xx、超时、网络错误或异常响应会立即中止导出并打印失败 URL 与原因）；接口请求或推送失败时，GitHub Pages 保留之前已发布的内容。
+Ubuntu 启用了用户 linger 时，定时器可在退出登录后运行。用 `journalctl --user -u gamesnews-pages.service` 检查结果。相同资讯快照复用已有提交。导出详情页时区分正常的下架/站内合并跳转（HTTP 404/410 与有效的站内 3xx 重定向会安全跳过或跟随合并目标）与非预期上游故障（重试后仍失败或响应异常时中止导出）；接口请求或推送失败时，GitHub Pages 保留之前已发布的内容。
+
+### 瞬时故障处理
+
+详情页和外置媒体遇到连接中断、超时、临时 DNS 故障或 HTTP 500/502/503/504 时，等待 750 毫秒后重试一次。媒体按内容哈希命名，重试从 HEAD 开始，避免 PUT 成功后丢失响应导致重复上传。鉴权错误直接中止。日志中可搜索 `Pages retry once`。
+
+Git 克隆、检出和推送遇到传输中断时，等待 2 秒后最多重试一次。推送中断后先读取远端 main，已是目标提交就记成功，仍为原提交才按原租约重推，其他提交或无法确认时停止。日志中可搜索 `transport interrupted`。已有的容量校验、受控发布的预期提交和定时器超时仍然有效。
