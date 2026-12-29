@@ -264,7 +264,7 @@ function YearSection({ year }: { year: PickYearView }) {
             image={year.winnerImage}
             alt={main}
             priority
-            maxWidth={480}
+            maxWidth={720}
             className="w-[128px] shrink-0 self-start sm:w-[200px] lg:w-[240px]"
             sizes="(min-width: 700px) 240px, (min-width: 641px) 200px, 128px"
           />
@@ -323,7 +323,7 @@ function PickCard({ item, index }: { item: PickItemView; index: number }) {
           alt={main}
           priority={index === 0}
           eager={index > 0 && index < 4}
-          maxWidth={480}
+          maxWidth={720}
           className="w-[92px] shrink-0 self-start sm:w-[140px]"
           sizes="(min-width: 641px) 140px, 92px"
         />

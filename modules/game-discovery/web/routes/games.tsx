@@ -42,7 +42,7 @@ const VALID_FILTERS = new Set<GameFilter>(["all", "deals", "rankings", "picks", 
 const VALID_SORTS = new Set<GameSortMode>(["default", "discount", "price_asc", "rating", "upcoming"]);
 const PLATFORMS = ["all", "PC", "PlayStation", "Switch", "Xbox"] as const;
 const VALID_PLATFORMS = new Set<string>(PLATFORMS);
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 18;
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const data = await apiGet<GamesIndexResponse>("/api/site/games", { signal: request.signal });
@@ -173,8 +173,8 @@ function GameCard({ game, index, asOfDay, nowMs }: { game: GameHubSummary; index
               linked={false}
               priority={index === 0}
               eager={index > 0 && index < 4}
-              maxWidth={720}
-              sizes="(min-width: 1024px) 340px, (min-width: 640px) 48vw, calc(100vw - 32px)"
+              maxWidth={1200}
+              sizes="(min-width: 1024px) 380px, (min-width: 640px) 48vw, calc(100vw - 32px)"
               className="w-full rounded-none"
             />
           ) : (

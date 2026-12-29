@@ -2,6 +2,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { beijingDate } from "@gamesnews/contracts/time";
 import { GENRE_RANKINGS, RANKINGS_SOURCE, translateSteamReviewLabel, type GenreRankingConfig } from "../../rankings.ts";
+import { resolveSteamCoverAsset, type SteamCoverAssets } from "../../steam-cover.ts";
 import { logError } from "@gamesnews/backend/lib/log-error";
 import { shutdownSignal } from "@gamesnews/backend/lib/shutdown";
 import { isNonArticleImage } from "@gamesnews/backend/lib/image-url";
@@ -32,11 +33,7 @@ interface SteamQueryStoreItem {
     package_group?: string;
     recurrence_info?: unknown;
   };
-  assets?: {
-    asset_url_format?: string;
-    header?: string;
-    small_capsule?: string;
-  };
+  assets?: SteamCoverAssets;
   reviews?: {
     summary_filtered?: {
       review_count?: number;
@@ -70,12 +67,6 @@ const REGION_CONTEXT: Record<RankingRegion, { language: "schinese" | "english"; 
     foreign: /[¥€£₽₩฿₫₴₦₱₲₵₡₸₼₾]|\b(?:CNY|RMB|EUR|GBP|JPY)\b/i,
   },
 };
-
-function validHttpsUrl(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const parsed = URL.parse(value);
-  return !!parsed && parsed.protocol === "https:" && !parsed.username && !parsed.password;
-}
 
 function buildQueryInput(genre: GenreRankingConfig, region: RankingRegion): string {
   const ctx = REGION_CONTEXT[region];
@@ -180,11 +171,9 @@ function parseGenreItems(genre: GenreRankingConfig, rawItems: SteamQueryStoreIte
     }
 
     const storeUrl = `https://store.steampowered.com/app/${appid}/`;
-    const format = item.assets?.asset_url_format;
-    const filename = item.assets?.header || item.assets?.small_capsule;
-    const rawImageUrl = format && filename ? `${RANKINGS_SOURCE.cdnBase}${format.replace("${FILENAME}", filename)}` : null;
-    const image = validHttpsUrl(rawImageUrl) && !isNonArticleImage(rawImageUrl, "460", "215")
-      ? { url: rawImageUrl, width: 460, height: 215, alt: title, sourceUrl: storeUrl, type: "game-cover" as const }
+    const resolved = resolveSteamCoverAsset(item.assets, title, storeUrl, RANKINGS_SOURCE.cdnBase);
+    const image = resolved && !isNonArticleImage(resolved.url, resolved.width == null ? undefined : String(resolved.width), resolved.height == null ? undefined : String(resolved.height))
+      ? resolved
       : null;
 
     const summary = item.reviews?.summary_filtered;

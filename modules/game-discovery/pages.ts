@@ -57,17 +57,17 @@ export const gameDiscoveryPages: PagesExportModule = {
     const media = [
       ...regionOffers.flatMap((view) => [
         ...(view.free ?? []).map(({ image }) => ({ image, maxWidth: 1200 })),
-        ...(view.steam ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
-        ...(view.steamLows ?? []).slice(0, OFFERS.steamLowLimit).map(({ image }) => ({ image, maxWidth: 336 })),
+        ...(view.steam ?? []).map(({ image }) => ({ image, maxWidth: 1200 })),
+        ...(view.steamLows ?? []).slice(0, OFFERS.steamLowLimit).map(({ image }) => ({ image, maxWidth: 1200 })),
       ]),
       ...(rankings?.genres ?? []).flatMap((genre) => [
-        ...(genre.items ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
-        ...(genre.itemsEn ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
-        ...(genre.itemsByLang?.en ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
-        ...(genre.itemsByLang?.zh ?? []).map(({ image }) => ({ image, maxWidth: 336 })),
+        ...(genre.items ?? []).map(({ image }) => ({ image, maxWidth: 1200 })),
+        ...(genre.itemsEn ?? []).map(({ image }) => ({ image, maxWidth: 1200 })),
+        ...(genre.itemsByLang?.en ?? []).map(({ image }) => ({ image, maxWidth: 1200 })),
+        ...(genre.itemsByLang?.zh ?? []).map(({ image }) => ({ image, maxWidth: 1200 })),
       ]),
-      ...(releases?.items ?? []).map(({ image }) => ({ image, maxWidth: 720 })),
-      ...catalogGames.map(({ image }) => ({ image, maxWidth: 720 })),
+      ...(releases?.items ?? []).map(({ image }) => ({ image, maxWidth: 1200 })),
+      ...catalogGames.map(({ image }) => ({ image, maxWidth: 1200 })),
     ];
     const files: Record<string, string> = {};
     if (Array.isArray(gamesIndex?.games)) {

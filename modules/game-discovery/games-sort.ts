@@ -151,7 +151,7 @@ export function filterReleases(items: readonly ReleaseCalendarItem[], opts: Rele
 }
 
 /** 将数组按页码切片，自动夹紧越界页码。 */
-export function paginateItems<T>(items: readonly T[], page: number, pageSize = 20): PaginatedResult<T> {
+export function paginateItems<T>(items: readonly T[], page: number, pageSize = 18): PaginatedResult<T> {
   const total = items.length;
   const safeSize = Math.max(1, Math.floor(pageSize));
   const totalPages = Math.max(1, Math.ceil(total / safeSize));

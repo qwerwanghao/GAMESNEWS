@@ -69,8 +69,8 @@ test("pick TGA pages show the winner, nominee covers, and in-depth review summar
   assert.ok(html.includes('href="/all?q=No%20image"'));
   assert.equal((html.match(/loading="eager"/g) ?? []).length, 2);
   assert.match(html, /fetchPriority="high"|fetchpriority="high"/i);
-  assert.ok(html.includes("winner-480.jpg 480w"));
-  assert.ok(!html.includes("winner-720.jpg 720w"));
+  assert.ok(html.includes("winner-720.jpg 720w"));
+  assert.ok(!html.includes("winner-1200.jpg 1200w"));
   assert.ok(html.includes("nominee-720.jpg 720w"));
   assert.ok(!html.includes("nominee-1200.jpg 1200w"));
 
@@ -107,8 +107,8 @@ test("editorial picks show each game cover, note, and authoritative review link"
   assert.ok(html.includes('href="/all?q=Game"'));
   assert.match(html, /loading="eager"/);
   assert.match(html, /fetchPriority="high"|fetchpriority="high"/i);
-  assert.ok(html.includes("game-480.jpg 480w"));
-  assert.ok(!html.includes("game-720.jpg 720w"));
+  assert.ok(html.includes("game-720.jpg 720w"));
+  assert.ok(!html.includes("game-1200.jpg 1200w"));
 });
 
 test("genre rankings show Steam Top 10 covers, review stats, prices, and genre chips", async () => {
@@ -135,8 +135,8 @@ test("genre rankings show Steam Top 10 covers, review stats, prices, and genre c
   assert.ok(html.includes(`href="/all?q=${encodeURIComponent("天国 拯救 2")}"`));
   assert.match(html, /loading="eager"/);
   assert.match(html, /fetchPriority="high"|fetchpriority="high"/i);
-  assert.ok(html.includes("game-480.jpg 480w"));
-  assert.ok(!html.includes("game-720.jpg 720w"));
+  assert.ok(html.includes("game-720.jpg 720w"));
+  assert.ok(!html.includes("game-1200.jpg 1200w"));
 });
 
 test("free and Steam offers show their own covers and keep store links", async () => {
@@ -160,10 +160,10 @@ test("free and Steam offers show their own covers and keep store links", async (
   assert.ok(steamHtml.includes('href="/all?q=Steam"'));
   assert.match(steamHtml, /loading="eager"/);
   assert.match(steamHtml, /fetchPriority="high"|fetchpriority="high"/i);
-  assert.ok(steamHtml.includes("low-336.jpg 336w"));
-  assert.ok(!steamHtml.includes("low-480.jpg 480w"));
-  assert.ok(steamHtml.includes("steam-336.jpg 336w"));
-  assert.ok(!steamHtml.includes("steam-480.jpg 480w"));
+  assert.ok(steamHtml.includes("low-720.jpg 720w"));
+  assert.ok(!steamHtml.includes("low-1200.jpg 1200w"));
+  assert.ok(steamHtml.includes("steam-720.jpg 720w"));
+  assert.ok(!steamHtml.includes("steam-1200.jpg 1200w"));
 });
 
 test("free page keeps the GamerPower entry separate from verified Epic offers", async () => {
@@ -805,8 +805,8 @@ test("game hub, release calendar, and game detail support pagination, big cover 
   assert.equal(sortGamesForDisplay(sampleGames, "zh", "2026-12-29", "rating")[0]?.slug, "game-5");
   assert.equal(sortGamesForDisplay(sampleGames, "zh", "2026-12-29", "upcoming")[0]?.slug, "game-4");
   assert.equal(filterGames(sampleGames, { genre: "action", lang: "zh", asOfDay: "2026-12-29" }).every((g) => g.genreSlugs?.includes("action")), true);
-  assert.equal(paginateItems(sampleGames, 2, 20).items.length, 5);
-  assert.equal(paginateItems(sampleGames, 99, 20).page, 2);
+  assert.equal(paginateItems(sampleGames, 2, 18).items.length, 7);
+  assert.equal(paginateItems(sampleGames, 99, 18).page, 2);
 
   const sampleReleases = Array.from({ length: 24 }, (_, i) => {
     const n = i + 1;
@@ -837,8 +837,20 @@ test("game hub, release calendar, and game detail support pagination, big cover 
   });
   assert.equal(filterReleases(sampleReleases, { focus: true }).length, 4);
 
+  const squareCover = {
+    url: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    width: 1024,
+    height: 1024,
+    alt: "square cover",
+    sourceUrl: "https://example.com/square",
+    type: "game-cover" as const,
+    srcSet: undefined,
+  };
+  sampleGames[0]!.image = squareCover;
+
   const detailGame = {
     ...sampleGames[1]!,
+    image: squareCover,
     developers: ["Dev Studio"],
     publishers: ["Pub Studio"],
     storeUrl: "https://store.steampowered.com/app/1002/",
@@ -896,18 +908,21 @@ test("game hub, release calendar, and game detail support pagination, big cover 
   const browser = await chromium.launch({ channel: "chromium" });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    // Game Hub in ZH: page 1 has 20 items, genre-only left slot never shows platforms, big 16:9 covers
+    // Game Hub in ZH: page 1 has 18 items, genre-only left slot never shows platforms, big 16:9 covers
     await visit(page, web.origin + "/games?lang=zh");
-    await expect(page.locator("[data-game-card]")).toHaveCount(20);
+    await expect(page.locator("[data-game-card]")).toHaveCount(18);
     await expect(page.locator("[data-games-pagination]")).toBeVisible();
     await expect(page.locator("[data-games-summary]")).toContainText("共 25 款 · 第 1 / 2 页");
     const noGenreLeftText = await page.locator('[data-game-card][data-game-slug="game-1"] [data-game-genres-slot]').textContent();
     assert.equal(noGenreLeftText?.trim(), "", "empty genres must leave left footer slot blank without platform fallback");
+    // Square 1:1 game cover renders uncropped with object-contain + blurred backdrop
+    await expect(page.locator('[data-game-card][data-game-slug="game-1"] img.object-contain')).toHaveCount(1);
+    await expect(page.locator('[data-game-card][data-game-slug="game-1"] img[aria-hidden="true"]')).toHaveCount(1);
 
-    // Go to page 2 and verify URL sync + 5 remaining items
+    // Go to page 2 and verify URL sync + 7 remaining items
     await page.locator('[data-games-pagination] button[data-page="2"]').first().click();
     await expect(page).toHaveURL(/page=2/);
-    await expect(page.locator("[data-game-card]")).toHaveCount(5);
+    await expect(page.locator("[data-game-card]")).toHaveCount(7);
 
     // Filter by genre=action resets to page 1
     await page.locator("[data-games-genre]").selectOption("action");
@@ -916,23 +931,25 @@ test("game hub, release calendar, and game detail support pagination, big cover 
     assert.ok(await page.locator("[data-game-card]").count() > 0);
     await expect(page.locator("[data-games-reset]")).toBeVisible();
     await page.locator("[data-games-reset]").click();
-    await expect(page.locator("[data-game-card]")).toHaveCount(20);
+    await expect(page.locator("[data-game-card]")).toHaveCount(18);
 
-    // Releases in ZH: 20 per page, English-only summary hidden on ZH, cont. month heading on page 2, focus toggle
+    // Releases in ZH: 18 per page, English-only summary hidden on ZH, cont. month heading on page 2, focus toggle
     await visit(page, web.origin + "/releases?lang=zh");
-    await expect(page.locator("[data-release-card]")).toHaveCount(20);
+    await expect(page.locator("[data-release-card]")).toHaveCount(18);
     await expect(page.getByText("English only summary should never show on ZH.")).toHaveCount(0);
     await expect(page.getByText("发售测试 1", { exact: true })).toBeVisible();
     await page.locator('[data-releases-pagination] button[data-page="2"]').first().click();
     await expect(page).toHaveURL(/page=2/);
-    await expect(page.locator("[data-release-card]")).toHaveCount(4);
+    await expect(page.locator("[data-release-card]")).toHaveCount(6);
     await expect(page.locator("[data-release-group] h2").first()).toContainText("（续）");
     await page.locator("[data-release-focus]").click();
     await expect(page).toHaveURL(/focus=1/);
     await expect(page.locator("[data-release-card]")).toHaveCount(4);
 
-    // Game Detail in ZH: clickable genre chip links to /games?genre=action, English-only description hidden, ranking price panel & review badge shown
+    // Game Detail in ZH: clickable genre chip links to /games?genre=action, nativeRatio on hero image, English-only description hidden
     await visit(page, web.origin + "/games/game-2?lang=zh");
+    const heroAspect = await page.locator("section [data-content-image]").first().evaluate((el) => (el as HTMLElement).style.aspectRatio);
+    assert.equal(heroAspect, "1024 / 1024");
     await expect(page.locator('[data-game-genres-row] a[href="/games?genre=action"]')).toBeVisible();
     await expect(page.locator("[data-game-platforms-row]")).toContainText("PC");
     await expect(page.locator("[data-game-review-badge]")).toContainText("80% 好评");

@@ -46,12 +46,30 @@ export function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, ca
   const description = image.alt?.trim() || alt;
   const broken = failed === image.url;
   const srcSet = capSrcSet(image.srcSet, maxWidth);
+  const hasDims = Boolean(image.width && image.width > 0 && image.height && image.height > 0);
+  const ratio = hasDims ? image.width! / image.height! : 16 / 9;
+  // Auto-contain non-16:9 covers (e.g. 2.14:1 Steam headers, 1:1 PS covers) over a blurred backdrop so art is never cropped.
+  const needsContain = !nativeRatio && hasDims && (image.type === "game-cover" ? (ratio < 1.55 || ratio > 1.95) : (ratio < 1.4 || ratio > 2.05));
   const picture = broken ? (
     <span role="status" className="flex size-full items-center justify-center px-2 text-center text-[12px] text-ink-4">{t(lang, "Image unavailable", "图片暂不可用")}</span>
   ) : (
-    <Picture src={image.url} srcSet={srcSet} sizes={sizes} width={width} height={height} alt={description}
-      loading={priority || eager ? "eager" : "lazy"} fetchPriority={priority ? "high" : "auto"} decoding="async"
-      onLoad={() => setLoaded(image.url)} onError={() => setFailed(image.url)} className="size-full object-cover" />
+    <>
+      {needsContain && (
+        <img
+          src={image.url}
+          alt=""
+          aria-hidden="true"
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          className="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-40 blur-md"
+        />
+      )}
+      <Picture src={image.url} srcSet={srcSet} sizes={sizes} width={width} height={height} alt={description}
+        loading={priority || eager ? "eager" : "lazy"} fetchPriority={priority ? "high" : "auto"} decoding="async"
+        onLoad={() => setLoaded(image.url)} onError={() => setFailed(image.url)}
+        className={needsContain ? "relative z-[1] size-full object-contain" : "size-full object-cover"} />
+    </>
   );
   return (
     <span data-content-image="" data-image-status={broken ? "error" : loaded === image.url ? "loaded" : "pending"}

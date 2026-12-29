@@ -7,6 +7,7 @@ import type {
 } from "../../contracts.ts";
 import { beijingDate } from "@gamesnews/contracts/time";
 import { OFFERS, OFFERS_REGIONS, type OffersRegionConfig, type OffersRegionKey } from "../../offers.ts";
+import { resolveSteamCoverAsset, type RawGameCover, type SteamCoverAssets } from "../../steam-cover.ts";
 import { credential } from "@gamesnews/backend/config";
 import { logError } from "@gamesnews/backend/lib/log-error";
 import { shutdownSignal } from "@gamesnews/backend/lib/shutdown";
@@ -203,13 +204,7 @@ interface SteamBrowseStoreItem {
   unvailable_for_country_restriction?: boolean;
   release?: { is_coming_soon?: boolean };
   free_weekend?: { start_time?: number; end_time?: number };
-  assets?: {
-    asset_url_format?: string;
-    header_2x?: string;
-    header?: string;
-    main_capsule?: string;
-    small_capsule?: string;
-  };
+  assets?: SteamCoverAssets;
   best_purchase_option?: SteamBrowsePurchaseOption;
   purchase_options?: SteamBrowsePurchaseOption[];
 }
@@ -352,14 +347,48 @@ function resolveSteamFreeDeadline(opt: SteamBrowsePurchaseOption, now: number): 
 }
 
 function resolveSteamFreeCover(assets: SteamBrowseStoreItem["assets"], rowImage: string | null, title: string, storeUrl: string): FreeOffer["image"] {
-  const format = assets?.asset_url_format;
-  const filenames = [assets?.header_2x, assets?.header, assets?.main_capsule, assets?.small_capsule].filter((name): name is string => typeof name === "string" && name.trim() !== "");
-  const candidates = [
-    ...(format ? filenames.map((name) => `${OFFERS.steamCdnBase}${format.replace("${FILENAME}", name)}`) : []),
-    ...(rowImage ? [rowImage] : []),
-  ];
-  const url = candidates.find((candidate) => validImageUrl(candidate) && !isNonArticleImage(candidate));
-  return url ? { url, width: null, height: null, alt: title, sourceUrl: storeUrl, type: "game-cover" } : null;
+  const hd = resolveSteamCoverAsset(assets, title, storeUrl, OFFERS.steamCdnBase);
+  if (hd && !isNonArticleImage(hd.url)) return hd;
+  if (rowImage && validImageUrl(rowImage) && !isNonArticleImage(rowImage)) {
+    return { url: rowImage, width: null, height: null, alt: title, sourceUrl: storeUrl, type: "game-cover" };
+  }
+  return null;
+}
+
+async function fetchSteamBrowseCovers(
+  appids: readonly number[],
+  cfg: OffersRegionConfig,
+  signal?: AbortSignal,
+): Promise<Map<number, RawGameCover>> {
+  const out = new Map<number, RawGameCover>();
+  const unique = [...new Set(appids.filter((id) => Number.isSafeInteger(id) && id > 0))];
+  for (let i = 0; i < unique.length; i += 50) {
+    signal?.throwIfAborted();
+    const batch = unique.slice(i, i + 50);
+    const browseInput = JSON.stringify({
+      ids: batch.map((appid) => ({ appid })),
+      context: { language: cfg.steamLang, country_code: cfg.country, steam_realm: 1 },
+      data_request: { include_assets: true },
+    });
+    try {
+      const browse = await fetchSteamJsonWithRetry<{ response?: { store_items?: SteamBrowseStoreItem[] } }>(
+        `${OFFERS.steamBrowseItems}?input_json=${encodeURIComponent(browseInput)}`,
+        `Steam browse covers (${cfg.country})`, signal,
+      );
+      for (const item of browse.response?.store_items ?? []) {
+        const appid = item.appid;
+        if (!Number.isSafeInteger(appid) || !appid) continue;
+        const storeUrl = `https://store.steampowered.com/app/${appid}/`;
+        const cover = resolveSteamCoverAsset(item.assets, item.name?.trim() || `Steam #${appid}`, storeUrl, OFFERS.steamCdnBase);
+        if (cover && !isNonArticleImage(cover.url)) out.set(appid, cover);
+      }
+    } catch {
+      signal?.throwIfAborted();
+      // Keep fallback cover URLs when the optional browse upgrade is unreachable (e.g. unit stubs).
+    }
+    if (i + 50 < unique.length) await sleep(200, undefined, { signal });
+  }
+  return out;
 }
 
 /**
@@ -535,7 +564,7 @@ async function refreshSteamPricesForRegion(region: OffersRegionKey, appids: numb
       games.push({
         appid, title,
         url: `https://store.steampowered.com/app/${appid}/`,
-        image: validImageUrl(data.data?.header_image) ? { url: data.data.header_image, width: null, height: null, alt: title, sourceUrl: `https://store.steampowered.com/app/${appid}/`, type: "game-cover" } : null,
+        image: validImageUrl(data.data?.header_image) ? { url: data.data.header_image, width: 460, height: 215, alt: title, sourceUrl: `https://store.steampowered.com/app/${appid}/`, type: "game-cover" } : null,
         currency: price.currency,
         normalPrice: price.initial,
         finalPrice: price.final,
@@ -553,6 +582,11 @@ async function refreshSteamPricesForRegion(region: OffersRegionKey, appids: numb
     await sleep(OFFERS.steamPauseMs, undefined, { signal });
   }
   if (!games.length) throw new Error(`Steam price watch (${cfg.country}) read no prices`);
+  const covers = await fetchSteamBrowseCovers(games.map((g) => g.appid), cfg, signal);
+  for (const game of games) {
+    const hd = covers.get(game.appid);
+    if (hd) game.image = { ...hd, alt: game.title };
+  }
   games.sort((a, b) => b.discountPercent - a.discountPercent || a.finalPrice - b.finalPrice);
   signal?.throwIfAborted();
   const kept = failed.flatMap(({ appid }) => (before.has(appid) ? [before.get(appid)!] : []));
@@ -811,11 +845,56 @@ async function refreshSteamStoreLowsForRegion(region: OffersRegionKey, key: stri
   }
   const steamLowTotal = verified.length;
   const steamLows = verified.slice(0, OFFERS.steamLowLimit);
+  const covers = await fetchSteamBrowseCovers(steamLows.map((d) => d.appid), cfg, signal);
+  for (const deal of steamLows) {
+    const hd = covers.get(deal.appid);
+    if (hd) deal.image = { ...hd, alt: deal.title };
+  }
   signal?.throwIfAborted();
   return updateOffers((snap) => {
     signal?.throwIfAborted();
     return writeRegion(snap, region, (current) => ({ ...current, steamLows, steamLowTotal, lowsFetchedAt: checkedAt, steamLowOrder: "topsellers" }));
   });
+}
+
+/** 仅刷新已保存 offers 快照里 Steam 史低与跟踪价的封面至高清 16:9（不调用 ITAD）。 */
+export async function upgradeStoredOfferCovers(signal: AbortSignal = shutdownSignal.signal): Promise<{ zhUpgraded: number; enUpgraded: number }> {
+  const snap = await loadOffersSnapshot();
+  const zhAppids = [...new Set([...snap.steam.map((g) => g.appid), ...(snap.steamLows ?? []).map((d) => d.appid)])];
+  const enSnap = readRegion(snap, "en");
+  const enAppids = [...new Set([...enSnap.steam.map((g) => g.appid), ...(enSnap.steamLows ?? []).map((d) => d.appid)])];
+  const zhCovers = await fetchSteamBrowseCovers(zhAppids, OFFERS_REGIONS.zh, signal);
+  const enCovers = await fetchSteamBrowseCovers(enAppids, OFFERS_REGIONS.en, signal);
+  let zhUpgraded = 0;
+  let enUpgraded = 0;
+  await updateOffers((current) => {
+    const apply = (reg: RegionalOffersSnapshot, map: Map<number, RawGameCover>, onHit: () => void): RegionalOffersSnapshot => ({
+      ...reg,
+      steam: reg.steam.map((g) => {
+        const hd = map.get(g.appid);
+        if (!hd) return g;
+        onHit();
+        return { ...g, image: { ...hd, alt: g.title } };
+      }),
+      steamHistory: reg.steamHistory?.map((g) => {
+        const hd = map.get(g.appid);
+        return hd ? { ...g, image: { ...hd, alt: g.title } } : g;
+      }),
+      steamLows: (reg.steamLows ?? []).map((d) => {
+        const hd = map.get(d.appid);
+        if (!hd) return d;
+        onHit();
+        return { ...d, image: { ...hd, alt: d.title } };
+      }),
+    });
+    const nextZh = apply(current, zhCovers, () => { zhUpgraded++; });
+    return {
+      ...current,
+      ...nextZh,
+      ...(current.en ? { en: apply(current.en, enCovers, () => { enUpgraded++; }) } : {}),
+    };
+  });
+  return { zhUpgraded, enUpgraded };
 }
 
 /**

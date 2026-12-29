@@ -1822,7 +1822,7 @@
     }
   }
 
-  const GAME_PAGE_SIZE = 20;
+  const GAME_PAGE_SIZE = 18;
   const HAN_RE = /\p{Script=Han}/u;
   const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const COVER_PALETTES = [
@@ -2011,6 +2011,10 @@
     wrap.style.aspectRatio = "16 / 9";
     const img = document.createElement("img");
     img.src = safeSrc;
+    const rawW = typeof image.width === "number" && image.width > 0 ? image.width : 0;
+    const rawH = typeof image.height === "number" && image.height > 0 ? image.height : 0;
+    const ratio = rawW > 0 && rawH > 0 ? rawW / rawH : 16 / 9;
+    const needsContain = rawW > 0 && rawH > 0 && (ratio < 1.55 || ratio > 1.95);
     if (typeof image.srcSet === "string" && image.srcSet.trim()) {
       const safeCandidates = image.srcSet
         .split(",")
@@ -2023,20 +2027,31 @@
         });
       if (safeCandidates.length) {
         img.srcset = safeCandidates.join(", ");
-        img.sizes = "(min-width: 1024px) 340px, (min-width: 640px) 48vw, calc(100vw - 32px)";
+        img.sizes = "(min-width: 1024px) 380px, (min-width: 640px) 48vw, calc(100vw - 32px)";
       }
     }
-    img.width = typeof image.width === "number" && image.width > 0 ? image.width : 640;
-    img.height = typeof image.height === "number" && image.height > 0 ? image.height : 360;
+    img.width = rawW || 640;
+    img.height = rawH || 360;
     img.alt = (typeof image.alt === "string" && image.alt.trim()) ? image.alt.trim() : alt;
     img.loading = "lazy";
     img.decoding = "async";
     img.referrerPolicy = "no-referrer";
-    img.className = "size-full object-cover";
+    img.className = needsContain ? "relative z-[1] size-full object-contain" : "size-full object-cover";
     img.addEventListener("load", () => wrap.setAttribute("data-image-status", "loaded"), { once: true });
     img.addEventListener("error", () => {
       wrap.replaceWith(createGamePlaceholder(fallbackTitle, fallbackLabel));
     }, { once: true });
+    if (needsContain) {
+      const backdrop = document.createElement("img");
+      backdrop.src = safeSrc;
+      backdrop.alt = "";
+      backdrop.setAttribute("aria-hidden", "true");
+      backdrop.loading = "lazy";
+      backdrop.decoding = "async";
+      backdrop.referrerPolicy = "no-referrer";
+      backdrop.className = "pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-40 blur-md";
+      wrap.append(backdrop);
+    }
     wrap.append(img);
     return wrap;
   }

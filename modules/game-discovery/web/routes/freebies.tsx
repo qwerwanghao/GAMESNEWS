@@ -216,7 +216,7 @@ function LowRow({ deal, index }: { deal: SteamHistoricalLowDeal; index: number }
   return (
     <li className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_56px_110px_minmax(0,200px)] lg:px-5${index >= 4 ? " cv-row" : ""}`}>
       <div className="flex min-w-0 items-center gap-3">
-        <ContentImage image={deal.image} alt={deal.title} priority={index === 0} eager={index > 0 && index < 5} maxWidth={336} className="w-20 sm:w-24" sizes="96px" />
+        <ContentImage image={deal.image} alt={deal.title} priority={index === 0} eager={index > 0 && index < 5} maxWidth={720} className="w-24 sm:w-32" sizes="(min-width: 640px) 128px, 96px" />
         <IntentLink to={gameHubHref(deal.slug, deal.title)} className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent hover:underline">
           <span className="line-clamp-2">{deal.title}</span>
         </IntentLink>
@@ -267,7 +267,7 @@ function SteamRow({ game }: { game: SteamPriceWatch }) {
   return (
     <li className="cv-row grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_48px_100px_minmax(0,180px)] lg:px-5">
       <div className="flex min-w-0 items-center gap-3">
-        <ContentImage image={game.image} alt={game.title} maxWidth={336} className="w-20 sm:w-24" sizes="96px" />
+        <ContentImage image={game.image} alt={game.title} maxWidth={720} className="w-24 sm:w-32" sizes="(min-width: 640px) 128px, 96px" />
         <IntentLink to={gameHubHref(game.slug, game.title)} className="min-w-0 text-[14.5px] font-medium text-ink hover:text-accent hover:underline">
           <span className="line-clamp-2">{game.title}</span>
         </IntentLink>

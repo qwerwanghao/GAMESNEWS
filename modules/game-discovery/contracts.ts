@@ -401,6 +401,7 @@ export interface CatalogMetadataEntry {
   reviewPercent?: number | null;
   reviewCount?: number | null;
   reviewLabel?: string | null;
+  image?: ImageView | null;
 }
 
 export interface CatalogMetadataSnapshot {

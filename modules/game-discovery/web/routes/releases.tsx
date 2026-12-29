@@ -33,7 +33,7 @@ type PlatformFilter = "all" | "PC" | "PlayStation" | "Switch" | "Xbox";
 const VALID_BUCKETS = new Set<TimeBucket>(["all", "upcoming", "recent"]);
 const PLATFORMS: PlatformFilter[] = ["all", "PC", "PlayStation", "Switch", "Xbox"];
 const VALID_PLATFORMS = new Set<PlatformFilter>(PLATFORMS);
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 18;
 const HAN_RE = /\p{Script=Han}/u;
 
 export async function loader({ request }: LoaderFunctionArgs) {
@@ -121,8 +121,8 @@ function ReleaseCard({ item, index }: { item: ReleaseCalendarItem; index: number
               linked={false}
               priority={index === 0}
               eager={index > 0 && index < 4}
-              maxWidth={720}
-              sizes="(min-width: 1024px) 340px, (min-width: 640px) 48vw, calc(100vw - 32px)"
+              maxWidth={1200}
+              sizes="(min-width: 1024px) 380px, (min-width: 640px) 48vw, calc(100vw - 32px)"
               className="w-full rounded-none"
             />
           ) : (

@@ -1029,7 +1029,7 @@ for (const [file, content] of moduleFiles) {
   try {
     const parsed = JSON.parse(content) as unknown;
     parsedModuleJson.set(file, parsed);
-    collectMediaTree(parsed, 720);
+    collectMediaTree(parsed, 1200);
   } catch { /* Non-JSON or malformed content will still be checked by emit(). */ }
 }
 for (const snapshot of snapshots) {
@@ -1216,7 +1216,7 @@ await emit("about-data.json", JSON.stringify({
 for (const [file, content] of moduleFiles) {
   const parsed = parsedModuleJson.get(file);
   if (parsed !== undefined) {
-    await emit(file, JSON.stringify(rewriteModuleDataTree(parsed, 720)));
+    await emit(file, JSON.stringify(rewriteModuleDataTree(parsed, 1200)));
   } else {
     await emit(file, content);
   }

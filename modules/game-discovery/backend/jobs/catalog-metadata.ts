@@ -8,6 +8,7 @@ import { logError } from "@gamesnews/backend/lib/log-error";
 import { shutdownSignal } from "@gamesnews/backend/lib/shutdown";
 import type { CatalogMetadataEntry, CatalogMetadataSnapshot } from "../../contracts.ts";
 import { extractSteamAppid, MAX_CATALOG_GAMES } from "../../games.ts";
+import { resolveSteamCoverAsset, type SteamCoverAssets } from "../../steam-cover.ts";
 import { GENRE_RANKINGS, translateSteamReviewLabel } from "../../rankings.ts";
 import { loadOffersSnapshot } from "../publication/offers.ts";
 import { loadRankingsSnapshot } from "../publication/rankings.ts";
@@ -47,6 +48,7 @@ interface SteamBrowseMetadataItem {
       review_score_label?: string;
     };
   };
+  assets?: SteamCoverAssets;
 }
 
 /** 将 Steam 优先级有序标签映射为站内 20 个官方类型（最多返回 3 个，按主标签出现位置升序且不重复 slug）。 */
@@ -123,6 +125,23 @@ function normalizeEntry(key: string, raw: unknown): CatalogMetadataEntry | null 
     reviewPercent,
     reviewCount,
     reviewLabel: typeof raw.reviewLabel === "string" && raw.reviewLabel.trim() ? raw.reviewLabel.trim() : null,
+    image: normalizeRawCover(raw.image),
+  };
+}
+
+function normalizeRawCover(raw: unknown): CatalogMetadataEntry["image"] {
+  if (!isRecord(raw) || typeof raw.url !== "string" || typeof raw.sourceUrl !== "string") return null;
+  const parsed = URL.parse(raw.url);
+  if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
+  const source = URL.parse(raw.sourceUrl);
+  if (!source || !/^https?:$/.test(source.protocol) || source.username || source.password) return null;
+  return {
+    url: raw.url,
+    width: typeof raw.width === "number" && Number.isFinite(raw.width) && raw.width > 0 ? raw.width : null,
+    height: typeof raw.height === "number" && Number.isFinite(raw.height) && raw.height > 0 ? raw.height : null,
+    alt: typeof raw.alt === "string" ? raw.alt : null,
+    sourceUrl: raw.sourceUrl,
+    type: "game-cover",
   };
 }
 
@@ -234,6 +253,8 @@ function parseMetadataPair(
 
   const titleZh = zh?.name?.trim() || null;
   const titleEn = en?.name?.trim() || null;
+  const storeUrl = `https://store.steampowered.com/app/${appid}/`;
+  const image = resolveSteamCoverAsset(zh?.assets ?? en?.assets, titleZh ?? titleEn ?? `Steam #${appid}`, storeUrl);
 
   return {
     appid,
@@ -251,6 +272,7 @@ function parseMetadataPair(
     reviewPercent,
     reviewCount,
     reviewLabel,
+    image,
   };
 }
 

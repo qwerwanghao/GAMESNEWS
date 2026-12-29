@@ -187,9 +187,9 @@ function RelatedCard({ game }: { game: GameHubSummary }) {
     <li className="card overflow-hidden transition-colors hover:border-line-strong">
       <IntentLink to={`/games/${encodeURIComponent(game.slug)}`} className="group flex items-center gap-3 p-3">
         {game.image ? (
-          <ContentImage image={game.image} alt={title} linked={false} maxWidth={336} className="w-20 shrink-0" sizes="80px" />
+          <ContentImage image={game.image} alt={title} linked={false} maxWidth={480} className="w-24 shrink-0" sizes="96px" />
         ) : (
-          <GameCoverPlaceholder title={game.titleEn || title} size="sm" className="w-20" />
+          <GameCoverPlaceholder title={game.titleEn || title} size="sm" className="w-24" />
         )}
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-ink group-hover:text-accent group-hover:underline">{title}</p>
@@ -272,6 +272,7 @@ export default function GameDetailPage() {
               image={game.image}
               alt={title}
               priority
+              nativeRatio
               maxWidth={1200}
               className="w-full shrink-0 sm:w-64 lg:w-80"
               sizes="(min-width: 1024px) 320px, (min-width: 640px) 256px, calc(100vw - 64px)"

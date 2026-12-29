@@ -21,6 +21,7 @@ import { sql } from "@gamesnews/backend/db";
 import { toSimplifiedZh, toSimplifiedZhNullable } from "@gamesnews/backend/lib/zh-simplified";
 import { listedCondition } from "@gamesnews/backend/publication/scope";
 import { publicSourceName } from "@gamesnews/backend/publication/rules";
+import { imageView } from "@gamesnews/backend/publication/images";
 import { loadCatalogMetadataSnapshot } from "../jobs/catalog-metadata.ts";
 import { emptyOffers, loadOffersSnapshot, projectOffersSnapshot, type OffersSnapshot } from "./offers.ts";
 import { loadPicks } from "./picks.ts";
@@ -85,7 +86,20 @@ async function loadCatalog(): Promise<CachedCatalog> {
   const releases = projectReleasesSnapshot(releasesSnapshot, now);
   const { picks } = loadPicks();
 
-  const catalog = buildGameCatalog({ offers, rankings, releases, picks, metadata: metadataSnapshot }, now);
+  const projectedMetadata = metadataSnapshot ? {
+    ...metadataSnapshot,
+    items: Object.fromEntries(
+      Object.entries(metadataSnapshot.items).map(([k, entry]) => [
+        k,
+        {
+          ...entry,
+          image: entry.image ? imageView(entry.image, `https://store.steampowered.com/app/${entry.appid}/`) : null,
+        },
+      ]),
+    ),
+  } : null;
+
+  const catalog = buildGameCatalog({ offers, rankings, releases, picks, metadata: projectedMetadata }, now);
   cachedCatalog = {
     builtAt: now,
     builtAtIso: new Date(now).toISOString(),

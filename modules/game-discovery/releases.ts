@@ -4,6 +4,7 @@ import { addDays, beijingDate } from "@gamesnews/contracts/time";
 import type { ImageView } from "@gamesnews/contracts/site";
 import type { ReleaseCalendarItem } from "./contracts.ts";
 import { normalizeGameKey, toGameSlug } from "./games.ts";
+import { resolveSteamCoverAsset, type SteamCoverAssets } from "./steam-cover.ts";
 
 export const RELEASES_SOURCE = {
   /** Steam 热门即将发售（国区中文 / 美区英文）。 */
@@ -85,13 +86,7 @@ export interface SteamBrowseReleaseItem {
     developers?: Array<{ name?: string }>;
     publishers?: Array<{ name?: string }>;
   };
-  assets?: {
-    asset_url_format?: string;
-    header_2x?: string;
-    header?: string;
-    main_capsule?: string;
-    small_capsule?: string;
-  };
+  assets?: SteamCoverAssets;
 }
 
 /** 仅收录已正式公布、状态保守可靠的主机独占或多平台重点前瞻；未公布确切日期时只填 window/TBA，绝不虚构具体日期。 */
@@ -393,19 +388,8 @@ export function extractAppidsFromSteamSearchHtml(html: string): number[] {
   return out;
 }
 
-function validHttpsUrl(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const parsed = URL.parse(value);
-  return !!parsed && parsed.protocol === "https:" && !parsed.username && !parsed.password;
-}
-
 function resolveCover(assets: SteamBrowseReleaseItem["assets"], alt: string, sourceUrl: string): SteamReleaseRawImage | null {
-  const format = assets?.asset_url_format;
-  const file = assets?.header_2x || assets?.header || assets?.main_capsule || assets?.small_capsule;
-  if (!format || !file) return null;
-  const url = `${RELEASES_SOURCE.steamCdnBase}${format.replace("${FILENAME}", file)}`;
-  if (!validHttpsUrl(url)) return null;
-  return { url, width: 460, height: 215, alt, sourceUrl, type: "game-cover" };
+  return resolveSteamCoverAsset(assets, alt, sourceUrl, RELEASES_SOURCE.steamCdnBase);
 }
 
 function names(list: Array<{ name?: string }> | undefined): string[] {

@@ -23,6 +23,7 @@ import type {
 } from "./contracts.ts";
 import { regionSummaryFor, sortGamesForDisplay } from "./games-sort.ts";
 import { GENRE_RANKINGS, translateSteamReviewLabel, type GenreRankingConfig } from "./rankings.ts";
+import { pickBetterCover } from "./steam-cover.ts";
 
 export { regionSummaryFor, sortGamesForDisplay };
 
@@ -582,7 +583,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     if (!target.shortDescription && donor.shortDescription) target.shortDescription = donor.shortDescription;
     if (!target.shortDescriptionEn && donor.shortDescriptionEn) target.shortDescriptionEn = donor.shortDescriptionEn;
     mergeReview(target, donor.reviewPercent, donor.reviewCount, donor.reviewLabel);
-    if (!target.image && donor.image) target.image = donor.image;
+    target.image = pickBetterCover(target.image, donor.image);
     mergeRegionState(target.zh, donor.zh);
     mergeRegionState(target.en, donor.en);
     for (const [slug, badge] of donor.rankings) {
@@ -753,7 +754,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       });
       addAll(winner.platforms, year.platforms);
       addGenres(winner, year.genres, year.genresEn);
-      if (!winner.image && year.winnerImage) winner.image = year.winnerImage;
+      winner.image = pickBetterCover(winner.image, year.winnerImage);
       if (winner.latestPickYear === null || year.year > winner.latestPickYear) winner.latestPickYear = year.year;
       winner.picks.push({
         pickSlug: pick.slug,
@@ -771,7 +772,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
         });
         addAll(entry.platforms, nominee.platforms);
         addGenres(entry, nominee.genres, nominee.genresEn);
-        if (!entry.image && nominee.image) entry.image = nominee.image;
+        entry.image = pickBetterCover(entry.image, nominee.image);
         if (entry.latestPickYear === null || year.year > entry.latestPickYear) entry.latestPickYear = year.year;
         entry.picks.push({
           pickSlug: pick.slug,
@@ -790,7 +791,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       });
       addAll(entry.platforms, item.platforms);
       addGenres(entry, item.genres, item.genresEn);
-      if (!entry.image && item.image) entry.image = item.image;
+      entry.image = pickBetterCover(entry.image, item.image);
       entry.picks.push({
         pickSlug: pick.slug,
         pickTitle,
@@ -820,7 +821,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     });
     if (offer.store === "steam" || offer.store === "epic" || offer.store === "gog") entry.platforms.add("PC");
     if (!entry.storeUrl) entry.storeUrl = offer.url;
-    if (!entry.image && offer.image) entry.image = offer.image;
+    entry.image = pickBetterCover(entry.image, offer.image);
     if (pickOfferCurrency(offer, region)) {
       if (!entry[region].storeUrl) entry[region].storeUrl = offer.url;
       if (!entry[region].freebie) entry[region].freebie = offer;
@@ -840,7 +841,8 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     });
     entry.platforms.add("PC");
     if (!entry.storeUrl) entry.storeUrl = zh?.url ?? en?.url ?? null;
-    if (!entry.image && (zh?.image || en?.image)) entry.image = zh?.image ?? en?.image ?? null;
+    entry.image = pickBetterCover(entry.image, zh?.image);
+    entry.image = pickBetterCover(entry.image, en?.image);
     if (zh && zh.currency === "CNY") {
       if (!entry.zh.storeUrl) entry.zh.storeUrl = zh.url;
       if (!entry.zh.steamLow) entry.zh.steamLow = zh;
@@ -869,7 +871,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     if (!entry.storeUrl && rel.storeUrl) entry.storeUrl = rel.storeUrl;
     if (!entry.shortDescription && rel.summary) entry.shortDescription = rel.summary;
     if (!entry.shortDescriptionEn && rel.summaryEn) entry.shortDescriptionEn = rel.summaryEn;
-    if (!entry.image && rel.image) entry.image = rel.image;
+    entry.image = pickBetterCover(entry.image, rel.image);
     entry.inReleases = true;
   }
 
@@ -930,7 +932,8 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       }
       if (zh) mergeReview(entry, zh.percentPositive, zh.reviewCount, zh.reviewLabel);
       if (en) mergeReview(entry, en.percentPositive, en.reviewCount, en.reviewLabel);
-      if (!entry.image && (zh?.image || en?.image)) entry.image = zh?.image ?? en?.image ?? null;
+      entry.image = pickBetterCover(entry.image, zh?.image);
+    entry.image = pickBetterCover(entry.image, en?.image);
       const existingBadge = entry.rankings.get(genre.slug);
       if (!existingBadge || rank < existingBadge.rank) {
         entry.rankings.set(genre.slug, {
@@ -956,7 +959,8 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     });
     entry.platforms.add("PC");
     if (!entry.storeUrl) entry.storeUrl = zh?.url ?? en?.url ?? null;
-    if (!entry.image && (zh?.image || en?.image)) entry.image = zh?.image ?? en?.image ?? null;
+    entry.image = pickBetterCover(entry.image, zh?.image);
+    entry.image = pickBetterCover(entry.image, en?.image);
     if (zh && zh.currency === "CNY") {
       if (!entry.zh.storeUrl) entry.zh.storeUrl = zh.url;
       if (!entry.zh.steamWatch) entry.zh.steamWatch = zh;
@@ -990,6 +994,9 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
         entry.shortDescriptionEn = meta.shortDescriptionEn;
       }
       mergeReview(entry, meta.reviewPercent, meta.reviewCount, meta.reviewLabel);
+      if (meta.image?.srcSet) {
+        entry.image = pickBetterCover(entry.image, meta.image as GameHubDetail["image"]);
+      }
     }
     if (entry.releaseDate && entry.releaseDate < today) {
       entry.comingSoon = false;

@@ -1919,3 +1919,65 @@ test("toGameSlug rejects pure numeric slugs, buildGameCatalog merges bilingual S
   assert.ok(fixedEn.platforms.includes("macOS"));
   assert.equal(fixedEn.shortDescription, "中文商店简介。");
 });
+
+test("resolveSteamCoverAsset prioritizes 16:9 HD capsules, pickBetterCover upgrades blurry covers, and paginateItems defaults to 18", async () => {
+  const { resolveSteamCoverAsset, coverQualityScore, pickBetterCover } = await import("../steam-cover.ts");
+  const { paginateItems } = await import("../games-sort.ts");
+
+  const hd = resolveSteamCoverAsset(
+    {
+      asset_url_format: "steam/apps/1091500/${FILENAME}?t=1",
+      main_capsule_2x: "cap2x/capsule_616x353_2x.jpg",
+      main_capsule: "cap/capsule_616x353.jpg",
+      header_2x: "hdr2x/header_2x.jpg",
+      header: "header.jpg",
+      small_capsule: "capsule_231x87.jpg",
+    },
+    "Cyberpunk 2077",
+    "https://store.steampowered.com/app/1091500/",
+  );
+  assert.equal(hd?.width, 1232);
+  assert.equal(hd?.height, 706);
+  assert.ok(hd?.url.includes("capsule_616x353_2x.jpg"));
+
+  const cap1x = resolveSteamCoverAsset(
+    {
+      asset_url_format: "steam/apps/1238810/${FILENAME}?t=1",
+      main_capsule: "capsule_616x353.jpg",
+      header: "header.jpg",
+    },
+    "BF5",
+    "https://store.steampowered.com/app/1238810/",
+  );
+  assert.equal(cap1x?.width, 616);
+  assert.equal(cap1x?.height, 353);
+
+  const blurry = {
+    url: "/api/img-proxy?u=" + encodeURIComponent("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1238810/capsule_231x87.jpg") + "&mode=card",
+    width: null as number | null,
+    height: null as number | null,
+    alt: "BF5",
+    sourceUrl: "https://store.steampowered.com/app/1238810/",
+    type: "game-cover" as const,
+  };
+  const header1x = {
+    url: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1238810/header.jpg",
+    width: 460 as number | null,
+    height: 215 as number | null,
+    alt: "BF5",
+    sourceUrl: "https://store.steampowered.com/app/1238810/",
+    type: "game-cover" as const,
+  };
+  assert.ok(coverQualityScore(hd) > coverQualityScore(cap1x));
+  assert.ok(coverQualityScore(cap1x) > coverQualityScore(header1x));
+  assert.ok(coverQualityScore(header1x) > coverQualityScore(blurry));
+  assert.equal(pickBetterCover(blurry, cap1x), cap1x);
+  assert.equal(pickBetterCover(cap1x, blurry), cap1x);
+  assert.equal(pickBetterCover(header1x, hd), hd);
+
+  const sample = Array.from({ length: 40 }, (_, i) => i + 1);
+  const p1 = paginateItems(sample, 1);
+  assert.equal(p1.items.length, 18);
+  assert.equal(p1.totalPages, 3);
+  assert.equal(paginateItems(sample, 3).items.length, 4);
+});

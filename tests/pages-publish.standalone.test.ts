@@ -3612,13 +3612,13 @@ test("export-pages.ts emits slimmed 20-card /zh/games/ and /zh/releases/ with da
   });
 
   const ssrGamesPage = (isZh: boolean) => {
-    const cards = games.slice(0, 20).map((g) => `<li data-game-card="" data-game-slug="${g.slug}" data-game-flags="${g.inRankings ? "rankings" : ""}" data-game-genres="${g.genreSlugs.join(",")}" data-game-platforms="${g.platforms.map((p) => p.toLowerCase()).join(",")}" data-game-search="${g.title} ${g.titleEn}"><a href="/games/${g.slug}"><img src="${g.image.url}" alt="${g.title}"><h2>${isZh ? g.title : g.titleEn}</h2><span data-game-genres-slot="">${(isZh ? g.genres : g.genresEn).slice(0, 2).join(" · ")}</span></a></li>`).join("");
+    const cards = games.slice(0, 18).map((g) => `<li data-game-card="" data-game-slug="${g.slug}" data-game-flags="${g.inRankings ? "rankings" : ""}" data-game-genres="${g.genreSlugs.join(",")}" data-game-platforms="${g.platforms.map((p) => p.toLowerCase()).join(",")}" data-game-search="${g.title} ${g.titleEn}"><a href="/games/${g.slug}"><img src="${g.image.url}" alt="${g.title}"><h2>${isZh ? g.title : g.titleEn}</h2><span data-game-genres-slot="">${(isZh ? g.genres : g.genresEn).slice(0, 2).join(" · ")}</span></a></li>`).join("");
     return `<!DOCTYPE html><html lang="${isZh ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>${isZh ? "游戏库" : "Games"}</title><meta name="description" content="desc"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div data-games-hub=""><div class="scroll-mt-4"><div data-games-filters=""><div role="tablist"><button type="button" role="tab" data-tab-key="all" aria-selected="true" class="text-ink"><span class="absolute rounded-full bg-surface"></span><span>${isZh ? "全部" : "All"}</span></button><button type="button" role="tab" data-tab-key="deals" aria-selected="false" class="text-ink-3 hover:text-ink"><span>${isZh ? "优惠" : "Deals"}</span></button></div></div><input type="search" data-games-search=""><select data-games-genre=""><option value="all">${isZh ? "全部类型" : "All Genres"}</option><option value="action">${isZh ? "动作" : "Action"}</option><option value="rpg">${isZh ? "角色扮演" : "RPG"}</option></select><select data-games-platform=""><option value="all">${isZh ? "全部平台" : "All Platforms"}</option><option value="PC">PC</option><option value="Switch">Switch</option></select><select data-games-sort=""><option value="default">${isZh ? "综合排序" : "Recommended"}</option><option value="rating">${isZh ? "好评最高" : "Highest Rated"}</option></select><span data-games-summary="">${isZh ? "共 45 款 · 第 1 / 3 页" : "45 titles · Page 1/3"}</span></div><div data-games-empty="" hidden>Empty</div><ul data-games-list="">${cards}</ul><nav data-pagination="" data-games-pagination=""><button type="button" data-page="1" aria-current="page">1</button><button type="button" data-page="2">2</button><button type="button" data-page="3">3</button></nav></div></main></body></html>`;
   };
 
   const ssrReleasesPage = (isZh: boolean) => {
-    const cards = releases.slice(0, 20).map((r) => `<li data-release-card="" data-release-bucket="upcoming" data-release-platforms="${r.platforms.map((p) => p.toLowerCase()).join(",")}" data-release-featured="${r.highSignal ? "1" : "0"}"><a href="/games/${r.slug}"><img src="${r.image.url}" alt="${r.title}"><h3>${isZh ? r.titleDisplayZh : r.titleEn}</h3></a></li>`).join("");
-    return `<!DOCTYPE html><html lang="${isZh ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>${isZh ? "发售日历" : "Releases"}</title><meta name="description" content="desc"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div data-releases-calendar=""><div class="scroll-mt-4"><div data-releases-buckets=""><div role="tablist"><button type="button" role="tab" data-tab-key="all" aria-selected="true" class="text-ink"><span class="absolute rounded-full bg-surface"></span><span>${isZh ? "全部" : "All"}</span></button><button type="button" role="tab" data-tab-key="upcoming" aria-selected="false" class="text-ink-3 hover:text-ink"><span>${isZh ? "即将发售" : "Upcoming"}</span></button></div></div><button type="button" data-release-platform="all" aria-pressed="true">${isZh ? "全部平台" : "All Platforms"}</button><button type="button" data-release-platform="Switch" aria-pressed="false">Switch</button><button type="button" data-release-focus="" aria-pressed="false">${isZh ? "只看高关注" : "Featured only"}</button><span data-releases-summary="">${isZh ? "共 25 款 · 第 1 / 2 页" : "25 titles · Page 1/2"}</span></div><div data-releases-empty="" hidden>Empty</div><div data-releases-groups=""><section data-release-group=""><h2>${isZh ? "2027 年 2 月" : "February 2027"}</h2><span data-release-group-count="">${isZh ? "20 款" : "20 titles"}</span><ul>${cards}</ul></section></div><nav data-pagination="" data-releases-pagination=""><button type="button" data-page="1" aria-current="page">1</button><button type="button" data-page="2">2</button></nav></div></main></body></html>`;
+    const cards = releases.slice(0, 18).map((r) => `<li data-release-card="" data-release-bucket="upcoming" data-release-platforms="${r.platforms.map((p) => p.toLowerCase()).join(",")}" data-release-featured="${r.highSignal ? "1" : "0"}"><a href="/games/${r.slug}"><img src="${r.image.url}" alt="${r.title}"><h3>${isZh ? r.titleDisplayZh : r.titleEn}</h3></a></li>`).join("");
+    return `<!DOCTYPE html><html lang="${isZh ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>${isZh ? "发售日历" : "Releases"}</title><meta name="description" content="desc"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><div data-releases-calendar=""><div class="scroll-mt-4"><div data-releases-buckets=""><div role="tablist"><button type="button" role="tab" data-tab-key="all" aria-selected="true" class="text-ink"><span class="absolute rounded-full bg-surface"></span><span>${isZh ? "全部" : "All"}</span></button><button type="button" role="tab" data-tab-key="upcoming" aria-selected="false" class="text-ink-3 hover:text-ink"><span>${isZh ? "即将发售" : "Upcoming"}</span></button></div></div><button type="button" data-release-platform="all" aria-pressed="true">${isZh ? "全部平台" : "All Platforms"}</button><button type="button" data-release-platform="Switch" aria-pressed="false">Switch</button><button type="button" data-release-focus="" aria-pressed="false">${isZh ? "只看高关注" : "Featured only"}</button><span data-releases-summary="">${isZh ? "共 25 款 · 第 1 / 2 页" : "25 titles · Page 1/2"}</span></div><div data-releases-empty="" hidden>Empty</div><div data-releases-groups=""><section data-release-group=""><h2>${isZh ? "2027 年 2 月" : "February 2027"}</h2><span data-release-group-count="">${isZh ? "18 款" : "18 titles"}</span><ul>${cards}</ul></section></div><nav data-pagination="" data-releases-pagination=""><button type="button" data-page="1" aria-current="page">1</button><button type="button" data-page="2">2</button></nav></div></main></body></html>`;
   };
 
   const png = await sharp({ create: { width: 16, height: 9, channels: 3, background: { r: 30, g: 120, b: 200 } } }).png().toBuffer();
@@ -3665,22 +3665,22 @@ test("export-pages.ts emits slimmed 20-card /zh/games/ and /zh/releases/ with da
     assert.equal(status, 0, stderr);
 
     const $zhGames = load(await readFile(path.join(output, "zh/games/index.html"), "utf8"));
-    assert.equal($zhGames("[data-game-card]").length, 20);
+    assert.equal($zhGames("[data-game-card]").length, 18);
     const $zhReleases = load(await readFile(path.join(output, "zh/releases/index.html"), "utf8"));
-    assert.equal($zhReleases("[data-release-card]").length, 20);
+    assert.equal($zhReleases("[data-release-card]").length, 18);
 
     const gamesJsonText = await readFile(path.join(output, "data/games-catalog.json"), "utf8");
     const releasesJsonText = await readFile(path.join(output, "data/releases-catalog.json"), "utf8");
     for (const raw of [gamesJsonText, releasesJsonText]) {
       assert.doesNotMatch(raw, /127\.0\.0\.1|localhost:3000|img-proxy/);
-      assert.doesNotMatch(raw, /1200w/);
+      assert.doesNotMatch(raw, /1600w/);
     }
     const gamesCatalog = JSON.parse(gamesJsonText) as { games: Array<{ slug: string; image?: { url: string; srcSet?: string } }> };
     const releasesCatalog = JSON.parse(releasesJsonText) as { items: Array<{ slug: string; storeUrl: string | null; image?: { url: string; srcSet?: string } }> };
     assert.equal(gamesCatalog.games.length, 45);
     assert.equal(releasesCatalog.items.length, 25);
     assert.match(gamesCatalog.games[25]!.image?.url ?? "", /^https:\/\/example\.invalid\/media\/[a-f0-9]{64}\.png$/);
-    assert.match(gamesCatalog.games[25]!.image?.srcSet ?? "", /720w/);
+    assert.match(gamesCatalog.games[25]!.image?.srcSet ?? "", /1200w/);
     assert.match(releasesCatalog.items[20]!.image?.url ?? "", /^https:\/\/example\.invalid\/media\/[a-f0-9]{64}\.png$/);
     assert.equal(releasesCatalog.items[20]!.storeUrl, null, "javascript: storeUrl must be stripped");
     assert.equal(releasesCatalog.items[21]!.storeUrl, null, "local origin storeUrl must be stripped");
@@ -3709,22 +3709,22 @@ test("export-pages.ts emits slimmed 20-card /zh/games/ and /zh/releases/ with da
 
       await page.goto(`${pub}zh/games/`);
       assert.equal(gamesCatalogFetches, 0, "default page 1 must not fetch games-catalog.json");
-      await expect(page.locator("[data-game-card]")).toHaveCount(20);
+      await expect(page.locator("[data-game-card]")).toHaveCount(18);
 
       await page.locator('[data-games-pagination] button[data-page="2"]').click();
       await expect(page).toHaveURL(/\/zh\/games\/\?page=2$/);
       assert.equal(gamesCatalogFetches, 1);
-      await expect(page.locator("[data-game-card]")).toHaveCount(20);
+      await expect(page.locator("[data-game-card]")).toHaveCount(18);
       // Genre-less Switch game (game-22) must leave left footer genre slot strictly empty.
       await expect(page.locator('[data-game-card][data-game-slug="game-22"] [data-game-genres-slot]')).toHaveText("");
 
       // Go to page 3 then Back to restore page 2 from cache without re-fetching.
       await page.locator("[data-games-pagination]").getByRole("button", { name: "第 3 页" }).click();
       await expect(page).toHaveURL(/\/zh\/games\/\?page=3$/);
-      await expect(page.locator("[data-game-card]")).toHaveCount(5);
+      await expect(page.locator("[data-game-card]")).toHaveCount(9);
       await page.goBack();
       await expect(page).toHaveURL(/\/zh\/games\/\?page=2$/);
-      await expect(page.locator("[data-game-card]")).toHaveCount(20);
+      await expect(page.locator("[data-game-card]")).toHaveCount(18);
       assert.equal(gamesCatalogFetches, 1, "catalog JSON must stay cached in memory");
 
       // Genre + platform + sort + search + reset.
@@ -3747,17 +3747,17 @@ test("export-pages.ts emits slimmed 20-card /zh/games/ and /zh/releases/ with da
 
       await page.locator("[data-games-reset]").click();
       await expect(page).toHaveURL(/\/zh\/games\/$/);
-      await expect(page.locator("[data-game-card]")).toHaveCount(20);
+      await expect(page.locator("[data-game-card]")).toHaveCount(18);
 
       // Releases calendar: page 1 -> page 2 (cont. month heading + ZH English-summary guard + titleDisplayZh + focus + platform).
       await page.goto(`${pub}zh/releases/`);
       assert.equal(releasesCatalogFetches, 0, "default page 1 must not fetch releases-catalog.json");
-      await expect(page.locator("[data-release-card]")).toHaveCount(20);
+      await expect(page.locator("[data-release-card]")).toHaveCount(18);
 
       await page.locator('[data-releases-pagination] button[data-page="2"]').click();
       await expect(page).toHaveURL(/\/zh\/releases\/\?page=2$/);
       assert.equal(releasesCatalogFetches, 1);
-      await expect(page.locator("[data-release-card]")).toHaveCount(5);
+      await expect(page.locator("[data-release-card]")).toHaveCount(7);
       await expect(page.locator("[data-release-group] h2").first()).toContainText("2027 年 2 月（续）");
       await expect(page.locator("[data-releases-groups]")).toContainText("RecycleShopECO");
       await expect(page.locator("[data-releases-groups]")).not.toContainText("Pure English summary");
@@ -3772,7 +3772,7 @@ test("export-pages.ts emits slimmed 20-card /zh/games/ and /zh/releases/ with da
       await expect(page.locator("[data-release-card]")).toHaveCount(1);
       await page.goBack();
       await expect(page).toHaveURL(/\/zh\/releases\/$/);
-      await expect(page.locator("[data-release-card]")).toHaveCount(20);
+      await expect(page.locator("[data-release-card]")).toHaveCount(18);
       assert.equal(releasesCatalogFetches, 1);
     } finally {
       await browser.close();

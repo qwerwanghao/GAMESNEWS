@@ -357,9 +357,9 @@ export default function RankingsPage() {
                       alt={game.title}
                       priority={index === 0}
                       eager={index > 0 && index < 4}
-                      maxWidth={480}
-                      className="w-20 shrink-0 sm:w-36"
-                      sizes="(min-width: 640px) 144px, 80px"
+                      maxWidth={720}
+                      className="w-24 shrink-0 sm:w-40"
+                      sizes="(min-width: 640px) 160px, 96px"
                     />
                     <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">

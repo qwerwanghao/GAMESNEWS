@@ -418,11 +418,22 @@ function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100v
 	const description = image.alt?.trim() || alt;
 	const broken = failed === image.url;
 	const srcSet = capSrcSet(image.srcSet, maxWidth);
+	const hasDims = Boolean(image.width && image.width > 0 && image.height && image.height > 0);
+	const ratio = hasDims ? image.width / image.height : 16 / 9;
+	const needsContain = !nativeRatio && hasDims && (image.type === "game-cover" ? ratio < 1.55 || ratio > 1.95 : ratio < 1.4 || ratio > 2.05);
 	const picture = broken ? /* @__PURE__ */ jsx("span", {
 		role: "status",
 		className: "flex size-full items-center justify-center px-2 text-center text-[12px] text-ink-4",
 		children: t(lang, "Image unavailable", "图片暂不可用")
-	}) : /* @__PURE__ */ jsx(Picture, {
+	}) : /* @__PURE__ */ jsxs(Fragment, { children: [needsContain && /* @__PURE__ */ jsx("img", {
+		src: image.url,
+		alt: "",
+		"aria-hidden": "true",
+		loading: "lazy",
+		decoding: "async",
+		referrerPolicy: "no-referrer",
+		className: "pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-40 blur-md"
+	}), /* @__PURE__ */ jsx(Picture, {
 		src: image.url,
 		srcSet,
 		sizes,
@@ -434,8 +445,8 @@ function ContentImage({ image, alt, sizes = "(min-width: 700px) 640px, calc(100v
 		decoding: "async",
 		onLoad: () => setLoaded(image.url),
 		onError: () => setFailed(image.url),
-		className: "size-full object-cover"
-	});
+		className: needsContain ? "relative z-[1] size-full object-contain" : "size-full object-cover"
+	})] });
 	return /* @__PURE__ */ jsx("span", {
 		"data-content-image": "",
 		"data-image-status": broken ? "error" : loaded === image.url ? "loaded" : "pending",

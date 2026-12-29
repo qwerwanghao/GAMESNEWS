@@ -1,6 +1,23 @@
 {
-  "latestVersion": "2026-12-29T13:37",
+  "latestVersion": "2026-12-29T15:00",
   "releases": [
+    {
+      "date": "2026-12-29",
+      "time": "15:00",
+      "kind": "修复",
+      "title": "游戏库与发售日历改为每页 18 款齐平排布，全面升级全站 Steam 高清封面并消除裁切",
+      "titleEn": "Switch Game Hub & Releases to 18 items/page, upgrade Steam covers to HD 16:9 capsules, and prevent cover cropping",
+      "body": [
+        "1) 分页齐平：将游戏库（/games）与发售日历（/releases）的动态站与静态快照每页数量由 20 调整为 18（完美整除桌面 3 列与平板 2 列），消除末行空位。",
+        "2) 全站高清封面：新增共享 Steam 高清封面解析与质量评分（steam-cover.ts），优先采用 main_capsule_2x（1232×706）与 main_capsule（616×353，1.75:1 近似 16:9），同步升级 offers（Steam 史低与价格跟踪）、rankings、releases、catalog-metadata 与 game-images.json，并在合并目录时始终保留更清晰的封面，彻底替换 231×87 模糊缩略图与 460×215 旧横幅。",
+        "3) 消除裁切与提高渲染宽度：ContentImage 与静态站 createGameCover 对非 16:9 游戏封面自动切换完整显示（object-contain）并叠加模糊同源背景，游戏详情页头图使用原始比例（nativeRatio）；全站游戏封面预热、静态导出与 srcset 上限升级至 1200w / 720w（含喜加一、排行榜、推荐、发售日历与游戏库）。"
+      ],
+      "bodyEn": [
+        "1) Balanced pagination: Changed Game Hub (/games) and Release Calendar (/releases) page size from 20 to 18 across dynamic SSR and static Pages so every row fills 3-column desktop and 2-column tablet grids evenly.",
+        "2) HD Steam covers: Added shared Steam cover resolution and quality scoring (steam-cover.ts) prioritizing main_capsule_2x (1232×706) and main_capsule (616×353) across offers (Steam lows & price watch), rankings, releases, catalog metadata, and game-images.json, replacing blurry 231×87 thumbnails and 460×215 headers.",
+        "3) No cropped covers & higher sharpness: ContentImage and static.js now auto-contain non-16:9 game covers over a blurred backdrop while keeping 16:9/1.75:1 art edge-to-edge; Game Detail hero uses nativeRatio; media warm-up, static catalog exports, and responsive srcset caps are upgraded to 1200w / 720w across game pages."
+      ]
+    },
     {
       "date": "2026-12-29",
       "time": "13:37",
