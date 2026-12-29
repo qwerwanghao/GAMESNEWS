@@ -203,7 +203,7 @@ export function parseHarnessBatchConfig(env: NodeJS.ProcessEnv = process.env): H
   }
 
   const rawBudgetRaw = env.HARNESS_BUDGET_RAW !== undefined ? env.HARNESS_BUDGET_RAW.trim() : "";
-  let budgetRaw = 3500000;
+  let budgetRaw = 5000000;
   if (rawBudgetRaw !== "") {
     const parsed = INT_PATTERN.test(rawBudgetRaw) ? Number(rawBudgetRaw) : Number.NaN;
     if (Number.isSafeInteger(parsed) && parsed >= 1) budgetRaw = parsed;

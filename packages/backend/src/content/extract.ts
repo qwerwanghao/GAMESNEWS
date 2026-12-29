@@ -1,5 +1,6 @@
 // Article body extraction: readable text from the article page, or "unconfirmed" — never a wrong body.
 // Jina Reader is the budgeted fallback for pages that only render in a browser.
+import { parseHTML } from "linkedom";
 import { DEPLOYMENT } from "@gamesnews/site";
 import { guardedFetch, languageHeaders } from "../lib/http-fetch.ts";
 import { assertPageContent, contentDocument, UnavailablePageError } from "../lib/page-content.ts";
@@ -213,6 +214,40 @@ export function readableDocument(document: Doc, url: string, rules: PageRules = 
   return { html: clean, text, images, via: "readability", ...date, cover: hasPicture(clean) ? null : declared };
 }
 
+/**
+ * Returns a same-origin immediate `<meta http-equiv="refresh">` redirect target (<= 5s delay),
+ * excluding self-redirects, video players and sign-in paths; null otherwise.
+ */
+export function metaRefreshUrl(html: string, baseUrl: string): string | null {
+  let current: URL;
+  try {
+    current = new URL(baseUrl);
+  } catch {
+    return null;
+  }
+  const { document } = parseHTML(html);
+  for (const el of document.querySelectorAll("meta[http-equiv]")) {
+    if ((el.getAttribute("http-equiv") ?? "").trim().toLowerCase() !== "refresh") continue;
+    const content = el.getAttribute("content") ?? "";
+    const match = /^\s*(\d+)\s*;\s*url\s*=\s*(?:'([^']+)'|"([^"]+)"|([^\s"']+))\s*$/i.exec(content);
+    if (!match || Number(match[1]) > 5) continue;
+    const rawTarget = (match[2] ?? match[3] ?? match[4] ?? "").trim();
+    if (!rawTarget) continue;
+    let next: URL;
+    try {
+      next = new URL(rawTarget, current);
+    } catch {
+      continue;
+    }
+    if (next.protocol !== "http:" && next.protocol !== "https:") continue;
+    if (next.origin !== current.origin) continue;
+    if (next.href === current.href) continue;
+    if (isVideoPageUrl(next.href) || isSignInRedirect(baseUrl, next.href)) continue;
+    return next.href;
+  }
+  return null;
+}
+
 export async function extractFromUrl(url: string, subject: string, rules: PageRules = {}, opts: { paidFallback?: boolean } = {}): Promise<ExtractedBody | null> {
   if (isVideoPageUrl(url)) return null;
   const target = new URL(url);
@@ -230,8 +265,21 @@ export async function extractFromUrl(url: string, subject: string, rules: PageRu
       return { html: `<pre>${escapeXml(text)}</pre>`, text, images: [], via: "text" };
     }
     if (res.status === 200 && /html/.test(type)) {
-      const got = readable(res.text(), res.url, rules);
-      if (got) read = { body: got, pageUrl: res.url };
+      const bodyHtml = res.text();
+      const got = readable(bodyHtml, res.url, rules);
+      if (got) {
+        read = { body: got, pageUrl: res.url };
+      } else {
+        const refresh = metaRefreshUrl(bodyHtml, res.url);
+        if (refresh && !isSignInRedirect(url, refresh)) {
+          const res2 = await guardedFetch(refresh, { headers: languageHeaders(rules.acceptLanguage), timeoutMs: 20_000, maxBytes: 16 * 1024 * 1024 });
+          const type2 = res2.headers.get("content-type") ?? "";
+          if (!isVideoPageUrl(res2.url) && !isSignInRedirect(url, res2.url) && res2.status === 200 && /html/.test(type2)) {
+            const got2 = readable(res2.text(), res2.url, rules);
+            if (got2) read = { body: got2, pageUrl: res2.url };
+          }
+        }
+      }
     }
   } catch {
     // fall through to Jina

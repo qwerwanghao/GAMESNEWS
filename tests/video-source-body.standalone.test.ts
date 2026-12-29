@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
 import { config } from "@gamesnews/backend/config";
-import { extractFromUrl, pageFetchable, readable } from "@gamesnews/backend/content/extract";
+import { extractFromUrl, metaRefreshUrl, pageFetchable, readable } from "@gamesnews/backend/content/extract";
 import { fetchRss } from "@gamesnews/backend/sources/rss";
 
 const { MockAgent, getGlobalDispatcher, setGlobalDispatcher } = createRequire(new URL("../packages/backend/package.json", import.meta.url))("undici");
@@ -47,6 +47,10 @@ for (const origin of ["https://www.youtube.com", "https://m.youtube.com", "https
   mock.get(origin).intercept({ path: /.*/ }).reply(() => { videoReads++; return { statusCode: 200, data: playerHtml, responseOptions: { headers: { "content-type": "text/html" } } }; }).persist();
 }
 mock.get("https://publisher.example").intercept({ path: "/video-link" }).reply(302, "", { headers: { location: watch } });
+mock.get("https://publisher.example").intercept({ path: "/meta-abs" }).reply(200, '<!doctype html><html><head><meta http-equiv="refresh" content="0; url=https://publisher.example/releases/4.8/"></head><body>Redirecting...</body></html>', { headers: { "content-type": "text/html" } }).persist();
+mock.get("https://publisher.example").intercept({ path: "/meta-rel" }).reply(200, '<!doctype html><html><head><meta http-equiv="refresh" content="0; url=/releases/4.8/"></head><body>Redirecting...</body></html>', { headers: { "content-type": "text/html" } }).persist();
+mock.get("https://publisher.example").intercept({ path: "/meta-cross" }).reply(200, '<!doctype html><html><head><meta http-equiv="refresh" content="0; url=https://other.example/releases/4.8/"></head><body>Redirecting...</body></html>', { headers: { "content-type": "text/html" } }).persist();
+mock.get("https://publisher.example").intercept({ path: "/releases/4.8/" }).reply(200, `<!doctype html><html><head><title>Release 4.8</title></head><body><article><h1>Release 4.8</h1><p>${feedBody}</p></article></body></html>`, { headers: { "content-type": "text/html" } }).persist();
 
 const read = async (path: string, summaryIsBody = false) => (await fetchRss({ id: "video-fixture", kind: "rss", participation_mode: "editorial", config: { feedUrl: "https://publisher.example" + path, summaryIsBody } } as never)).candidates;
 
@@ -86,4 +90,21 @@ test("manual extraction makes no video request, and an ordinary link redirected 
   for (const url of videoUrls) assert.equal(await extractFromUrl(url, "test-video"), null, url);
   assert.equal(videoReads, 0, "video pages are rejected before a network request or paid fallback");
   assert.equal(await extractFromUrl("https://publisher.example/video-link", "test-redirect"), null);
+});
+
+test("meta refresh follows one same-origin immediate hop and rejects cross-origin, delayed, self, video and sign-in targets", async () => {
+  const base = "https://publisher.example/article/godot-4-8/";
+  assert.equal(metaRefreshUrl('<meta http-equiv="refresh" content="0; url=https://publisher.example/releases/4.8/">', base), "https://publisher.example/releases/4.8/");
+  assert.equal(metaRefreshUrl('<meta http-equiv="refresh" content="2; url=/releases/4.8/">', base), "https://publisher.example/releases/4.8/");
+  assert.equal(metaRefreshUrl('<meta http-equiv="refresh" content="0; url=https://other.example/releases/4.8/">', base), null);
+  assert.equal(metaRefreshUrl('<meta http-equiv="refresh" content="30; url=/releases/4.8/">', base), null);
+  assert.equal(metaRefreshUrl(`<meta http-equiv="refresh" content="0; url=${base}">`, base), null);
+  assert.equal(metaRefreshUrl(`<meta http-equiv="refresh" content="0; url=${watch}">`, base), null);
+  assert.equal(metaRefreshUrl('<meta http-equiv="refresh" content="0; url=/login">', base), null);
+
+  for (const path of ["/meta-abs", "/meta-rel"]) {
+    const got = await extractFromUrl(`https://publisher.example${path}`, "test-meta-refresh", {}, { paidFallback: false });
+    assert.ok(got && got.text.includes(feedBody.trim()), `expected extracted body for ${path}`);
+  }
+  assert.equal(await extractFromUrl("https://publisher.example/meta-cross", "test-meta-cross", {}, { paidFallback: false }), null);
 });

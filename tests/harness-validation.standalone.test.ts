@@ -1114,7 +1114,7 @@ test("PR B harness batch env parsing, HARNESS_RESCORE_BAND=0, invalid rejection,
     assert.deepEqual(defaults.config, {
       mode: "off",
       limit: 30,
-      budgetRaw: 3500000,
+      budgetRaw: 5000000,
       budgetCny: 5,
       rescoreBand: 4,
     });

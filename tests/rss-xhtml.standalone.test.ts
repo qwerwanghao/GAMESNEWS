@@ -16,8 +16,14 @@ const pages: Record<string, string> = {
   '/html': `<title>New result</title><content type="html">${escapeXml(body)}</content>`,
   '/cdata': `<title>New result</title><content type="html"><![CDATA[${body}]]></content>`,
   '/unsafe': `<title>New result</title><content type="xhtml">${xhtml(`${body}<script>alert(1)</script><p><a href="javascript:alert(1)" onclick="alert(1)">Unsafe link</a> &lt;img src=x onerror=alert(1)&gt;</p>`)}</content>`,
+  '/short-content': `<title>${escapeXml('<p>Unreal Fest update</p>')}</title><content type="html">${escapeXml('<img src="https://example.org/cover.png" /> Short official summary for the event.')}</content>`,
 };
 const server = http.createServer((req, res) => {
+  if (req.url === '/rss-summary') {
+    res.setHeader('content-type', 'application/rss+xml');
+    res.end('<rss version="2.0"><channel><title>Godot</title><item><title>Godot 4.8 release</title><link>https://example.org/godot-4-8</link><summary>Complete picture of Godot 4.8 release.</summary><description/></item></channel></rss>');
+    return;
+  }
   res.setHeader('content-type', 'application/atom+xml');
   res.end(`<feed xmlns="http://www.w3.org/2005/Atom"><id>urn:test:feed</id><title>Test</title><updated>2026-09-29T00:00:00Z</updated><author><name>Test</name></author><entry><id>urn:test:entry</id><updated>2026-09-29T00:00:00Z</updated><link href="https://example.org/article"/>${pages[req.url!]}</entry></feed>`);
 });
@@ -95,3 +101,17 @@ for (const type of ['', ' type="text"']) {
     assert.ok(article!.bodyHtml!.includes('&lt;model&gt;'));
   });
 }
+
+test('short Atom content falls back to excerpt with unwrapped single <p> title, and RSS 2.0 falls back to summary', async () => {
+  const [atomItem] = await read('/short-content');
+  assert.equal(atomItem!.title, 'Unreal Fest update');
+  assert.equal(atomItem!.bodyStatus, 'pending');
+  assert.equal(atomItem!.bodyText, null);
+  assert.equal(atomItem!.excerpt, 'Short official summary for the event.');
+
+  const [rssItem] = await read('/rss-summary');
+  assert.equal(rssItem!.title, 'Godot 4.8 release');
+  assert.equal(rssItem!.bodyStatus, 'pending');
+  assert.equal(rssItem!.bodyText, null);
+  assert.equal(rssItem!.excerpt, 'Complete picture of Godot 4.8 release.');
+});

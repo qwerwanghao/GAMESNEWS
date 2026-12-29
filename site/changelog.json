@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-29T22:09",
+  "latestVersion": "2026-12-29T23:42",
   "releases": [
+    {
+      "date": "2026-12-29",
+      "time": "23:42",
+      "kind": "修复",
+      "title": "修复部分官方博客摘要丢失与静态跳转页抓取并提升分析日预算",
+      "titleEn": "Fix missing official blog excerpts, static redirects, and raise daily analysis budget",
+      "body": [
+        "修复部分官方博客订阅中短摘要被丢弃、标题残留外层标签以及静态跳转页无法提取正文的问题，减少空材料稿件。同时将自动编辑分析每日原始 token 预算默认上限提升至 500 万，避免夜间新稿件过早触达软上限。"
+      ],
+      "bodyEn": [
+        "Fixed missing short excerpts, leftover outer title tags, and unfollowed static redirect pages on official blog feeds to reduce empty articles. Raised the default daily raw-token analysis budget to 5 million so evening news is less likely to hit the soft limit early."
+      ]
+    },
     {
       "date": "2026-12-29",
       "time": "22:09",

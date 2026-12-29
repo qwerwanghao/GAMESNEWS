@@ -43,6 +43,12 @@ function atomPlainText(v: unknown): string | null {
   return type === undefined || type === "text" ? text(v) : null;
 }
 
+/** Unwrap a single enclosing `<p>...</p>` wrapper (seen in Unreal's Atom titles) without stripping literal tags. */
+function unwrapParagraphTitle(value: string): string {
+  const m = /^<p>([\s\S]+)<\/p>$/i.exec(value.trim());
+  return m && !/<\/?p\b/i.test(m[1]!) ? m[1]! : value;
+}
+
 function arr<T>(v: T | T[] | undefined | null): T[] {
   if (v === undefined || v === null) return [];
   return Array.isArray(v) ? v : [v];
@@ -123,8 +129,11 @@ export function isTeaser(text: string): boolean {
 function feedText(bodyHtml: string | null, summaryText: string | null, source: SourceRow, hasPage = true, plainBody: string | null = null): Pick<Candidate, "excerpt" | "bodyHtml" | "bodyText" | "bodyStatus"> {
   const bodyText = bodyHtml ? collapseWhitespace(plainBody ?? stripTags(bodyHtml)) : null;
   const teaser = !!bodyText && readsWhole(source) && isTeaser(bodyText);
-  const excerpt = summaryText !== null ? collapseWhitespace(summaryText).slice(0, 2000) : teaser ? collapseWhitespace(bodyText!) : null;
-  return !source.config.detail?.bodyUrlSuffix && bodyText && (bodyText.length > 280 || source.config.summaryIsBody === true) && !teaser
+  const useBody = !source.config.detail?.bodyUrlSuffix && !!bodyText && (bodyText.length > 280 || source.config.summaryIsBody === true) && !teaser;
+  const excerpt = summaryText !== null
+    ? collapseWhitespace(summaryText).slice(0, 2000)
+    : !useBody && bodyText ? bodyText.slice(0, 2000) : null;
+  return useBody
     ? { excerpt, bodyHtml, bodyText, bodyStatus: "ok" }
     : { excerpt, bodyHtml: null, bodyText: null, bodyStatus: hasPage ? "pending" : "none" };
 }
@@ -188,7 +197,7 @@ export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}
       // which a browser plays. Its identity stays the one its guid gives, and it has no page to read a body from.
       const mediaFile = !page && guid ? enclosures.find((e) => /^(audio|video)\//.test(e?.["@type"] ?? ""))?.["@url"] ?? "" : "";
       const link = page || mediaFile || guid;
-      const description = text(it.description);
+      const description = text(it.description) || text(it.summary);
       const rawTitle = collapseWhitespace(stripTags(text(it.title)));
       const fallbackTitle = description ? Array.from(collapseWhitespace(stripTags(description))).slice(0, 140).join("") : "";
       const title = rawTitle || fallbackTitle;
@@ -226,7 +235,8 @@ export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}
     for (const e of arr(feed.entry)) {
       const entryBase = new URL(e["@xml:base"] ?? "", feedBase).toString();
       const entryUrl = atomLink(e.link, entryBase);
-      const title = collapseWhitespace(atomPlainText(e.title) ?? stripTags(text(e.title)));
+      const plainTitle = atomPlainText(e.title);
+      const title = collapseWhitespace(plainTitle !== null ? unwrapParagraphTitle(plainTitle) : stripTags(text(e.title)));
       if (!entryUrl || !title) continue;
       const summary = text(e.summary) ? atomPlainText(e.summary) ?? stripTags(text(e.summary)) : null;
       const video = isVideoPageUrl(entryUrl);
