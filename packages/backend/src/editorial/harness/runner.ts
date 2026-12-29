@@ -1642,10 +1642,13 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
         const [row] = await sql`SELECT 1 FROM analyses WHERE article_id = ${a.id} AND input_revision = ${a.revision} AND relevance IS NOT NULL LIMIT 1`;
         return !!row;
       };
-      const checkpointed = (a: AnalyzeInputArticle) => {
+      const checkpointed = (a: AnalyzeInputArticle, dbState: string) => {
         const entry = checkpoint.articles[`${a.id}@${a.revision}`];
         if (!entry) return false;
-        if (entry.state === "failed" && options.retryFailed) return false;
+        // DB `processing_state = 'new'` means an operator explicitly requeued/reran this revision
+        // (no analysis row exists yet, because `alreadyAnalyzed(input)` runs right before this check).
+        if (entry.state === "failed" && (options.retryFailed || dbState === "new")) return false;
+        if ((entry.state === "skipped" || entry.state === "blocked") && dbState === "new") return false;
         return true;
       };
       if (await alreadyAnalyzed(input)) {
@@ -1655,7 +1658,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
         }
         continue;
       }
-      if (checkpointed(input)) {
+      if (checkpointed(input, meta.processingState)) {
         if (explicit) {
           warnExplicit(`explicit article ${id} skipped: checkpoint has ${input.id}@${input.revision}`);
           recordFiltered(input, "explicit_checkpoint_skipped");

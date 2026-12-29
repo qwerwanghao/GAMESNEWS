@@ -16,7 +16,7 @@ import { analyzeArticle } from "@gamesnews/backend/editorial/analyze";
 import { rerun } from "@gamesnews/backend/admin/content";
 import { collectFindings } from "@gamesnews/backend/operations/alerts";
 import { getBoss, recordRun, stopBoss } from "@gamesnews/backend/jobs/queue";
-import { processArticle, queueProcessing, sweepUnprocessed } from "@gamesnews/backend/jobs/content";
+import { processArticle, queueProcessing, requeueFailed, sweepUnprocessed } from "@gamesnews/backend/jobs/content";
 import { HARNESS_PROMPT_VERSION, HARNESS_SYSTEM, HARNESS_TOOLS } from "@gamesnews/backend/editorial/harness/tools";
 import { HarnessInvalidInputError, runHarness, type HarnessProtocol } from "@gamesnews/backend/editorial/harness/runner";
 import { commitHarnessAnalysis, commitHarnessBlock } from "@gamesnews/backend/editorial/harness/commit";
@@ -595,6 +595,21 @@ test("harness checkpoint/resume skips processed revisions, does not pay twice, a
   const retried = await runHarness({ articleIds: [failedId], limit: 3, checkpoint: cp, model: "default", retryFailed: true }, { now: offlineNow });
   assert.equal(retried.counts.processed, 1);
   assert.equal((await state(failedId)).processing_state, "analyzed");
+
+  // Requeuing a failed article in DB (processing_state = 'new') must override a stale failed checkpoint entry without retryFailed.
+  const requeuedId = await makeArticle("resume-requeued");
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision, { summaryZh: "Star Voyage foreign copy." }) });
+  const failRequeued = await runHarness({ articleIds: [requeuedId], limit: 3, checkpoint: cp, model: "default", maxRepairs: 0 }, { now: offlineNow });
+  assert.equal(failRequeued.counts.failed, 1);
+  await requeueFailed(null);
+  assert.equal((await state(requeuedId)).processing_state, "new");
+  useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision) });
+  const rerunAfterRequeue = await runHarness({ limit: 3, checkpoint: cp, model: "default" }, { now: offlineNow });
+  assert.equal(rerunAfterRequeue.counts.processed, 1);
+  assert.equal((await state(requeuedId)).processing_state, "analyzed");
+  assert.equal(await analysisCount(requeuedId), 1);
+  const cpAfter = JSON.parse(readFileSync(cp, "utf8")) as { articles: Record<string, { state: string }> };
+  assert.equal(cpAfter.articles[`${requeuedId}@${meta.get(requeuedId)!.revision}`]?.state, "processed");
 });
 
 test("harness stop-loss: the same API error twice stops the run without writing anything", async () => {

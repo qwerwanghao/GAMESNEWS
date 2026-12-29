@@ -1516,4 +1516,29 @@ test("harness validator canonicalizes Traditional numbers, 12h/24h clocks, quote
     summaryZh: "世嘉宣布《索尼克赛车：交叉世界》推出免费更新。",
   }));
   assert.equal(sonicOk.ok, true, JSON.stringify(sonicOk.errors));
+
+  // 5. Bare "Steam" must not falsely match "<Noun> of Steam" game titles or lowercase common noun "steam".
+  assert.equal(matchBrandEntities(["Professor Layton and the New World of Steam review"]).includes("valve"), false);
+  assert.equal(matchBrandEntities(["Age of Steam Deluxe Edition", "running out of steam"]).includes("valve"), false);
+  assert.equal(matchBrandEntities(["Launches on Steam next week"]).includes("valve"), true);
+  assert.equal(matchBrandEntities(["New World of Steam launches on Steam"]).includes("valve"), true);
+  assert.equal(matchBrandEntities(["steam deck update"]).includes("valve"), true);
+  const laytonPayload = payloadOf({
+    title: "《雷顿教授与蒸汽新世界》评测",
+    bodyText: `《雷顿教授与蒸汽新世界》发布评测。${BODY}`,
+  });
+  const laytonOk = validateSubmission(laytonPayload, baseArgs(laytonPayload, {
+    titleZh: "《雷顿教授与蒸汽新世界》评测",
+    titleEn: "Professor Layton and the New World of Steam review",
+    summaryZh: "《雷顿教授与蒸汽新世界》发布评测。",
+    summaryEn: "A review of Professor Layton and the New World of Steam.",
+    fact: {
+      ...baseArgs(laytonPayload).fact,
+      title: "《雷顿教授与蒸汽新世界》评测",
+      titleEn: "Professor Layton and the New World of Steam review",
+      evidence: "《雷顿教授与蒸汽新世界》发布评测。",
+      conditions: [],
+    },
+  }));
+  assert.equal(laytonOk.ok, true, JSON.stringify(laytonOk.errors));
 });

@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-29T19:21",
+  "latestVersion": "2026-12-29T22:09",
   "releases": [
+    {
+      "date": "2026-12-29",
+      "time": "22:09",
+      "kind": "修复",
+      "title": "修复失败稿件重排后仍被跳过及游戏名品牌误判",
+      "titleEn": "Fix requeued articles being skipped and game-title brand false positives",
+      "body": [
+        "修复失败或跳过的稿件在重排回队列后仍被本地断点拦截的问题，使数据库队列状态作为重跑的唯一依据。同时排除英文游戏标题中普通词构成的搭配，避免正常评测被误判为平台品牌。"
+      ],
+      "bodyEn": [
+        "Fixed an issue where requeued failed or skipped articles were still blocked by the local checkpoint, making the database queue state the single source of truth for reruns. Refined English brand matching so common words in game titles are no longer misclassified as platform names."
+      ]
+    },
     {
       "date": "2026-12-29",
       "time": "19:21",

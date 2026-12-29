@@ -14,7 +14,7 @@ function termPattern(term: string): RegExp {
 
 /** Organisation/brand names per entity id. Game titles are deliberately absent. */
 const BRAND_TERMS: Record<string, string[]> = {
-  valve: ["Valve", "Valve Corporation", "Steam", "Steam Deck", "SteamOS", "SteamVR", "Valve Index", "V 社", "Steamworks"],
+  valve: ["Valve", "Valve Corporation", "Steam Deck", "SteamOS", "SteamVR", "Valve Index", "V 社", "Steamworks"],
   playstation: ["PlayStation", "Sony Interactive Entertainment", "索尼互动娱乐", "PlayStation Studios", "PS5", "PS4", "PS VR2", "PlayStation VR2", "Sony"],
   xbox: ["Xbox", "Microsoft Gaming", "微软游戏", "Xbox Game Studios", "Xbox Game Pass", "Microsoft", "微软"],
   nintendo: ["任天堂", "Nintendo", "Nintendo Switch", "Switch 2", "Switch Lite"],
@@ -47,6 +47,11 @@ const BRAND_PATTERNS: Array<{ id: string; patterns: RegExp[] }> = Object.keys(BR
   id,
   patterns: [
     ...BRAND_TERMS[id]!.map(termPattern),
+    // Bare "Steam" matches Valve's storefront ("Steam"/"STEAM" only so lowercase common noun
+    // "steam" is ignored), while excluding "<Noun> of Steam" titles such as "New World of Steam".
+    ...(id === "valve"
+      ? [/(?<![A-Za-z0-9])(?<!\b(?:World|Age|Era|City|Land|Empire|Kingdom|Realm|Tales|Chronicles)\s+of\s+)(?:Steam|STEAM)(?![A-Za-z0-9])/u]
+      : []),
     // Bare "索尼" must not match the game character "索尼克" (Sonic).
     ...(id === "playstation" ? [/索尼(?!克)/u] : []),
     // Bare "Epic" (word boundary) is how sources often name the company; "Epic"/"EPIC" only so the
