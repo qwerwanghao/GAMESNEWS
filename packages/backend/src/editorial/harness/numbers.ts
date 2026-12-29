@@ -168,9 +168,37 @@ function validDate(year: number, month: number, day: number): string | null {
 
 const monthValue = (name: string) => MONTHS[name.replace(/\.$/, "").toLowerCase()] ?? null;
 
+/** Normalize NFKC, optional ISO ms stripping, and Traditional Chinese number/unit characters to Simplified equivalents. */
+function normalizeTraditionalNumberChars(text: string): string {
+  return text
+    .replace(/小時/g, "小时")
+    .replace(/分鐘/g, "分钟")
+    .replace(/歐元/g, "欧元")
+    .replace(/英鎊/g, "英镑")
+    .replace(/港幣/g, "港币")
+    .replace(/超過/g, "超过")
+    .replace(/將近/g, "将近")
+    .replace(/大約/g, "大约")
+    .replace(/萬/g, "万")
+    .replace(/億/g, "亿")
+    .replace(/兩/g, "两")
+    .replace(/點/g, "点")
+    .replace(/個/g, "个")
+    .replace(/號/g, "号")
+    .replace(/週/g, "周")
+    .replace(/約/g, "约")
+    .replace(/餘/g, "余");
+}
+
+function normalizeNumberText(input: string, stripIsoMs: boolean): string {
+  const nfkc = input.normalize("NFKC");
+  const clean = stripIsoMs ? stripIsoMilliseconds(nfkc) : nfkc;
+  return normalizeTraditionalNumberChars(clean);
+}
+
 /** Complete dates explicitly written (year + month + day) in the text, as YYYY-MM-DD. */
 export function extractExplicitDates(text: string): string[] {
-  const source = stripIsoMilliseconds(text.normalize("NFKC"));
+  const source = normalizeNumberText(text, true);
   const out: string[] = [];
   const add = (year: number, month: number, day: number) => {
     const iso = validDate(year, month, day);
@@ -210,7 +238,7 @@ const EN_WORD_NUM_CORE = "(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|nine
 
 /** Wide source-side extraction used as the grounding pool. */
 export function extractSourceNumberTokens(input: string): NumberToken[] {
-  const text = stripIsoMilliseconds(input.normalize("NFKC"));
+  const text = normalizeNumberText(input, true);
   const tokens: NumberToken[] = [];
   const spans: Span[] = [];
   const overlaps = (start: number, end: number) => spans.some((s) => start < s.end && end > s.start);
@@ -276,6 +304,22 @@ export function extractSourceNumberTokens(input: string): NumberToken[] {
     const q = Number(m[1]);
     pushAux(m[0], q, "number");
     pushAux(m[0], q, "ordinal");
+  }
+  // 12-hour AM/PM <-> 24-hour clock equivalence (non-consuming).
+  for (const m of text.matchAll(/(?<![\dA-Za-z])(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)(?![A-Za-z])/gi)) {
+    const h = Number(m[1]);
+    const min = m[2] !== undefined ? Number(m[2]) : null;
+    const isPm = m[3]!.toLowerCase().startsWith("p");
+    const hour24 = isPm ? (h === 12 ? 12 : h + 12) : (h === 12 ? 0 : h);
+    pushAux(m[0], hour24, "number");
+    pushAux(m[0], min !== null ? min : 0, "number");
+    if (hour24 === 0 && (min === null || min === 0)) pushAux(m[0], 24, "number");
+  }
+  for (const m of text.matchAll(/(?<![\d:])(1[3-9]|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?![\d:])/g)) {
+    pushAux(m[0], Number(m[1]) - 12, "number");
+  }
+  for (const m of text.matchAll(/(?<![\d:])00:([0-5]\d)(?::[0-5]\d)?(?![\d:])/g)) {
+    pushAux(m[0], 12, "number");
   }
 
   // 1. Dates.
@@ -472,7 +516,7 @@ export function extractSourceNumberTokens(input: string): NumberToken[] {
  * Never extracts isolated English words like First/Second/One/Three/May/March/Jun or bare small Chinese chars.
  */
 export function extractOutputNumberTokens(input: string): OutputNumberToken[] {
-  const text = input.normalize("NFKC");
+  const text = normalizeNumberText(input, false);
   const tokens: OutputNumberToken[] = [];
   const spans: Span[] = [];
   const overlaps = (start: number, end: number) => spans.some((s) => start < s.end && end > s.start);

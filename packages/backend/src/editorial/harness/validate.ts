@@ -260,12 +260,22 @@ export function deriveHarnessTaxonomy(input: {
   };
 }
 
+function normalizeQuoteText(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"')
+    .replace(/[\u2010-\u2014\u2212]/g, "-")
+    .replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, " ")
+    .replace(/[ \t]+/g, " ");
+}
+
 function groundingText(payload: HarnessArticlePayload): string {
-  return payloadMaterialText(payload).replace(/\r\n?/g, "\n");
+  return normalizeQuoteText(payloadMaterialText(payload));
 }
 
 function quoteFound(material: string, quote: string): boolean {
-  const needle = quote.replace(/\r\n?/g, "\n").trim();
+  const needle = normalizeQuoteText(quote).trim();
   return needle.length > 0 && material.includes(needle);
 }
 

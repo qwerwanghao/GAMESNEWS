@@ -15,7 +15,7 @@ function termPattern(term: string): RegExp {
 /** Organisation/brand names per entity id. Game titles are deliberately absent. */
 const BRAND_TERMS: Record<string, string[]> = {
   valve: ["Valve", "Valve Corporation", "Steam", "Steam Deck", "SteamOS", "SteamVR", "Valve Index", "V 社", "Steamworks"],
-  playstation: ["PlayStation", "Sony Interactive Entertainment", "索尼互动娱乐", "PlayStation Studios", "PS5", "PS4", "PS VR2", "PlayStation VR2", "Sony", "索尼"],
+  playstation: ["PlayStation", "Sony Interactive Entertainment", "索尼互动娱乐", "PlayStation Studios", "PS5", "PS4", "PS VR2", "PlayStation VR2", "Sony"],
   xbox: ["Xbox", "Microsoft Gaming", "微软游戏", "Xbox Game Studios", "Xbox Game Pass", "Microsoft", "微软"],
   nintendo: ["任天堂", "Nintendo", "Nintendo Switch", "Switch 2", "Switch Lite"],
   epic: ["Epic Games", "Epic Games Store"],
@@ -47,6 +47,8 @@ const BRAND_PATTERNS: Array<{ id: string; patterns: RegExp[] }> = Object.keys(BR
   id,
   patterns: [
     ...BRAND_TERMS[id]!.map(termPattern),
+    // Bare "索尼" must not match the game character "索尼克" (Sonic).
+    ...(id === "playstation" ? [/索尼(?!克)/u] : []),
     // Bare "Epic" (word boundary) is how sources often name the company; "Epic"/"EPIC" only so the
     // English adjective "epic" is not mistaken for a company. "Epic Games"/"Epic Games Store" above
     // remain case-insensitive.

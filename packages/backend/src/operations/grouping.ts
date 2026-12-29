@@ -13,6 +13,7 @@ export async function waitingSelectedNews(): Promise<WaitingNews[]> {
     SELECT p.article_id AS "articleId", p.title,
            -- Waiting since it became a candidate, its last revision or an admin's regroup request (requestRegroup's job).
            greatest(coalesce(p.selected_ready_at, p.discovered_at), revision.created_at,
+                    (SELECT max(an.created_at) FROM analyses an WHERE an.article_id = a.id AND an.input_revision = a.revision AND an.relevance IS NOT NULL),
                     (SELECT max(j.created_on) FROM pgboss.job j WHERE j.name = 'events.group' AND j.data->>'articleId' = a.id
                        AND j.singleton_key LIKE 'manual:group:%')) AS since,
            a.grouping_status = 'failed' AS failed, a.grouping_receipt_id AS "receiptId", a.grouping_error AS error,
@@ -24,6 +25,7 @@ export async function waitingSelectedNews(): Promise<WaitingNews[]> {
     FROM publications p JOIN articles a ON a.id = p.article_id LEFT JOIN receipts r ON r.id = a.grouping_receipt_id
     LEFT JOIN article_revisions revision ON revision.article_id = a.id AND revision.revision = a.revision
     WHERE p.selection_candidate AND p.eligible AND p.visibility = 'public' AND a.grouping_status <> 'complete'
+      AND a.processing_state = 'analyzed'
       AND (${cutoff}::timestamptz IS NULL OR a.created_at >= ${cutoff}::timestamptz)
     ORDER BY since, p.article_id`;
   return rows.map(({ running, receipt_status, released, ...row }) => ({

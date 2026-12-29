@@ -534,6 +534,7 @@ interface ActiveArticle {
   participationMode: string;
   historical: boolean;
   submitAttempts: number;
+  malformedAttempts: number;
   turnCount: number;
   receiptIds: number[];
   reused: boolean;
@@ -882,7 +883,303 @@ export function repairUnescapedJsonQuotes(raw: string): string | null {
   return null;
 }
 
-export function parseToolArguments(raw: unknown): { ok: true; args: Record<string, unknown>; repaired: boolean } | { ok: false; message: string } {
+const SUBMIT_ANALYSIS_ROOT_ONLY_KEYS = new Set([
+  "articleId", "revision", "scope",
+  "itemType", "subtype", "dimensions", "platforms", "topics", "subjects", "authorRole",
+  "titleZh", "summaryZh", "reasonZh", "summaryEn", "reasonEn",
+]);
+
+/**
+ * Lossless deterministic repair for `submit_analysis` JSON strings where the model omitted the single
+ * closing `}` of `fact` right before a root-level field (including a repeated `titleEn` key).
+ * Appending `}` at EOF would silently overwrite `fact.titleEn` with root `titleEn`, so we splice `}`
+ * strictly before the comma introducing the first root-only key (or second `titleEn`) inside `fact`.
+ */
+export function repairUnclosedFactObject(raw: string): string | null {
+  const text = raw.trim();
+  if (!text.startsWith("{") || !text.endsWith("}")) return null;
+  const len = text.length;
+
+  const isWs = (ch: string) => ch === " " || ch === "\t" || ch === "\n" || ch === "\r";
+  const skipWs = (pos: number): number => {
+    let p = pos;
+    while (p < len && isWs(text[p]!)) p += 1;
+    return p;
+  };
+  const isValueStart = (ch: string | undefined): boolean =>
+    ch !== undefined && (ch === '"' || ch === "{" || ch === "[" || ch === "-" || (ch >= "0" && ch <= "9") || ch === "t" || ch === "f" || ch === "n");
+
+  const looksLikeObjectKeyAt = (pos: number): boolean => {
+    if (text[pos] !== '"') return false;
+    let p = pos + 1;
+    while (p < len) {
+      const ch = text[p]!;
+      if (ch.charCodeAt(0) < 0x20) return false;
+      if (ch === "\\") {
+        if (p + 1 >= len) return false;
+        p += 2;
+        continue;
+      }
+      if (ch === '"') return text[skipWs(p + 1)] === ":";
+      p += 1;
+    }
+    return false;
+  };
+
+  interface FactScanFrame {
+    kind: "object" | "array";
+    expect: "key_or_end" | "key" | "colon" | "value" | "value_or_end" | "comma_or_end";
+    isFact?: boolean;
+    pendingKey?: string | null;
+    pendingCommaIndex?: number;
+  }
+
+  let factSeen = false;
+  let insertAt = -1;
+  const factSeenKeys = new Set<string>();
+
+  const canCloseContainer = (closeIdx: number, parentStack: FactScanFrame[]): boolean => {
+    const after = skipWs(closeIdx + 1);
+    if (parentStack.length === 0) return after === len;
+    if (parentStack.length === 1 && parentStack[0]!.kind === "object" && insertAt > 0 && after === len) return true;
+    const parent = parentStack[parentStack.length - 1]!;
+    const ch = text[after];
+    if (parent.kind === "object") {
+      if (ch === ",") return looksLikeObjectKeyAt(skipWs(after + 1));
+      if (ch === "}") return canCloseContainer(after, parentStack.slice(0, -1));
+      return false;
+    }
+    if (ch === ",") return isValueStart(text[skipWs(after + 1)]);
+    if (ch === "]") return canCloseContainer(after, parentStack.slice(0, -1));
+    return false;
+  };
+
+  const canCloseValueString = (quoteIdx: number, stack: FactScanFrame[]): boolean => {
+    const top = stack[stack.length - 1];
+    if (!top) return false;
+    const after = skipWs(quoteIdx + 1);
+    const ch = text[after];
+    if (top.kind === "object") {
+      if (ch === ",") return looksLikeObjectKeyAt(skipWs(after + 1));
+      if (ch === "}") return canCloseContainer(after, stack.slice(0, -1));
+      return false;
+    }
+    if (ch === ",") return isValueStart(text[skipWs(after + 1)]);
+    if (ch === "]") return canCloseContainer(after, stack.slice(0, -1));
+    return false;
+  };
+
+  const readNumber = (start: number): number => {
+    let p = start;
+    if (text[p] === "-") p += 1;
+    if (p >= len) return -1;
+    if (text[p] === "0") p += 1;
+    else if (text[p]! >= "1" && text[p]! <= "9") {
+      while (p < len && text[p]! >= "0" && text[p]! <= "9") p += 1;
+    } else return -1;
+    if (text[p] === ".") {
+      p += 1;
+      if (p >= len || text[p]! < "0" || text[p]! > "9") return -1;
+      while (p < len && text[p]! >= "0" && text[p]! <= "9") p += 1;
+    }
+    if (text[p] === "e" || text[p] === "E") {
+      p += 1;
+      if (text[p] === "+" || text[p] === "-") p += 1;
+      if (p >= len || text[p]! < "0" || text[p]! > "9") return -1;
+      while (p < len && text[p]! >= "0" && text[p]! <= "9") p += 1;
+    }
+    return p;
+  };
+
+  const afterValue = (stack: FactScanFrame[]) => {
+    const top = stack[stack.length - 1];
+    if (top) {
+      top.expect = "comma_or_end";
+      top.pendingKey = null;
+    }
+  };
+
+  const stack: FactScanFrame[] = [];
+  let i = 0;
+
+  while (i < len) {
+    i = skipWs(i);
+    if (i >= len) break;
+    const ch = text[i]!;
+
+    if (stack.length === 0) {
+      if (ch !== "{") return null;
+      stack.push({ kind: "object", expect: "key_or_end", pendingKey: null, pendingCommaIndex: -1 });
+      i += 1;
+      continue;
+    }
+
+    const top = stack[stack.length - 1]!;
+    if (top.kind === "object") {
+      if (top.expect === "key_or_end" && ch === "}") {
+        stack.pop();
+        i += 1;
+        if (stack.length === 0) return null;
+        afterValue(stack);
+        continue;
+      }
+      if (top.expect === "key_or_end" || top.expect === "key") {
+        if (ch !== '"') return null;
+        const keyStart = i;
+        i += 1;
+        let closed = false;
+        while (i < len) {
+          const s = text[i]!;
+          if (s.charCodeAt(0) < 0x20) return null;
+          if (s === "\\") {
+            if (i + 1 >= len) return null;
+            i += 2;
+            continue;
+          }
+          i += 1;
+          if (s === '"') { closed = true; break; }
+        }
+        if (!closed) return null;
+        let key: string;
+        try {
+          key = JSON.parse(text.slice(keyStart, i)) as string;
+        } catch {
+          return null;
+        }
+        if (stack.length === 2 && top.isFact) {
+          if (
+            insertAt === -1
+            && (top.pendingCommaIndex ?? -1) >= 0
+            && (SUBMIT_ANALYSIS_ROOT_ONLY_KEYS.has(key) || (key === "titleEn" && factSeenKeys.has("titleEn")))
+          ) {
+            insertAt = top.pendingCommaIndex!;
+          } else if (insertAt === -1) {
+            factSeenKeys.add(key);
+          }
+        }
+        top.pendingKey = key;
+        top.expect = "colon";
+        continue;
+      }
+      if (top.expect === "colon") {
+        if (ch !== ":") return null;
+        i += 1;
+        top.expect = "value";
+        continue;
+      }
+      if (top.expect === "comma_or_end") {
+        if (ch === ",") {
+          top.pendingCommaIndex = i;
+          i += 1;
+          top.expect = "key";
+          continue;
+        }
+        if (ch === "}") {
+          stack.pop();
+          i += 1;
+          if (stack.length === 0) return null;
+          afterValue(stack);
+          continue;
+        }
+        return null;
+      }
+    } else {
+      if (top.expect === "value_or_end" && ch === "]") {
+        stack.pop();
+        i += 1;
+        if (stack.length === 0) return null;
+        afterValue(stack);
+        continue;
+      }
+      if (top.expect === "comma_or_end") {
+        if (ch === ",") {
+          i += 1;
+          top.expect = "value";
+          continue;
+        }
+        if (ch === "]") {
+          stack.pop();
+          i += 1;
+          if (stack.length === 0) return null;
+          afterValue(stack);
+          continue;
+        }
+        return null;
+      }
+    }
+
+    if (ch === "{") {
+      const enteringFact = stack.length === 1 && top.kind === "object" && top.pendingKey === "fact";
+      if (enteringFact) factSeen = true;
+      stack.push({ kind: "object", expect: "key_or_end", isFact: enteringFact, pendingKey: null, pendingCommaIndex: -1 });
+      i += 1;
+      continue;
+    }
+    if (ch === "[") {
+      stack.push({ kind: "array", expect: "value_or_end" });
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      i += 1;
+      let closed = false;
+      while (i < len) {
+        const s = text[i]!;
+        if (s.charCodeAt(0) < 0x20) return null;
+        if (s === "\\") {
+          if (i + 1 >= len) return null;
+          i += 2;
+          continue;
+        }
+        if (s === '"') {
+          if (canCloseValueString(i, stack)) {
+            i += 1;
+            closed = true;
+            break;
+          }
+          i += 1;
+          continue;
+        }
+        i += 1;
+      }
+      if (!closed) return null;
+      afterValue(stack);
+      continue;
+    }
+    if (text.startsWith("true", i)) { i += 4; afterValue(stack); continue; }
+    if (text.startsWith("false", i)) { i += 5; afterValue(stack); continue; }
+    if (text.startsWith("null", i)) { i += 4; afterValue(stack); continue; }
+    if (ch === "-" || (ch >= "0" && ch <= "9")) {
+      const end = readNumber(i);
+      if (end < 0) return null;
+      i = end;
+      afterValue(stack);
+      continue;
+    }
+    return null;
+  }
+
+  if (!factSeen || insertAt <= 0 || stack.length !== 1 || stack[0]!.kind !== "object") return null;
+  const candidate = text.slice(0, insertAt) + "}" + text.slice(insertAt);
+  const validateCandidate = (json: string): string | null => {
+    try {
+      const parsed = JSON.parse(json) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      const obj = parsed as Record<string, unknown>;
+      if (!obj.fact || typeof obj.fact !== "object" || Array.isArray(obj.fact)) return null;
+      if (!("itemType" in obj)) return null;
+      return json;
+    } catch {
+      return null;
+    }
+  };
+  const direct = validateCandidate(candidate);
+  if (direct !== null) return direct;
+  const quoteRepaired = repairUnescapedJsonQuotes(candidate);
+  return quoteRepaired !== null ? validateCandidate(quoteRepaired) : null;
+}
+
+export function parseToolArguments(raw: unknown, toolName?: string): { ok: true; args: Record<string, unknown>; repaired: boolean } | { ok: false; message: string } {
   if (raw === undefined || raw === null) return { ok: true, args: {}, repaired: false };
   if (typeof raw === "object" && !Array.isArray(raw)) return { ok: true, args: raw as Record<string, unknown>, repaired: false };
   if (typeof raw === "string") {
@@ -893,7 +1190,8 @@ export function parseToolArguments(raw: unknown): { ok: true; args: Record<strin
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, message: "工具参数必须是 JSON 对象" };
       return { ok: true, args: parsed as Record<string, unknown>, repaired: false };
     } catch (error) {
-      const repaired = repairUnescapedJsonQuotes(text);
+      const repaired = repairUnescapedJsonQuotes(text)
+        ?? (toolName === "submit_analysis" ? repairUnclosedFactObject(text) : null);
       if (repaired !== null) {
         try {
           const parsed = JSON.parse(repaired) as unknown;
@@ -1193,6 +1491,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
   let lastConsecutiveSig: string | null = null;
   let consecutiveSigCount = 0;
   const consecutiveMalformedByTool = new Map<string, number>();
+  let consecutiveMalformedArticles = 0;
   const latencySamples: number[] = [];
   const totals = {
     calls: 0, reusedCalls: 0, missingUsageCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, reasoningTokens: 0,
@@ -1300,7 +1599,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
 
   const makeActive = (input: AnalyzeInputArticle, prefilter: { label: "PASS" | "UNKNOWN"; reason: string }, participationMode: string, historical: boolean): ActiveArticle => ({
     input, payload: buildHarnessPayload(input), prefilter, threshold: selectionThreshold(input.source),
-    participationMode, historical, submitAttempts: 0, turnCount: 0, receiptIds: [], reused: true,
+    participationMode, historical, submitAttempts: 0, malformedAttempts: 0, turnCount: 0, receiptIds: [], reused: true,
     baseMessages: null, pendingRescore: null,
   });
 
@@ -1617,6 +1916,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
       };
     }
     if (repairsUsed === 0) totals.firstPassAccepted += 1;
+    consecutiveMalformedArticles = 0;
     recordHandled(target.input, "processed", {
       repairsUsed,
       receiptIds,
@@ -1666,21 +1966,93 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
         const committed = await commitActive(active, pending.normalized, pending.repairsUsed);
         return { ...committed, validation: { tool: call.name, ok: false, error: "rescore_fallback" } };
       }
-      const consecutive = (consecutiveMalformedByTool.get(call.name) ?? 0) + 1;
-      consecutiveMalformedByTool.set(call.name, consecutive);
       errors.push({ kind: "invalid_arguments", signature: `invalid_arguments:${call.name}`, message });
       const targetHint = active ? `（articleId=${active.payload.articleId}，revision=${active.payload.revision}）` : "";
-      const result = {
-        ok: false,
-        error: "invalid_arguments",
-        retryable: true,
-        message,
-        hint: `请重新调用 ${call.name}${targetHint} 并传入一个完整合法的 JSON 对象；注意转义文本中的英文引号（\\"）和换行（\\n），避免输出截断。`,
-      };
+      const hint = `请重新调用 ${call.name}${targetHint} 并传入一个完整合法的 JSON 对象；注意转义文本中的英文引号（\\"）和换行（\\n），检查嵌套对象（如 fact）的闭合花括号（}），避免输出截断。`;
+      if (active && (call.name === "submit_analysis" || call.name === "skip_article")) {
+        active.malformedAttempts += 1;
+        if (active.malformedAttempts < 2) {
+          return {
+            result: {
+              ok: false,
+              error: "invalid_arguments",
+              retryable: true,
+              activeArticleRemains: true,
+              articleId: active.payload.articleId,
+              revision: active.payload.revision,
+              message,
+              hint,
+            },
+            validation: { tool: call.name, ok: false, error: "invalid_arguments" },
+          };
+        }
+        const target = active;
+        const summary = `工具参数连续无效（${call.name}）：${message}`.slice(0, 500);
+        await assertLockHeld();
+        const failRes = await markHarnessArticleFailed(target.input.id, target.input.revision, summary);
+        await completeReceiptsSafe(target.receiptIds);
+        if (failRes.stale) {
+          counts.filtered += 1;
+          articles.push({
+            articleId: target.input.id,
+            revision: target.input.revision,
+            outcome: "filtered",
+            reason: "stale_revision",
+            repairsUsed: target.submitAttempts,
+            receiptIds: normalizeReceiptIds(target.receiptIds),
+            stale: true,
+          });
+        } else {
+          recordHandled(target.input, "failed", {
+            reason: summary,
+            repairsUsed: target.submitAttempts,
+            receiptIds: normalizeReceiptIds(target.receiptIds),
+          });
+          consecutiveMalformedArticles += 1;
+        }
+        if (consecutiveMalformedArticles >= 2) {
+          active = null;
+          stopReason = "same_error_twice";
+          stopMessage = `连续 ${consecutiveMalformedArticles} 篇文章工具参数无效：${call.name}`;
+          return {
+            result: {
+              ok: false,
+              error: "invalid_arguments",
+              retryable: false,
+              failed: true,
+              activeArticleRemains: false,
+              articleId: target.input.id,
+              revision: target.input.revision,
+              message,
+            },
+            validation: { tool: call.name, ok: false, error: "invalid_arguments" },
+          };
+        }
+        const reset = await afterArticleCompleted();
+        return {
+          result: {
+            ok: false,
+            error: "invalid_arguments",
+            retryable: false,
+            failed: !failRes.stale,
+            activeArticleRemains: false,
+            articleId: target.input.id,
+            revision: target.input.revision,
+            message,
+            ...(reset.nextArticle ? { nextArticle: reset.nextArticle } : {}),
+            ...(reset.noMore ? { noMoreArticles: true } : {}),
+          },
+          reset,
+          validation: { tool: call.name, ok: false, error: "invalid_arguments" },
+        };
+      }
+      const consecutive = (consecutiveMalformedByTool.get(call.name) ?? 0) + 1;
+      consecutiveMalformedByTool.set(call.name, consecutive);
+      const result = { ok: false, error: "invalid_arguments", retryable: true, message, hint };
       if (consecutive >= 2) { stopReason = "same_error_twice"; stopMessage = `工具参数连续无效：${call.name}`; }
       return { result, validation: { tool: call.name, ok: false, error: "invalid_arguments" } };
     };
-    const parsedArgs = parseToolArguments(call.argumentsRaw);
+    const parsedArgs = parseToolArguments(call.argumentsRaw, call.name);
     if (!parsedArgs.ok) return handleInvalidArguments(parsedArgs.message);
     const repaired = parsedArgs.repaired;
     const noteRepairedArguments = () => {
@@ -1820,6 +2192,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
             counts.filtered += 1;
             articles.push({ articleId: target.input.id, revision: target.input.revision, outcome: "filtered", reason: "stale_revision", repairsUsed: maxRepairs, receiptIds: normalizeReceiptIds(target.receiptIds), stale: true });
           } else {
+            consecutiveMalformedArticles = 0;
             recordHandled(target.input, "failed", { reason: summary, repairsUsed: maxRepairs, receiptIds: normalizeReceiptIds(target.receiptIds), errors: finalized.errors });
           }
           const reset = await afterArticleCompleted();
@@ -1887,6 +2260,7 @@ export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessD
         counts.filtered += 1;
         articles.push({ articleId: target.input.id, revision: target.input.revision, outcome: "filtered", reason: "stale_revision", receiptIds: normalizeReceiptIds(target.receiptIds), stale: true });
       } else {
+        consecutiveMalformedArticles = 0;
         recordHandled(target.input, "skipped", { reason: note ? `${reason}: ${note}` : reason, receiptIds: normalizeReceiptIds(target.receiptIds) });
       }
       const reset = await afterArticleCompleted();

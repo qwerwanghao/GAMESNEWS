@@ -1134,18 +1134,109 @@ test("harness local JSON quote repair: accepts valid repaired submission with wa
       if (lastToolName === "next_articles" && toolResult?.articles?.[0]?.articleId === badId) {
         return { tool: "submit_analysis", arguments: brokenBadJson };
       }
-      if (lastToolName === "submit_analysis" && toolResult?.error === "invalid_arguments") {
+      if (lastToolName === "submit_analysis" && toolResult?.error === "invalid_arguments" && toolResult?.retryable) {
         return { tool: "submit_analysis", arguments: brokenBadJson };
       }
       return undefined;
     },
   });
   const badReport = await runHarness({ articleIds: [badId], limit: 5, checkpoint: checkpointFile("json-repair-bad"), model: "default" }, { now: offlineNow });
-  assert.equal(badReport.stopReason, "same_error_twice");
+  assert.equal(badReport.stopReason, "queue_empty");
+  assert.equal(badReport.counts.failed, 1);
   assert.equal(badReport.counts.processed, 0);
   assert.equal(badReport.counts.jsonRepairedArguments, 0);
   assert.equal(badReport.usage.jsonRepairedArguments, 0);
   assert.equal(await analysisCount(badId), 0);
+});
+
+test("harness lossless fact-brace repair preserves both fact.titleEn and root titleEn", async () => {
+  const id = await makeArticle("fact-brace-repair");
+  const args = validArgs(id, meta.get(id)!.revision, {
+    titleEn: "Root Star Voyage launch date",
+    fact: {
+      title: "星海远征公布发售日期",
+      titleEn: "Fact Star Voyage launch announcement",
+      subject: "星海远征",
+      action: "公布",
+      object: "发售日期",
+      occurredAt: "2026-03-05",
+      evidence: "将于 2026 年 3 月 5 日发售",
+      conditions: [{ quote: "将于 2026 年 3 月 5 日发售" }],
+    },
+  });
+  const validJson = JSON.stringify(args);
+  const brokenJson = validJson.replace('}]},"itemType":', '}],"itemType":');
+  assert.notEqual(brokenJson, validJson);
+  assert.throws(() => JSON.parse(brokenJson));
+
+  useScenario({
+    protocol: "native",
+    argsFor: () => ({}),
+    custom: ({ lastToolName, toolResult }) => {
+      if (lastToolName === "next_articles" && toolResult?.articles?.[0]?.articleId === id) {
+        return { tool: "submit_analysis", arguments: brokenJson };
+      }
+      if (lastToolName === "submit_analysis" && toolResult?.ok) {
+        return { tool: "finish", arguments: { reason: "queue_empty" } };
+      }
+      return undefined;
+    },
+  });
+  const report = await runHarness({ articleIds: [id], limit: 5, checkpoint: checkpointFile("fact-brace-repair"), model: "default" }, { now: offlineNow });
+  assert.equal(report.stopReason, "queue_empty");
+  assert.equal(report.counts.processed, 1);
+  assert.equal(report.counts.jsonRepairedArguments, 1);
+  const saved = await row(id);
+  assert.equal(saved.title_en, "Root Star Voyage launch date");
+  assert.equal(saved.output?.fact?.titleEn, "Fact Star Voyage launch announcement");
+});
+
+test("harness isolates a single malformed poison-pill article and stops after two consecutive malformed articles", async () => {
+  const poisonId = await makeArticle("poison-pill");
+  const goodId = await makeArticle("after-poison");
+  useScenario({
+    protocol: "native",
+    argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision),
+    custom: ({ lastToolName, toolResult, promptArticle }) => {
+      if (lastToolName === "next_articles" && toolResult?.articles?.[0]?.articleId === poisonId) {
+        return { tool: "submit_analysis", arguments: '{"articleId":"' + poisonId + '","titleZh":"截断' };
+      }
+      if (lastToolName === "submit_analysis" && toolResult?.error === "invalid_arguments" && toolResult?.retryable && toolResult?.articleId === poisonId) {
+        assert.ok(String(toolResult.hint).includes("闭合花括号"), `hint should guide brace closing: ${toolResult.hint}`);
+        return { tool: "submit_analysis", arguments: '{"articleId":"' + poisonId + '","titleZh":"再次截断' };
+      }
+      if (promptArticle?.id === poisonId) {
+        return { tool: "submit_analysis", arguments: '{"articleId":"' + poisonId + '","titleZh":"截断' };
+      }
+      return undefined;
+    },
+  });
+  const isolated = await runHarness({ articleIds: [poisonId, goodId], limit: 5, checkpoint: checkpointFile("poison-isolated"), model: "default" }, { now: offlineNow });
+  assert.equal(isolated.stopReason, "queue_empty");
+  assert.equal(isolated.counts.failed, 1);
+  assert.equal(isolated.counts.processed, 1);
+  assert.equal(await analysisCount(poisonId), 0);
+  assert.equal(await analysisCount(goodId), 1);
+
+  const bad1 = await makeArticle("sys-malformed-1");
+  const bad2 = await makeArticle("sys-malformed-2");
+  useScenario({
+    protocol: "native",
+    argsFor: () => ({}),
+    custom: ({ lastToolName, toolResult, promptArticle }) => {
+      const targetId = promptArticle?.id ?? toolResult?.articleId ?? toolResult?.articles?.[0]?.articleId;
+      if (targetId === bad1 || targetId === bad2) {
+        if (lastToolName === "next_articles" || (lastToolName === "submit_analysis" && toolResult?.error === "invalid_arguments" && toolResult?.retryable) || promptArticle?.id === targetId) {
+          return { tool: "submit_analysis", arguments: '{"articleId":"' + targetId + '","titleZh":"坏 JSON' };
+        }
+      }
+      return undefined;
+    },
+  });
+  const stopped = await runHarness({ articleIds: [bad1, bad2], limit: 5, checkpoint: checkpointFile("sys-malformed"), model: "default" }, { now: offlineNow });
+  assert.equal(stopped.stopReason, "same_error_twice");
+  assert.equal(stopped.counts.failed, 2);
+  assert.equal(stopped.counts.processed, 0);
 });
 
 test("harness fixedPrefixCacheHitRate stays accurate when large article bodies expand promptTokens", async () => {

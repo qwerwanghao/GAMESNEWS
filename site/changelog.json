@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-29T17:38",
+  "latestVersion": "2026-12-29T19:21",
   "releases": [
+    {
+      "date": "2026-12-29",
+      "time": "19:21",
+      "kind": "修复",
+      "title": "修复自动编辑分析中断与待分析稿件归组误报",
+      "titleEn": "Fix editorial analysis pipeline stalls and false grouping alerts",
+      "body": [
+        "修复自动编辑分析流水线易因单篇参数格式异常而整批停摆的问题，并在提交结构缺失单个闭合符时进行无损修复。同时统一繁体数字、12/24 小时制时间、排版引文标点与游戏名品牌识别校验，避免正常稿件被误判失败，并修正归组监控口径使待分析与失败修订稿不再误报卡顿。"
+      ],
+      "bodyEn": [
+        "Fixed the automated editorial pipeline so a single malformed submission can no longer halt the whole batch, and added lossless repair for a missing nested closing brace. Unified Traditional Chinese numbers, 12/24-hour clocks, typographic quote punctuation, and brand matching to prevent false rejections, while updating grouping monitoring to ignore unanalyzed or failed revisions."
+      ]
+    },
     {
       "date": "2026-12-29",
       "time": "17:38",

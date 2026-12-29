@@ -260,10 +260,17 @@ test("a Baidu push failing for a day is a follow-up; one success clears it", asy
 test("selected identity delays show reader impact, recovery state and the affected articles", async () => {
   const now = Date.now();
   const source = "grouping-alert-source";
-  const make = async (id: string, age: number, state: "pending" | "failed" | "complete", candidate = true, visibility = "public") => {
+  const make = async (
+    id: string,
+    age: number,
+    state: "pending" | "failed" | "complete",
+    candidate = true,
+    visibility = "public",
+    processingState: "analyzed" | "new" | "failed" = "analyzed",
+  ) => {
     const at = new Date(now - age * 60_000);
-    await sql`INSERT INTO articles(id,source_id,identity_key,url,title,published_at,discovered_at,timeline_at,grouping_status,grouping_error)
-      VALUES(${id},${source},${id},${`https://example.com/${id}`},${id},${at},${at},${at},${state},${state === "failed" ? "identity provider timed out" : null})`;
+    await sql`INSERT INTO articles(id,source_id,identity_key,url,title,published_at,discovered_at,timeline_at,processing_state,grouping_status,grouping_error)
+      VALUES(${id},${source},${id},${`https://example.com/${id}`},${id},${at},${at},${at},${processingState},${state},${state === "failed" ? "identity provider timed out" : null})`;
     await sql`INSERT INTO publications(article_id,source_id,title,summary,eligible,selected,selection_candidate,visibility,
       selected_ready_at,discovered_at,timeline_at,sort_at,url,category,channel)
       VALUES(${id},${source},${`新闻 ${id}`},'摘要',true,false,${candidate},${visibility},${at},${at},${at},${at},${`https://example.com/${id}`},'industry','news')`;
@@ -279,8 +286,15 @@ test("selected identity delays show reader impact, recovery state and the affect
     await make("group-alert-done", 30, "complete");
     await make("group-alert-rejected", 30, "failed", false);
     await make("group-alert-withdrawn", 30, "failed", true, "withdrawn");
+    await make("group-alert-revised-new", 30, "pending", true, "public", "new");
+    await make("group-alert-revised-failed", 30, "pending", true, "public", "failed");
+    await make("group-alert-just-analyzed", 120, "pending");
+    await sql`INSERT INTO article_revisions(article_id,revision,title,created_at)
+      VALUES('group-alert-just-analyzed',1,'old material revision',${new Date(now - 120 * 60_000)})`;
+    await sql`INSERT INTO analyses(article_id,input_revision,origin,relevance,title_zh,summary_zh,score,selected,created_at)
+      VALUES('group-alert-just-analyzed',1,'model','pass','刚分析完','摘要',70,true,${new Date(now - 2 * 60_000)})`;
     const finding = async () => (await collectFindings(now)).find((f) => f.key === "content.grouping");
-    assert.equal(await finding(), undefined, "normal waits and content no longer eligible do not alert");
+    assert.equal(await finding(), undefined, "normal waits, unanalyzed/failed revisions, just-analyzed revisions, and content no longer eligible do not alert");
 
     await make("group-alert-failed", 20, "failed");
     let warning = await finding();
@@ -289,9 +303,10 @@ test("selected identity delays show reader impact, recovery state and the affect
     assert.match(warning!.heals!, /人工|处理后/);
     assert.match(warning!.detail!, /group-alert-failed/);
     const runs = await runsOverview();
-    assert.equal(runs.grouping.waiting, 3, "the runs page includes normal waits but no false candidates");
+    assert.equal(runs.grouping.waiting, 4, "the runs page includes normal waits but no false candidates or unanalyzed/failed revisions");
     assert.equal(runs.grouping.needsAttention, 1);
     assert.ok(runs.grouping.items.some((item) => item.articleId === "group-alert-failed" && item.recovery === "manual"));
+    assert.equal(runs.grouping.items.some((item) => item.articleId === "group-alert-revised-new" || item.articleId === "group-alert-revised-failed"), false);
 
     const [receipt] = await sql<{ id: number }[]>`INSERT INTO receipts(logical_key,service,purpose,subject,status)
       VALUES('group-alert-receipt','deepseek','event_identity','article:group-alert-failed','unknown') RETURNING id`;
@@ -535,8 +550,8 @@ test("selected articles created before FREEZE_ARTICLES_BEFORE do not trigger con
   try {
     process.env.FREEZE_ARTICLES_BEFORE = freezeAt.toISOString();
     const oldCreated = new Date(freezeAt.getTime() - 2 * 3600_000);
-    await sql`INSERT INTO articles (id, source_id, identity_key, url, title, published_at, discovered_at, timeline_at, created_at, grouping_status, grouping_error)
-      VALUES (${id}, ${SOURCE}, ${id}, ${`https://example.com/${id}`}, ${id}, ${oldCreated}, ${oldCreated}, ${oldCreated}, ${oldCreated}, 'failed', 'old timeout')`;
+    await sql`INSERT INTO articles (id, source_id, identity_key, url, title, published_at, discovered_at, timeline_at, created_at, processing_state, grouping_status, grouping_error)
+      VALUES (${id}, ${SOURCE}, ${id}, ${`https://example.com/${id}`}, ${id}, ${oldCreated}, ${oldCreated}, ${oldCreated}, ${oldCreated}, 'analyzed', 'failed', 'old timeout')`;
     await sql`INSERT INTO publications (article_id, source_id, title, summary, eligible, selected, selection_candidate, visibility,
       selected_ready_at, discovered_at, timeline_at, sort_at, url, category, channel)
       VALUES (${id}, ${SOURCE}, 'frozen selected', '摘要', true, false, true, 'public', ${oldCreated}, ${oldCreated}, ${oldCreated}, ${oldCreated}, ${`https://example.com/${id}`}, 'industry', 'news')`;

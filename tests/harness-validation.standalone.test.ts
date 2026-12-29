@@ -65,6 +65,7 @@ import {
   parseArticleSpecList,
   parseToolArguments,
   parseTurnOutput,
+  repairUnclosedFactObject,
   repairUnescapedJsonQuotes,
   usageNumbers,
   validateUsage,
@@ -1382,4 +1383,137 @@ test("item:137 H2 whitelist, fixed prompts, and strict validators for grouping, 
     groundedZh: grounded,
     groundedEn,
   }).ok, false, "ungrounded report overview and missing section intro must be rejected");
+});
+
+test("repairUnclosedFactObject losslessly closes omitted fact brace and rejects unsafe inputs", () => {
+  const payload = payloadOf({
+    bodyText: `${BODY} He said "Project X" arrives soon.`,
+  });
+  const args = baseArgs(payload, {
+    titleEn: "Root Star Voyage launch title",
+    fact: {
+      ...baseArgs(payload).fact,
+      titleEn: "Fact Star Voyage launch title",
+      evidence: "将于 2026 年 3 月 5 日发售",
+      conditions: [{ quote: "将于 2026 年 3 月 5 日发售" }],
+    },
+  });
+  const broken = JSON.stringify(args).replace('}]},"itemType":', '}],"itemType":');
+  assert.throws(() => JSON.parse(broken));
+  const repaired = repairUnclosedFactObject(broken);
+  assert.ok(repaired !== null);
+  const parsed = parseToolArguments(broken, "submit_analysis");
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.repaired, true);
+    assert.equal(parsed.args.titleEn, "Root Star Voyage launch title");
+    assert.equal((parsed.args.fact as { titleEn: string }).titleEn, "Fact Star Voyage launch title");
+    const v = validateSubmission(payload, parsed.args);
+    assert.equal(v.ok, true, JSON.stringify(v.errors));
+  }
+
+  // Repeated titleEn right after fact (before itemType) must also splice before the second titleEn.
+  const repeatedTitle = '{"articleId":"a","revision":1,"scope":"single","fact":{"title":"T","titleEn":"Fact EN","subject":null,"action":null,"object":null,"occurredAt":null,"evidence":null,"conditions":[],"titleEn":"Root EN","itemType":"news"}';
+  const repairedRepeated = repairUnclosedFactObject(repeatedTitle);
+  assert.ok(repairedRepeated !== null);
+  const repeatedObj = JSON.parse(repairedRepeated!) as { titleEn: string; fact: { titleEn: string } };
+  assert.equal(repeatedObj.fact.titleEn, "Fact EN");
+  assert.equal(repeatedObj.titleEn, "Root EN");
+
+  // Combined unescaped inner quotes + omitted fact closing brace.
+  const combinedArgs = baseArgs(payload, {
+    titleEn: "Root Star Voyage launch title",
+    fact: {
+      ...baseArgs(payload).fact,
+      titleEn: 'Fact "Project X" title',
+      evidence: 'He said "Project X" arrives soon.',
+      conditions: [{ quote: "将于 2026 年 3 月 5 日发售" }],
+    },
+  });
+  const combinedBroken = JSON.stringify(combinedArgs)
+    .replace('"titleEn":"Fact \\"Project X\\" title"', '"titleEn":"Fact "Project X" title"')
+    .replace('"evidence":"He said \\"Project X\\" arrives soon."', '"evidence":"He said "Project X" arrives soon."')
+    .replace('}]},"itemType":', '}],"itemType":');
+  assert.throws(() => JSON.parse(combinedBroken));
+  const combinedParsed = parseToolArguments(combinedBroken, "submit_analysis");
+  assert.equal(combinedParsed.ok, true);
+  if (combinedParsed.ok) {
+    assert.equal(combinedParsed.repaired, true);
+    assert.equal(combinedParsed.args.titleEn, "Root Star Voyage launch title");
+    assert.equal((combinedParsed.args.fact as { titleEn: string }).titleEn, 'Fact "Project X" title');
+    const v = validateSubmission(payload, combinedParsed.args);
+    assert.equal(v.ok, true, JSON.stringify(v.errors));
+  }
+
+  // Non-submit_analysis tool must not invoke fact-brace repair; unsafe/unrelated inputs must fail.
+  assert.equal(parseToolArguments(broken, "next_articles").ok, false);
+  for (const bad of [
+    '{"articleId":"a","revision":1,"scope":"single","fact":{"title":"T","itemType":"news"',
+    '{"articleId":"a","revision":1,"scope":"single","fact":{"title":"T","conditions":[{"quote":"q","itemType":"news"}',
+    '{"articleId":"a","fact":{"title":"x"}',
+    '{"articleId":"a","fact":{"title":"x"},"revision":1,}',
+    '{"articleId":"a","revision":}',
+  ]) {
+    assert.equal(repairUnclosedFactObject(bad), null, `should reject: ${bad}`);
+  }
+});
+
+test("harness validator canonicalizes Traditional numbers, 12h/24h clocks, quote punctuation, and Sonic identity", () => {
+  // 1. Traditional Chinese scales, units, and fullwidth percent.
+  assert.equal(numberViolations([{ field: "summaryZh", text: "累计销量达 4680万，27万台，占比 76%，另有 5000万 与 3亿，持续 14 天。" }], [
+    "累計銷量達 4,680 萬，27 萬台，占比 76％，另有 5,000萬 與 3 億，持續兩週。",
+  ]).length, 0);
+  assert.ok(numberViolations([{ field: "summaryZh", text: "预计达到 8,000万。" }], [
+    "累計銷量達 4,680 萬。",
+  ]).length > 0, "invented numbers must still be rejected");
+
+  // 2. 12-hour AM/PM <-> 24-hour clock equivalence.
+  assert.equal(numberViolations([{ field: "summaryZh", text: "截止至 23:59（日本时间）。" }], [
+    "Ends at 11:59 PM (JST/UTC+9).",
+  ]).length, 0);
+  assert.equal(numberViolations([{ field: "summaryZh", text: "将于 00:00（或 24:00）开启，13:30 结束，次日 20:00 复播。" }], [
+    "Starts 12:00 AM, ends 1:30 PM, replays at 8 PM.",
+  ]).length, 0);
+  assert.equal(numberViolations([{ field: "summaryEn", text: "Deadline is 11:59 PM." }], [
+    "活动于 23:59 截止。",
+  ]).length, 0);
+  assert.ok(numberViolations([{ field: "summaryZh", text: "截止至 22:59。" }], [
+    "Ends at 11:59 PM (JST/UTC+9).",
+  ]).length > 0, "wrong hour must still be rejected");
+
+  // 3. Typographic quote punctuation and horizontal spacing normalization.
+  const quotePayload = payloadOf({
+    bodyText: `${BODY} Players said that’s “great” — really\u00A0good.`,
+  });
+  const quoteOk = validateSubmission(quotePayload, baseArgs(quotePayload, {
+    fact: {
+      ...baseArgs(quotePayload).fact,
+      evidence: 'Players said that\'s "great" - really good.',
+      conditions: [],
+    },
+  }));
+  assert.equal(quoteOk.ok, true, JSON.stringify(quoteOk.errors));
+  const quoteBad = validateSubmission(quotePayload, baseArgs(quotePayload, {
+    fact: {
+      ...baseArgs(quotePayload).fact,
+      evidence: "Players said that's awesome.",
+      conditions: [],
+    },
+  }));
+  assert.ok(hasError(quoteBad.errors, "fact.evidence", "quote_not_found"));
+
+  // 4. Bare "索尼" must not falsely match "索尼克" (Sonic).
+  assert.equal(matchBrandEntities(["《索尼克赛车：交叉世界》发售"]).includes("playstation"), false);
+  assert.equal(matchBrandEntities(["索尼宣布新作计划"]).includes("playstation"), true);
+  assert.equal(matchBrandEntities(["索尼互动娱乐发布公告"]).includes("playstation"), true);
+  assert.equal(matchBrandEntities(["索尼克与索尼合作活动"]).includes("playstation"), true);
+  const sonicPayload = payloadOf({
+    title: "Sonic Racing: CrossWorlds gets free update",
+    bodyText: `SEGA announced a Sonic Racing: CrossWorlds update. ${BODY}`,
+  });
+  const sonicOk = validateSubmission(sonicPayload, baseArgs(sonicPayload, {
+    titleZh: "索尼克赛车：交叉世界推出免费更新",
+    summaryZh: "世嘉宣布《索尼克赛车：交叉世界》推出免费更新。",
+  }));
+  assert.equal(sonicOk.ok, true, JSON.stringify(sonicOk.errors));
 });
