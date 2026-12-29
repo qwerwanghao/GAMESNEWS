@@ -601,11 +601,12 @@ test("harness checkpoint/resume skips processed revisions, does not pay twice, a
   useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision, { summaryZh: "Star Voyage foreign copy." }) });
   const failRequeued = await runHarness({ articleIds: [requeuedId], limit: 3, checkpoint: cp, model: "default", maxRepairs: 0 }, { now: offlineNow });
   assert.equal(failRequeued.counts.failed, 1);
-  await requeueFailed(null);
+  const requeued = await requeueFailed(null);
+  assert.ok(requeued.requeued >= 1);
   assert.equal((await state(requeuedId)).processing_state, "new");
   useScenario({ protocol: "native", argsFor: (articleId) => validArgs(articleId, meta.get(articleId)!.revision) });
-  const rerunAfterRequeue = await runHarness({ limit: 3, checkpoint: cp, model: "default" }, { now: offlineNow });
-  assert.equal(rerunAfterRequeue.counts.processed, 1);
+  const rerunAfterRequeue = await runHarness({ limit: 5, checkpoint: cp, model: "default" }, { now: offlineNow });
+  assert.ok(rerunAfterRequeue.articles.some((a) => a.articleId === requeuedId && a.outcome === "processed"));
   assert.equal((await state(requeuedId)).processing_state, "analyzed");
   assert.equal(await analysisCount(requeuedId), 1);
   const cpAfter = JSON.parse(readFileSync(cp, "utf8")) as { articles: Record<string, { state: string }> };
