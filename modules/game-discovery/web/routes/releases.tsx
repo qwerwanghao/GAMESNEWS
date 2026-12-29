@@ -293,7 +293,7 @@ export default function ReleasesPage() {
               </h2>
               <span className="h-px flex-1 bg-line-soft" aria-hidden="true" />
               <span data-release-group-count="" className="num text-[12px] font-medium text-ink-4">
-                {t(lang, `${items.length} titles`, `${items.length} 款`)}
+                {t(lang, items.length === 1 ? "1 title" : `${items.length} titles`, `${items.length} 款`)}
               </span>
             </div>
             <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:gap-4">

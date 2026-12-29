@@ -1,8 +1,10 @@
 // 游戏详情聚合页（/games/:slug）：串联基础信息、价格/史低趋势、榜单与评测、站内报道以及相关游戏推荐。
+import { useEffect, useState } from "react";
 import { Link, useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "react-router";
 import { isChineseSource, type SiteLang } from "@gamesnews/contracts/locale";
 import { beijingDate } from "@gamesnews/contracts/time";
 import type { GameDetailResponse, GameHubDetail, GameHubPricePoint, GameHubRegionDetail, GameHubSummary } from "../../contracts.ts";
+import { compatibleStoreUrl, isUpcomingFreebie, nextFreebieTransitionMs } from "../../games-sort.ts";
 import { siteCopy } from "@gamesnews/site";
 import { cachedPage, loadOr404 } from "@gamesnews/web/lib/api.server.ts";
 import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
@@ -84,7 +86,7 @@ function regionDetailFor(game: GameHubDetail, lang: SiteLang): GameHubRegionDeta
   const region = game.regions?.[lang];
   if (region) return region;
   const expected = lang === "zh" ? "CNY" : "USD";
-  const matchOffer = (currency: string | null | undefined) => !currency || currency.toUpperCase() === expected;
+  const matchOffer = (currency: string | null | undefined) => Boolean(currency) && currency!.toUpperCase() === expected;
   const freebie = game.freebie && matchOffer(game.freebie.currency) ? game.freebie : null;
   const steamLow = game.steamLow && matchOffer(game.steamLow.currency) ? game.steamLow : null;
   const steamWatch = game.steamWatch && matchOffer(game.steamWatch.currency) ? game.steamWatch : null;
@@ -96,11 +98,12 @@ function regionDetailFor(game: GameHubDetail, lang: SiteLang): GameHubRegionDeta
     finalPrice: matchPrice ? (game.finalPrice ?? null) : null,
     normalPrice: matchPrice ? (game.normalPrice ?? null) : null,
     currency: matchPrice ? (game.currency ?? null) : null,
-    storeUrl: freebie?.url ?? steamLow?.url ?? steamWatch?.url ?? (matchPrice ? (game.storeUrl ?? null) : null),
+    storeUrl: compatibleStoreUrl(freebie?.url ?? steamLow?.url ?? steamWatch?.url ?? (matchPrice ? game.storeUrl : null), lang),
     freebie,
     steamLow,
     steamWatch,
     priceHistory: matchPrice ? game.priceHistory : [],
+    priceHistoryCurrency: matchPrice ? (game.priceHistoryCurrency ?? null) : null,
   };
 }
 
@@ -191,7 +194,8 @@ function RelatedCard({ game }: { game: GameHubSummary }) {
 
 export default function GameDetailPage() {
   const lang = useLang();
-  const { game } = useLoaderData<typeof loader>();
+  const data = useLoaderData<typeof loader>();
+  const { game } = data;
   const region = regionDetailFor(game, lang);
   const title = displayTitle(game, lang);
   const subTitle = lang === "zh" && game.titleEn && game.titleEn !== game.title ? game.titleEn : null;
@@ -200,14 +204,36 @@ export default function GameDetailPage() {
   const newsHref = gameNewsHref(game.searchQuery || title);
   useDocumentTitle(titled(title, lang));
 
+  const freebieStartsAt = region.freebie?.startsAt ?? null;
+  const freebieEndsAt = region.freebie?.endsAt ?? null;
+  const [nowMs, setNowMs] = useState(() => (data.asOfTime ? Date.parse(data.asOfTime) : NaN));
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, [data.asOfTime]);
+  useEffect(() => {
+    const next = nextFreebieTransitionMs([freebieStartsAt, freebieEndsAt], nowMs);
+    if (next === null) return;
+    const delay = Math.max(0, next - Date.now());
+    if (delay > 2_147_483_647) return;
+    const timer = window.setTimeout(() => setNowMs(Math.max(Date.now(), next)), delay + 50);
+    return () => window.clearTimeout(timer);
+  }, [freebieStartsAt, freebieEndsAt, nowMs]);
+
+  const isExpiredFreebie = Boolean(
+    freebieEndsAt && Number.isFinite(Date.parse(freebieEndsAt)) && Date.parse(freebieEndsAt) <= nowMs,
+  );
+  const activeFreebie = region.freebie && !isExpiredFreebie ? region.freebie : null;
+  const showFreebieBadge = region.hasFreebie && !isExpiredFreebie;
   // Legacy payloads without regions and without currency cannot be formatted safely; hide the price panel.
-  const effectiveCurrency = region.steamLow?.currency ?? region.steamWatch?.currency ?? region.currency ?? null;
+  const effectiveCurrency = region.steamLow?.currency ?? region.steamWatch?.currency ?? region.currency ?? region.priceHistoryCurrency ?? null;
   const hasPricePanel = (Boolean(game.regions) || game.currency != null)
-    && Boolean(region.freebie || region.steamLow || region.steamWatch || (region.priceHistory.length >= 2 && effectiveCurrency));
+    && Boolean(activeFreebie || region.steamLow || region.steamWatch || (region.priceHistory.length >= 2 && effectiveCurrency));
   const hasRankOrPicks = game.rankings.length > 0 || game.picks.length > 0;
-  const primaryStoreUrl = region.storeUrl ?? region.freebie?.url ?? region.steamLow?.url ?? region.steamWatch?.url ?? game.storeUrl;
-  const freebieStartsMs = region.freebie?.startsAt ? Date.parse(region.freebie.startsAt) : NaN;
-  const isUpcomingFreebie = Boolean(region.freebie && Number.isFinite(freebieStartsMs) && freebieStartsMs > Date.now());
+  const primaryStoreUrl = compatibleStoreUrl(
+    region.storeUrl ?? activeFreebie?.url ?? region.steamLow?.url ?? region.steamWatch?.url ?? game.storeUrl,
+    lang,
+  );
+  const upcomingFreebie = Boolean(activeFreebie && isUpcomingFreebie(freebieStartsAt, nowMs));
 
   return (
     <div className="pb-14">
@@ -242,9 +268,9 @@ export default function GameDetailPage() {
 
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-              {region.hasFreebie && (
+              {showFreebieBadge && (
                 <span className="rounded-full bg-accent px-2.5 py-0.5 font-semibold text-accent-contrast">
-                  {isUpcomingFreebie ? t(lang, "Upcoming Free", "即将免费") : t(lang, "Free to Keep", "限时免费")}
+                  {upcomingFreebie ? t(lang, "Upcoming Free", "即将免费") : t(lang, "Free to Keep", "限时免费")}
                 </span>
               )}
               {region.hasSteamLow && (
@@ -342,35 +368,35 @@ export default function GameDetailPage() {
           </h2>
 
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {region.freebie && (
+            {activeFreebie && (
               <div className="rounded-tile border border-accent/25 bg-accent-soft/40 p-3.5">
                 <div className="flex items-center gap-1.5 text-[12px] font-semibold text-accent">
                   <IconGift size={14} />
-                  <span>{region.freebie.storeName} · {isUpcomingFreebie ? t(lang, "Upcoming Free", "即将免费") : t(lang, "Free Promotion", "限时免费")}</span>
+                  <span>{activeFreebie.storeName} · {upcomingFreebie ? t(lang, "Upcoming Free", "即将免费") : t(lang, "Free Promotion", "限时免费")}</span>
                 </div>
                 <p className="mt-1.5 text-[14px] text-ink">
-                  {region.freebie.originalPrice !== null && (
-                    <span className="num mr-2 text-ink-4 line-through">{formatPrice(region.freebie.originalPrice, region.freebie.currency, lang)}</span>
+                  {activeFreebie.originalPrice !== null && (
+                    <span className="num mr-2 text-ink-4 line-through">{formatPrice(activeFreebie.originalPrice, activeFreebie.currency, lang)}</span>
                   )}
-                  <span className="font-bold text-accent">{isUpcomingFreebie ? t(lang, "Upcoming Free", "即将免费") : t(lang, "Free", "免费领取")}</span>
+                  <span className="font-bold text-accent">{upcomingFreebie ? t(lang, "Upcoming Free", "即将免费") : t(lang, "Free", "免费领取")}</span>
                 </p>
-                {isUpcomingFreebie && region.freebie.startsAt ? (
+                {upcomingFreebie && activeFreebie.startsAt ? (
                   <p className="mt-1 text-[12px] text-ink-3">
-                    {t(lang, "Starts", "开始")} <span className="num">{beijingDate(region.freebie.startsAt)}</span>
-                    {region.freebie.endsAt && (
+                    {t(lang, "Starts", "开始")} <span className="num">{beijingDate(activeFreebie.startsAt)}</span>
+                    {activeFreebie.endsAt && (
                       <>
                         {" · "}
-                        {t(lang, "Ends", "截止")} <span className="num">{beijingDate(region.freebie.endsAt)}</span>
+                        {t(lang, "Ends", "截止")} <span className="num">{beijingDate(activeFreebie.endsAt)}</span>
                       </>
                     )}
                   </p>
-                ) : region.freebie.endsAt ? (
+                ) : activeFreebie.endsAt ? (
                   <p className="mt-1 text-[12px] text-ink-3">
-                    {t(lang, "Ends", "截止")} <span className="num">{beijingDate(region.freebie.endsAt)}</span>
+                    {t(lang, "Ends", "截止")} <span className="num">{beijingDate(activeFreebie.endsAt)}</span>
                   </p>
                 ) : null}
-                <a href={region.freebie.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
-                  {isUpcomingFreebie ? t(lang, "View at store", "前往查看") : t(lang, "Claim at store", "前往领取")}
+                <a href={activeFreebie.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+                  {upcomingFreebie ? t(lang, "View at store", "前往查看") : t(lang, "Claim at store", "前往领取")}
                   <IconExternal size={12} />
                 </a>
               </div>
@@ -417,7 +443,7 @@ export default function GameDetailPage() {
             )}
           </div>
 
-          <PriceTrendChart points={region.priceHistory} currency={region.steamLow?.currency ?? region.steamWatch?.currency ?? region.currency} lang={lang} />
+          <PriceTrendChart points={region.priceHistory} currency={effectiveCurrency} lang={lang} />
         </section>
       )}
 

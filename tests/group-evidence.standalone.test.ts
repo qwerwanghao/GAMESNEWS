@@ -83,4 +83,9 @@ test('grouping similarities normalize Traditional and Simplified Chinese symmetr
       { title: '《堡垒之夜》确认加场 Treasure Hours', summary: '官方宣布本周继续开启活动。' },
     ) < CARD_RULE_MIN_SIM,
   );
+
+  // Missing summary stays capped at 0.5 and recurring titles stay suppressed identically to before.
+  assert.equal(ruleTextSimilarity({ title: 'Top 10 Games', summary: null }, { title: 'Top 10 Games', summary: null }), 0);
+  assert.equal(ruleTextSimilarity({ title: 'TOP-10', summary: null }, { title: 'TOP-10', summary: null }), 1);
+  assert.ok(ruleTextSimilarity({ title: '《傳說對決》版本總決賽', summary: '官方公布賽程' }, { title: '《传说对决》版本总决赛', summary: null }) <= 0.5);
 });

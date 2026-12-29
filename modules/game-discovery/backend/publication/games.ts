@@ -29,6 +29,8 @@ const CATALOG_TTL_MS = 60_000;
 
 interface CachedCatalog {
   builtAt: number;
+  builtAtIso: string;
+  asOfDay: string;
   stamp: string;
   updatedAt: string | null;
   catalog: BuiltCatalog;
@@ -59,7 +61,13 @@ async function readSettingsStamp(): Promise<{ stamp: string; updatedAt: string |
 async function loadCatalog(): Promise<CachedCatalog> {
   const { stamp, updatedAt } = await readSettingsStamp();
   const now = Date.now();
-  if (cachedCatalog && cachedCatalog.stamp === stamp && now - cachedCatalog.builtAt < CATALOG_TTL_MS) {
+  const asOfDay = beijingDate(now);
+  if (
+    cachedCatalog
+    && cachedCatalog.stamp === stamp
+    && cachedCatalog.asOfDay === asOfDay
+    && now - cachedCatalog.builtAt < CATALOG_TTL_MS
+  ) {
     return cachedCatalog;
   }
 
@@ -77,6 +85,8 @@ async function loadCatalog(): Promise<CachedCatalog> {
   const catalog = buildGameCatalog({ offers, rankings, releases, picks }, now);
   cachedCatalog = {
     builtAt: now,
+    builtAtIso: new Date(now).toISOString(),
+    asOfDay,
     stamp,
     updatedAt: updatedAt ?? offers.pricesFetchedAt ?? offers.freeFetchedAt ?? rankings?.fetchedAt ?? releases.fetchedAt ?? null,
     catalog,
@@ -85,14 +95,14 @@ async function loadCatalog(): Promise<CachedCatalog> {
   return cachedCatalog;
 }
 
-/** 获取全部游戏目录摘要（最多 400 款，空库安全返回 HTTP 200），附带北京基准日 asOfDay 供 SSR/CSR 一致排序。 */
+/** 获取全部游戏目录摘要（最多 400 款，空库安全返回 HTTP 200），附带北京基准日 asOfDay 与缓存快照时间 asOfTime。 */
 export async function loadGamesIndex(): Promise<GamesIndexResponse> {
-  const { catalog, updatedAt } = await loadCatalog();
-  const asOfDay = beijingDate(Date.now());
+  const { catalog, updatedAt, asOfDay, builtAtIso } = await loadCatalog();
   const games = sortGamesForDisplay(catalog.summaries, "zh", asOfDay);
   return {
     updatedAt,
     asOfDay,
+    asOfTime: builtAtIso,
     total: games.length,
     games,
   };
@@ -131,6 +141,8 @@ export function extractPriceHistoryForRegion(
     (list ?? []).filter((row) => row.appid === game.appid && row.currency === expectedCurrency);
   const currentRows = region === "zh" ? matches(offersSnapshot.steam) : matches(offersSnapshot.en?.steam);
   const historyRows = region === "zh" ? matches(offersSnapshot.steamHistory) : matches(offersSnapshot.en?.steamHistory);
+  const status = region === "en" ? offersSnapshot.en?.pricesStatus : offersSnapshot.pricesStatus;
+  const failedAppids = new Set((status?.failed ?? []).map((f) => f.appid));
   const fetchedAt = region === "en" ? offersSnapshot.en?.pricesFetchedAt : offersSnapshot.pricesFetchedAt;
   const regionLow = game.regions?.[region]?.steamLow ?? (region === "zh" ? game.steamLow : null);
   const validLow = regionLow && regionLow.currency === expectedCurrency ? regionLow : null;
@@ -181,7 +193,9 @@ export function extractPriceHistoryForRegion(
       row.trackedLow,
       row.normalPrice > 0 ? Math.max(0, Math.round((1 - row.trackedLow / row.normalPrice) * 100)) : 0,
     );
-    push(fetchedAt, row.finalPrice, row.discountPercent);
+    if (!failedAppids.has(row.appid)) {
+      push(fetchedAt, row.finalPrice, row.discountPercent);
+    }
   }
   if (validLow) {
     push(
@@ -279,7 +293,7 @@ function findRelatedGames(game: GameHubDetail, catalog: BuiltCatalog): GameHubSu
 export async function loadGameDetail(slug: string): Promise<GameDetailResponse | null> {
   const clean = slug.trim().toLowerCase();
   if (!clean) return null;
-  const { catalog, offersSnapshot } = await loadCatalog();
+  const { catalog, offersSnapshot, builtAtIso } = await loadCatalog();
   const base = catalog.bySlug.get(clean);
   if (!base) return null;
 
@@ -290,14 +304,19 @@ export async function loadGameDetail(slug: string): Promise<GameDetailResponse |
   const enPriceHistory = extractPriceHistoryForRegion(base, offersSnapshot, "en");
   const related = findRelatedGames(base, catalog);
 
+  const zhPriceHistoryCurrency = zhPriceHistory.length ? "CNY" : null;
+  const enPriceHistoryCurrency = enPriceHistory.length ? "USD" : null;
+
   return {
+    asOfTime: builtAtIso,
     game: {
       ...base,
       priceHistory: zhPriceHistory,
+      priceHistoryCurrency: zhPriceHistoryCurrency,
       ...(base.regions ? {
         regions: {
-          zh: { ...base.regions.zh, priceHistory: zhPriceHistory },
-          en: { ...base.regions.en, priceHistory: enPriceHistory },
+          zh: { ...base.regions.zh, priceHistory: zhPriceHistory, priceHistoryCurrency: zhPriceHistoryCurrency },
+          en: { ...base.regions.en, priceHistory: enPriceHistory, priceHistoryCurrency: enPriceHistoryCurrency },
         },
       } : {}),
       news,

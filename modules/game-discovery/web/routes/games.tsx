@@ -1,9 +1,9 @@
 // 游戏库索引页：聚合喜加一/史低、热销榜、编辑推荐与发售日历中的全部游戏，支持即时检索与状态筛选。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "react-router";
 import type { SiteLang } from "@gamesnews/contracts/locale";
 import type { GameHubRegionSummary, GameHubSummary, GamesIndexResponse } from "../../contracts.ts";
-import { regionSummaryFor, sortGamesForDisplay } from "../../games-sort.ts";
+import { isGameUpcoming, isUpcomingFreebie, nextFreebieTransitionMs, normalizeGameSearchText, regionSummaryFor, sortGamesForDisplay } from "../../games-sort.ts";
 import { siteCopy } from "@gamesnews/site";
 import { apiGet, cachedPage } from "@gamesnews/web/lib/api.server.ts";
 import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
@@ -61,24 +61,26 @@ function formatPrice(cents: number, currency: string | null | undefined, lang: S
   }
 }
 
-function gameFlagsFor(game: GameHubSummary, region: GameHubRegionSummary): string {
+function gameFlagsFor(game: GameHubSummary, region: GameHubRegionSummary, asOfDay?: string): string {
   const flags: string[] = [];
   if (region.hasFreebie || region.hasSteamLow) flags.push("deals");
   if (game.inRankings) flags.push("rankings");
   if (game.inPicks) flags.push("picks");
-  if (game.comingSoon) flags.push("releases");
+  if (isGameUpcoming(game, asOfDay)) flags.push("releases");
   return flags.join(",");
 }
 
 function gameSearchText(game: GameHubSummary): string {
-  return [game.title, game.titleEn, ...game.genres, ...game.genresEn, ...game.platforms]
-    .join(" ")
-    .toLowerCase();
+  return normalizeGameSearchText(
+    [game.title, game.titleEn, ...game.genres, ...game.genresEn, ...game.platforms].join(" "),
+  );
 }
 
-function GameCard({ game, index }: { game: GameHubSummary; index: number }) {
+function GameCard({ game, index, asOfDay, nowMs }: { game: GameHubSummary; index: number; asOfDay?: string; nowMs: number }) {
   const lang = useLang();
   const region = regionSummaryFor(game, lang);
+  const upcoming = isGameUpcoming(game, asOfDay);
+  const upcomingFreebie = region.hasFreebie && isUpcomingFreebie(region.freebieStartsAt, nowMs);
   const mainTitle = lang === "en" ? (game.titleEn || game.title) : game.title;
   const subTitle = lang === "zh" && game.titleEn && game.titleEn !== game.title ? game.titleEn : null;
   const genres = lang === "en" ? game.genresEn : game.genres;
@@ -90,7 +92,7 @@ function GameCard({ game, index }: { game: GameHubSummary; index: number }) {
   return (
     <li
       data-game-card=""
-      data-game-flags={gameFlagsFor(game, region)}
+      data-game-flags={gameFlagsFor(game, region, asOfDay)}
       data-game-search={gameSearchText(game)}
       className="card overflow-hidden transition-colors hover:border-line-strong"
     >
@@ -122,7 +124,7 @@ function GameCard({ game, index }: { game: GameHubSummary; index: number }) {
             <div className="mt-1.5 flex flex-wrap gap-1 text-[11px]">
               {region.hasFreebie && (
                 <span className="rounded-full bg-accent px-2 py-0.5 font-semibold text-accent-contrast">
-                  {t(lang, "Free", "免费")}
+                  {upcomingFreebie ? t(lang, "Upcoming Free", "即将免费") : t(lang, "Free", "免费")}
                 </span>
               )}
               {region.hasSteamLow && (
@@ -140,7 +142,7 @@ function GameCard({ game, index }: { game: GameHubSummary; index: number }) {
                   {t(lang, "Pick", "推荐")}
                 </span>
               )}
-              {game.comingSoon && (
+              {upcoming && (
                 <span className="rounded-full border border-line bg-bg-sunk px-2 py-0.5 font-medium text-ink-3">
                   {t(lang, "Upcoming", "即将发售")}
                 </span>
@@ -176,7 +178,24 @@ export default function GamesPage() {
   const data = useLoaderData<typeof loader>();
   const [filter, setFilter] = useState<GameFilter>("all");
   const [query, setQuery] = useState("");
+  const [nowMs, setNowMs] = useState(() => (data.asOfTime ? Date.parse(data.asOfTime) : NaN));
   useDocumentTitle(titled(pageTitle(lang), lang));
+
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, [data.asOfTime]);
+
+  useEffect(() => {
+    const next = nextFreebieTransitionMs(
+      data.games.map((g) => regionSummaryFor(g, lang).freebieStartsAt),
+      nowMs,
+    );
+    if (next === null) return;
+    const delay = Math.max(0, next - Date.now());
+    if (delay > 2_147_483_647) return;
+    const timer = window.setTimeout(() => setNowMs(Math.max(Date.now(), next)), delay + 50);
+    return () => window.clearTimeout(timer);
+  }, [data.games, lang, nowMs]);
 
   const sortedGames = useMemo(
     () => sortGamesForDisplay(data.games, lang, data.asOfDay),
@@ -193,23 +212,25 @@ export default function GamesPage() {
       if (r.hasFreebie || r.hasSteamLow) deals++;
       if (g.inRankings) rankings++;
       if (g.inPicks) picks++;
-      if (g.comingSoon) releases++;
+      if (isGameUpcoming(g, data.asOfDay)) releases++;
     }
     return { all: sortedGames.length, deals, rankings, picks, releases };
-  }, [sortedGames, lang]);
+  }, [sortedGames, lang, data.asOfDay]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeGameSearchText(query.trim());
+    const qWords = q ? q.split(/\s+/).filter(Boolean) : [];
     return sortedGames.filter((game) => {
       const r = regionSummaryFor(game, lang);
       if (filter === "deals" && !r.hasFreebie && !r.hasSteamLow) return false;
       if (filter === "rankings" && !game.inRankings) return false;
       if (filter === "picks" && !game.inPicks) return false;
-      if (filter === "releases" && !game.comingSoon) return false;
-      if (!q) return true;
-      return gameSearchText(game).includes(q);
+      if (filter === "releases" && !isGameUpcoming(game, data.asOfDay)) return false;
+      if (!qWords.length) return true;
+      const haystack = gameSearchText(game);
+      return qWords.every((w) => haystack.includes(w));
     });
-  }, [sortedGames, filter, query, lang]);
+  }, [sortedGames, filter, query, lang, data.asOfDay]);
 
   return (
     <div data-games-hub="" className="pb-12">
@@ -285,7 +306,7 @@ export default function GamesPage() {
         className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:gap-4"
       >
         {filtered.map((game, index) => (
-          <GameCard key={game.slug} game={game} index={index} />
+          <GameCard key={game.slug} game={game} index={index} asOfDay={data.asOfDay} nowMs={nowMs} />
         ))}
       </ul>
     </div>

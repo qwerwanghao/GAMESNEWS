@@ -3,19 +3,76 @@ import type { SiteLang } from "@gamesnews/contracts/locale";
 import { beijingDate } from "@gamesnews/contracts/time";
 import type { GameHubRegionSummary, GameHubSummary } from "./contracts.ts";
 
+/** 判断限免活动在指定时间戳下是否尚未开始。 */
+export function isUpcomingFreebie(startsAt: string | null | undefined, nowMs: number): boolean {
+  if (!startsAt) return false;
+  const startMs = Date.parse(startsAt);
+  return Number.isFinite(startMs) && startMs > nowMs;
+}
+
+/** 返回严格晚于 nowMs 的最近一个有效活动切换时间戳（毫秒），无则 null。 */
+export function nextFreebieTransitionMs(
+  timestamps: readonly (string | null | undefined)[],
+  nowMs: number,
+): number | null {
+  if (!Number.isFinite(nowMs)) return null;
+  let soonest = Infinity;
+  for (const raw of timestamps) {
+    if (!raw) continue;
+    const ms = Date.parse(raw);
+    if (Number.isFinite(ms) && ms > nowMs && ms < soonest) soonest = ms;
+  }
+  return Number.isFinite(soonest) ? soonest : null;
+}
+
+/** 规范化游戏库检索文本：NFKC + 小写 + 汉字与拉丁词边界切分（与 pool.ts / static.js 一致）。 */
+export function normalizeGameSearchText(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/(\p{Script=Han})(?=[a-z])/gu, "$1 ")
+    .replace(/([a-z][a-z0-9]*)(?=\p{Script=Han})/gu, "$1 ");
+}
+
+/** 过滤与当前语言区域冲突的 Epic 商店地区 URL（保留无地区前缀的 /p/...）。 */
+export function compatibleStoreUrl(url: string | null | undefined, lang: SiteLang): string | null {
+  if (!url) return null;
+  const parsed = URL.parse(url.trim());
+  if (parsed && parsed.hostname === "store.epicgames.com") {
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    const pIdx = segments.findIndex((seg) => seg.toLowerCase() === "p");
+    const prefix = pIdx >= 0 ? segments.slice(0, pIdx) : segments;
+    for (const seg of prefix) {
+      if (!/^(zh|en)(?:-[a-z0-9]+)*$/i.test(seg)) continue;
+      const lower = seg.toLowerCase();
+      if (lang === "en" && lower.startsWith("zh")) return null;
+      if (lang === "zh" && lower.startsWith("en")) return null;
+    }
+  }
+  return url;
+}
+
+/** 按北京自然日判断游戏是否仍处于“即将发售”状态。 */
+export function isGameUpcoming(
+  game: Pick<GameHubSummary, "comingSoon" | "releaseDate">,
+  today = beijingDate(Date.now()),
+): boolean {
+  return Boolean(game.comingSoon) && !(game.releaseDate && game.releaseDate < today);
+}
+
 /** 读取指定语言区域的价格与促销摘要；无 regions 时仅在币种匹配本区时回退顶层字段。 */
 export function regionSummaryFor(game: GameHubSummary, lang: SiteLang): GameHubRegionSummary {
   const region = game.regions?.[lang];
   if (region) return region;
   const expected = lang === "zh" ? "CNY" : "USD";
-  const matches = !game.currency || game.currency.toUpperCase() === expected;
+  const currencyMatches = Boolean(game.currency) && game.currency!.toUpperCase() === expected;
   return {
-    hasFreebie: matches && Boolean(game.hasFreebie),
-    hasSteamLow: matches && Boolean(game.hasSteamLow),
-    discountPercent: matches ? (game.discountPercent ?? null) : null,
-    finalPrice: matches ? (game.finalPrice ?? null) : null,
-    normalPrice: matches ? (game.normalPrice ?? null) : null,
-    currency: matches ? (game.currency ?? null) : null,
+    hasFreebie: currencyMatches && Boolean(game.hasFreebie),
+    hasSteamLow: currencyMatches && Boolean(game.hasSteamLow),
+    discountPercent: currencyMatches ? (game.discountPercent ?? null) : null,
+    finalPrice: currencyMatches ? (game.finalPrice ?? null) : null,
+    normalPrice: currencyMatches ? (game.normalPrice ?? null) : null,
+    currency: currencyMatches ? (game.currency ?? null) : null,
   };
 }
 
@@ -32,7 +89,7 @@ export function sortGamesForDisplay(
   const bucketOf = (g: GameHubSummary): number => {
     const r = regionSummaryFor(g, lang);
     const hasPrice = r.finalPrice !== null && r.finalPrice !== undefined;
-    const upcoming = Boolean(g.comingSoon) && !(g.releaseDate && g.releaseDate < today);
+    const upcoming = isGameUpcoming(g, today);
     if (r.hasFreebie) return 0;
     if (r.hasSteamLow) return 1;
     if (g.inRankings) return 2;

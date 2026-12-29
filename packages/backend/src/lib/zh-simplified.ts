@@ -5,9 +5,16 @@ import type { AnyNode } from "domhandler";
 import { Converter } from "opencc-js/t2cn";
 
 const HAN_RE = /\p{Script=Han}/u;
-const HTML_ENTITY_RE = /&#(?:x[0-9a-f]+|\d+);/i;
-const SKIP_HTML_TAGS = new Set(["code", "pre", "script", "style", "textarea", "kbd", "samp", "var"]);
-const BARE_URL_RE = /(https?:\/\/[^\s<>"'，。；：！？、（）【】《》「」『』“”‘’]+)/gi;
+const HTML_ENTITY_RE = /&#(?:x[0-9a-f]+|\d+);?/i;
+const SKIP_HTML_TAGS = new Set([
+  "code", "pre", "script", "style", "textarea", "kbd", "samp", "var",
+  "svg", "math", "noscript", "template",
+]);
+const URL_START_RE = /https?:\/\//gi;
+const URL_HARD_STOP_RE = /[\s<>"'【】《》「」『』“”‘’]/;
+const URL_OUTER_CJK_PUNCT_RE = /[，。；：！？、]/;
+const TRAILING_URL_PUNCT_RE = /[.,;:!?'"”’）】》」』，。；：！？、]+$/;
+const MAX_HTML_DEPTH = 512;
 let converter: ((text: string) => string) | null = null;
 
 function getConverter(): (text: string) => string {
@@ -31,26 +38,87 @@ export function toSimplifiedZhNullable(text: string | null | undefined): string 
   return toSimplifiedZh(text);
 }
 
-function simplifyTextPreservingUrls(text: string): string {
-  if (!text || !HAN_RE.test(text)) return text;
-  return text
-    .split(BARE_URL_RE)
-    .map((part, idx) => (idx % 2 === 1 ? part : toSimplifiedZh(part)))
-    .join("");
+function scanUrlEnd(text: string, start: number): number {
+  let end = start;
+  let asciiParens = 0;
+  let fullParens = 0;
+  while (end < text.length) {
+    const ch = text[end]!;
+    if (URL_HARD_STOP_RE.test(ch)) break;
+    if (asciiParens === 0 && fullParens === 0) {
+      if (URL_OUTER_CJK_PUNCT_RE.test(ch)) break;
+      if (ch === "," && end + 1 < text.length && HAN_RE.test(text[end + 1]!)) break;
+    }
+    if (ch === "(") {
+      asciiParens += 1;
+    } else if (ch === ")") {
+      if (asciiParens === 0) break;
+      asciiParens -= 1;
+    } else if (ch === "（") {
+      fullParens += 1;
+    } else if (ch === "）") {
+      if (fullParens === 0) break;
+      fullParens -= 1;
+    }
+    end += 1;
+  }
+  const raw = text.slice(start, end);
+  const trimmed = raw.replace(TRAILING_URL_PUNCT_RE, (suffix) => {
+    // Every closing paren accepted above pairs with an earlier opener in `raw`; keep it and anything inside it.
+    let keepLen = suffix.length;
+    while (keepLen > 0) {
+      const ch = suffix[keepLen - 1]!;
+      if (ch === ")" || ch === "）") break;
+      keepLen -= 1;
+    }
+    return suffix.slice(0, keepLen);
+  });
+  return start + trimmed.length;
 }
 
-/** 使用 DOM 解析仅转换可读文本节点，跳过代码/样式/表单祖先、注释、属性与裸 URL。 */
+function simplifyTextPreservingUrls(text: string): string {
+  if (!text || !HAN_RE.test(text)) return text;
+  URL_START_RE.lastIndex = 0;
+  let out = "";
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = URL_START_RE.exec(text)) !== null) {
+    const start = match.index;
+    if (start < cursor) continue;
+    const end = scanUrlEnd(text, start);
+    if (end <= start + match[0].length) continue;
+    if (start > cursor) out += toSimplifiedZh(text.slice(cursor, start));
+    out += text.slice(start, end);
+    cursor = end;
+    URL_START_RE.lastIndex = end;
+  }
+  if (cursor === 0) return toSimplifiedZh(text);
+  if (cursor < text.length) out += toSimplifiedZh(text.slice(cursor));
+  return out;
+}
+
+/** 使用 DOM 解析仅转换可读文本节点，跳过代码/样式/表单/SVG/Math 祖先、注释、属性与裸 URL。 */
 export function toSimplifiedZhHtml(html: string): string {
   if (!html || (!HAN_RE.test(html) && !HTML_ENTITY_RE.test(html))) return html;
-  const $ = cheerio.load(html, null, false);
-  let changed = false;
+  try {
+    const $ = cheerio.load(html, null, false);
+    let changed = false;
+    const stack: Array<{ node: AnyNode; depth: number }> = [];
+    const rootChildren = $.root().contents().toArray();
+    for (let i = rootChildren.length - 1; i >= 0; i -= 1) {
+      stack.push({ node: rootChildren[i]!, depth: 1 });
+    }
 
-  const walk = (nodes: AnyNode[]) => {
-    for (const node of nodes) {
+    while (stack.length > 0) {
+      const { node, depth } = stack.pop()!;
+      if (depth > MAX_HTML_DEPTH) return html;
       if (node.type === "comment" || node.type === "script" || node.type === "style") continue;
       if (node.type === "tag") {
         if (SKIP_HTML_TAGS.has(node.name.toLowerCase())) continue;
-        walk(node.children);
+        const children = node.children;
+        for (let i = children.length - 1; i >= 0; i -= 1) {
+          stack.push({ node: children[i]!, depth: depth + 1 });
+        }
         continue;
       }
       if (node.type === "text") {
@@ -61,10 +129,12 @@ export function toSimplifiedZhHtml(html: string): string {
         }
       }
     }
-  };
 
-  walk($.root().contents().toArray());
-  return changed ? $.html() : html;
+    return changed ? $.html() : html;
+  } catch (err) {
+    if (err instanceof RangeError) return html;
+    throw err;
+  }
 }
 
 function simplifyCitation<T>(item: T): T {

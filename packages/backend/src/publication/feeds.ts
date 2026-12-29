@@ -7,13 +7,13 @@ import { feedCategoryLabel, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type 
 import { EDITION_TIMES, EDITION_WHEN, FEED_COPY, REPORTS, SITE, subjectAfter } from "@gamesnews/site";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
-import { escapeXml } from "../lib/text.ts";
-import { toSimplifiedZhHtml, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
+import { escapeXml, isChineseText, stripTags } from "../lib/text.ts";
+import { toSimplifiedZh, toSimplifiedZhHtml, toSimplifiedZhNullable } from "../lib/zh-simplified.ts";
 import { proxyBodyImages } from "../media/imgproxy.ts";
 import { withCover, type Cover } from "../content/cover.ts";
 import { feedIssues, type FeedIssue, type ReportKind } from "./reports.ts";
 import { textToHtml } from "../content/sanitize.ts";
-import { xArticleBody } from "../content/posts.ts";
+import { X_ARTICLE_LINK, xArticleBody } from "../content/posts.ts";
 import { publicCategoryCondition, exportTranslation, FULL_BODY_CONDITION, xView, type ItemRow } from "./items.ts";
 import { publicSourceName } from "./rules.ts";
 import { SELECTION } from "@gamesnews/industry/selection";
@@ -103,6 +103,14 @@ type FeedRow = Pick<ItemRow, "id" | "title" | "title_en" | "original_title" | "s
 /** Readers keep feed items for days: body images in full RSS are signed for a week, not a day. */
 const FEED_IMAGE_SECONDS = 7 * 86400;
 
+const KANA_OR_HANGUL_RE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+function isChineseFragment(text: string, declaredLang?: string | null): boolean {
+  const clean = text.trim();
+  if (!clean || KANA_OR_HANGUL_RE.test(clean)) return false;
+  return isChineseText(clean, declaredLang);
+}
+
 /**
  * The body a full feed carries: in Chinese for `"zh"` (translation when available), or the original
  * article/post text for `"en"` (falling back to available body/translation). Ends with an attribution line.
@@ -118,11 +126,28 @@ export function fullContent(r: FeedRow, readerUrl: string, lang: SiteLang): stri
         html += `<blockquote><p>Quoted @${escapeXml(x.quoted.handle)}:</p>${textToHtml(x.quoted.text)}${x.quoted.url ? `<p><a href="${escapeXml(x.quoted.url)}">${escapeXml(x.quoted.url)}</a></p>` : ""}</blockquote>`;
       }
     } else {
-      html = article
-        ? exportTranslation({ language: r.language, body_text: r.x_article?.text ?? "", tr_html: r.tr_html, tr_complete: r.tr_complete }) ?? xArticleBody(String(r.x_post?.text ?? ""), article)
-        : textToHtml(x.translation ?? x.text);
+      if (article) {
+        const tr = exportTranslation({ language: r.language, body_text: r.x_article?.text ?? "", tr_html: r.tr_html, tr_complete: r.tr_complete });
+        if (tr) {
+          html = toSimplifiedZhHtml(tr);
+        } else {
+          const leadWords = String(r.x_post?.text ?? "").replace(X_ARTICLE_LINK, "").trim();
+          const leadLang = r.language === "ja" || r.language === "ko" ? r.language : null;
+          const leadHtml = leadWords
+            ? textToHtml(isChineseFragment(leadWords, leadLang) ? toSimplifiedZh(leadWords) : leadWords)
+            : "";
+          const articleProbe = r.x_article?.text?.trim() || stripTags(article);
+          const articleHtml = isChineseFragment(articleProbe, r.language) ? toSimplifiedZhHtml(article) : article;
+          html = leadHtml + articleHtml;
+        }
+      } else {
+        html = x.translation
+          ? textToHtml(x.translation)
+          : textToHtml(isChineseFragment(x.text, r.language) ? toSimplifiedZh(x.text) : x.text);
+      }
       if (x.quoted?.text) {
-        html += `<blockquote><p>引用 @${escapeXml(x.quoted.handle)}：</p>${textToHtml(x.quoted.translation ?? x.quoted.text)}${x.quoted.url ? `<p><a href="${escapeXml(x.quoted.url)}">${escapeXml(x.quoted.url)}</a></p>` : ""}</blockquote>`;
+        const quotedText = x.quoted.translation ?? (isChineseFragment(x.quoted.text) ? toSimplifiedZh(x.quoted.text) : x.quoted.text);
+        html += `<blockquote><p>引用 @${escapeXml(x.quoted.handle)}：</p>${textToHtml(quotedText)}${x.quoted.url ? `<p><a href="${escapeXml(x.quoted.url)}">${escapeXml(x.quoted.url)}</a></p>` : ""}</blockquote>`;
       }
     }
     for (const media of r.x_post?.media ?? []) {
@@ -133,11 +158,21 @@ export function fullContent(r: FeedRow, readerUrl: string, lang: SiteLang): stri
         : `<p><img src="${escapeXml(url)}" alt="${escapeXml(String(media.alt ?? ""))}"></p>`;
     }
   } else if (r.body_html) {
-    const bodyHtml = lang === "en" ? r.body_html : (exportTranslation(r) ?? r.body_html);
+    let bodyHtml: string;
+    if (lang === "en") {
+      bodyHtml = r.body_html;
+    } else {
+      const tr = exportTranslation(r);
+      if (tr) {
+        bodyHtml = toSimplifiedZhHtml(tr);
+      } else {
+        const probe = r.body_text?.trim() || stripTags(r.body_html);
+        bodyHtml = isChineseFragment(probe, r.language) ? toSimplifiedZhHtml(r.body_html) : r.body_html;
+      }
+    }
     html = withCover(bodyHtml, r.cover, r.body_html);
   }
   if (!html) return null;
-  if (lang === "zh") html = toSimplifiedZhHtml(html);
   const footer = lang === "en"
     ? `<p>— Curated by ${escapeXml(SITE.name)}. Full coverage at <a href="${readerUrl}">${readerUrl}</a></p>`
     : `<p>—— 本文由 ${escapeXml(SITE.name)} 聚合整理，完整版与${escapeXml(subjectAfter("更多", "动态"))}见 <a href="${readerUrl}">${readerUrl}</a></p>`;

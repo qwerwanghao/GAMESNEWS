@@ -140,6 +140,27 @@ function round1(n: number | null): number | null {
   return n === null || n === undefined ? null : Math.round(Number(n) * 10) / 10;
 }
 
+/** Build deduplicated lowercase search text keeping original values and differing Simplified Chinese forms. */
+export function buildSearchText(parts: readonly (string | null | undefined)[]): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (value: string) => {
+    const normalized = collapseWhitespace(value).toLowerCase();
+    if (!normalized || seen.has(normalized)) return;
+    seen.add(normalized);
+    out.push(normalized);
+  };
+  for (const part of parts) {
+    if (!part) continue;
+    const collapsed = collapseWhitespace(part);
+    if (!collapsed) continue;
+    push(collapsed);
+    const simplified = toSimplifiedZh(collapsed);
+    if (simplified !== collapsed) push(simplified);
+  }
+  return out.join(" ");
+}
+
 export function v1Payload(p: {
   articleId: string; title: string; originalTitle: string | null; summary: string | null; sourceName: string; url: string;
   publishedAt: Date | null; discoveredAt: Date; category: string | null; score: number | null; selected: boolean; reason: string | null;
@@ -341,22 +362,20 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   const subjectTerms = (analysis?.subjects ?? []).flatMap((s) => (ENTITIES[s] ? [s, ...entityNames(ENTITIES[s]!)] : [s]));
   const rawTitleVariant = rawTitle && rawTitle !== title && rawTitle !== originalTitle ? rawTitle : null;
   const rawSummaryVariant = rawSummary && rawSummary !== summary ? rawSummary : null;
-  const searchText = collapseWhitespace(
-    [
-      title,
-      titleEn,
-      originalTitle,
-      rawTitleVariant,
-      summary,
-      rawSummaryVariant,
-      summaryEn,
-      publicSourceName(source.name),
-      ...displayTags(tags),
-      ...tagEnTerms,
-      ...categoryEnTerms,
-      ...subjectTerms,
-    ].filter(Boolean).join(" "),
-  ).toLowerCase();
+  const searchText = buildSearchText([
+    title,
+    titleEn,
+    originalTitle,
+    rawTitleVariant,
+    summary,
+    rawSummaryVariant,
+    summaryEn,
+    publicSourceName(source.name),
+    ...displayTags(tags),
+    ...tagEnTerms,
+    ...categoryEnTerms,
+    ...subjectTerms,
+  ]);
 
   // Ordinary selected reports share their reading group's first arrival; independent articles keep
   // their own arrival and never date the ordinary group.

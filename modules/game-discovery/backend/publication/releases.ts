@@ -10,6 +10,7 @@ import {
   type StoredReleaseItem,
 } from "../../releases.ts";
 import { sql } from "@gamesnews/backend/db";
+import { toSimplifiedZh } from "@gamesnews/backend/lib/zh-simplified";
 import { imageView } from "@gamesnews/backend/publication/images";
 import { listedCondition } from "@gamesnews/backend/publication/scope";
 
@@ -61,9 +62,16 @@ function validStoredItem(raw: unknown): StoredReleaseItem | null {
 
 function normalizeSnapshot(raw: unknown): ReleasesSnapshot {
   if (!isRecord(raw) || !Array.isArray(raw.items)) return { fetchedAt: null, items: [] };
+  const retiredCuratedKeys = Array.isArray(raw.retiredCuratedKeys)
+    ? [...new Set(raw.retiredCuratedKeys
+      .filter((k): k is string => typeof k === "string")
+      .map((k) => k.trim())
+      .filter((k) => k.length > 0))]
+    : [];
   return {
     fetchedAt: isDateTime(raw.fetchedAt) ? raw.fetchedAt : null,
     items: raw.items.map(validStoredItem).filter((item): item is StoredReleaseItem => item !== null),
+    ...(retiredCuratedKeys.length ? { retiredCuratedKeys } : {}),
   };
 }
 
@@ -74,8 +82,24 @@ export async function loadReleasesSnapshot(): Promise<ReleasesSnapshot> {
 
 export async function saveReleasesSnapshot(snapshot: ReleasesSnapshot): Promise<void> {
   const clean = normalizeSnapshot(snapshot);
-  await sql`INSERT INTO settings (key, value) VALUES (${SETTINGS_KEY}, ${sql.json(clean as never)})
-            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
+  await sql.begin(async (tx) => {
+    let [row] = await tx<{ value: unknown }[]>`SELECT value FROM settings WHERE key = ${SETTINGS_KEY} FOR UPDATE`;
+    if (!row) {
+      await tx`INSERT INTO settings (key, value) VALUES (${SETTINGS_KEY}, ${tx.json({ fetchedAt: null, items: [] } as never)}) ON CONFLICT (key) DO NOTHING`;
+      [row] = await tx<{ value: unknown }[]>`SELECT value FROM settings WHERE key = ${SETTINGS_KEY} FOR UPDATE`;
+    }
+    const existing = row ? normalizeSnapshot(row.value) : null;
+    const retiredCuratedKeys = [...new Set([
+      ...(existing?.retiredCuratedKeys ?? []),
+      ...(clean.retiredCuratedKeys ?? []),
+    ])].sort();
+    const merged: ReleasesSnapshot = {
+      ...clean,
+      ...(retiredCuratedKeys.length ? { retiredCuratedKeys } : {}),
+    };
+    await tx`INSERT INTO settings (key, value) VALUES (${SETTINGS_KEY}, ${tx.json(merged as never)})
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
+  });
 }
 
 export function projectReleasesSnapshot(snapshot: ReleasesSnapshot, nowMs = Date.now()): ReleasesResponse {
@@ -105,7 +129,8 @@ export function projectReleasesSnapshot(snapshot: ReleasesSnapshot, nowMs = Date
     image: null,
     relatedNewsCount: 0,
   }));
-  const items = mergeReleases(steamProjected, curatedProjected, nowMs);
+  const retiredSet = snapshot.retiredCuratedKeys?.length ? new Set(snapshot.retiredCuratedKeys) : undefined;
+  const items = mergeReleases(steamProjected, curatedProjected, nowMs, retiredSet);
   return { fetchedAt: snapshot.fetchedAt, items, total: items.length };
 }
 
@@ -119,7 +144,13 @@ async function countRelatedNews(items: readonly ReleaseCalendarItem[], now: Date
   const patterns: string[] = [];
   items.forEach((item, idx) => {
     const terms = gameSearchTerms({ title: item.title, titleEn: item.titleEn ?? item.title });
+    const expanded = new Set<string>();
     for (const term of terms) {
+      const simplified = toSimplifiedZh(term);
+      if (simplified) expanded.add(simplified);
+      if (term && term !== simplified) expanded.add(term);
+    }
+    for (const term of expanded) {
       keys.push(String(idx));
       patterns.push(escapeLike(term));
     }

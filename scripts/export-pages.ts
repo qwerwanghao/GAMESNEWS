@@ -14,6 +14,7 @@ import { cfBeaconScript, parseCfWebAnalyticsToken, restoreVerificationMetaForm }
 import { BLOCK, LIMITS, SnapshotFileReservations, allocatedFileBytes, directoriesOf, type DimensionKey } from "./pages-budget.ts";
 import { SITE, siteCopy } from "@gamesnews/site";
 import { PAGES_MODULES } from "@gamesnews/site/modules/pages";
+import { toSimplifiedZh } from "../packages/backend/src/lib/zh-simplified.ts";
 import { isChineseText, type SiteLang } from "../packages/contracts/src/locale.ts";
 import { beijingDate, beijingStamp } from "../packages/contracts/src/time.ts";
 import { isChannelKey } from "../packages/contracts/src/taxonomy.ts";
@@ -1183,10 +1184,17 @@ const index = indexEntries.map(({ item, firstPartyOnly }) => {
   const tags = item.tags;
   const image = mediaImage(item.image);
   const titleEn = item.titleEn ?? (!isChineseText(item.originalTitle) ? item.originalTitle : null);
+  const originalTitle = item.originalTitle?.trim() || "";
+  const includeOriginalTitle = originalTitle && originalTitle !== item.title.trim() && originalTitle !== (titleEn?.trim() || "");
+  const rawSources = [originalTitle, item.source.name];
+  const aliasParts = rawSources.map((v) => (v ? toSimplifiedZh(v) : "")).filter((s, i) => s && s !== rawSources[i]);
+  const searchAlias = [...new Set(aliasParts)].join(" ");
   return {
     id: item.id,
     title: item.title,
     ...(titleEn ? { titleEn } : {}),
+    ...(includeOriginalTitle ? { originalTitle } : {}),
+    ...(searchAlias ? { searchAlias } : {}),
     summary: item.summary,
     ...(item.summaryEn ? { summaryEn: item.summaryEn } : {}),
     reason: item.reason,
@@ -1639,12 +1647,162 @@ async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title
   }
 }
 
-const indexableRoutes = new Set<string>();
+const JSON_LD_URL_KEYS = new Set(["url", "@id", "item", "mainEntityOfPage"]);
+const JSON_LD_ASSET_KEYS = new Set(["logo", "image", "contentUrl"]);
+const ROOT_ENTITY_HASHES = new Set(["#organization", "#website", "#dataset"]);
 
+type JsonLdNormalizeOptions = {
+  lang: SiteLang;
+  pairedRoutes?: ReadonlySet<string>;
+  knownRoutes?: ReadonlySet<string>;
+  isOrganization?: boolean;
+};
+
+function hasLdType(node: Record<string, unknown>, target: string): boolean {
+  const type = node["@type"];
+  return type === target || (Array.isArray(type) && type.includes(target));
+}
+
+function isLocalOrigin(parsed: URL): boolean {
+  return parsed.origin === origin || ((parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") && parsed.port === "3000");
+}
+
+function localRelativePath(parsed: URL): string {
+  const baseNoSlash = site.pathname.slice(0, -1);
+  if (site.pathname !== "/" && parsed.pathname.startsWith(site.pathname)) {
+    return parsed.pathname.slice(site.pathname.length);
+  }
+  if (baseNoSlash && parsed.pathname === baseNoSlash) return "";
+  return parsed.pathname.slice(1);
+}
+
+function isExportedStaticAsset(rel: string): boolean {
+  return rel === "icon.png" || rel.startsWith("og/") || rel.startsWith("media/") || rel.startsWith("assets/") || feedDocuments.has(rel);
+}
+
+function normalizeJsonLdAssetUrl(raw: string): string {
+  const parsed = URL.parse(raw);
+  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return raw;
+  if (!isLocalOrigin(parsed)) return raw;
+  const rel = localRelativePath(parsed).replace(/^\/+/, "");
+  if (!isExportedStaticAsset(rel)) return raw;
+  const target = new URL(rel, site);
+  target.search = parsed.search;
+  target.hash = parsed.hash;
+  return target.href;
+}
+
+function isUnexportedLocalDistribution(entry: unknown): boolean {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const node = entry as Record<string, unknown>;
+  if (!hasLdType(node, "DataDownload") || typeof node.contentUrl !== "string") return false;
+  const parsed = URL.parse(node.contentUrl);
+  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return false;
+  if (!isLocalOrigin(parsed)) return false;
+  const rel = localRelativePath(parsed).replace(/^\/+/, "");
+  return !isExportedStaticAsset(rel);
+}
+
+function shouldOmitListItemUrl(raw: string, opts: Omit<JsonLdNormalizeOptions, "isOrganization">): boolean {
+  const isRelative = raw.startsWith("/") && !raw.startsWith("//");
+  if (isRelative) return false;
+  const parsed = URL.parse(raw);
+  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return false;
+  if (!isLocalOrigin(parsed)) return false;
+  const normalized = localRelativePath(parsed).replace(/^\/+/, "");
+  const route = normalized === "" ? "" : normalized.replace(/\/?$/, "/");
+  return route !== "" && !opts.knownRoutes?.has(route);
+}
+
+function normalizeJsonLdUrl(raw: string, opts: JsonLdNormalizeOptions): string {
+  const isRelative = raw.startsWith("/") && !raw.startsWith("//");
+  const parsed = isRelative ? URL.parse(raw, site.origin) : URL.parse(raw);
+  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return raw;
+  const localOrigin = !isRelative && isLocalOrigin(parsed);
+  let rel: string | null = null;
+  if (parsed.origin === site.origin) {
+    const baseNoSlash = site.pathname.slice(0, -1);
+    if (parsed.pathname.startsWith(site.pathname)) rel = parsed.pathname.slice(site.pathname.length);
+    else if (baseNoSlash && parsed.pathname === baseNoSlash) rel = "";
+    else if (isRelative) rel = parsed.pathname.slice(1);
+  } else if (localOrigin) {
+    rel = localRelativePath(parsed);
+  }
+  if (rel === null) return raw;
+  const normalized = rel.replace(/^\/+/, "");
+  const route = normalized === "" ? "" : normalized.replace(/\/?$/, "/");
+  if (route === "" && (ROOT_ENTITY_HASHES.has(parsed.hash) || opts.isOrganization)) {
+    return new URL(parsed.hash, site).href;
+  }
+  if (opts.lang === "zh") {
+    if (opts.pairedRoutes?.has(route)) {
+      const target = new URL(zhRoute(route), site);
+      target.search = parsed.search;
+      target.hash = parsed.hash;
+      return target.href;
+    }
+    if (localOrigin && (route === "" || opts.knownRoutes?.has(route))) {
+      const target = new URL(route, site);
+      target.search = parsed.search;
+      target.hash = parsed.hash;
+      return target.href;
+    }
+    return raw;
+  }
+  if (route !== "" && !opts.knownRoutes?.has(route)) return raw;
+  const target = new URL(route, site);
+  target.search = parsed.search;
+  target.hash = parsed.hash;
+  return target.href;
+}
+
+function normalizeJsonLd(raw: string, opts: Omit<JsonLdNormalizeOptions, "isOrganization">): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const rewrite = (value: unknown, key?: string, parentNode?: Record<string, unknown>): unknown => {
+    if (typeof value === "string") {
+      if (key && (JSON_LD_ASSET_KEYS.has(key) || (key === "url" && parentNode && hasLdType(parentNode, "ImageObject")))) {
+        return normalizeJsonLdAssetUrl(value);
+      }
+      return key && JSON_LD_URL_KEYS.has(key)
+        ? normalizeJsonLdUrl(value, { ...opts, isOrganization: parentNode ? hasLdType(parentNode, "Organization") : false })
+        : value;
+    }
+    if (Array.isArray(value)) {
+      const items = key === "distribution" && parentNode && hasLdType(parentNode, "Dataset")
+        ? value.filter((entry) => !isUnexportedLocalDistribution(entry))
+        : value;
+      return items.map((entry) => rewrite(entry, key, parentNode));
+    }
+    if (value && typeof value === "object") {
+      const node = value as Record<string, unknown>;
+      const isListItem = hasLdType(node, "ListItem");
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node)) {
+        if (isListItem && k === "item" && typeof v === "string" && shouldOmitListItemUrl(v, opts)) continue;
+        out[k] = rewrite(v, k, node);
+      }
+      return out;
+    }
+    return value;
+  };
+  return JSON.stringify(rewrite(parsed))
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+const indexableRoutes = new Set<string>();
+const knownRoutes = new Set(pages.keys());
 
 await batches([...pages.keys()].sort(), async (route) => {
   const $ = load(pageMarkup(route)!.replaceAll("__GAMESNEWS_ICON_SPRITE__", publicUrl(spritePath)));
-  $('script:not([type="application/ld+json"]), link[rel=modulepreload], link[rel=manifest], meta[name=gamesnews-release]').remove();
+  $('script:not([type="application/ld+json"]), main script[type="application/ld+json"], link[rel=modulepreload], link[rel=manifest], meta[name=gamesnews-release]').remove();
   $("html").attr({ lang: "en", "data-lang": "en" });
   $("head").prepend(`<script>${bootInit}</script>`);
   $("head").append(`<meta name="${SITE_ROOT_META}" content="${publicUrl()}"><link rel="stylesheet" href="${publicUrl(extraCssPath)}"><script defer src="${publicUrl(clientPath)}"></script>${cfAnalyticsToken ? cfBeaconScript(cfAnalyticsToken) : ""}<script type="speculationrules">${speculationRules}</script>`);
@@ -1719,6 +1877,12 @@ await batches([...pages.keys()].sort(), async (route) => {
     indexableRoutes.add(route);
     if (hasIndexBlock($, "googlebot")) enGoogleIndexBlocked.add(route);
   }
+  $('head script[type="application/ld+json"]').each((_i, el) => {
+    const script = $(el);
+    const normalized = normalizeJsonLd(script.html() ?? "", { lang: "en", knownRoutes });
+    if (normalized) script.replaceWith(`<script type="application/ld+json">${normalized}</script>`);
+    else script.remove();
+  });
   await emit(`${route}index.html`, $.html());
 });
 // Keep the first screen small while letting the static selected feed load later cards as the
@@ -1931,7 +2095,7 @@ await emit("search-feed.json", JSON.stringify(searchFeed));
 // The search page shares the original list shell and is populated locally from public snapshot data.
 {
   const $ = load(await readFile(path.join(output, "all/index.html"), "utf8"));
-  $('head script[type="application/ld+json"]').remove();
+  $('script[type="application/ld+json"]').remove();
   const enCopy = siteCopy("en");
   const searchTitle = `Search · ${enCopy.name}`;
   const searchDescription = `Search archived gaming news, categories, and tags in the ${enCopy.name} static snapshot.`;
@@ -1979,57 +2143,6 @@ for (const route of bilingualCandidates) {
   if (!pairedRoutes.has(route)) fileReservations.writtenFile(`${zhRoute(route)}index.html`);
 }
 
-const JSON_LD_URL_KEYS = new Set(["url", "@id", "item", "mainEntityOfPage"]);
-
-function localizeJsonLdUrl(raw: string, pairedRoutes: ReadonlySet<string>): string {
-  const parsed = URL.parse(raw);
-  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return raw;
-  let rel: string | null = null;
-  if (parsed.origin === site.origin) {
-    const baseNoSlash = site.pathname.slice(0, -1);
-    if (parsed.pathname.startsWith(site.pathname)) rel = parsed.pathname.slice(site.pathname.length);
-    else if (baseNoSlash && parsed.pathname === baseNoSlash) rel = "";
-  } else if (
-    parsed.origin === origin ||
-    ((parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") && parsed.port === "3000")
-  ) {
-    rel = parsed.pathname.slice(1);
-  }
-  if (rel === null) return raw;
-  const normalized = rel.replace(/^\/+/, "");
-  const route = normalized === "" ? "" : normalized.replace(/\/?$/, "/");
-  if (!pairedRoutes.has(route)) return raw;
-  const target = new URL(zhRoute(route), site);
-  target.search = parsed.search;
-  target.hash = parsed.hash;
-  return target.href;
-}
-
-function localizeJsonLd(raw: string, pairedRoutes: ReadonlySet<string>): string | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== "object") return null;
-  const rewrite = (value: unknown, key?: string): unknown => {
-    if (typeof value === "string") {
-      return key && JSON_LD_URL_KEYS.has(key) ? localizeJsonLdUrl(value, pairedRoutes) : value;
-    }
-    if (Array.isArray(value)) {
-      return value.map((entry) => rewrite(entry, key));
-    }
-    if (value && typeof value === "object") {
-      const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value)) out[k] = rewrite(v, k);
-      return out;
-    }
-    return value;
-  };
-  return JSON.stringify(rewrite(parsed)).replace(/<\/script/gi, "<\\/script");
-}
-
 function setPageLocale($: ReturnType<typeof load>, route: string, lang: SiteLang) {
   const chinese = lang === "zh";
   const enUrl = publicUrl(route);
@@ -2060,7 +2173,7 @@ function setPageLocale($: ReturnType<typeof load>, route: string, lang: SiteLang
     }
     $('head script[type="application/ld+json"]').remove();
     for (const ld of zhJsonLd.get(route) ?? []) {
-      const localized = localizeJsonLd(ld, pairedRoutes);
+      const localized = normalizeJsonLd(ld, { lang: "zh", pairedRoutes, knownRoutes });
       if (!localized) continue;
       $("head").append(`<script type="application/ld+json">${localized}</script>`);
     }

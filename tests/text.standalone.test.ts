@@ -6,6 +6,7 @@ import { stripTags } from "@gamesnews/backend/lib/text";
 import { simplifyReportContent, toSimplifiedZh, toSimplifiedZhHtml } from "@gamesnews/backend/lib/zh-simplified";
 import { fullContent, itemXml } from "@gamesnews/backend/publication/feeds";
 import { searchTerms } from "@gamesnews/backend/publication/pool";
+import { buildSearchText } from "@gamesnews/backend/publication/publish";
 
 // Regression coverage for HTML attributes that contain `>` in real source pages.
 test("stripTags ignores > inside quoted HTML attributes", () => {
@@ -118,6 +119,60 @@ test("toSimplifiedZhHtml uses DOM traversal to preserve attributes, code blocks,
   assert.equal(toSimplifiedZhHtml("<p>Hello &#8217; world</p>"), "<p>Hello &#8217; world</p>");
   assert.equal(toSimplifiedZhHtml('<p title="&#39636;"><code>&#39636;</code></p>'), '<p title="&#39636;"><code>&#39636;</code></p>');
   assert.equal(toSimplifiedZhHtml("<p>&#39636;&#32232;</p>"), "<p>体编</p>");
+  assert.equal(toSimplifiedZhHtml("<p>&#40845</p>"), "<p>龙</p>");
+
+  assert.equal(
+    toSimplifiedZhHtml("<p>詳見（https://example.com/繁體）後續總決賽</p>"),
+    "<p>详见（https://example.com/繁體）后续总决赛</p>",
+  );
+  assert.equal(
+    toSimplifiedZhHtml("<p>參考 https://zh.wikipedia.org/wiki/傳說對決（手遊），總決賽開打</p>"),
+    "<p>参考 https://zh.wikipedia.org/wiki/傳說對決（手遊），总决赛开打</p>",
+  );
+  assert.equal(
+    toSimplifiedZhHtml("<p>(https://zh.wikipedia.org/wiki/傳說對決_(手遊)). 總決賽</p>"),
+    "<p>(https://zh.wikipedia.org/wiki/傳說對決_(手遊)). 总决赛</p>",
+  );
+  assert.equal(
+    toSimplifiedZhHtml("<p>詳見 https://test.com/遊戲（測試，繁體）。後續總決賽</p>"),
+    "<p>详见 https://test.com/遊戲（測試，繁體）。后续总决赛</p>",
+  );
+  assert.equal(
+    toSimplifiedZhHtml("<p>參考 https://test.com/遊戲（測試，繁體）. 總決賽</p>"),
+    "<p>参考 https://test.com/遊戲（測試，繁體）. 总决赛</p>",
+  );
+  assert.equal(
+    toSimplifiedZhHtml("<p>詳見 https://a.com/x,這是繁體</p>"),
+    "<p>详见 https://a.com/x,这是繁体</p>",
+  );
+  assert.equal(
+    toSimplifiedZhHtml("<p>詳見 https://a.com/1,2 繁體</p>"),
+    "<p>详见 https://a.com/1,2 繁体</p>",
+  );
+  assert.equal(
+    toSimplifiedZhHtml("<p>繁體<svg><text>繁體</text></svg><math><mtext>繁體</mtext></math><noscript>繁體</noscript><template><span>繁體</span></template></p>"),
+    "<p>繁体<svg><text>繁體</text></svg><math><mtext>繁體</mtext></math><noscript>繁體</noscript><template><span>繁體</span></template></p>",
+  );
+
+  const deepHtml = `${"<div>".repeat(4500)}繁體${"</div>".repeat(4500)}`;
+  assert.equal(toSimplifiedZhHtml(deepHtml), deepHtml);
+});
+
+test("buildSearchText keeps Traditional originals and Simplified forms for searchTerms matching", () => {
+  const indexed = buildSearchText([
+    "独家报道",
+    "遊戲論壇獨家",
+    "  遊戲論壇獨家  ",
+    "巴哈姆特電玩資訊站",
+    null,
+    "",
+  ]);
+  for (const term of searchTerms("遊戲論壇")) assert.ok(indexed.includes(term), term);
+  for (const term of searchTerms("游戏论坛")) assert.ok(indexed.includes(term), term);
+  for (const term of searchTerms("巴哈姆特電玩資訊站")) assert.ok(indexed.includes(term), term);
+  for (const term of searchTerms("巴哈姆特电玩资讯站")) assert.ok(indexed.includes(term), term);
+  assert.equal(indexed.split("遊戲論壇獨家").length - 1, 1);
+  assert.equal(indexed.split("游戏论坛独家").length - 1, 1);
 });
 
 test("searchTerms normalizes Traditional Chinese queries while keeping Han/Latin splitting and LIKE escaping", () => {
@@ -162,4 +217,140 @@ test("RSS itemXml and fullContent restore Chinese fallback to English and simpli
 
   const enBody = fullContent(tradRow, "https://site.example/items/item-2", "en");
   assert.ok(enBody?.includes('<p title="A > 繁體">總決賽開幕 <code>const 繁體 = 1;</code></p>'));
+
+  const jpFallbackRow = {
+    ...missingZh,
+    id: "item-jp",
+    language: "ja",
+    channel: "news" as const,
+    syndicate: true,
+    body_html: "<p>日本語の龍が如くと新規登録</p>",
+    body_text: "日本語の龍が如くと新規登録",
+    tr_html: null,
+    tr_complete: false,
+  };
+  const jpBody = fullContent(jpFallbackRow, "https://site.example/items/item-jp", "zh");
+  assert.ok(jpBody?.includes("<p>日本語の龍が如くと新規登録</p>"));
+
+  const jpTranslatedBody = fullContent(
+    { ...jpFallbackRow, tr_html: "<p>《人中之龍》新增註冊</p>", tr_complete: true },
+    "https://site.example/items/item-jp",
+    "zh",
+  );
+  assert.ok(jpTranslatedBody?.includes("<p>《人中之龙》新增注册</p>"));
+
+  const mixedXJpMain = fullContent(
+    {
+      ...missingZh,
+      id: "item-x-mixed-1",
+      language: null,
+      channel: "x" as const,
+      syndicate: true,
+      x_post: {
+        authorName: "Dev",
+        handle: "dev",
+        text: "日本語の龍が如くと新規登録",
+        quoted: { authorName: "Forum", handle: "forum", text: "《傳說對決》總決賽開打", url: "https://x.com/forum/status/1" },
+      },
+      zh_text: null,
+      quoted_zh: null,
+    },
+    "https://site.example/items/item-x-mixed-1",
+    "zh",
+  );
+  assert.ok(mixedXJpMain?.includes("日本語の龍が如くと新規登録"));
+  assert.ok(mixedXJpMain?.includes("《传说对决》总决赛开打"));
+
+  const mixedXZhMain = fullContent(
+    {
+      ...missingZh,
+      id: "item-x-mixed-2",
+      language: "zh-Hant",
+      channel: "x" as const,
+      syndicate: true,
+      x_post: {
+        authorName: "Forum",
+        handle: "forum",
+        text: "《傳說對決》總決賽開打",
+        quoted: { authorName: "Dev", handle: "dev", text: "日本語の龍が如くと新規登録", url: "https://x.com/dev/status/2" },
+      },
+      zh_text: null,
+      quoted_zh: null,
+    },
+    "https://site.example/items/item-x-mixed-2",
+    "zh",
+  );
+  assert.ok(mixedXZhMain?.includes("《传说对决》总决赛开打"));
+  assert.ok(mixedXZhMain?.includes("日本語の龍が如くと新規登録"));
+
+  const mixedXArticleJpLead = fullContent(
+    {
+      ...missingZh,
+      id: "item-x-article-1",
+      language: "zh",
+      channel: "x" as const,
+      syndicate: true,
+      x_post: {
+        authorName: "Dev",
+        handle: "dev",
+        text: "日本語の龍が如くと新規登録 https://x.com/i/article/123",
+      },
+      x_article: {
+        html: "<p>《傳說對決》總決賽</p>",
+        text: "《傳說對決》總決賽",
+      },
+      zh_text: null,
+      quoted_zh: null,
+      tr_html: null,
+      tr_complete: false,
+    },
+    "https://site.example/items/item-x-article-1",
+    "zh",
+  );
+  assert.ok(mixedXArticleJpLead?.includes("日本語の龍が如くと新規登録"));
+  assert.ok(mixedXArticleJpLead?.includes("<p>《传说对决》总决赛</p>"));
+
+  const mixedXArticleZhLead = fullContent(
+    {
+      ...missingZh,
+      id: "item-x-article-2",
+      language: "en",
+      channel: "x" as const,
+      syndicate: true,
+      x_post: {
+        authorName: "Forum",
+        handle: "forum",
+        text: "《傳說對決》速報 https://x.com/i/article/456",
+      },
+      x_article: {
+        html: "<p>English body</p>",
+        text: "English body",
+      },
+      zh_text: null,
+      quoted_zh: null,
+      tr_html: null,
+      tr_complete: false,
+    },
+    "https://site.example/items/item-x-article-2",
+    "zh",
+  );
+  assert.ok(mixedXArticleZhLead?.includes("《传说对决》速报"));
+  assert.ok(mixedXArticleZhLead?.includes("<p>English body</p>"));
+
+  const emptyBodyTextRow = fullContent(
+    {
+      ...missingZh,
+      id: "item-empty-body-text",
+      language: null,
+      channel: "news" as const,
+      syndicate: true,
+      body_text: "",
+      body_html: "<p>《傳說對決》總決賽</p>",
+      tr_html: null,
+      tr_complete: false,
+    },
+    "https://site.example/items/item-empty-body-text",
+    "zh",
+  );
+  assert.ok(emptyBodyTextRow?.includes("<p>《传说对决》总决赛</p>"));
 });

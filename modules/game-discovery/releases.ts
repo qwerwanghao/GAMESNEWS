@@ -21,11 +21,23 @@ export const RELEASES_SOURCE = {
   /** Candidate fetch budget & bounded backfill rounds, separate from published caps. */
   maxCandidateFetchBudget: 120,
   maxBackfillBatches: 2,
+  maxSearchPages: 3,
   browseBatchSize: 50,
   recentDays: 45,
   pauseMs: 500,
   userAgent: "GAMESNEWSBot/1.0 (+release-calendar)",
 } as const;
+
+/** 构造 Steam 商店搜索分页 URL（upcoming 每页 45，recent 每页 35）。 */
+export function steamSearchUrl(kind: "upcoming" | "recent", lang: "zh" | "en", start: number, count?: number): string {
+  const safeStart = Math.max(0, Math.floor(start));
+  const safeCount = count ?? (kind === "upcoming" ? 45 : 35);
+  const sortBy = kind === "upcoming" ? "_ASC" : "Released_DESC";
+  const filter = kind === "upcoming" ? "popularcomingsoon" : "topsellers";
+  const cc = lang === "zh" ? "cn" : "us";
+  const l = lang === "zh" ? "schinese" : "english";
+  return `https://store.steampowered.com/search/results/?query&start=${safeStart}&count=${safeCount}&dynamic_data=&sort_by=${sortBy}&infinite=1&cc=${cc}&l=${l}&category1=998&filter=${filter}`;
+}
 
 export interface SteamReleaseRawImage {
   url: string;
@@ -44,6 +56,7 @@ export interface StoredReleaseItem extends Omit<ReleaseCalendarItem, "image" | "
 export interface ReleasesSnapshot {
   fetchedAt: string | null;
   items: StoredReleaseItem[];
+  retiredCuratedKeys?: string[];
 }
 
 export interface SteamBrowseReleaseItem {
@@ -321,11 +334,39 @@ export const CURATED_RELEASES: readonly Omit<ReleaseCalendarItem, "slug" | "rela
 const LOW_SIGNAL_TERMS_EN =
   "(?:prologue|demo|play\\s*test|(?:original(?:\\s+game)?\\s+)?soundtrack|ost|(?:digital\\s+)?art\\s*book|dlc|season\\s+pass|expansion\\s+pass|supporter\\s+pack)";
 const LOW_SIGNAL_RELEASE_EN_RE = new RegExp(
-  `(?:^\\s*${LOW_SIGNAL_TERMS_EN}\\s*$|[:：—–|/(\\[\\]]\\s*${LOW_SIGNAL_TERMS_EN}\\b|\\s[-–—]\\s*${LOW_SIGNAL_TERMS_EN}\\b|\\s+${LOW_SIGNAL_TERMS_EN}(?:\\s+(?:vol\\.?\\s*\\d+|\\d+|pack|edition|version))?\\s*[)\\]]?\\s*$)`,
+  `(?:^|\\s+|[:：—–\\-|/(（\\[]\\s*)${LOW_SIGNAL_TERMS_EN}(?:\\s+(?:vol\\.?\\s*\\d+|\\d+|pack|edition|version|bundle))?(?:\\s*[(（][^()（）]{1,24}[)）])?(?=\\s*(?:[)）\\]]|$|[:：|/])|\\s+[-–—])`,
   "i",
 );
 const LOW_SIGNAL_RELEASE_ZH_RE =
-  /(?:游戏试玩版|遊戲試玩版|试玩版|試玩版|测试版|測試版|原声带|原聲帶|原声集|原聲集|美术集|美術集|设定集|設定集|季票|扩充票|擴充票)(?:$|[\s:：—–\-|/(（)）\]、，.])|(?:^|[\s:：—–\-|/(（[])(?:试玩|試玩|序章)(?:版)?(?:$|[\s)）\]])|(?:试玩|試玩|序章)$/;
+  /(?:游戏试玩版|遊戲試玩版|试玩版|試玩版|游戏体验版|遊戲體驗版|体验版|體驗版|测试版|測試版|原声带|原聲帶|原声集|原聲集|美术集|美術集|设定集|設定集|季票|扩充票|擴充票)(?:$|[\s:：—–\-|/(（)）\]、，.])|(?:^|[\s:：—–\-|/(（[])(?:试玩|試玩|序章)(?:版)?(?:$|[\s)）\]])|(?:试玩|試玩|序章)$/;
+
+/** 严格标题键：保留版本后缀（如 Remastered），防止衍生版误伤人工前瞻本体。 */
+export function strictReleaseTitleKey(title: string): string {
+  if (!title) return "";
+  const clean = title
+    .replace(/[™®©℠]/g, "")
+    .normalize("NFKC")
+    .replace(/[《》〈〉「」『』【】]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return "";
+  return clean
+    .replace(/['’`]/g, "")
+    .replace(/[:：·•|｜/\\.,!?！？()[\]{}"“”‘’—–-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/(\p{Script=Han})\s+(?=[\p{Script=Han}a-zA-Z0-9])/gu, "$1")
+    .replace(/([a-zA-Z0-9])\s+(?=\p{Script=Han})/gu, "$1")
+    .trim()
+    .toLowerCase();
+}
+
+/** 人工前瞻唯一退役标识：有正整数 AppID 用 appid:<id>，否则用 curated:<严格英文/中文标题键>。 */
+export function curatedIdentityKey(entry: Pick<ReleaseCalendarItem, "appid" | "title" | "titleEn">): string {
+  if (entry.appid && Number.isSafeInteger(entry.appid) && entry.appid > 0) {
+    return `appid:${entry.appid}`;
+  }
+  return `curated:${strictReleaseTitleKey(entry.titleEn ?? "") || strictReleaseTitleKey(entry.title)}`;
+}
 
 /** 过滤非游戏本体的低信号条目（序章、Demo、Play Test、原声带、美术集、设定集、季票/扩充票/DLC 等）；避免误杀 DLC Quest、试玩具、Frostpunk、GHOST、DemoMan 等正常作品。 */
 export function isLowSignalReleaseTitle(title: string, titleEn?: string | null): boolean {
@@ -415,40 +456,193 @@ function isWithinRecentWindow(releaseDate: string | null, today: string, cutoff:
   return Boolean(releaseDate && releaseDate >= cutoff && releaseDate <= today);
 }
 
-/**
- * 将双语 Steam IStoreBrowseService/GetItems/v1/ 响应归并为 StoredReleaseItem[]：
- * 取 zhItems 与 enItems 并集，保留双区 content_descriptorids 3/4 过滤，
- * 按详情真实 comingSoon 与 45 天窗口分桶后再分别限额（45 upcoming + 25 recent）。
- */
-export function parseSteamReleaseItems(
+function buildSteamBrowseMaps(
   zhItems: readonly SteamBrowseReleaseItem[],
   enItems: readonly SteamBrowseReleaseItem[],
-  nowMs = Date.now(),
-): StoredReleaseItem[] {
-  const today = beijingDate(nowMs);
-  const cutoff = addDays(today, -RELEASES_SOURCE.recentDays);
+): {
+  zhById: Map<number, SteamBrowseReleaseItem>;
+  enById: Map<number, SteamBrowseReleaseItem>;
+  zhIds: number[];
+  enIds: number[];
+} {
   const zhById = new Map<number, SteamBrowseReleaseItem>();
   const enById = new Map<number, SteamBrowseReleaseItem>();
-  const orderedIds: number[] = [];
-  const seen = new Set<number>();
+  const zhIds: number[] = [];
+  const enIds: number[] = [];
 
   for (const item of zhItems) {
     const appid = item.appid;
     if (!Number.isSafeInteger(appid) || (appid ?? 0) <= 0) continue;
-    if (!zhById.has(appid!)) zhById.set(appid!, item);
-    if (!seen.has(appid!)) {
-      seen.add(appid!);
-      orderedIds.push(appid!);
+    if (!zhById.has(appid!)) {
+      zhById.set(appid!, item);
+      zhIds.push(appid!);
     }
   }
   for (const item of enItems) {
     const appid = item.appid;
     if (!Number.isSafeInteger(appid) || (appid ?? 0) <= 0) continue;
-    if (!enById.has(appid!)) enById.set(appid!, item);
-    if (!seen.has(appid!)) {
-      seen.add(appid!);
-      orderedIds.push(appid!);
+    if (!enById.has(appid!)) {
+      enById.set(appid!, item);
+      enIds.push(appid!);
     }
+  }
+  return { zhById, enById, zhIds, enIds };
+}
+
+function normalizedReleaseEntry(
+  zh: SteamBrowseReleaseItem | undefined,
+  en: SteamBrowseReleaseItem | undefined,
+  today: string,
+): {
+  titleZh: string;
+  titleEn: string;
+  explicitComingSoon: boolean | null;
+  hasComingSoonConflict: boolean;
+  comingSoon: boolean;
+  releaseDate: string | null;
+  releaseWindow: string | null;
+} | null {
+  if ((zh?.type !== undefined && zh.type !== 0) || (en?.type !== undefined && en.type !== 0)) return null;
+  if ((zh?.content_descriptorids ?? []).some((id) => id === 3 || id === 4)) return null;
+  if ((en?.content_descriptorids ?? []).some((id) => id === 3 || id === 4)) return null;
+
+  const titleZh = zh?.name?.trim() || en?.name?.trim();
+  const titleEn = en?.name?.trim() || titleZh;
+  if (!titleZh || !titleEn) return null;
+  if (isLowSignalReleaseTitle(titleZh, titleEn)) return null;
+
+  // Preserve three-state coming-soon flags per region so missing or conflicted flags never trigger permanent retirement.
+  const zhComingSoon = zh?.is_coming_soon ?? zh?.release?.is_coming_soon ?? null;
+  const enComingSoon = en?.is_coming_soon ?? en?.release?.is_coming_soon ?? null;
+  const explicitComingSoon = zhComingSoon ?? enComingSoon;
+  const hasComingSoonConflict = zhComingSoon !== null && enComingSoon !== null && zhComingSoon !== enComingSoon;
+  const releaseSec = validPositiveTimestamp(zh?.release?.steam_release_date)
+    ?? validPositiveTimestamp(en?.release?.steam_release_date);
+  const releaseDate = releaseSec ? beijingDate(releaseSec * 1000) : null;
+  // Unified expiry policy: past releaseDate (< Beijing today) flips comingSoon to false while preserving releaseDate.
+  const comingSoon = releaseDate && releaseDate < today ? false : Boolean(explicitComingSoon);
+  const rawWindow = zh?.release?.custom_release_date_message?.trim()
+    || en?.release?.custom_release_date_message?.trim()
+    || null;
+  const releaseWindow = rawWindow || (comingSoon && !releaseDate ? "TBA" : null);
+  return { titleZh, titleEn, explicitComingSoon, hasComingSoonConflict, comingSoon, releaseDate, releaseWindow };
+}
+
+function indexCuratedForRetirement(
+  curatedItems: readonly Pick<ReleaseCalendarItem, "appid" | "title" | "titleEn">[],
+): Array<{ appid: number | null; identity: string; strictKeys: string[] }> {
+  return curatedItems.map((entry) => ({
+    appid: entry.appid && Number.isSafeInteger(entry.appid) && entry.appid > 0 ? entry.appid : null,
+    identity: curatedIdentityKey(entry),
+    strictKeys: [entry.title, entry.titleEn]
+      .map((s) => (s ? strictReleaseTitleKey(s) : ""))
+      .filter((k) => k.length >= 2),
+  }));
+}
+
+/** 在 45 天窗口与 25 条限额裁剪前扫描全部已抓取 Steam 详情，仅在双区无冲突且显式未标即将发售且已到发售日时永久退役。 */
+export function collectRetiredCuratedKeys(
+  zhItems: readonly SteamBrowseReleaseItem[],
+  enItems: readonly SteamBrowseReleaseItem[],
+  curatedItems: readonly Pick<ReleaseCalendarItem, "appid" | "title" | "titleEn">[] = CURATED_RELEASES,
+  nowMs = Date.now(),
+): string[] {
+  const today = beijingDate(nowMs);
+  const { zhById, enById, zhIds, enIds } = buildSteamBrowseMaps(zhItems, enItems);
+  const orderedIds = interleaveUniqueAppids(zhIds, enIds);
+  const curatedIndexed = indexCuratedForRetirement(curatedItems);
+  const retired = new Set<string>();
+
+  for (const appid of orderedIds) {
+    const meta = normalizedReleaseEntry(zhById.get(appid), enById.get(appid), today);
+    if (!meta) continue;
+    const confirmedReleased = !meta.hasComingSoonConflict
+      && meta.explicitComingSoon === false
+      && Boolean(meta.releaseDate && meta.releaseDate <= today);
+    if (!confirmedReleased) continue;
+    const itemStrictKeys = new Set(
+      [meta.titleZh, meta.titleEn].map((s) => strictReleaseTitleKey(s)).filter((k) => k.length >= 2),
+    );
+    for (const curated of curatedIndexed) {
+      const matches = curated.appid !== null
+        ? curated.appid === appid
+        : curated.strictKeys.some((k) => itemStrictKeys.has(k));
+      if (matches) retired.add(curated.identity);
+    }
+  }
+  return [...retired].sort();
+}
+
+/** 从缺少 retiredCuratedKeys 的旧快照中迁移已确认发售的 Steam 条目，防止首次升级时人工前瞻复活。 */
+export function collectRetiredFromStoredItems(
+  items: readonly StoredReleaseItem[],
+  curatedItems: readonly Pick<ReleaseCalendarItem, "appid" | "title" | "titleEn">[] = CURATED_RELEASES,
+  nowMs = Date.now(),
+): string[] {
+  const today = beijingDate(nowMs);
+  const curatedIndexed = indexCuratedForRetirement(curatedItems);
+  const retired = new Set<string>();
+
+  for (const item of items) {
+    if (item.source !== "steam") continue;
+    if (isLowSignalReleaseTitle(item.title, item.titleEn)) continue;
+    if (item.comingSoon || !item.releaseDate || item.releaseDate > today) continue;
+    const itemAppid = item.appid && Number.isSafeInteger(item.appid) && item.appid > 0 ? item.appid : null;
+    const itemStrictKeys = new Set(
+      [item.title, item.titleEn].map((s) => (s ? strictReleaseTitleKey(s) : "")).filter((k) => k.length >= 2),
+    );
+    for (const curated of curatedIndexed) {
+      const matches = curated.appid !== null
+        ? itemAppid !== null && curated.appid === itemAppid
+        : curated.strictKeys.some((k) => itemStrictKeys.has(k));
+      if (matches) retired.add(curated.identity);
+    }
+  }
+  return [...retired].sort();
+}
+
+/** 合并既有快照退役键（缺失时从旧 Steam 条目迁移）与本轮新确认的退役键。 */
+export function mergeRetiredCuratedKeys(
+  existing: ReleasesSnapshot,
+  zhItems: readonly SteamBrowseReleaseItem[],
+  enItems: readonly SteamBrowseReleaseItem[],
+  curatedItems: readonly Pick<ReleaseCalendarItem, "appid" | "title" | "titleEn">[] = CURATED_RELEASES,
+  nowMs = Date.now(),
+): string[] {
+  const base = existing.retiredCuratedKeys ?? collectRetiredFromStoredItems(existing.items, curatedItems, nowMs);
+  const fresh = collectRetiredCuratedKeys(zhItems, enItems, curatedItems, nowMs);
+  return [...new Set([...base, ...fresh])].sort();
+}
+
+/**
+ * 将双语 Steam IStoreBrowseService/GetItems/v1/ 响应归并为 StoredReleaseItem[]：
+ * 取 zhItems 与 enItems 并集（优先按 preferredOrder 排序，否则交错公平排序），
+ * 保留双区 type 与 content_descriptorids 3/4 过滤，按详情真实 comingSoon 与 45 天窗口分桶后再分别限额（45 upcoming + 25 recent）。
+ */
+export function parseSteamReleaseItems(
+  zhItems: readonly SteamBrowseReleaseItem[],
+  enItems: readonly SteamBrowseReleaseItem[],
+  nowMs = Date.now(),
+  preferredOrder?: readonly number[],
+): StoredReleaseItem[] {
+  const today = beijingDate(nowMs);
+  const cutoff = addDays(today, -RELEASES_SOURCE.recentDays);
+  const { zhById, enById, zhIds, enIds } = buildSteamBrowseMaps(zhItems, enItems);
+  const interleavedIds = interleaveUniqueAppids(zhIds, enIds);
+  const orderedIds: number[] = [];
+  const seen = new Set<number>();
+  if (preferredOrder?.length) {
+    for (const appid of preferredOrder) {
+      if (!Number.isSafeInteger(appid) || appid <= 0 || seen.has(appid)) continue;
+      if (!zhById.has(appid) && !enById.has(appid)) continue;
+      seen.add(appid);
+      orderedIds.push(appid);
+    }
+  }
+  for (const appid of interleavedIds) {
+    if (seen.has(appid)) continue;
+    seen.add(appid);
+    orderedIds.push(appid);
   }
 
   const upcoming: StoredReleaseItem[] = [];
@@ -457,30 +651,9 @@ export function parseSteamReleaseItems(
   for (const appid of orderedIds) {
     const zh = zhById.get(appid);
     const en = enById.get(appid);
-    const itemType = zh?.type ?? en?.type;
-    if (itemType !== undefined && itemType !== 0) continue;
-    if ((zh?.content_descriptorids ?? []).some((id) => id === 3 || id === 4)) continue;
-    if ((en?.content_descriptorids ?? []).some((id) => id === 3 || id === 4)) continue;
-
-    const titleZh = zh?.name?.trim() || en?.name?.trim();
-    const titleEn = en?.name?.trim() || titleZh;
-    if (!titleZh || !titleEn) continue;
-    if (isLowSignalReleaseTitle(titleZh, titleEn)) continue;
-
-    const rel = zh?.release ?? en?.release;
-    const rawComingSoon = Boolean(zh?.is_coming_soon ?? en?.is_coming_soon ?? rel?.is_coming_soon);
-    const releaseSec = validPositiveTimestamp(rel?.steam_release_date)
-      ?? validPositiveTimestamp(en?.release?.steam_release_date)
-      ?? validPositiveTimestamp(zh?.release?.steam_release_date);
-    const parsedDate = releaseSec ? beijingDate(releaseSec * 1000) : null;
-    // Unified expiry policy: past releaseDate (< Beijing today) flips comingSoon to false while preserving releaseDate.
-    const comingSoon = parsedDate && parsedDate < today ? false : rawComingSoon;
-    const releaseDate = parsedDate;
-    const rawWindow = rel?.custom_release_date_message?.trim()
-      || en?.release?.custom_release_date_message?.trim()
-      || zh?.release?.custom_release_date_message?.trim()
-      || null;
-    const releaseWindow = rawWindow || (comingSoon && !releaseDate ? "TBA" : null);
+    const meta = normalizedReleaseEntry(zh, en, today);
+    if (!meta) continue;
+    const { titleZh, titleEn, comingSoon, releaseDate, releaseWindow } = meta;
 
     if (comingSoon) {
       if (upcoming.length >= RELEASES_SOURCE.maxUpcomingSteamItems) continue;
@@ -600,6 +773,7 @@ export function mergeReleases<T extends {
   steamItems: readonly T[],
   curatedItems: readonly T[],
   nowMs = Date.now(),
+  retiredCuratedKeys?: ReadonlySet<string>,
 ): T[] {
   const today = beijingDate(nowMs);
   const cutoff = addDays(today, -RELEASES_SOURCE.recentDays);
@@ -661,6 +835,15 @@ export function mergeReleases<T extends {
         releaseWindow: targetStillComingSoon ? (target.releaseWindow || curated.releaseWindow) : target.releaseWindow,
       };
       continue;
+    }
+    if (retiredCuratedKeys?.size) {
+      const hasAppid = Boolean(curated.appid && Number.isSafeInteger(curated.appid) && curated.appid > 0);
+      const strictKeys = [curated.titleEn, curated.title]
+        .map((s) => (s ? strictReleaseTitleKey(s) : ""))
+        .filter((k) => k.length >= 2);
+      const isRetired = retiredCuratedKeys.has(curatedIdentityKey(curated))
+        || (!hasAppid && strictKeys.some((k) => retiredCuratedKeys.has(k)));
+      if (isRetired) continue;
     }
     const idx = merged.length;
     merged.push({

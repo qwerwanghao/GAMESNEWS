@@ -290,6 +290,7 @@ export interface GameHubRegionSummary {
   finalPrice: number | null;
   normalPrice: number | null;
   currency: string | null;
+  freebieStartsAt?: string | null;
 }
 
 export interface GameHubRegionDetail extends GameHubRegionSummary {
@@ -298,6 +299,7 @@ export interface GameHubRegionDetail extends GameHubRegionSummary {
   steamLow?: SteamHistoricalLowDeal | null;
   steamWatch?: SteamPriceWatch | null;
   priceHistory: GameHubPricePoint[];
+  priceHistoryCurrency?: "CNY" | "USD" | null;
 }
 
 export interface GameHubSummary {
@@ -332,6 +334,7 @@ export interface GameHubSummary {
 export interface GamesIndexResponse {
   updatedAt: string | null;
   asOfDay?: string;
+  asOfTime?: string;
   total: number;
   games: GameHubSummary[];
 }
@@ -346,6 +349,7 @@ export interface GameHubDetail extends GameHubSummary {
   steamLow?: SteamHistoricalLowDeal | null;
   steamWatch?: SteamPriceWatch | null;
   priceHistory: GameHubPricePoint[];
+  priceHistoryCurrency?: "CNY" | "USD" | null;
   regions?: {
     zh: GameHubRegionDetail;
     en: GameHubRegionDetail;
@@ -358,5 +362,6 @@ export interface GameHubDetail extends GameHubSummary {
 }
 
 export interface GameDetailResponse {
+  asOfTime?: string;
   game: GameHubDetail;
 }

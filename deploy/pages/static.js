@@ -10,6 +10,8 @@
  *   id: string;
  *   title?: string;
  *   titleEn?: string | null;
+ *   originalTitle?: string | null;
+ *   searchAlias?: string;
  *   summary?: string;
  *   summaryEn?: string | null;
  *   reason?: string | null;
@@ -178,6 +180,28 @@
 
   /** @type {WeakSet<HTMLSelectElement>} */
   const boundFontSelects = new WeakSet();
+
+  /** @param {string} value */
+  const normalizeSearchText = (value) => value
+    .normalize("NFKC")
+    .toLocaleLowerCase()
+    .replace(/(\p{Script=Han})(?=[a-z])/gu, "$1 ")
+    .replace(/([a-z][a-z0-9]*)(?=\p{Script=Han})/gu, "$1 ");
+
+  /** @type {WeakMap<SnapshotItem, string>} */
+  const normalizedItemText = new WeakMap();
+  /** @param {SnapshotItem} item */
+  const getNormalizedItemText = (item) => {
+    let text = normalizedItemText.get(item);
+    if (text === undefined) {
+      text = normalizeSearchText([
+        item.title, item.titleEn, item.originalTitle, item.searchAlias, item.summary, item.summaryEn, item.source, item.reason, item.reasonEn,
+        ...(item.tags || []), ...(item.tagsEn || []),
+      ].filter(Boolean).join(" "));
+      normalizedItemText.set(item, text);
+    }
+    return text;
+  };
 
   /** @type {Promise<SnapshotItem[]> | null} */
   let indexPromise = null;
@@ -797,7 +821,7 @@
           ? (lang === "zh" ? `搜索“${query.trim()}”` : `Search "${query.trim()}"`)
           : filterHeading || (lang === "zh" ? "搜索" : "Search");
       }
-      const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+      const words = normalizeSearchText(query.trim()).split(/\s+/).filter(Boolean);
       const hasFilters = words.length || tag || category || channel;
       const matched = hasFilters ? entries.filter((item) => {
         if (item.firstPartyOnly && channel !== "firstParty") return false;
@@ -805,10 +829,7 @@
         if (category && item.category !== category) return false;
         if (channel && (channel === "firstParty" ? !item.firstParty : item.channel !== channel)) return false;
         if (tag && !(item.tags || []).includes(tag)) return false;
-        const text = [
-          item.title, item.titleEn, item.summary, item.summaryEn, item.source, item.reason, item.reasonEn,
-          ...(item.tags || []), ...(item.tagsEn || []),
-        ].filter(Boolean).join(" ").toLocaleLowerCase();
+        const text = getNormalizedItemText(item);
         return words.every((word) => text.includes(word));
       }) : [];
       const pageSize = 40;
@@ -960,13 +981,10 @@
         });
       } else {
         const rawQuery = input?.value ?? "";
-        const words = rawQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+        const words = normalizeSearchText(rawQuery.trim()).split(/\s+/).filter(Boolean);
         displayed = words.length ? entries.filter((entry) => {
           if (entry.firstPartyOnly) return false;
-          const text = [
-            entry.title, entry.titleEn, entry.summary, entry.summaryEn, entry.source, entry.reason, entry.reasonEn,
-            ...(entry.tags || []), ...(entry.tagsEn || []),
-          ].filter(Boolean).join(" ").toLocaleLowerCase();
+          const text = getNormalizedItemText(entry);
           return words.every((word) => text.includes(word));
         }) : [];
       }
@@ -1446,25 +1464,42 @@
 
   /** @type {WeakSet<HTMLElement>} */
   const boundPhoneBars = new WeakSet();
-  /** @type {IntersectionObserver | null} */
-  let phoneBarObserver = null;
+  /** @type {(() => void) | null} */
+  let phoneBarCleanup = null;
+  /** @type {HTMLElement | null} */
+  let phoneBarHeader = null;
   /** @type {HTMLElement | null} */
   let phoneBarHeading = null;
+  let phoneBarResizeBound = false;
+  function clearPhoneBarWatcher() {
+    if (phoneBarCleanup) {
+      phoneBarCleanup();
+      phoneBarCleanup = null;
+    }
+    phoneBarHeader = null;
+    phoneBarHeading = null;
+  }
   function setupPhoneBarTitle() {
+    if (!phoneBarResizeBound) {
+      phoneBarResizeBound = true;
+      window.addEventListener("resize", setupPhoneBarTitle, { passive: true });
+      if (typeof window.matchMedia === "function") {
+        const mq = window.matchMedia("(min-width: 1024px)");
+        if (typeof mq.addEventListener === "function") mq.addEventListener("change", setupPhoneBarTitle);
+      }
+    }
     const header = document.querySelector("header[data-phone-bar]");
     const titleSpan = header instanceof HTMLElement ? header.querySelector("div.justify-center > span[aria-hidden]") : null;
-    if (!(header instanceof HTMLElement) || !(titleSpan instanceof HTMLElement)) {
-      phoneBarObserver?.disconnect();
-      phoneBarObserver = null;
-      phoneBarHeading = null;
+    if (!(header instanceof HTMLElement) || !(titleSpan instanceof HTMLElement) || header.getClientRects().length === 0) {
+      clearPhoneBarWatcher();
       return;
     }
     const heading = [...document.querySelectorAll("[data-page-title]")].filter(
       (el) => el instanceof HTMLElement,
     ).find((el) => el.getClientRects().length > 0) || null;
-    if (boundPhoneBars.has(header) && heading === phoneBarHeading) return;
-    phoneBarObserver?.disconnect();
-    phoneBarObserver = null;
+    if (boundPhoneBars.has(header) && header === phoneBarHeader && heading === phoneBarHeading) return;
+    clearPhoneBarWatcher();
+    phoneBarHeader = header;
     phoneBarHeading = heading;
     boundPhoneBars.add(header);
     const titleWrap = titleSpan.parentElement;
@@ -1485,14 +1520,19 @@
       return;
     }
     const bar = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar-h")) || 48;
-    setShown(heading.getBoundingClientRect().bottom <= bar);
+    const sync = () => setShown(heading.getBoundingClientRect().bottom <= bar);
+    sync();
     if ("IntersectionObserver" in window) {
-      phoneBarObserver = new IntersectionObserver((entries) => {
+      const observer = new IntersectionObserver((entries) => {
         const entry = entries[0];
         if (!entry) return;
         setShown(!entry.isIntersecting && entry.boundingClientRect.top < bar);
       }, { rootMargin: `-${bar}px 0px 0px 0px` });
-      phoneBarObserver.observe(heading);
+      observer.observe(heading);
+      phoneBarCleanup = () => observer.disconnect();
+    } else {
+      window.addEventListener("scroll", sync, { passive: true });
+      phoneBarCleanup = () => window.removeEventListener("scroll", sync);
     }
   }
 
@@ -1795,17 +1835,21 @@
     const emptyEl = rootEl.querySelector("[data-games-empty]");
     const cards = [...rootEl.querySelectorAll("[data-game-card]")].filter((el) => el instanceof HTMLElement);
     if (!cards.length) return;
+    const indexedCards = cards.map((card) => ({
+      card,
+      flags: (card.dataset.gameFlags || "").split(",").filter(Boolean),
+      search: normalizeSearchText(card.dataset.gameSearch || ""),
+    }));
 
     let activeFilter = filterTabs.find((tab) => tab.getAttribute("aria-selected") === "true")?.dataset.tabKey || "all";
 
     function apply() {
-      const q = searchInput instanceof HTMLInputElement ? searchInput.value.trim().toLowerCase() : "";
+      const q = searchInput instanceof HTMLInputElement ? normalizeSearchText(searchInput.value.trim()) : "";
+      const qWords = q ? q.split(/\s+/).filter(Boolean) : [];
       let visible = 0;
-      for (const card of cards) {
-        const flags = (card.dataset.gameFlags || "").split(",").filter(Boolean);
-        const search = card.dataset.gameSearch || "";
+      for (const { card, flags, search } of indexedCards) {
         const matchFilter = activeFilter === "all" || flags.includes(activeFilter);
-        const matchQuery = !q || search.includes(q);
+        const matchQuery = !qWords.length || qWords.every((word) => search.includes(word));
         const show = matchFilter && matchQuery;
         card.hidden = !show;
         if (show) visible++;

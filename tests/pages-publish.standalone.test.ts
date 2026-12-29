@@ -2763,6 +2763,11 @@ test("static.js filters /zh/games/ and /zh/releases/, translates Releases/Games 
     await page.locator("[data-games-search]").fill("不存在的游戏xyz");
     assert.equal(await page.locator("[data-game-card]:not([hidden])").count(), 0);
     assert.equal(await page.locator("[data-games-empty]").isVisible(), true);
+    // NFKC fullwidth & Han/ASCII boundary splitting in static game-hub search.
+    await page.locator("[data-games-search]").fill("ＭＡＲＶＥＬＳ");
+    assert.equal(await page.locator("[data-game-card]:not([hidden])").count(), 1);
+    await page.locator("[data-games-search]").fill("艾尔登法环elden");
+    assert.equal(await page.locator("[data-game-card]:not([hidden])").count(), 1);
 
     // 3) /zh/releases/: platform button and bucket tab filter cards and update group counts.
     const releasesHtml = `<!doctype html>
@@ -2820,101 +2825,133 @@ test("static.js filters /zh/games/ and /zh/releases/, translates Releases/Games 
   }
 });
 
-test("export-pages.ts localizes /zh/ JSON-LD URLs safely, skips missing/invalid zh LD, and strips ItemList from search", async () => {
+test("export-pages.ts normalizes EN/ZH JSON-LD entities & URLs safely, strips main/search LD, and skips missing/invalid zh LD", async () => {
   const siteBase = published.slice(0, -1);
-  const enItemLd = JSON.stringify([
-    {
+  const subPublished = "https://example.invalid/sub/";
+  const subBase = subPublished.slice(0, -1);
+  const xssHeadlineEn = "English <!--<script>alert(1)</script>\u2028\u2029";
+  const xssHeadlineZh = "中文标题 <!--<script>alert(1)</script>\u2028\u2029";
+  const buildFixture = (base: string, useSubpaths: boolean) => ({
+    enItemLd: JSON.stringify([
+      {
+        "@context": "https://schema.org",
+        "@type": ["Organization"],
+        "@id": "/#organization",
+        name: "GAMESNEWS",
+        url: "/",
+        logo: { "@type": "ImageObject", url: `${base}/icon.png` },
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "NewsArticle",
+        "@id": "http://127.0.0.1:3000/items/a1#article",
+        url: useSubpaths ? "/sub/items/a1" : "http://127.0.0.1:3000/items/a1",
+        isPartOf: { "@id": "/#website" },
+        mainEntityOfPage: { "@type": "WebPage", "@id": "/items/a1" },
+        isBasedOn: "https://external.example/news/1",
+        headline: xssHeadlineEn,
+      },
+    ]),
+    zhItemLd: JSON.stringify([
+      {
+        "@context": "https://schema.org",
+        "@type": ["Organization"],
+        "@id": `${base}/#organization`,
+        name: "GAMESNEWS",
+        url: base,
+        logo: { "@type": "ImageObject", url: `${base}/icon.png` },
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "@id": `${base}/#website`,
+        url: `${base}/`,
+        publisher: { "@id": `${base}/#organization` },
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "Dataset",
+        "@id": `${base}/#dataset`,
+        url: base,
+        distribution: [
+          { "@type": "DataDownload", encodingFormat: "application/rss+xml", contentUrl: `${base}/feed.xml` },
+          { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: `${base}/api/v1/items` },
+        ],
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "NewsArticle",
+        "@id": useSubpaths ? "/sub/items/a1#article" : `${base}/items/a1#article`,
+        url: "/items/a1",
+        isPartOf: { "@id": `${base}/#website` },
+        mainEntityOfPage: { "@type": "WebPage", "@id": "http://127.0.0.1:3000/items/a1" },
+        isBasedOn: "https://external.example/news/1",
+        sameAs: `${base}/items/a1`,
+        headline: xssHeadlineZh,
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "首页", item: `${base}/` },
+          { "@type": "ListItem", position: 2, name: "报道", item: "/items/a1" },
+          { "@type": "ListItem", position: 3, name: "未配对", item: `${base}/items/unpaired` },
+        ],
+      },
+    ]),
+    allItemListLd: JSON.stringify({
       "@context": "https://schema.org",
-      "@type": "Organization",
-      "@id": `${siteBase}/#organization`,
-      name: "GAMESNEWS",
-      url: siteBase,
-      logo: { "@type": "ImageObject", url: `${siteBase}/icon.png` },
-    },
-    {
-      "@context": "https://schema.org",
-      "@type": "NewsArticle",
-      "@id": `${siteBase}/items/a1#article`,
-      url: `${siteBase}/items/a1`,
-      isPartOf: { "@id": `${siteBase}/#website` },
-      mainEntityOfPage: { "@type": "WebPage", "@id": `${siteBase}/items/a1` },
-      isBasedOn: "https://external.example/news/1",
-      headline: "English Story",
-    },
-  ]);
-  const zhItemLd = JSON.stringify([
-    {
-      "@context": "https://schema.org",
-      "@type": "Organization",
-      "@id": `${siteBase}/#organization`,
-      name: "GAMESNEWS",
-      url: siteBase,
-      logo: { "@type": "ImageObject", url: `${siteBase}/icon.png` },
-    },
-    {
-      "@context": "https://schema.org",
-      "@type": "WebSite",
-      "@id": `${siteBase}/#website`,
-      url: `${siteBase}/`,
-      publisher: { "@id": `${siteBase}/#organization` },
-    },
-    {
-      "@context": "https://schema.org",
-      "@type": "Dataset",
-      "@id": `${siteBase}/#dataset`,
-      url: siteBase,
-      distribution: [
-        { "@type": "DataDownload", encodingFormat: "application/rss+xml", contentUrl: `${siteBase}/feed.xml` },
-        { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: `${siteBase}/api/v1/items` },
-      ],
-    },
-    {
-      "@context": "https://schema.org",
-      "@type": "NewsArticle",
-      "@id": `${siteBase}/items/a1#article`,
-      url: `${siteBase}/items/a1`,
-      isPartOf: { "@id": `${siteBase}/#website` },
-      mainEntityOfPage: { "@type": "WebPage", "@id": "http://127.0.0.1:3000/items/a1" },
-      isBasedOn: "https://external.example/news/1",
-      sameAs: `${siteBase}/items/a1`,
-      headline: "中文标题 </script><script>alert(1)</script>",
-    },
-    {
-      "@context": "https://schema.org",
-      "@type": "BreadcrumbList",
-      itemListElement: [
-        { "@type": "ListItem", position: 1, name: "首页", item: `${siteBase}/` },
-        { "@type": "ListItem", position: 2, name: "报道", item: `${siteBase}/items/a1` },
-        { "@type": "ListItem", position: 3, name: "未配对", item: `${siteBase}/items/unpaired` },
-      ],
-    },
-  ]);
-  const allItemListLd = JSON.stringify({
-    "@context": "https://schema.org",
-    "@type": "ItemList",
-    name: "All News",
-    url: `${siteBase}/all`,
+      "@type": "ItemList",
+      name: "All News",
+      url: `${base}/all`,
+    }),
   });
+  let currentBase = siteBase;
+  let currentSub = false;
   const server = createServer((req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     if (url.pathname === "/assets/site.css") { res.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
     if (url.pathname === "/og/site.png") { res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])); return; }
     if (url.pathname === "/api/v1/items") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schemaVersion: 1, items: [] })); return; }
     if (url.pathname === "/api/site/timeline") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } })); return; }
-    if (url.pathname === "/api/site/pool") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ pageCount: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/pool") {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        pageCount: 1,
+        items: [
+          {
+            id: "a1",
+            title: "游戏论坛独家",
+            originalTitle: "遊戲論壇獨家",
+            summary: "Summary",
+            reason: null,
+            category: "industry",
+            tags: [],
+            source: { name: "Source" },
+            score: 80,
+            selected: false,
+            channel: "media",
+            publishedAt: "2026-10-04T08:00:00.000Z",
+            timelineAt: "2026-10-04T08:00:00.000Z",
+            image: null,
+          },
+        ],
+      }));
+      return;
+    }
     if (url.pathname === "/api/site/hot") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [] })); return; }
     if (url.pathname === "/api/site/stats") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ latest: [], sampleSources: [] })); return; }
     if (url.pathname.startsWith("/api/")) { res.writeHead(200, { "content-type": "application/json" }).end("{}"); return; }
     if (url.pathname.startsWith("/feed")) { res.writeHead(404).end(); return; }
+    const { enItemLd, zhItemLd, allItemListLd } = buildFixture(currentBase, currentSub);
     const isZh = url.searchParams.get("lang") === "zh";
     let ldTags = "";
     let body = `<a href="/items/a1">A1</a><a href="/items/no-zh-ld">NoZh</a><a href="/items/bad-zh-ld">BadZh</a>`;
     if (url.pathname === "/all") {
       ldTags = `<script type="application/ld+json">${allItemListLd}</script>`;
-      body = `<div data-feed-page="" class="pb-6"><div data-feed-list="" class="transition-opacity"></div></div>`;
+      body = `<div data-feed-page="" class="pb-6"><div data-feed-list="" class="transition-opacity"></div><script type="application/ld+json">${allItemListLd}</script></div>`;
     } else if (url.pathname === "/items/a1") {
-      ldTags = `<script type="application/ld+json">${(isZh ? zhItemLd : enItemLd).replace(/<\/script/gi, "<\\/script")}</script>`;
-      body = `<h1>${isZh ? "中文" : "EN"}</h1>`;
+      ldTags = `<script type="application/ld+json">${(isZh ? zhItemLd : enItemLd).replace(/</g, "\\u003c")}</script>`;
+      body = `<h1>${isZh ? "中文" : "EN"}</h1><script type="application/ld+json">{"@type":"Thing","name":"main-ld-must-be-stripped"}</script>`;
     } else if (url.pathname === "/items/no-zh-ld") {
       ldTags = isZh ? "" : `<script type="application/ld+json">${enItemLd}</script>`;
       body = `<h1>${isZh ? "中文无LD" : "EN with LD"}</h1>`;
@@ -2930,8 +2967,9 @@ test("export-pages.ts localizes /zh/ JSON-LD URLs safely, skips missing/invalid 
   const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const root = await mkdtemp(path.join(tmpdir(), "gamesnews-pages-jsonld-"));
   const output = path.join(root, "snapshot");
-  try {
-    const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", published, "--output", output], {
+  const subOutput = path.join(root, "sub-snapshot");
+  const runExport = async (targetUrl: string, targetDir: string) => {
+    const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", targetUrl, "--output", targetDir], {
       env: { ...process.env, MEDIA_BASE_URL: "" },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -2939,26 +2977,34 @@ test("export-pages.ts localizes /zh/ JSON-LD URLs safely, skips missing/invalid 
     child.stderr.on("data", (chunk) => { stderr += chunk; });
     const status = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
     assert.equal(status, 0, stderr);
+  };
+  try {
+    await runExport(published, output);
 
     const $zhA1 = load(await readFile(path.join(output, "zh/items/a1/index.html"), "utf8"));
+    assert.equal($zhA1('main script[type="application/ld+json"]').length, 0, "zh main LD must be stripped");
     const zhScripts = $zhA1('head script[type="application/ld+json"]').toArray();
     assert.equal(zhScripts.length, 1);
-    const parsedZh = JSON.parse($zhA1(zhScripts[0]!).html()!) as Array<Record<string, any>>;
-    assert.equal(parsedZh[0]!["@id"], `${published}zh/#organization`);
-    assert.equal(parsedZh[0]!.url, `${published}zh/`);
+    const rawZhLd = $zhA1(zhScripts[0]!).html()!;
+    assert.ok(!rawZhLd.includes("<"), "raw zh JSON-LD script must contain zero literal '<'");
+    assert.ok(!rawZhLd.includes("\u2028") && !rawZhLd.includes("\u2029"), "raw zh JSON-LD script must escape U+2028/U+2029");
+    const parsedZh = JSON.parse(rawZhLd) as Array<Record<string, any>>;
+    assert.equal(parsedZh[0]!["@id"], `${published}#organization`);
+    assert.equal(parsedZh[0]!.url, published);
     assert.equal(parsedZh[0]!.logo.url, `${siteBase}/icon.png`);
-    assert.equal(parsedZh[1]!["@id"], `${published}zh/#website`);
+    assert.equal(parsedZh[1]!["@id"], `${published}#website`);
     assert.equal(parsedZh[1]!.url, `${published}zh/`);
-    assert.equal(parsedZh[1]!.publisher["@id"], `${published}zh/#organization`);
+    assert.equal(parsedZh[1]!.publisher["@id"], `${published}#organization`);
+    assert.equal(parsedZh[2]!["@id"], `${published}#dataset`);
     assert.equal(parsedZh[2]!.distribution[0].contentUrl, `${siteBase}/feed.xml`);
     assert.equal(parsedZh[2]!.distribution[1].contentUrl, `${siteBase}/api/v1/items`);
     assert.equal(parsedZh[3]!["@id"], `${published}zh/items/a1/#article`);
     assert.equal(parsedZh[3]!.url, `${published}zh/items/a1/`);
-    assert.equal(parsedZh[3]!.isPartOf["@id"], `${published}zh/#website`);
+    assert.equal(parsedZh[3]!.isPartOf["@id"], `${published}#website`);
     assert.equal(parsedZh[3]!.mainEntityOfPage["@id"], `${published}zh/items/a1/`);
     assert.equal(parsedZh[3]!.isBasedOn, "https://external.example/news/1");
     assert.equal(parsedZh[3]!.sameAs, `${siteBase}/items/a1`);
-    assert.equal(parsedZh[3]!.headline, "中文标题 </script><script>alert(1)</script>");
+    assert.equal(parsedZh[3]!.headline, xssHeadlineZh);
     assert.deepEqual(parsedZh[4]!.itemListElement.map((el: { item: string }) => el.item), [
       `${published}zh/`,
       `${published}zh/items/a1/`,
@@ -2966,8 +3012,18 @@ test("export-pages.ts localizes /zh/ JSON-LD URLs safely, skips missing/invalid 
     ]);
 
     const $enA1 = load(await readFile(path.join(output, "items/a1/index.html"), "utf8"));
-    const parsedEn = JSON.parse($enA1('head script[type="application/ld+json"]').html()!) as Array<Record<string, any>>;
-    assert.equal(parsedEn[1]!.url, `${siteBase}/items/a1`);
+    assert.equal($enA1('main script[type="application/ld+json"]').length, 0, "en main LD must be stripped");
+    const rawEnLd = $enA1('head script[type="application/ld+json"]').html()!;
+    assert.ok(!rawEnLd.includes("<"), "raw en JSON-LD script must contain zero literal '<'");
+    assert.ok(!rawEnLd.includes("\u2028") && !rawEnLd.includes("\u2029"), "raw en JSON-LD script must escape U+2028/U+2029");
+    const parsedEn = JSON.parse(rawEnLd) as Array<Record<string, any>>;
+    assert.equal(parsedEn[0]!["@id"], `${published}#organization`);
+    assert.equal(parsedEn[0]!.url, published);
+    assert.equal(parsedEn[1]!["@id"], `${published}items/a1/#article`);
+    assert.equal(parsedEn[1]!.url, `${published}items/a1/`);
+    assert.equal(parsedEn[1]!.mainEntityOfPage["@id"], `${published}items/a1/`);
+    assert.equal(parsedEn[1]!.isPartOf["@id"], `${published}#website`);
+    assert.equal(parsedEn[1]!.headline, xssHeadlineEn);
 
     const $noZhLd = load(await readFile(path.join(output, "zh/items/no-zh-ld/index.html"), "utf8"));
     assert.equal($noZhLd('head script[type="application/ld+json"]').length, 0, "zh page without LD must not inherit EN LD");
@@ -2976,7 +3032,35 @@ test("export-pages.ts localizes /zh/ JSON-LD URLs safely, skips missing/invalid 
     assert.equal($badZhLd('head script[type="application/ld+json"]').length, 0, "invalid zh LD must be skipped safely");
 
     const $search = load(await readFile(path.join(output, "search/index.html"), "utf8"));
-    assert.equal($search('head script[type="application/ld+json"]').length, 0, "search page must not inherit all/index.html ItemList");
+    assert.equal($search('script[type="application/ld+json"]').length, 0, "search page must not retain head or main JSON-LD");
+
+    const searchIndex = JSON.parse(await readFile(path.join(output, "search-index.json"), "utf8")) as Array<{ id: string; originalTitle?: string; searchAlias?: string }>;
+    const indexedA1 = searchIndex.find((item) => item.id === "a1");
+    assert.equal(indexedA1?.originalTitle, "遊戲論壇獨家");
+    assert.equal(indexedA1?.searchAlias, "游戏论坛独家");
+
+    // Verify relative URLs (/items/a1 and /sub/items/a1) under a subpath deployment.
+    currentBase = subBase;
+    currentSub = true;
+    await runExport(subPublished, subOutput);
+    const $subEn = load(await readFile(path.join(subOutput, "items/a1/index.html"), "utf8"));
+    const parsedSubEn = JSON.parse($subEn('head script[type="application/ld+json"]').html()!) as Array<Record<string, any>>;
+    assert.equal(parsedSubEn[0]!["@id"], `${subPublished}#organization`);
+    assert.equal(parsedSubEn[0]!.url, subPublished);
+    assert.equal(parsedSubEn[1]!.url, `${subPublished}items/a1/`);
+    assert.equal(parsedSubEn[1]!.mainEntityOfPage["@id"], `${subPublished}items/a1/`);
+    assert.equal(parsedSubEn[1]!["@id"], `${subPublished}items/a1/#article`);
+
+    const $subZh = load(await readFile(path.join(subOutput, "zh/items/a1/index.html"), "utf8"));
+    const parsedSubZh = JSON.parse($subZh('head script[type="application/ld+json"]').html()!) as Array<Record<string, any>>;
+    assert.equal(parsedSubZh[0]!["@id"], `${subPublished}#organization`);
+    assert.equal(parsedSubZh[0]!.url, subPublished);
+    assert.equal(parsedSubZh[1]!["@id"], `${subPublished}#website`);
+    assert.equal(parsedSubZh[1]!.publisher["@id"], `${subPublished}#organization`);
+    assert.equal(parsedSubZh[3]!["@id"], `${subPublished}zh/items/a1/#article`);
+    assert.equal(parsedSubZh[3]!.url, `${subPublished}zh/items/a1/`);
+    assert.equal(parsedSubZh[3]!.isPartOf["@id"], `${subPublished}#website`);
+    assert.equal(parsedSubZh[3]!.mainEntityOfPage["@id"], `${subPublished}zh/items/a1/`);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
@@ -3035,10 +3119,10 @@ test("static.js keeps Unread only visible on phones from renderTimelineSection w
   }
 });
 
-test("static.js reveals sticky PhoneBar title on scroll, syncs initial counts with singular English label, and rebinds after lang swap", async () => {
+test("static.js reveals sticky PhoneBar title after desktop-to-mobile resize, supports scroll fallback, syncs initial counts, and rebinds after lang swap", async () => {
   const browser = await chromium.launch();
   try {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
     const published = "https://example.invalid/";
     const css = `
@@ -3047,11 +3131,14 @@ test("static.js reveals sticky PhoneBar title on scroll, syncs initial counts wi
       .sticky { position: sticky; top: 0; }
       .opacity-0 { opacity: 0; }
       .opacity-100 { opacity: 1; }
+      @media (min-width: 1024px) {
+        .lg\\:hidden { display: none; }
+      }
       [hidden] { display: none !important; }
     `;
     const phoneBarHtml = (title: string, releasesCount: number, withLangSwitch = false) => `
       ${withLangSwitch ? '<button type="button" data-lang-choice="zh">中文</button>' : ""}
-      <header data-phone-bar="" class="sticky top-0 z-40">
+      <header data-phone-bar="" class="sticky top-0 z-40 lg:hidden">
         <div class="grid items-center">
           <div><button type="button" data-phone-back="">Back</button></div>
           <div class="flex min-w-0 justify-center max-w-[calc(100vw-184px)]" style="max-width: 0">
@@ -3098,25 +3185,30 @@ test("static.js reveals sticky PhoneBar title on scroll, syncs initial counts wi
 
     // Initial apply() ran on load and formatted singular English count as "1 title".
     await expect(page.locator("[data-release-group-count]")).toHaveText("1 title");
-    assert.equal(await page.locator("[data-release-card]:not([hidden])").count(), 1);
-    assert.equal(await page.locator("[data-releases-calendar]").evaluate((el) => el.getAttribute("data-snapshot-bound")), null);
+    // Desktop header is hidden; resizing down to mobile must bind without locking it to shown.
+    await page.setViewportSize({ width: 390, height: 844 });
 
-    // Sticky title starts hidden, appears after scrolling past [data-page-title], hides back at top.
     const barTitle = page.locator("header[data-phone-bar] div.justify-center > span");
-    const barWrap = page.locator("header[data-phone-bar] div.justify-center");
     await expect(barTitle).toHaveAttribute("aria-hidden", "true");
-    await expect(barTitle).toHaveClass(/opacity-0/);
-    assert.equal(await barWrap.evaluate((el) => (el as HTMLElement).style.maxWidth), "0px");
+    await expect(barTitle).toHaveCSS("opacity", "0");
 
     await page.evaluate(() => window.scrollTo(0, 300));
     await expect(barTitle).toHaveAttribute("aria-hidden", "false");
-    await expect(barTitle).toHaveClass(/opacity-100/);
-    await expect(barTitle).toHaveClass(/translate-y-0/);
-    assert.equal(await barWrap.evaluate((el) => (el as HTMLElement).style.maxWidth), "");
+    await expect(barTitle).toHaveCSS("opacity", "1");
 
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect(barTitle).toHaveAttribute("aria-hidden", "true");
-    await expect(barTitle).toHaveClass(/opacity-0/);
+    await expect(barTitle).toHaveCSS("opacity", "0");
+
+    // Switch back to desktop and down to mobile again to verify watcher re-attaches.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await expect(barTitle).toHaveAttribute("aria-hidden", "false");
+    await expect(barTitle).toHaveCSS("opacity", "1");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(barTitle).toHaveAttribute("aria-hidden", "true");
+    await expect(barTitle).toHaveCSS("opacity", "0");
 
     // Switch language (replaces <main> with zh template) and verify WeakSet rebinds both PhoneBar and ReleasesCalendar.
     await page.getByRole("button", { name: "中文" }).click();
@@ -3125,9 +3217,215 @@ test("static.js reveals sticky PhoneBar title on scroll, syncs initial counts wi
     await expect(page.locator("[data-release-group-count]")).toHaveText("3 款");
     await page.evaluate(() => window.scrollTo(0, 300));
     await expect(page.locator("header[data-phone-bar] div.justify-center > span")).toHaveAttribute("aria-hidden", "false");
+    await expect(page.locator("header[data-phone-bar] div.justify-center > span")).toHaveCSS("opacity", "1");
     await expect(page.locator("header[data-phone-bar] div.justify-center > span")).toHaveText("发售日历");
+
+    // Fallback scroll listener works when IntersectionObserver is unavailable.
+    const fallbackCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const fallbackPage = await fallbackCtx.newPage();
+    await fallbackPage.addInitScript(() => {
+      // @ts-expect-error test override
+      delete window.IntersectionObserver;
+    });
+    await fallbackPage.route(`${published}**`, async (route) => {
+      await route.fulfill({ contentType: "text/html", body: html });
+    });
+    await fallbackPage.goto(`${published}releases/`);
+    await fallbackPage.addScriptTag({ path: "deploy/pages/static.js" });
+    await fallbackPage.setViewportSize({ width: 390, height: 844 });
+    const fbTitle = fallbackPage.locator("header[data-phone-bar] div.justify-center > span");
+    await expect(fbTitle).toHaveAttribute("aria-hidden", "true");
+    await expect(fbTitle).toHaveCSS("opacity", "0");
+    await fallbackPage.evaluate(() => window.scrollTo(0, 300));
+    await expect(fbTitle).toHaveAttribute("aria-hidden", "false");
+    await expect(fbTitle).toHaveCSS("opacity", "1");
+    await fallbackPage.evaluate(() => window.scrollTo(0, 0));
+    await expect(fbTitle).toHaveAttribute("aria-hidden", "true");
+    await expect(fbTitle).toHaveCSS("opacity", "0");
+    await fallbackCtx.close();
+
+    // Static /search/ uses #site-search (primary flow), normalizes NFKC, splits Han/ASCII boundaries, and matches originalTitle + searchAlias.
+    const searchPage = await browser.newPage();
+    const searchItems = [
+      {
+        id: "s1",
+        title: "快讯",
+        originalTitle: "遊戲論壇獨家",
+        searchAlias: "游戏论坛独家",
+        summary: "Summary",
+        source: "Source",
+        category: "industry",
+        tags: [],
+        tagsEn: [],
+        channel: "media",
+        selected: false,
+        day: "2026-10-04",
+        available: true,
+      },
+      {
+        id: "s2",
+        title: "多模态RAG游戏公告",
+        summary: "Summary",
+        source: "Source",
+        category: "industry",
+        tags: [],
+        tagsEn: [],
+        channel: "media",
+        selected: false,
+        day: "2026-10-04",
+        available: true,
+      },
+    ];
+    const searchHtml = `<!doctype html>
+<html lang="zh-CN" data-lang="zh" data-snapshot-locale="zh">
+<head><meta charset="utf-8"><meta name="${SITE_ROOT_META}" content="${published}"></head>
+<body data-snapshot-view="search"><main id="main"><div data-feed-page=""><form role="search"><input id="site-search" type="search" name="q"></form><p data-search-status=""></p><div data-search-results=""></div></div></main></body>
+</html>`;
+    await searchPage.route(`${published}**`, async (route) => {
+      const target = route.request().url();
+      if (target.endsWith("search-index.json")) await route.fulfill({ json: searchItems });
+      else if (target.endsWith("search-feed.json")) await route.fulfill({ json: { cards: {}, days: {}, groups: {} } });
+      else await route.fulfill({ contentType: "text/html", body: searchHtml });
+    });
+    await searchPage.goto(`${published}zh/search/?q=${encodeURIComponent("遊戲論壇")}`);
+    await searchPage.addScriptTag({ path: "deploy/pages/static.js" });
+    await expect(searchPage.locator("#site-search")).toHaveAttribute("data-snapshot-search-bound", "1");
+    await expect(searchPage.locator('[data-search-results] article[data-item-id="s1"]')).toBeVisible();
+    await expect(searchPage.locator('[data-search-results]')).toContainText("快讯");
+    await expect(searchPage.locator('[data-search-results] article[data-item-id="s2"]')).toHaveCount(0);
+    await searchPage.locator("#site-search").fill("游戏论坛");
+    await expect(searchPage.locator('[data-search-results] article[data-item-id="s1"]')).toBeVisible();
+    await expect(searchPage.locator('[data-search-results] article[data-item-id="s2"]')).toHaveCount(0);
+    await searchPage.locator("#site-search").fill("多模态 ＲＡＧ");
+    await expect(searchPage.locator('[data-search-results] article[data-item-id="s2"]')).toBeVisible();
+    await expect(searchPage.locator('[data-search-results] article[data-item-id="s1"]')).toHaveCount(0);
+    await searchPage.locator("#site-search").fill("完全不匹配zzz");
+    await expect(searchPage.locator('[data-search-results] article')).toHaveCount(0);
+    await searchPage.close();
     await context.close();
   } finally {
     await browser.close();
+  }
+});
+
+test("export-pages.ts maps default local SITE_URL JSON-LD assets, filters unexported distribution endpoints, handles subpath local routes, and falls back unpaired zh routes to EN", async () => {
+  const localSite = "http://127.0.0.1:3000";
+  const subPublished = "https://example.invalid/sub/";
+  const feedXml = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>GAMESNEWS</title><link>${localSite}/</link><atom:link href="${localSite}/feed.xml" rel="self" type="application/rss+xml"/></channel></rss>`;
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, "http://127.0.0.1");
+    if (url.pathname === "/assets/site.css") { res.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
+    if (url.pathname === "/og/site.png" || url.pathname === "/icon.png") {
+      res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      return;
+    }
+    if (url.pathname === "/feed.xml") { res.writeHead(200, { "content-type": "application/rss+xml" }).end(feedXml); return; }
+    if (url.pathname.startsWith("/feed")) { res.writeHead(404).end(); return; }
+    if (url.pathname === "/api/v1/items") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schemaVersion: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/timeline") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } })); return; }
+    if (url.pathname === "/api/site/pool") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ pageCount: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/hot") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [] })); return; }
+    if (url.pathname === "/api/site/stats") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ latest: [], sampleSources: [] })); return; }
+    if (url.pathname.startsWith("/api/")) { res.writeHead(200, { "content-type": "application/json" }).end("{}"); return; }
+    const isZh = url.searchParams.get("lang") === "zh";
+    if (url.pathname === "/items/en-only" && isZh) {
+      // Return EN lang so en-only stays unpaired in zh while remaining in knownRoutes.
+      res.writeHead(200, { "content-type": "text/html" }).end(
+        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>GAMESNEWS</title><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main"><h1>EN Only</h1></main></body></html>`,
+      );
+      return;
+    }
+    let ldTags = "";
+    if (url.pathname === "/items/a1") {
+      const ld = JSON.stringify([
+        {
+          "@context": "https://schema.org",
+          "@type": "Organization",
+          "@id": `${localSite}/#organization`,
+          name: "GAMESNEWS",
+          url: localSite,
+          logo: `${localSite}/icon.png`,
+          image: { "@type": "ImageObject", url: `${localSite}/icon.png` },
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "Dataset",
+          "@id": `${localSite}/#dataset`,
+          url: `${localSite}/`,
+          distribution: [
+            { "@type": "DataDownload", encodingFormat: "application/rss+xml", contentUrl: `${localSite}/feed.xml` },
+            { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: `${localSite}/api/v1/items` },
+            { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: `${localSite}/openapi-v1.json` },
+            { "@type": "DataDownload", encodingFormat: "application/json", contentUrl: "https://external.example/data.json" },
+          ],
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "NewsArticle",
+          "@id": `${localSite}/sub/items/a1#article`,
+          url: `${localSite}/sub/items/a1`,
+          mainEntityOfPage: { "@type": "WebPage", "@id": `${localSite}/sub/items/a1` },
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            { "@type": "ListItem", position: 1, name: "Home", item: `${localSite}/` },
+            { "@type": "ListItem", position: 2, name: "Article", item: `${localSite}/sub/items/a1` },
+            { "@type": "ListItem", position: 3, name: "EN Only", item: `${localSite}/items/en-only` },
+            { "@type": "ListItem", position: 4, name: "Missing Local", item: `${localSite}/items/missing-local` },
+            { "@type": "ListItem", position: 5, name: "Public Unexported", item: `${subPublished}items/public-unexported` },
+          ],
+        },
+      ]);
+      ldTags = `<script type="application/ld+json">${ld.replace(/</g, "\\u003c")}</script>`;
+    }
+    const body = `<a href="/items/a1">A1</a><a href="/items/en-only">EN Only</a>`;
+    res.writeHead(200, { "content-type": "text/html" }).end(
+      `<!DOCTYPE html><html lang="${isZh ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>GAMESNEWS</title><meta name="description" content="desc">${ldTags}<link rel="canonical" href="${localSite}${url.pathname}"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main">${body}</main></body></html>`,
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const root = await mkdtemp(path.join(tmpdir(), "gamesnews-pages-local-ld-"));
+  const output = path.join(root, "snapshot");
+  try {
+    const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", subPublished, "--output", output], {
+      env: { ...process.env, MEDIA_BASE_URL: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const status = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
+    assert.equal(status, 0, stderr);
+
+    for (const [rel, expectedLocale] of [["items/a1/index.html", "en"], ["zh/items/a1/index.html", "zh"]] as const) {
+      const rawHtml = await readFile(path.join(output, rel), "utf8");
+      assert.ok(!rawHtml.includes(localSite), `${rel} must pass emit() with zero local origin leaks`);
+      const $ = load(rawHtml);
+      const parsed = JSON.parse($('head script[type="application/ld+json"]').html()!) as Array<Record<string, any>>;
+      assert.equal(parsed[0]!["@id"], `${subPublished}#organization`);
+      assert.equal(parsed[0]!.url, subPublished);
+      assert.equal(parsed[0]!.logo, `${subPublished}icon.png`);
+      assert.equal(parsed[0]!.image.url, `${subPublished}icon.png`);
+      assert.deepEqual(
+        parsed[1]!.distribution.map((entry: { contentUrl: string }) => entry.contentUrl),
+        [`${subPublished}feed.xml`, "https://external.example/data.json"],
+      );
+      const articleBase = expectedLocale === "zh" ? `${subPublished}zh/items/a1/` : `${subPublished}items/a1/`;
+      assert.equal(parsed[2]!["@id"], `${articleBase}#article`);
+      assert.equal(parsed[2]!.url, articleBase);
+      assert.equal(parsed[2]!.mainEntityOfPage["@id"], articleBase);
+      assert.deepEqual(parsed[3]!.itemListElement, [
+        { "@type": "ListItem", position: 1, name: "Home", item: expectedLocale === "zh" ? `${subPublished}zh/` : subPublished },
+        { "@type": "ListItem", position: 2, name: "Article", item: articleBase },
+        { "@type": "ListItem", position: 3, name: "EN Only", item: `${subPublished}items/en-only/` },
+        { "@type": "ListItem", position: 4, name: "Missing Local" },
+        { "@type": "ListItem", position: 5, name: "Public Unexported", item: `${subPublished}items/public-unexported` },
+      ]);
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
   }
 });

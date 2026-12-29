@@ -211,8 +211,25 @@ const GENERIC_LATIN = new Set([
   "steamvr", "quest", "direct", "showcase", "awards", "next", "fest", "demo", "beta", "alpha", "patch", "hotfix", "driver", "drivers", "linux", "windows", "macos",
 ]);
 
+function normalizeSimplified(simplified: string): string {
+  return simplified.toLowerCase().replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
 function normalizeLexical(s: string): string {
-  return toSimplifiedZh(s).toLowerCase().replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return normalizeSimplified(toSimplifiedZh(s));
+}
+
+function normalizedBigrams(normalized: string): Set<string> {
+  const chars = [...normalized.replace(/\s+/g, "")];
+  return new Set(chars.map((_c, i) => chars.slice(i, i + 2).join("")).filter((g) => g.length === 2));
+}
+
+function diceOfNormalized(nx: string, ny: string): number {
+  const x = normalizedBigrams(nx), y = normalizedBigrams(ny);
+  if (!x.size || !y.size) return 0;
+  let inter = 0;
+  for (const item of x) if (y.has(item)) inter++;
+  return (2 * inter) / (x.size + y.size);
 }
 
 function quotedTitles(s: string): Set<string> {
@@ -260,15 +277,7 @@ export function lexicalSimilarity(a: string, b: string): number {
 
 /** Symmetric bigram Dice similarity over normalized text: no title shortcut and no min-size bias. */
 export function symmetricBigramSimilarity(a: string, b: string): number {
-  const grams = (s: string) => {
-    const chars = [...normalizeLexical(s).replace(/\s+/g, "")];
-    return new Set(chars.map((_c, i) => chars.slice(i, i + 2).join("")).filter((g) => g.length === 2));
-  };
-  const x = grams(a), y = grams(b);
-  if (!x.size || !y.size) return 0;
-  let inter = 0;
-  for (const item of x) if (y.has(item)) inter++;
-  return (2 * inter) / (x.size + y.size);
+  return diceOfNormalized(normalizeLexical(a), normalizeLexical(b));
 }
 
 /** Recurring columns / notices are expected to reuse the same generic headline week after week. */
@@ -283,16 +292,17 @@ export function ruleTextSimilarity(
   a: { title: string; summary?: string | null },
   b: { title: string; summary?: string | null },
 ): number {
-  const ta = normalizeLexical(a.title), tb = normalizeLexical(b.title);
+  const sta = toSimplifiedZh(a.title), stb = toSimplifiedZh(b.title);
+  const ta = normalizeSimplified(sta), tb = normalizeSimplified(stb);
   if (!ta || !tb) return 0;
   const sa = normalizeLexical(a.summary ?? ""), sb = normalizeLexical(b.summary ?? "");
-  const full = symmetricBigramSimilarity(`${a.title}。${a.summary ?? ""}`, `${b.title}。${b.summary ?? ""}`);
-  const titleSim = symmetricBigramSimilarity(a.title, b.title);
+  const full = diceOfNormalized(`${ta} ${sa}`, `${tb} ${sb}`);
+  const titleSim = diceOfNormalized(ta, tb);
   const titlesEqual = ta === tb;
-  const recurring = RECURRING_TITLE.test(toSimplifiedZh(a.title)) || RECURRING_TITLE.test(toSimplifiedZh(b.title));
+  const recurring = RECURRING_TITLE.test(sta) || RECURRING_TITLE.test(stb);
   if (titlesEqual) {
     if (sa && sb) {
-      const bodySim = symmetricBigramSimilarity(a.summary!, b.summary!);
+      const bodySim = diceOfNormalized(sa, sb);
       if (bodySim < 0.65) return Math.min(full, bodySim);
       if (recurring && bodySim < 0.85) return Math.min(full, bodySim * 0.8);
       return full;
@@ -301,7 +311,7 @@ export function ruleTextSimilarity(
     return recurring ? 0 : full;
   }
   if (sa && sb) {
-    const bodySim = symmetricBigramSimilarity(a.summary!, b.summary!);
+    const bodySim = diceOfNormalized(sa, sb);
     const contained = (ta.includes(tb) || tb.includes(ta)) && Math.min(ta.length, tb.length) / Math.max(ta.length, tb.length) < 0.85;
     if (contained && bodySim < 0.72) return Math.min(full, bodySim * 0.8);
     if (recurring && bodySim < 0.85) return Math.min(full, bodySim * 0.8);

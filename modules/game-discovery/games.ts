@@ -151,6 +151,8 @@ interface MutableGame {
   tier: number;
   order: number;
   appid: number | null;
+  epicKey: string | null;
+  pickBridgeIsolated: boolean;
   title: string;
   titleEn: string;
   keys: Set<string>;
@@ -267,6 +269,7 @@ function toRegionSummary(region: MutableRegionState): GameHubRegionSummary {
     finalPrice: priceSource?.finalPrice ?? null,
     normalPrice: priceSource?.normalPrice ?? null,
     currency: region.freebie?.currency ?? priceSource?.currency ?? null,
+    freebieStartsAt: region.freebie?.startsAt ?? null,
   };
 }
 
@@ -299,14 +302,20 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
 
   function absorb(target: MutableGame, donor: MutableGame): MutableGame {
     if (target === donor || !alive.has(donor)) return target;
-    // Never collapse two distinct curated picks or two distinct Steam appids via a mismatched bridge record.
+    // Never collapse two distinct curated picks, pick-bridge isolated entries into picks, or distinct store IDs.
     if (target.picks.length > 0 && donor.picks.length > 0) return target;
+    if ((target.pickBridgeIsolated && donor.picks.length > 0) || (donor.pickBridgeIsolated && target.picks.length > 0)) return target;
     if (target.appid !== null && donor.appid !== null && target.appid !== donor.appid) return target;
+    if (target.epicKey !== null && donor.epicKey !== null && target.epicKey !== donor.epicKey) return target;
     target.tier = Math.min(target.tier, donor.tier);
     target.order = Math.min(target.order, donor.order);
+    target.pickBridgeIsolated = target.pickBridgeIsolated || donor.pickBridgeIsolated;
     if (!target.appid && donor.appid) {
       target.appid = donor.appid;
       byAppidInternal.set(donor.appid, target);
+    }
+    if (!target.epicKey && donor.epicKey) {
+      target.epicKey = donor.epicKey;
     }
     target.title = mergeTitle(target.title, donor.title, true);
     target.titleEn = mergeTitle(target.titleEn, donor.titleEn, false);
@@ -354,11 +363,13 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
   function findOrCreate(opts: {
     tier: number;
     appid?: number | null;
+    epicKey?: string | null;
     title?: string | null;
     titleEn?: string | null;
     extraKeys?: readonly string[];
   }): MutableGame {
     const appid = Number.isSafeInteger(opts.appid) && (opts.appid ?? 0) > 0 ? opts.appid! : null;
+    const epicKey = opts.epicKey?.trim().toLowerCase() || null;
     const keys = [...pickKey(opts.title, opts.titleEn)];
     for (const extra of opts.extraKeys ?? []) {
       const clean = extra?.trim().toLowerCase();
@@ -368,8 +379,9 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     const seen = new Set<MutableGame>();
     const pushMatch = (candidate: MutableGame | undefined) => {
       if (!candidate || !alive.has(candidate) || seen.has(candidate)) return;
-      // Two distinct Steam appids sharing the same normalized title must stay separate and disambiguate slugs.
+      // Distinct Steam appids or Epic product keys sharing the same normalized title must stay separate.
       if (appid !== null && candidate.appid !== null && candidate.appid !== appid) return;
+      if (epicKey !== null && candidate.epicKey !== null && candidate.epicKey !== epicKey) return;
       seen.add(candidate);
       matched.push(candidate);
     };
@@ -377,10 +389,20 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     if (appidMatch) pushMatch(appidMatch);
     for (const k of keys) pushMatch(byKeyInternal.get(k));
 
-    // If a single bilingual record matches two distinct curated picks and did not match uniquely by appid,
-    // keep both picks untouched by creating an isolated entry instead of bridging and losing a pick slug.
+    // If a single bilingual record matches two distinct curated picks and its appid is not already bound to a pick,
+    // keep both picks untouched without absorbing either pick or claiming conflicting pick keys.
     const distinctPickMatches = matched.filter((entry) => entry.picks.length > 0);
-    const hasPickBridgeConflict = !appidMatch && distinctPickMatches.length >= 2;
+    const appidAlreadyBoundToPick = Boolean(appidMatch && appidMatch.picks.length > 0);
+    const hasPickBridgeConflict = !appidAlreadyBoundToPick && distinctPickMatches.length >= 2;
+
+    if (hasPickBridgeConflict && appidMatch) {
+      appidMatch.pickBridgeIsolated = true;
+      if (opts.tier < appidMatch.tier) appidMatch.tier = opts.tier;
+      if (epicKey && !appidMatch.epicKey) appidMatch.epicKey = epicKey;
+      appidMatch.title = mergeTitle(appidMatch.title, opts.title, true);
+      appidMatch.titleEn = mergeTitle(appidMatch.titleEn, opts.titleEn, false);
+      return appidMatch;
+    }
 
     let existing = hasPickBridgeConflict ? undefined : matched[0];
     if (existing) {
@@ -388,7 +410,12 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       const blockedByPick = new Set<MutableGame>();
       for (const other of matched.slice(1)) {
         if (existing.appid !== null && other.appid !== null && existing.appid !== other.appid) continue;
-        if (existing.picks.length > 0 && other.picks.length > 0) {
+        if (existing.epicKey !== null && other.epicKey !== null && existing.epicKey !== other.epicKey) continue;
+        if (
+          (existing.picks.length > 0 && other.picks.length > 0)
+          || (existing.pickBridgeIsolated && other.picks.length > 0)
+          || (other.pickBridgeIsolated && existing.picks.length > 0)
+        ) {
           blockedByPick.add(other);
           continue;
         }
@@ -400,6 +427,9 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       if (appid && !existing.appid) {
         existing.appid = appid;
         byAppidInternal.set(appid, existing);
+      }
+      if (epicKey && !existing.epicKey) {
+        existing.epicKey = epicKey;
       }
       for (const k of keys) {
         const owner = byKeyInternal.get(k);
@@ -418,6 +448,8 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       tier: opts.tier,
       order: seq,
       appid,
+      epicKey,
+      pickBridgeIsolated: hasPickBridgeConflict,
       title,
       titleEn,
       keys: new Set(hasPickBridgeConflict ? [] : keys),
@@ -519,6 +551,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     const entry = findOrCreate({
       tier: 2,
       appid,
+      epicKey,
       title: isEn ? undefined : offer.title,
       titleEn: isEn ? offer.title : (!HAN_RE.test(offer.title) ? offer.title : undefined),
       extraKeys: epicKey ? [epicKey] : undefined,
@@ -662,6 +695,22 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     }
   }
 
+  // Record all known strong IDs and pre-truncation key collisions before slicing to MAX_CATALOG_GAMES.
+  const allKnownAppids = new Set<number>();
+  const allKnownEpicKeys = new Set<string>();
+  const globalKeyCounts = new Map<string, number>();
+  for (const entry of activeEntries) {
+    if (entry.appid !== null) allKnownAppids.add(entry.appid);
+    if (entry.epicKey !== null) allKnownEpicKeys.add(entry.epicKey);
+    for (const k of entry.keys) {
+      globalKeyCounts.set(k, (globalKeyCounts.get(k) ?? 0) + 1);
+    }
+  }
+  const ambiguousKeys = new Set<string>();
+  for (const [k, count] of globalKeyCounts) {
+    if (count > 1) ambiguousKeys.add(k);
+  }
+
   // Cap deterministically at MAX_CATALOG_GAMES, prioritizing picks -> freebies -> lows -> upcoming -> rankings -> watch.
   const ordered = activeEntries.sort((a, b) => a.tier - b.tier || a.order - b.order);
   const kept = ordered.slice(0, MAX_CATALOG_GAMES);
@@ -688,7 +737,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
   const bySlug = new Map<string, GameHubDetail>();
   const byAppid = new Map<number, string>();
   const byKey = new Map<string, string>();
-  const ambiguousKeys = new Set<string>();
+  const epicKeyBySlug = new Map<string, string>();
   const games: GameHubDetail[] = [];
 
   for (const entry of kept) {
@@ -742,10 +791,15 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     games.push(detail);
     bySlug.set(slug, detail);
     if (entry.appid) byAppid.set(entry.appid, slug);
+    if (entry.epicKey) epicKeyBySlug.set(slug, entry.epicKey);
     for (const k of entry.keys) {
+      if (ambiguousKeys.has(k)) continue;
       const existingSlug = byKey.get(k);
       if (!existingSlug) byKey.set(k, slug);
-      else if (existingSlug !== slug) ambiguousKeys.add(k);
+      else if (existingSlug !== slug) {
+        ambiguousKeys.add(k);
+        byKey.delete(k);
+      }
     }
   }
   for (const k of ambiguousKeys) byKey.delete(k);
@@ -783,23 +837,51 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
   }), "zh", today);
 
   const resolveSlug: BuiltCatalog["resolveSlug"] = (input) => {
-    const appid = Number.isSafeInteger(input.appid) && (input.appid ?? 0) > 0
+    const explicitAppid = Number.isSafeInteger(input.appid) && (input.appid ?? 0) > 0
       ? input.appid!
-      : extractSteamAppid(input.url);
-    if (appid !== null && byAppid.has(appid)) return byAppid.get(appid);
+      : null;
+    const urlAppid = extractSteamAppid(input.url);
     const epicKey = extractEpicProductKey(input.url);
-    const lookupKeys = epicKey ? [epicKey, ...pickKey(input.title, input.titleEn)] : pickKey(input.title, input.titleEn);
-    for (const key of lookupKeys) {
+    if (explicitAppid !== null && urlAppid !== null && explicitAppid !== urlAppid) {
+      return undefined;
+    }
+    const appid = explicitAppid ?? urlAppid;
+    const appidHit = appid !== null ? byAppid.get(appid) : undefined;
+    const epicHit = epicKey ? byKey.get(epicKey) : undefined;
+    if (appid !== null && !appidHit && allKnownAppids.has(appid)) return undefined;
+    if (epicKey && !epicHit && allKnownEpicKeys.has(epicKey)) return undefined;
+    if (appidHit && epicHit && appidHit !== epicHit) return undefined;
+    if (appidHit && epicKey) {
+      const candidateEpicKey = epicKeyBySlug.get(appidHit);
+      if (candidateEpicKey && candidateEpicKey !== epicKey) return undefined;
+    }
+    if (epicHit && appid !== null) {
+      const candidateAppid = bySlug.get(epicHit)?.appid;
+      if (candidateAppid !== null && candidateAppid !== undefined && candidateAppid !== appid) {
+        return undefined;
+      }
+    }
+    if (appidHit) return appidHit;
+    if (epicHit) return epicHit;
+
+    const titleKeys = pickKey(input.title, input.titleEn);
+    if (!titleKeys.length || titleKeys.some((k) => ambiguousKeys.has(k))) return undefined;
+    const matchedSlugs = new Set<string>();
+    for (const key of titleKeys) {
       const candidateSlug = byKey.get(key);
       if (!candidateSlug) continue;
       const candidate = bySlug.get(candidateSlug);
-      // Do not fall back to an entry bound to a different Steam appid (e.g., after the 400-game cap).
+      // Fail closed if a candidate carries a conflicting strong ID (Steam appid or Epic product key).
       if (appid !== null && candidate?.appid !== null && candidate?.appid !== undefined && candidate.appid !== appid) {
         return undefined;
       }
-      return candidateSlug;
+      const candidateEpicKey = epicKeyBySlug.get(candidateSlug);
+      if (epicKey && candidateEpicKey && candidateEpicKey !== epicKey) {
+        return undefined;
+      }
+      matchedSlugs.add(candidateSlug);
     }
-    return undefined;
+    return matchedSlugs.size === 1 ? [...matchedSlugs][0] : undefined;
   };
 
   return { games, summaries, bySlug, byAppid, byKey, resolveSlug };

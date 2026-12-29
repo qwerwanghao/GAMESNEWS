@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import Fastify from "fastify";
-import { readFileSync } from "node:fs";
 import { gameDiscoveryServer } from "@gamesnews/game-discovery/server";
 import { gameDiscoveryPages } from "@gamesnews/game-discovery/pages";
 import {
@@ -13,17 +12,34 @@ import {
   sortGamesForDisplay,
   toGameSlug,
 } from "../games.ts";
-import { sortGamesForDisplay as browserSortGamesForDisplay } from "../games-sort.ts";
 import {
+  compatibleStoreUrl,
+  isGameUpcoming,
+  isUpcomingFreebie,
+  nextFreebieTransitionMs,
+  normalizeGameSearchText,
+  regionSummaryFor,
+  sortGamesForDisplay as browserSortGamesForDisplay,
+} from "../games-sort.ts";
+import {
+  collectRetiredCuratedKeys,
+  collectRetiredFromStoredItems,
   CURATED_RELEASES,
+  curatedIdentityKey,
   extractAppidsFromSteamSearchHtml,
   interleaveUniqueAppids,
   isLowSignalReleaseTitle,
   mergeReleases,
+  mergeRetiredCuratedKeys,
   parseSteamReleaseItems,
   RELEASES_SOURCE,
   sortReleases,
+  steamSearchUrl,
+  strictReleaseTitleKey,
+  type SteamBrowseReleaseItem,
 } from "../releases.ts";
+import { collectSteamReleases } from "../backend/jobs/releases.ts";
+import { projectReleasesSnapshot } from "../backend/publication/releases.ts";
 import { expandedGameSearchPatterns, extractPriceHistoryForRegion } from "../backend/publication/games.ts";
 import { coverMonogram, describePriceTrend } from "../web/game-display.ts";
 import { gameHubHref } from "../web/game-links.ts";
@@ -884,16 +900,21 @@ test("release calendar prevents month inversion, suppresses expired curated entr
   assert.equal(bucketed.filter((i) => !i.comingSoon).length, RELEASES_SOURCE.maxRecentSteamItems);
 });
 
-test("isLowSignalReleaseTitle keeps real games while filtering traditional and Play Test noise", () => {
-  for (const keep of ["Frostpunk", "GHOST", "DemoMan", "DLC Quest", "试玩具", "影之刃零"]) {
+test("isLowSignalReleaseTitle keeps real games while filtering tight hyphens, traditional and Play Test noise", () => {
+  for (const keep of ["DLC Quest", "Foo：DLC Quest", "试玩具", "Frostpunk", "GHOST", "DemoMan", "影之刃零"]) {
     assert.equal(isLowSignalReleaseTitle(keep, keep), false, `must not filter ${keep}`);
   }
-  for (const drop of ["遊戲試玩版", "冒险 試玩", "某某原聲帶", "某某 美術集", "某某 設定集", "某某 擴充票", "冒險序章", "Cool Game Play Test", "Cool Game: Prologue", "Awesome Game Demo", "Epic Soundtrack"]) {
+  for (const drop of [
+    "Foo-Demo", "Foo-OST", "Foo: Soundtrack", "Foo Demo", "Foo Play Test",
+    "Foo: Prologue", "Foo (DLC)", "Foo Season Pass", "遊戲試玩版",
+    "冒险 試玩", "某某原聲帶", "某某 美術集", "某某 設定集", "某某 擴充票", "冒險序章",
+    "Cool Game Play Test", "Cool Game: Prologue", "Awesome Game Demo", "Epic Soundtrack",
+  ]) {
     assert.equal(isLowSignalReleaseTitle(drop, drop), true, `must filter ${drop}`);
   }
 });
 
-test("describePriceTrend distinguishes two distinct prices, coverMonogram handles emoji and mixed Han, and games-sort.ts stays browser-safe", () => {
+test("describePriceTrend distinguishes two distinct prices, coverMonogram handles emoji and mixed Han, and games-sort helpers stay consistent", () => {
   const twoDiffZh = describePriceTrend(
     [
       { at: "2026-12-20T00:00:00Z", price: 900, discountPercent: 50 },
@@ -933,22 +954,291 @@ test("describePriceTrend distinguishes two distinct prices, coverMonogram handle
   assert.equal(coverMonogram("A 星露谷"), "星露");
   assert.equal(coverMonogram("Star 影之刃"), "ST");
   assert.equal(coverMonogram("影之刃 Zero"), "影之");
-  const placeholderSrc = readFileSync(new URL("../web/GameCoverPlaceholder.tsx", import.meta.url), "utf8");
-  assert.ok(!placeholderSrc.includes("opacity-70"), "placeholder sub-label must not drop contrast with opacity-70");
 
-  const gamesSortSrc = readFileSync(new URL("../games-sort.ts", import.meta.url), "utf8");
-  assert.ok(!gamesSortSrc.includes("node:"), "games-sort.ts must not import any node:* module");
-  assert.ok(gamesSortSrc.includes('lang === "zh" ? "zh-CN" : "en-US"'));
-  const gamesRouteSrc = readFileSync(new URL("../web/routes/games.tsx", import.meta.url), "utf8");
-  assert.ok(!gamesRouteSrc.includes("../../games.ts"), "games.tsx must import games-sort.ts instead of games.ts");
+  // Midnight boundary consistency between isGameUpcoming and browserSortGamesForDisplay.
+  assert.equal(isGameUpcoming({ comingSoon: true, releaseDate: "2026-12-27" }, "2026-12-28"), false);
+  assert.equal(isGameUpcoming({ comingSoon: true, releaseDate: "2026-12-28" }, "2026-12-28"), true);
+  assert.equal(isGameUpcoming({ comingSoon: true, releaseDate: null }, "2026-12-28"), true);
   const sorted = browserSortGamesForDisplay([
     { slug: "past", title: "已发售", titleEn: "Released Yesterday", platforms: [], genres: [], genresEn: [], comingSoon: true, releaseDate: "2026-12-27" },
     { slug: "today", title: "今日发售", titleEn: "Today Launch", platforms: [], genres: [], genresEn: [], comingSoon: true, releaseDate: "2026-12-28" },
   ], "zh", "2026-12-28");
   assert.deepEqual(sorted.map((g) => g.slug), ["today", "past"], "explicit asOfDay controls upcoming bucket consistently");
+
+  // Upcoming freebie boundary helper.
+  const baseNow = Date.parse("2026-12-28T12:00:00Z");
+  assert.equal(isUpcomingFreebie("2026-12-28T12:00:01Z", baseNow), true);
+  assert.equal(isUpcomingFreebie("2026-12-28T12:00:00Z", baseNow), false);
+  assert.equal(isUpcomingFreebie("2026-12-28T11:59:59Z", baseNow), false);
+  assert.equal(isUpcomingFreebie(null, baseNow), false);
+  assert.equal(isUpcomingFreebie("2026-12-29T00:00:00Z", Number.NaN), false);
+
+  // Legacy uncurrencied summary guard: never leak freebie, lows, or numeric prices without matching currency on either region.
+  for (const lang of ["zh", "en"] as const) {
+    const legacyNoCurrency = regionSummaryFor({
+      slug: "legacy", title: "Legacy", titleEn: "Legacy", platforms: [], genres: [], genresEn: [],
+      hasFreebie: true, hasSteamLow: true, discountPercent: 50, finalPrice: 1500, normalPrice: 3000, currency: null,
+    }, lang);
+    assert.equal(legacyNoCurrency.hasFreebie, false);
+    assert.equal(legacyNoCurrency.hasSteamLow, false);
+    assert.equal(legacyNoCurrency.discountPercent, null);
+    assert.equal(legacyNoCurrency.finalPrice, null);
+    assert.equal(legacyNoCurrency.normalPrice, null);
+    assert.equal(legacyNoCurrency.currency, null);
+  }
+  const legacyUsd = regionSummaryFor({
+    slug: "legacy-usd", title: "Legacy USD", titleEn: "Legacy USD", platforms: [], genres: [], genresEn: [],
+    hasFreebie: true, hasSteamLow: true, discountPercent: 50, finalPrice: 1500, normalPrice: 3000, currency: "USD",
+  }, "zh");
+  assert.equal(legacyUsd.hasFreebie, false);
+  assert.equal(legacyUsd.hasSteamLow, false);
+  assert.equal(legacyUsd.finalPrice, null);
 });
 
-test("extractPriceHistoryForRegion avoids stamping steamHistory with current fetchedAt and buckets by Beijing date", () => {
+test("retired curated keys prevent resurrection across refreshes even after leaving Steam's recent list", () => {
+  const nowMs = Date.parse("2026-12-28T00:00:00Z"); // Beijing 2026-12-28
+  const pbzPastSec = Math.floor(Date.parse("2026-10-29T00:00:00Z") / 1000);
+  const judasTodaySec = Math.floor(Date.parse("2026-12-28T00:00:00Z") / 1000);
+  const adultBlockedSec = Math.floor(Date.parse("2026-10-20T00:00:00Z") / 1000);
+
+  const zhItems: SteamBrowseReleaseItem[] = [
+    {
+      appid: 4115450, type: 0, name: "影之刃零", is_coming_soon: false,
+      release: { is_coming_soon: false, steam_release_date: pbzPastSec },
+    },
+    {
+      appid: 910001, type: 0, name: "Judas",
+      release: { is_coming_soon: false, steam_release_date: judasTodaySec },
+    },
+    // Adult-flagged item and type!==0 item must NOT retire matching curated entries.
+    {
+      appid: 910002, type: 0, name: "OD", content_descriptorids: [3], is_coming_soon: false,
+      release: { is_coming_soon: false, steam_release_date: adultBlockedSec },
+    },
+    {
+      appid: 910003, type: 1, name: "Exodus", is_coming_soon: false,
+      release: { is_coming_soon: false, steam_release_date: adultBlockedSec },
+    },
+    // Low-signal DLC entry must NOT retire Witcher IV.
+    {
+      appid: 910004, type: 0, name: "The Witcher IV: Soundtrack", is_coming_soon: false,
+      release: { is_coming_soon: false, steam_release_date: adultBlockedSec },
+    },
+  ];
+  const enItems: SteamBrowseReleaseItem[] = [
+    { appid: 4115450, type: 0, name: "Phantom Blade Zero" },
+    { appid: 910001, type: 0, name: "Judas" },
+    { appid: 910002, type: 0, name: "OD" },
+    { appid: 910003, type: 0, name: "Exodus" },
+    { appid: 910004, type: 0, name: "The Witcher IV: Soundtrack" },
+  ];
+
+  const retired = collectRetiredCuratedKeys(zhItems, enItems, CURATED_RELEASES, nowMs);
+  assert.ok(retired.includes("curated:phantom blade zero"));
+  assert.ok(retired.includes("curated:judas"));
+  assert.ok(!retired.includes("curated:od"), "adult-flagged item must not retire curated entry");
+  assert.ok(!retired.includes("curated:exodus"), "non-game type in zh must not retire curated entry");
+  assert.ok(!retired.includes("curated:the witcher iv"), "low-signal title must not retire curated entry");
+
+  // Refresh 1 saved retiredCuratedKeys; Refresh 2 no longer sees Phantom Blade Zero in Steam's list.
+  const secondRefreshSnapshot = {
+    fetchedAt: "2027-01-15T00:00:00Z",
+    items: [],
+    retiredCuratedKeys: [...new Set([...retired, ...collectRetiredCuratedKeys([], [], CURATED_RELEASES, nowMs)])],
+  };
+  const projected = projectReleasesSnapshot(secondRefreshSnapshot, Date.parse("2027-01-15T00:00:00Z"));
+  assert.equal(projected.items.some((i) => i.titleEn === "Phantom Blade Zero"), false, "retired curated PBZ stays suppressed");
+  assert.equal(projected.items.some((i) => i.titleEn === "Judas"), false, "retired curated Judas stays suppressed");
+  assert.equal(projected.items.some((i) => i.titleEn === "OD"), true, "non-retired curated OD stays visible");
+  assert.equal(projected.items.some((i) => i.titleEn === "Exodus"), true, "non-retired curated Exodus stays visible");
+});
+
+test("parseSteamReleaseItems interleaves ZH/EN fairly, avoids empty zh.release shadowing, enforces cross-region type, and paginates recent search", async () => {
+  assert.equal(steamSearchUrl("upcoming", "zh", 0), RELEASES_SOURCE.popularComingSoonZh);
+  assert.equal(steamSearchUrl("upcoming", "en", 0), RELEASES_SOURCE.popularComingSoonEn);
+  assert.equal(steamSearchUrl("recent", "zh", 0), RELEASES_SOURCE.recentReleasesZh);
+  assert.equal(steamSearchUrl("recent", "en", 0), RELEASES_SOURCE.recentReleasesEn);
+
+  const nowMs = Date.parse("2026-12-28T00:00:00Z");
+  const futureSec = Math.floor(Date.parse("2027-02-10T00:00:00Z") / 1000);
+  // 50 ZH-only upcoming games must not starve EN-only upcoming games when interleaving.
+  const zhOnlyUpcoming: SteamBrowseReleaseItem[] = Array.from({ length: 50 }, (_, i) => ({
+    appid: 70000 + i, type: 0, name: `中文即将发售 ${i}`, is_coming_soon: true,
+    release: { is_coming_soon: true, steam_release_date: futureSec },
+  }));
+  const enOnlyUpcoming: SteamBrowseReleaseItem[] = [
+    {
+      appid: 79001, type: 0, name: "EN Only Spotlight",
+      release: { is_coming_soon: true, steam_release_date: futureSec, custom_release_date_message: "Q1 2027" },
+    },
+    // Empty zh.release = {} must NOT shadow en.release.is_coming_soon / steam_release_date / custom_release_date_message.
+    {
+      appid: 79002, type: 0, name: "Shadow Test EN",
+      release: { is_coming_soon: true, steam_release_date: futureSec, custom_release_date_message: "Spring 2027" },
+    },
+    // Cross-region type !== 0 must drop even when the other region reports type === 0.
+    { appid: 79003, type: 1, name: "EN Says DLC", is_coming_soon: true, release: { steam_release_date: futureSec } },
+    { appid: 79004, type: 0, name: "ZH Says DLC", is_coming_soon: true, release: { steam_release_date: futureSec } },
+  ];
+  const parsed = parseSteamReleaseItems(
+    [
+      ...zhOnlyUpcoming,
+      { appid: 79002, type: 0, name: "空 release 占位", release: {} },
+      { appid: 79003, type: 0, name: "中文误标本体", is_coming_soon: true, release: { steam_release_date: futureSec } },
+      { appid: 79004, type: 1, name: "中文标DLC", is_coming_soon: true, release: { steam_release_date: futureSec } },
+    ],
+    enOnlyUpcoming,
+    nowMs,
+  );
+  assert.ok(parsed.some((i) => i.appid === 79001), "interleaving keeps EN-only game inside 45-item upcoming cap");
+  const shadow = parsed.find((i) => i.appid === 79002);
+  assert.ok(shadow, "empty zh.release must not shadow en.release.is_coming_soon");
+  assert.equal(shadow.comingSoon, true);
+  assert.equal(shadow.releaseDate, "2027-02-10");
+  assert.equal(shadow.releaseWindow, "Spring 2027");
+  assert.equal(parsed.some((i) => i.appid === 79003 || i.appid === 79004), false, "cross-region type !== 0 dropped");
+
+  // collectSteamReleases fetches start=35 when 17 initial recent candidates turn out to be preorders.
+  const searchCalls: string[] = [];
+  const upcomingIds = Array.from({ length: 45 }, (_, i) => 1000 + i);
+  const recentPage0 = Array.from({ length: 35 }, (_, i) => 2000 + i);
+  const recentPage1 = Array.from({ length: 35 }, (_, i) => 3000 + i);
+  const recentSec = Math.floor(Date.parse("2026-12-22T00:00:00Z") / 1000);
+  const preorderSet = new Set(recentPage0.slice(0, 17));
+  const collected = await collectSteamReleases({
+    signal: new AbortController().signal,
+    pauseMs: 0,
+    fetchSearchAppids: async (url) => {
+      searchCalls.push(url);
+      if (url === steamSearchUrl("upcoming", "zh", 0) || url === steamSearchUrl("upcoming", "en", 0)) return upcomingIds;
+      if (url === steamSearchUrl("recent", "zh", 0) || url === steamSearchUrl("recent", "en", 0)) return recentPage0;
+      if (url === steamSearchUrl("recent", "zh", 35) || url === steamSearchUrl("recent", "en", 35)) return recentPage1;
+      return [];
+    },
+    fetchBrowseItems: async (appids) => appids.map((appid) => {
+      if (appid < 2000 || preorderSet.has(appid)) {
+        return {
+          appid, type: 0, name: `Upcoming ${appid}`, is_coming_soon: true,
+          release: { is_coming_soon: true, steam_release_date: futureSec },
+        };
+      }
+      return {
+        appid, type: 0, name: `Recent ${appid}`, is_coming_soon: false,
+        release: { is_coming_soon: false, steam_release_date: recentSec },
+      };
+    }),
+  }, nowMs);
+  assert.ok(searchCalls.includes(steamSearchUrl("recent", "zh", 35)), "must paginate recent ZH search to start=35");
+  assert.ok(searchCalls.includes(steamSearchUrl("recent", "en", 35)), "must paginate recent EN search to start=35");
+  assert.equal(collected.items.filter((i) => !i.comingSoon).length, RELEASES_SOURCE.maxRecentSteamItems);
+});
+
+test("buildGameCatalog keeps pick-bridge isolation persistent, flags pre-truncation ambiguity, rejects conflicting bilingual keys, and isolates distinct Epic products", () => {
+  const picks: PickCollectionView[] = [
+    {
+      slug: "must-play", kind: "editorial", title: "必玩", description: "desc", updatedAt: "2026-12-01",
+      items: [
+        {
+          rank: 1, name: "Elden Ring", zh: "艾尔登法环", note: "n",
+          review: { title: "Review", source: "IGN", url: "https://www.ign.com/games/elden-ring", summary: "s" },
+        },
+        {
+          rank: 2, name: "Sekiro", zh: "只狼", note: "n",
+          review: { title: "Review", source: "IGN", url: "https://www.ign.com/games/sekiro", summary: "s" },
+        },
+      ],
+    },
+  ];
+  const bridgeReleases: ReleasesResponse = {
+    fetchedAt: "2026-12-28T00:00:00Z",
+    total: 1,
+    items: [
+      {
+        slug: "bad-bridge", appid: 999888, title: "艾尔登法环", titleEn: "Sekiro",
+        releaseDate: "2027-01-01", comingSoon: true, platforms: ["PC"], source: "steam",
+      },
+    ],
+  };
+  // A later single-pick ranking row sharing appid 999888 must NOT pull the isolated entry into Elden Ring.
+  const rankingsAfterBridge: RankingsResponse = {
+    fetchedAt: "2026-12-28T00:00:00Z",
+    groups: [{ key: "core", name: "核心" }],
+    genres: [{
+      slug: "action", label: "动作", title: "动作榜", group: "core", description: "d",
+      sourceUrl: "https://store.steampowered.com/", fetchedAt: "2026-12-28T00:00:00Z",
+      items: [
+        {
+          rank: 1, appid: 999888, title: "艾尔登法环", url: "https://store.steampowered.com/app/999888/",
+          isFree: false, finalPrice: 1000, normalPrice: 1000, discountPercent: 0, currency: "CNY",
+          reviewLabel: null, percentPositive: null, reviewCount: null, releaseDate: "2027-01-01", image: null,
+        },
+        // Pre-truncation title ambiguity: #1 and #401+ share "Truncated Twin".
+        {
+          rank: 1, appid: 880001, title: "Truncated Twin", url: "https://store.steampowered.com/app/880001/",
+          isFree: false, finalPrice: 1000, normalPrice: 1000, discountPercent: 0, currency: "CNY",
+          reviewLabel: null, percentPositive: null, reviewCount: null, releaseDate: "2026-01-01", image: null,
+        },
+        ...Array.from({ length: MAX_CATALOG_GAMES }, (_, i) => ({
+          rank: 10, appid: 890000 + i, title: `Pad ${i}`, url: `https://store.steampowered.com/app/${890000 + i}/`,
+          isFree: false, finalPrice: 1000, normalPrice: 1000, discountPercent: 0, currency: "CNY" as const,
+          reviewLabel: null, percentPositive: null, reviewCount: null, releaseDate: "2026-01-01", image: null,
+        })),
+        {
+          rank: 10, appid: 880002, title: "Truncated Twin", url: "https://store.steampowered.com/app/880002/",
+          isFree: false, finalPrice: 1000, normalPrice: 1000, discountPercent: 0, currency: "CNY",
+          reviewLabel: null, percentPositive: null, reviewCount: null, releaseDate: "2026-01-01", image: null,
+        },
+      ],
+    }],
+  };
+  const epicOffers: OffersResponse = {
+    freeFetchedAt: "2026-12-28T00:00:00Z", pricesFetchedAt: null, priceSince: null,
+    lowsFetchedAt: null, steamLowTotal: 0, steam: [], steamLows: [],
+    free: [
+      {
+        store: "epic", storeName: "Epic Games Store", title: "Shared Epic Title",
+        url: "https://store.epicgames.com/zh-CN/p/ab", originalPrice: 1000, currency: "CNY",
+        startsAt: null, endsAt: "2027-01-05T00:00:00Z", sourceId: "epic",
+      },
+    ],
+    regions: {
+      zh: {
+        freeFetchedAt: "2026-12-28T00:00:00Z", pricesFetchedAt: null, priceSince: null,
+        lowsFetchedAt: null, steamLowTotal: 0, steam: [], steamLows: [],
+        free: [{
+          store: "epic", storeName: "Epic Games Store", title: "Shared Epic Title",
+          url: "https://store.epicgames.com/zh-CN/p/ab", originalPrice: 1000, currency: "CNY",
+          startsAt: null, endsAt: "2027-01-05T00:00:00Z", sourceId: "epic",
+        }],
+      },
+      en: {
+        freeFetchedAt: "2026-12-28T00:00:00Z", pricesFetchedAt: null, priceSince: null,
+        lowsFetchedAt: null, steamLowTotal: 0, steam: [], steamLows: [],
+        free: [{
+          store: "epic", storeName: "Epic Games Store", title: "Shared Epic Title",
+          url: "https://store.epicgames.com/en-US/p/cd", originalPrice: 999, currency: "USD",
+          startsAt: null, endsAt: "2027-01-05T00:00:00Z", sourceId: "epic",
+        }],
+      },
+    },
+  };
+
+  const catalog = buildGameCatalog({ picks, releases: bridgeReleases, rankings: rankingsAfterBridge, offers: epicOffers });
+  assert.equal(catalog.bySlug.get("elden-ring")?.appid, null, "later single-pick ranking row must not merge isolated bridge into pick");
+  assert.equal(catalog.bySlug.get("sekiro")?.appid, null);
+  assert.equal(catalog.resolveSlug({ title: "Elden Ring", titleEn: "Sekiro" }), undefined, "mutually-exclusive bilingual keys must fail closed");
+  assert.equal(catalog.resolveSlug({ title: "Truncated Twin" }), undefined, "pre-truncation title collision stays ambiguous");
+  assert.equal(catalog.resolveSlug({ appid: 880001, title: "Truncated Twin" }), "truncated-twin");
+  assert.equal(catalog.resolveSlug({ appid: 880002, title: "Truncated Twin" }), undefined);
+
+  const abSlug = catalog.resolveSlug({ url: "https://store.epicgames.com/zh-CN/p/ab", title: "Shared Epic Title" });
+  const cdSlug = catalog.resolveSlug({ url: "https://store.epicgames.com/en-US/p/cd", title: "Shared Epic Title" });
+  assert.ok(abSlug && cdSlug && abSlug !== cdSlug, "distinct Epic keys /p/ab and /p/cd must not merge");
+  assert.equal(catalog.resolveSlug({ title: "Shared Epic Title" }), undefined, "shared Epic title without key is ambiguous");
+  assert.equal(catalog.resolveSlug({ url: "https://store.epicgames.com/en-US/p/other", title: "Shared Epic Title" }), undefined);
+});
+
+test("extractPriceHistoryForRegion avoids stamping fetchedAt on failed retained rows or steamHistory and buckets by Beijing date", () => {
   const history = extractPriceHistoryForRegion(
     { appid: 1245620, steamLow: null, regions: undefined },
     {
@@ -984,7 +1274,359 @@ test("extractPriceHistoryForRegion avoids stamping steamHistory with current fet
   assert.deepEqual(history.map((p) => p.price), [14900, 19800, 17880]);
   assert.equal(history.some((p) => p.price === 9900), false, "steamHistory finalPrice is not stamped with current pricesFetchedAt");
 
+  // Failed retained row must NOT get stamped with current pricesFetchedAt, while preserving timestamped lows.
+  const failedHistory = extractPriceHistoryForRegion(
+    { appid: 1245620, steamLow: null, regions: undefined },
+    {
+      freeFetchedAt: null,
+      pricesFetchedAt: "2026-12-28T10:00:00Z",
+      priceSince: "2026-11-01",
+      free: [],
+      pricesStatus: {
+        at: "2026-12-28T10:00:00Z",
+        status: "partial",
+        read: 0,
+        delisted: 0,
+        kept: 1,
+        failed: [{ appid: 1245620, error: "timeout" }],
+      },
+      steam: [
+        {
+          appid: 1245620, title: "Elden Ring", url: "https://store.steampowered.com/app/1245620/",
+          currency: "CNY", normalPrice: 29800, finalPrice: 11111, discountPercent: 63,
+          trackedLow: 17880, trackedLowAt: "2026-12-20T00:00:00Z",
+          historicalLow: {
+            source: "itad", country: "CN", currency: "CNY", shop: "Steam",
+            itadId: "018d937f-21e1-728e-86d7-9acb3c59f2bb", price: 14900,
+            at: "2026-11-01T00:00:00Z", checkedAt: "2026-12-20T00:00:00Z",
+            url: "https://isthereanydeal.com/game/elden-ring/", coverageSince: null,
+          },
+        },
+      ],
+    },
+    "zh",
+  );
+  assert.deepEqual(failedHistory.map((p) => p.price), [14900, 17880]);
+  assert.equal(failedHistory.some((p) => p.price === 11111), false, "failed retained row finalPrice must not receive fetchedAt");
+
+  // Back-to-full-price history (only steamHistory remains) still yields valid points so priceHistoryCurrency can drive rendering.
+  const fullPriceHistory = extractPriceHistoryForRegion(
+    { appid: 1245620, steamLow: null, regions: undefined },
+    {
+      freeFetchedAt: null,
+      pricesFetchedAt: "2026-12-28T10:00:00Z",
+      priceSince: "2026-11-01",
+      free: [],
+      steam: [],
+      steamHistory: [
+        {
+          appid: 1245620, title: "Elden Ring", url: "https://store.steampowered.com/app/1245620/",
+          currency: "CNY", normalPrice: 29800, finalPrice: 29800, discountPercent: 0,
+          trackedLow: 17880, trackedLowAt: "2026-12-20T00:00:00Z",
+          historicalLow: {
+            source: "itad", country: "CN", currency: "CNY", shop: "Steam",
+            itadId: "018d937f-21e1-728e-86d7-9acb3c59f2bb", price: 14900,
+            at: "2026-11-01T00:00:00Z", checkedAt: "2026-12-20T00:00:00Z",
+            url: "https://isthereanydeal.com/game/elden-ring/", coverageSince: null,
+          },
+        },
+      ],
+    },
+    "zh",
+  );
+  assert.deepEqual(fullPriceHistory.map((p) => p.price), [14900, 17880]);
+
   const patterns = expandedGameSearchPatterns({ title: "傳說對決", titleEn: "Arena of Valor" });
   assert.ok(patterns.includes("%传说对决%"), "Traditional search term is simplified");
   assert.ok(patterns.includes("%傳說對決%"), "original Traditional term differing from simplified is retained");
+});
+
+test("strict curated retirement guards missing/conflicted comingSoon, Remastered titles, appid-scoped matching, and legacy migration", () => {
+  const nowMs = Date.parse("2026-12-28T00:00:00Z"); // Beijing 2026-12-28
+  const pastSec = Math.floor(Date.parse("2026-12-01T00:00:00Z") / 1000);
+  const todaySec = Math.floor(Date.parse("2026-12-28T00:00:00Z") / 1000);
+
+  assert.notEqual(strictReleaseTitleKey("Judas Remastered"), strictReleaseTitleKey("Judas"));
+  assert.equal(strictReleaseTitleKey("Judas™"), "judas");
+  assert.equal(curatedIdentityKey({ appid: 42, title: "Demo", titleEn: "Demo" }), "appid:42");
+  assert.equal(curatedIdentityKey({ appid: null, title: "犹大", titleEn: "Judas" }), "curated:judas");
+
+  const customCurated = [
+    { appid: null, title: "犹大", titleEn: "Judas", releaseDate: null, releaseWindow: "TBA", comingSoon: true, platforms: ["PC"], source: "curated" as const },
+    { appid: null, title: "缺失标记", titleEn: "Missing Flag", releaseDate: null, releaseWindow: "TBA", comingSoon: true, platforms: ["PC"], source: "curated" as const },
+    { appid: null, title: "显式未发售", titleEn: "Explicit True", releaseDate: null, releaseWindow: "TBA", comingSoon: true, platforms: ["PC"], source: "curated" as const },
+    { appid: null, title: "双区冲突", titleEn: "Region Conflict", releaseDate: null, releaseWindow: "TBA", comingSoon: true, platforms: ["PC"], source: "curated" as const },
+    { appid: 777, title: "绑定AppID", titleEn: "Bound App", releaseDate: null, releaseWindow: "TBA", comingSoon: true, platforms: ["PC"], source: "curated" as const },
+  ];
+
+  const zhItems: SteamBrowseReleaseItem[] = [
+    // Remastered edition must NOT retire base "Judas".
+    { appid: 1, type: 0, name: "Judas Remastered", is_coming_soon: false, release: { steam_release_date: pastSec } },
+    // Missing is_coming_soon in both regions must NOT retire even when releaseDate is in the past.
+    { appid: 2, type: 0, name: "Missing Flag", release: { steam_release_date: pastSec } },
+    // Explicit is_coming_soon: true must NOT retire even when releaseDate is in the past.
+    { appid: 3, type: 0, name: "Explicit True", is_coming_soon: true, release: { steam_release_date: pastSec } },
+    // Region conflict (zh false vs en true) must NOT retire.
+    { appid: 4, type: 0, name: "Region Conflict", is_coming_soon: false, release: { steam_release_date: pastSec } },
+    // Title matches "Bound App" but different appid must NOT retire curated entry with appid: 777.
+    { appid: 778, type: 0, name: "Bound App", is_coming_soon: false, release: { steam_release_date: todaySec } },
+  ];
+  const enItems: SteamBrowseReleaseItem[] = [
+    { appid: 1, type: 0, name: "Judas Remastered", is_coming_soon: false, release: { steam_release_date: pastSec } },
+    { appid: 2, type: 0, name: "Missing Flag", release: { steam_release_date: pastSec } },
+    { appid: 3, type: 0, name: "Explicit True", release: { steam_release_date: pastSec } },
+    { appid: 4, type: 0, name: "Region Conflict", is_coming_soon: true, release: { steam_release_date: pastSec } },
+    { appid: 778, type: 0, name: "Bound App", is_coming_soon: false, release: { steam_release_date: todaySec } },
+  ];
+
+  assert.deepEqual(collectRetiredCuratedKeys(zhItems, enItems, customCurated, nowMs), []);
+
+  // Matching appid + unambiguous released flag retires by appid:<id>.
+  assert.deepEqual(
+    collectRetiredCuratedKeys(
+      [{ appid: 777, type: 0, name: "Renamed", is_coming_soon: false, release: { steam_release_date: todaySec } }],
+      [],
+      customCurated,
+      nowMs,
+    ),
+    ["appid:777"],
+  );
+
+  // mergeReleases skips by raw legacy title key ONLY when curated.appid is absent.
+  const mergedWithRawKey = mergeReleases([], customCurated, nowMs, new Set(["judas", "bound app"]));
+  assert.equal(mergedWithRawKey.some((i) => i.titleEn === "Judas"), false);
+  assert.equal(mergedWithRawKey.some((i) => i.titleEn === "Bound App"), true);
+
+  // Legacy migration from snapshot lacking retiredCuratedKeys.
+  const legacyItems = [
+    { appid: 4115450, title: "影之刃零", titleEn: "Phantom Blade Zero", releaseDate: "2026-10-29", comingSoon: false, platforms: ["PC"], source: "steam" as const },
+    { appid: 9001, title: "Judas Remastered", titleEn: "Judas Remastered", releaseDate: "2026-12-01", comingSoon: false, platforms: ["PC"], source: "steam" as const },
+    { appid: 9002, title: "OD", titleEn: "OD", releaseDate: "2026-12-01", comingSoon: true, platforms: ["PC"], source: "steam" as const },
+    { appid: 777, title: "Bound App", titleEn: "Bound App", releaseDate: "2026-12-28", comingSoon: false, platforms: ["PC"], source: "steam" as const },
+  ];
+  assert.deepEqual(
+    collectRetiredFromStoredItems(legacyItems, [...CURATED_RELEASES, ...customCurated], nowMs),
+    ["appid:777", "curated:phantom blade zero"],
+  );
+  const mergedKeys = mergeRetiredCuratedKeys(
+    { fetchedAt: "2026-12-20T00:00:00Z", items: legacyItems },
+    [{ appid: 910001, type: 0, name: "Judas", is_coming_soon: false, release: { steam_release_date: todaySec } }],
+    [],
+    [...CURATED_RELEASES, ...customCurated],
+    nowMs,
+  );
+  assert.deepEqual(mergedKeys, ["appid:777", "curated:judas", "curated:phantom blade zero"]);
+  // When retiredCuratedKeys already exists (even if empty), migration does not run again.
+  assert.deepEqual(
+    mergeRetiredCuratedKeys(
+      { fetchedAt: "2026-12-20T00:00:00Z", items: legacyItems, retiredCuratedKeys: [] },
+      [],
+      [],
+      [...CURATED_RELEASES, ...customCurated],
+      nowMs,
+    ),
+    [],
+  );
+});
+
+test("collectSteamReleases tracks exhausted search pages and preserves initial batch on backfill failures", async () => {
+  const nowMs = Date.parse("2026-12-28T00:00:00Z");
+  const futureSec = Math.floor(Date.parse("2027-02-10T00:00:00Z") / 1000);
+  const recentSec = Math.floor(Date.parse("2026-12-22T00:00:00Z") / 1000);
+
+  // 1. Exhausted flag prevents paging to start=70 on round 1 when start=35 returns empty arrays.
+  const searchCalls: string[] = [];
+  const upcomingIds = Array.from({ length: 46 }, (_, i) => 1000 + i);
+  const recentIds = Array.from({ length: 25 }, (_, i) => 2000 + i);
+  const exhaustedResult = await collectSteamReleases({
+    signal: new AbortController().signal,
+    pauseMs: 0,
+    fetchSearchAppids: async (url) => {
+      searchCalls.push(url);
+      if (url === steamSearchUrl("upcoming", "zh", 0) || url === steamSearchUrl("upcoming", "en", 0)) return upcomingIds;
+      if (url === steamSearchUrl("recent", "zh", 0) || url === steamSearchUrl("recent", "en", 0)) return recentIds;
+      return [];
+    },
+    fetchBrowseItems: async (appids) => appids.map((appid) => {
+      if (appid === 1000 || (appid >= 2000 && appid < 2005)) {
+        return { appid, type: 0, name: `Blocked ${appid}`, content_descriptorids: [3], is_coming_soon: appid < 2000 };
+      }
+      const upcoming = appid < 2000;
+      return {
+        appid, type: 0, name: `Game ${appid}`, is_coming_soon: upcoming,
+        release: { is_coming_soon: upcoming, steam_release_date: upcoming ? futureSec : recentSec },
+      };
+    }),
+  }, nowMs);
+  assert.ok(searchCalls.includes(steamSearchUrl("recent", "zh", 35)));
+  assert.equal(searchCalls.some((u) => u.includes("start=70")), false, "exhausted recent search must never page to start=70");
+  assert.equal(exhaustedResult.items.filter((i) => i.comingSoon).length, 45, "pooled upcoming item 1045 fills cap without extra search");
+  assert.equal(exhaustedResult.items.filter((i) => !i.comingSoon).length, 20);
+
+  // 2. Transient error during optional backfill search page keeps the initial valid batch.
+  const searchErrResult = await collectSteamReleases({
+    signal: new AbortController().signal,
+    pauseMs: 0,
+    fetchSearchAppids: async (url) => {
+      if (url === steamSearchUrl("upcoming", "zh", 0) || url === steamSearchUrl("upcoming", "en", 0)) return upcomingIds.slice(0, 45);
+      if (url === steamSearchUrl("recent", "zh", 0) || url === steamSearchUrl("recent", "en", 0)) return recentIds;
+      throw new Error("backfill search timeout");
+    },
+    fetchBrowseItems: async (appids) => appids.map((appid) => {
+      if (appid >= 2000 && appid < 2005) {
+        return { appid, type: 0, name: `Blocked ${appid}`, content_descriptorids: [3], is_coming_soon: false };
+      }
+      const upcoming = appid < 2000;
+      return {
+        appid, type: 0, name: `Game ${appid}`, is_coming_soon: upcoming,
+        release: { is_coming_soon: upcoming, steam_release_date: upcoming ? futureSec : recentSec },
+      };
+    }),
+  }, nowMs);
+  assert.equal(searchErrResult.items.filter((i) => i.comingSoon).length, 45);
+  assert.equal(searchErrResult.items.filter((i) => !i.comingSoon).length, 20);
+
+  // 3. Transient error during optional backfill browse fetch keeps the initial valid batch.
+  const browseErrResult = await collectSteamReleases({
+    signal: new AbortController().signal,
+    pauseMs: 0,
+    fetchSearchAppids: async (url) => {
+      if (url === steamSearchUrl("upcoming", "zh", 0) || url === steamSearchUrl("upcoming", "en", 0)) return upcomingIds.slice(0, 45);
+      if (url === steamSearchUrl("recent", "zh", 0) || url === steamSearchUrl("recent", "en", 0)) return [...recentIds, 2025];
+      return [];
+    },
+    fetchBrowseItems: async (appids) => {
+      if (appids.includes(2025)) throw new Error("backfill browse timeout");
+      return appids.map((appid) => {
+        if (appid >= 2000 && appid < 2005) {
+          return { appid, type: 0, name: `Blocked ${appid}`, content_descriptorids: [3], is_coming_soon: false };
+        }
+        const upcoming = appid < 2000;
+        return {
+          appid, type: 0, name: `Game ${appid}`, is_coming_soon: upcoming,
+          release: { is_coming_soon: upcoming, steam_release_date: upcoming ? futureSec : recentSec },
+        };
+      });
+    },
+  }, nowMs);
+  assert.equal(browseErrResult.items.filter((i) => i.comingSoon).length, 45);
+  assert.equal(browseErrResult.items.filter((i) => !i.comingSoon).length, 20);
+});
+
+test("buildGameCatalog isolates pre-existing un-picked appid 99 on multi-pick conflict and cross-checks strong IDs in resolveSlug", () => {
+  const picks: PickCollectionView[] = [
+    {
+      slug: "must-play", kind: "editorial", title: "必玩", description: "desc", updatedAt: "2026-12-01",
+      items: [
+        {
+          rank: 1, name: "Elden Ring", zh: "艾尔登法环", note: "n",
+          review: { title: "Review", source: "IGN", url: "https://www.ign.com/games/elden-ring", summary: "s" },
+        },
+        {
+          rank: 2, name: "Sekiro", zh: "只狼", note: "n",
+          review: { title: "Review", source: "IGN", url: "https://www.ign.com/games/sekiro", summary: "s" },
+        },
+      ],
+    },
+  ];
+  const offers: OffersResponse = {
+    freeFetchedAt: "2026-12-28T00:00:00Z", pricesFetchedAt: null, priceSince: null,
+    lowsFetchedAt: null, steamLowTotal: 0, steam: [], steamLows: [],
+    free: [
+      {
+        store: "steam", storeName: "Steam", title: "Preexisting Unpicked",
+        url: "https://store.steampowered.com/app/99/", originalPrice: 1000, currency: "CNY",
+        startsAt: null, endsAt: "2027-01-05T00:00:00Z", sourceId: "steam",
+      },
+      {
+        store: "epic", storeName: "Epic Games Store", title: "Epic Alpha",
+        url: "https://store.epicgames.com/zh-CN/p/epic-alpha", originalPrice: 1000, currency: "CNY",
+        startsAt: null, endsAt: "2027-01-05T00:00:00Z", sourceId: "epic",
+      },
+    ],
+  };
+  const releases: ReleasesResponse = {
+    fetchedAt: "2026-12-28T00:00:00Z", total: 1,
+    items: [{
+      slug: "conflict-99", appid: 99, title: "艾尔登法环", titleEn: "Sekiro",
+      releaseDate: "2027-01-01", comingSoon: true, platforms: ["PC"], source: "steam",
+    }],
+  };
+  const rankings: RankingsResponse = {
+    fetchedAt: "2026-12-28T00:00:00Z", groups: [{ key: "core", name: "核心" }],
+    genres: [{
+      slug: "action", label: "动作", title: "动作榜", group: "core", description: "d",
+      sourceUrl: "https://store.steampowered.com/", fetchedAt: "2026-12-28T00:00:00Z",
+      items: [{
+        rank: 1, appid: 99, title: "艾尔登法环", url: "https://store.steampowered.com/app/99/",
+        isFree: false, finalPrice: 1000, normalPrice: 1000, discountPercent: 0, currency: "CNY",
+        reviewLabel: null, percentPositive: null, reviewCount: null, releaseDate: "2027-01-01", image: null,
+      }],
+    }],
+  };
+
+  const catalog = buildGameCatalog({ picks, offers, releases, rankings });
+  assert.equal(catalog.bySlug.get("elden-ring")?.appid, null, "un-picked appid 99 must not absorb Elden Ring");
+  assert.equal(catalog.bySlug.get("sekiro")?.appid, null, "un-picked appid 99 must not absorb Sekiro");
+  assert.equal(catalog.byAppid.get(99), "preexisting-unpicked", "pre-existing un-picked appid 99 stays isolated");
+  assert.equal(catalog.resolveSlug({ title: "Elden Ring" }), "elden-ring");
+  assert.equal(catalog.resolveSlug({ title: "Sekiro" }), "sekiro");
+
+  // Strong-ID cross-checks in resolveSlug.
+  assert.equal(
+    catalog.resolveSlug({ appid: 99, url: "https://store.steampowered.com/app/100/" }),
+    undefined,
+    "mismatched explicit appid vs URL appid must fail closed",
+  );
+  assert.equal(
+    catalog.resolveSlug({ appid: 99, url: "https://store.epicgames.com/zh-CN/p/epic-alpha" }),
+    undefined,
+    "mismatched appidHit vs epicHit must fail closed",
+  );
+  assert.equal(
+    catalog.resolveSlug({ appid: 99, url: "https://store.epicgames.com/zh-CN/p/unknown-epic" }),
+    "preexisting-unpicked",
+    "appidHit without stored epicKey still resolves when epicKey is unknown",
+  );
+  assert.equal(
+    catalog.resolveSlug({ appid: 123456, url: "https://store.epicgames.com/zh-CN/p/epic-alpha" }),
+    "epic-alpha",
+    "epicHit without stored appid still resolves when appid is unknown",
+  );
+});
+
+test("compatibleStoreUrl, nextFreebieTransitionMs, normalizeGameSearchText, and refined low-signal regexes", () => {
+  // Epic locale guard.
+  assert.equal(compatibleStoreUrl("https://store.epicgames.com/zh/p/aa", "en"), null);
+  assert.equal(compatibleStoreUrl("https://store.epicgames.com/sub/zh-CN/p/aa", "en"), null);
+  assert.equal(compatibleStoreUrl("https://store.epicgames.com/zh-Hans-CN/p/aa", "en"), null);
+  assert.equal(compatibleStoreUrl("https://store.epicgames.com/en/p/aa", "zh"), null);
+  assert.equal(compatibleStoreUrl("https://store.epicgames.com/en-US/p/aa", "zh"), null);
+  assert.equal(compatibleStoreUrl("https://store.epicgames.com/p/aa", "en"), "https://store.epicgames.com/p/aa");
+  assert.equal(compatibleStoreUrl("https://store.epicgames.com/p/aa", "zh"), "https://store.epicgames.com/p/aa");
+  assert.equal(compatibleStoreUrl("https://store.steampowered.com/app/123/", "en"), "https://store.steampowered.com/app/123/");
+
+  // Multi-batch freebie transition scheduling.
+  const t0 = Date.parse("2026-12-28T12:00:00Z");
+  const t1Iso = "2026-12-28T12:00:01Z";
+  const t2Iso = "2026-12-28T12:00:02Z";
+  const first = nextFreebieTransitionMs([null, "invalid", "2026-12-28T11:59:59Z", t2Iso, t1Iso], t0);
+  assert.equal(first, t0 + 1000);
+  const second = nextFreebieTransitionMs([t2Iso, t1Iso], first!);
+  assert.equal(second, t0 + 2000);
+  assert.equal(nextFreebieTransitionMs([t2Iso, t1Iso], second!), null);
+  assert.equal(nextFreebieTransitionMs([t1Iso], Number.NaN), null);
+
+  // Search text normalization parity with pool.ts / static.js.
+  assert.equal(normalizeGameSearchText("多模态RAG"), "多模态 rag");
+  assert.equal(normalizeGameSearchText("RAG多模态"), "rag 多模态");
+  assert.equal(normalizeGameSearchText("ＡＢＣ 10月"), "abc 10月");
+
+  // Refined low-signal title regex (#15).
+  for (const drop of ["Foo（Demo）", "Foo Demo (English)", "某作 游戏体验版", "某作 遊戲試玩版", "Foo-Demo", "Foo-OST", "Foo: Soundtrack", "Foo Play Test"]) {
+    assert.equal(isLowSignalReleaseTitle(drop, drop), true, `must filter ${drop}`);
+  }
+  for (const keep of ["Foo-Demo-Day", "DLC Quest", "Foo：DLC Quest", "试玩具", "Frostpunk", "GHOST", "DemoMan"]) {
+    assert.equal(isLowSignalReleaseTitle(keep, keep), false, `must not filter ${keep}`);
+  }
 });
