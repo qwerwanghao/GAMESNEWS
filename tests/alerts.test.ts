@@ -321,7 +321,7 @@ test("selected identity delays show reader impact, recovery state and the affect
     assert.match(warning!.detail!, new RegExp(`#${receipt!.id}`));
 
     await checkAlerts(now);
-    await sql`UPDATE articles SET grouping_status='complete' WHERE id IN ('group-alert-brief','group-alert-revision')`;
+    await sql`UPDATE articles SET grouping_status='complete' WHERE id IN ('group-alert-brief','group-alert-revision','group-alert-just-analyzed')`;
     await sql`UPDATE publications SET selected_ready_at=${new Date(now)} WHERE article_id='group-alert-failed'`;
     assert.ok((await finding())?.key, "restarting identity work must not hide an open incident for another ten minutes");
     assert.ok(!(await checkAlerts(now + 60_000)).sent.includes("content.grouping:recovered"));
