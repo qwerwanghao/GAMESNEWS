@@ -768,13 +768,13 @@ test("surface media warmers respect COLLECT_ENABLED and warm only each surface's
   assert.equal(offersRes.failed, 0);
   for (const mode of ["card", "card-480", "thumb", "image-1200"]) assert.equal(await cached(epicUrl, mode), true, `epic ${mode}`);
   assert.equal(await cached(epicUrl, "full"), false);
-  assert.equal(await cached(steamUrl, "card"), true);
-  assert.equal(await cached(steamUrl, "card-480"), false);
+  for (const mode of ["card", "card-480", "thumb"]) assert.equal(await cached(steamUrl, mode), true, `steam ${mode}`);
+  assert.equal(await cached(steamUrl, "image-1200"), false);
 
   const rankingsRes = await prepareSurfaceMedia("rankings");
   assert.equal(rankingsRes.failed, 0);
-  for (const mode of ["card", "card-480"]) assert.equal(await cached(rankUrl, mode), true, `rank ${mode}`);
-  assert.equal(await cached(rankUrl, "thumb"), false);
+  for (const mode of ["card", "card-480", "thumb"]) assert.equal(await cached(rankUrl, mode), true, `rank ${mode}`);
+  assert.equal(await cached(rankUrl, "image-1200"), false);
 
   const hotRes = await prepareSurfaceMedia("hot");
   assert.equal(hotRes.failed, 0);

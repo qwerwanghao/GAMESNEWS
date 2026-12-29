@@ -98,7 +98,7 @@ test("eval-selection --engine harness: 5D rescore, receipt reuse, error accounti
     },
     {
       caseId: `block-${T}`,
-      material: { title: `本周天气预报与菜谱推荐 block-${T}`, sourceName: "杂项", originalTitle: null, publishedAt: "2026-12-20T10:00:00+08:00", bodyZh: "晴转多云，附家常菜谱。", bodyOriginal: null },
+      material: { title: "本周天气预报与菜谱推荐", sourceName: "杂项", originalTitle: null, publishedAt: "2026-12-20T10:00:00+08:00", bodyZh: "晴转多云，附家常菜谱。", bodyOriginal: null },
       sourceFacts: { sourceKind: "rss", sourceTier: "T2", firstParty: false, language: "zh" },
       samplingContext: { benchmarkSplit: "dev", samplingStratum: "offtopic" },
       gold: { decision: "reject" },
