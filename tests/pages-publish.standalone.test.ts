@@ -3430,6 +3430,130 @@ test("export-pages.ts maps default local SITE_URL JSON-LD assets, filters unexpo
   }
 });
 
+test("export-pages.ts collects and rewrites /api/img-proxy JSON-LD images (bundled and external media) and omits failed ones", async () => {
+  const published = "https://example.invalid/";
+  const mediaOrigin = "https://media.example.invalid/";
+  const localSite = "http://localhost:3000";
+  const pngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const okUrl = (id: string, mode = "image-1200") => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=${mode}&exp=2000000000&sig=2000000000`;
+  const badUrl = (id: string) => `/api/img-proxy?u=${encodeURIComponent(`https://images.example/${id}.png`)}&mode=image-1200&exp=2000000000&sig=2000000000`;
+
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, "http://127.0.0.1");
+    if (url.pathname === "/assets/site.css") { res.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
+    if (url.pathname === "/og/site.png" || url.pathname === "/icon.png") {
+      res.writeHead(200, { "content-type": "image/png" }).end(pngBytes);
+      return;
+    }
+    if (url.pathname === "/api/img-proxy") {
+      const target = url.searchParams.get("u") ?? "";
+      if (target.includes("missing")) { res.writeHead(404).end(); return; }
+      const byteTag = Buffer.from(target.slice(-12));
+      res.writeHead(200, { "content-type": "image/png" }).end(Buffer.concat([pngBytes, byteTag]));
+      return;
+    }
+    if (url.pathname.startsWith("/feed")) { res.writeHead(404).end(); return; }
+    if (url.pathname === "/api/v1/items") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schemaVersion: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/timeline") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } })); return; }
+    if (url.pathname === "/api/site/pool") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ pageCount: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/hot") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [] })); return; }
+    if (url.pathname === "/api/site/stats") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ latest: [], sampleSources: [] })); return; }
+    if (url.pathname.startsWith("/api/")) { res.writeHead(200, { "content-type": "application/json" }).end("{}"); return; }
+
+    const isZh = url.searchParams.get("lang") === "zh";
+    let ldTags = "";
+    if (url.pathname === "/items/prod-ok") {
+      const ld = JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        name: "Prod OK",
+        image: `${published.slice(0, -1)}${okUrl("prod-ok")}`,
+      });
+      ldTags = `<script type="application/ld+json">${ld}</script>`;
+    } else if (url.pathname === "/items/local-ok") {
+      const ld = JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        name: "Local OK",
+        image: `${localSite}${okUrl("local-ok")}`,
+      });
+      ldTags = `<script type="application/ld+json">${ld}</script>`;
+    } else if (url.pathname === "/items/rel-ok") {
+      const ld = JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        name: "Relative OK",
+        image: okUrl("rel-ok"),
+      });
+      ldTags = `<script type="application/ld+json">${ld}</script>`;
+    } else if (url.pathname === "/items/bad-img") {
+      const ld = JSON.stringify([
+        {
+          "@context": "https://schema.org",
+          "@type": "VideoGame",
+          name: "Bad String Image",
+          image: `${published.slice(0, -1)}${badUrl("missing-str")}`,
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "VideoGame",
+          name: "Bad Object Image",
+          image: { "@type": "ImageObject", url: `${published.slice(0, -1)}${badUrl("missing-obj")}` },
+        },
+      ]);
+      ldTags = `<script type="application/ld+json">${ld}</script>`;
+    }
+    const body = `<a href="/items/prod-ok">Prod OK</a><a href="/items/local-ok">Local OK</a><a href="/items/rel-ok">Rel OK</a><a href="/items/bad-img">Bad Img</a>`;
+    res.writeHead(200, { "content-type": "text/html" }).end(
+      `<!DOCTYPE html><html lang="${isZh ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>GAMESNEWS</title><meta name="description" content="desc">${ldTags}<link rel="canonical" href="${published}${url.pathname.slice(1)}"><link rel="stylesheet" href="/assets/site.css"></head><body><main id="main">${body}</main></body></html>`,
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const root = await mkdtemp(path.join(tmpdir(), "gamesnews-pages-ld-proxy-"));
+  try {
+    for (const [mode, expectedPrefix, extraArgs, extraEnv] of [
+      ["bundled", `${published}media/`, [] as string[], { MEDIA_BASE_URL: "" }],
+      ["external", `${mediaOrigin}media/`, ["--external-media-dir", path.join(root, "ext-media")], { MEDIA_BASE_URL: mediaOrigin }],
+    ] as const) {
+      const output = path.join(root, `snapshot-${mode}`);
+      const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", published, "--output", output, ...extraArgs], {
+        env: { ...process.env, ...extraEnv },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => { stderr += chunk; });
+      const status = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
+      assert.equal(status, 0, `${mode}: ${stderr}`);
+
+      for (const slug of ["prod-ok", "local-ok", "rel-ok"]) {
+        for (const rel of [`items/${slug}/index.html`, `zh/items/${slug}/index.html`]) {
+          const raw = await readFile(path.join(output, rel), "utf8");
+          assert.ok(!raw.includes("/api/img-proxy"), `${mode} ${rel} must not leak /api/img-proxy`);
+          const $ = load(raw);
+          const parsed = JSON.parse($('head script[type="application/ld+json"]').html()!) as Record<string, unknown>;
+          assert.equal(typeof parsed.image, "string", `${mode} ${rel} image should be a string`);
+          assert.ok((parsed.image as string).startsWith(expectedPrefix) && (parsed.image as string).endsWith(".png"), `${mode} ${rel} image=${parsed.image}`);
+          const hashFile = `media/${(parsed.image as string).slice(expectedPrefix.length)}`;
+          const diskPath = mode === "bundled" ? path.join(output, hashFile) : path.join(root, "ext-media", hashFile);
+          assert.ok((await readFile(diskPath)).length > 0, `${mode} ${rel} asset ${diskPath} must exist`);
+        }
+      }
+      for (const rel of ["items/bad-img/index.html", "zh/items/bad-img/index.html"]) {
+        const raw = await readFile(path.join(output, rel), "utf8");
+        assert.ok(!raw.includes("/api/img-proxy"), `${mode} ${rel} must not leak /api/img-proxy on failed images`);
+        const $ = load(raw);
+        const parsed = JSON.parse($('head script[type="application/ld+json"]').html()!) as Array<Record<string, unknown>>;
+        assert.equal("image" in parsed[0]!, false, `${mode} ${rel} failed string image must be omitted`);
+        assert.equal("image" in parsed[1]!, false, `${mode} ${rel} failed ImageObject must be omitted`);
+      }
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("export-pages.ts bakes Chinese sidebar, bottom nav, and back-to-top chrome into raw /zh/* HTML without JS", async () => {
   const published = "https://example.invalid/";
   const renderShell = (isZh: boolean, routePath: string) => {

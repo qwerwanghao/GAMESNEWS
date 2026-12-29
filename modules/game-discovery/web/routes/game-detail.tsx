@@ -42,6 +42,26 @@ function displayDescription(game: Pick<GameHubDetail, "shortDescription" | "shor
   return game.shortDescription && HAN_RE.test(game.shortDescription) ? game.shortDescription : null;
 }
 
+function bestLdImageUrl(image: GameHubDetail["image"], base: string): string | null {
+  let bestUrl: string | null = null;
+  let bestWidth = -1;
+  if (image?.srcSet) {
+    for (const part of image.srcSet.split(",")) {
+      const match = /^(\S+)\s+(\d+)w$/.exec(part.trim());
+      if (!match) continue;
+      const width = Number(match[2]);
+      if (Number.isFinite(width) && width <= 1200 && width > bestWidth) {
+        bestWidth = width;
+        bestUrl = match[1]!;
+      }
+    }
+  }
+  const raw = bestUrl || image?.url?.trim() || null;
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return `${base}${raw.startsWith("/") ? raw : `/${raw}`}`;
+}
+
 export function meta({ loaderData, matches, location }: MetaArgs & { loaderData?: Awaited<ReturnType<typeof loader>>["data"] }) {
   const lang = metaLang(matches, location);
   const game = loaderData?.game;
@@ -55,6 +75,7 @@ export function meta({ loaderData, matches, location }: MetaArgs & { loaderData?
       ? `${title}: price history, Steam genre rankings, critic reviews, release details, and related ${siteCopy(lang).name} coverage.`
       : `${title}${sub} 的价格史低、Steam 类型排名、权威媒体评测、发售信息与站内相关动态汇总。`);
   const base = siteUrl();
+  const ldImage = bestLdImageUrl(game.image, base);
   const gameLd: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "VideoGame",
@@ -67,7 +88,7 @@ export function meta({ loaderData, matches, location }: MetaArgs & { loaderData?
     ...(game.developers.length ? { author: game.developers.map((name) => ({ "@type": "Organization", name })) } : {}),
     ...(game.publishers.length ? { publisher: game.publishers.map((name) => ({ "@type": "Organization", name })) } : {}),
     ...(game.releaseDate ? { datePublished: game.releaseDate } : {}),
-    ...(game.image?.url ? { image: game.image.url.startsWith("http") ? game.image.url : `${base}${game.image.url}` } : {}),
+    ...(ldImage ? { image: ldImage } : {}),
   };
   return pageMeta({
     lang,

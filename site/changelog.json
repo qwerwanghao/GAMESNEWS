@@ -1,42 +1,43 @@
 {
-  "latestVersion": "2026-12-29T15:00",
+  "latestVersion": "2026-12-29T17:38",
   "releases": [
+    {
+      "date": "2026-12-29",
+      "time": "17:38",
+      "kind": "优化",
+      "title": "精简更新日志并修复游戏详情页结构化封面地址",
+      "titleEn": "Trim changelog entries and fix game structured-data cover URLs",
+      "body": [
+        "将全站更新日志精简为简明两三句并去除内部实现细节，方便读者快速浏览。同时修复静态游戏详情页结构化数据中的代理图片地址，改为输出已导出的高清封面地址。"
+      ],
+      "bodyEn": [
+        "Condensed all changelog entries to two or three concise reader-friendly sentences without internal jargon. Fixed static game-detail structured data to emit exported high-resolution cover URLs instead of proxy paths."
+      ]
+    },
     {
       "date": "2026-12-29",
       "time": "15:00",
       "kind": "修复",
-      "title": "游戏库与发售日历改为每页 18 款齐平排布，全面升级全站 Steam 高清封面并消除裁切",
-      "titleEn": "Switch Game Hub & Releases to 18 items/page, upgrade Steam covers to HD 16:9 capsules, and prevent cover cropping",
+      "title": "游戏库与发售日历改为每页 18 款，全面升级 Steam 高清封面并消除裁切",
+      "titleEn": "18-item grid pagination, HD Steam covers, and uncropped cover framing",
       "body": [
-        "1) 分页齐平：将游戏库（/games）与发售日历（/releases）的动态站与静态快照每页数量由 20 调整为 18（完美整除桌面 3 列与平板 2 列），消除末行空位。",
-        "2) 全站高清封面：新增共享 Steam 高清封面解析与质量评分（steam-cover.ts），优先采用 main_capsule_2x（1232×706）与 main_capsule（616×353，1.75:1 近似 16:9），同步升级 offers（Steam 史低与价格跟踪）、rankings、releases、catalog-metadata 与 game-images.json，并在合并目录时始终保留更清晰的封面，彻底替换 231×87 模糊缩略图与 460×215 旧横幅。",
-        "3) 消除裁切与提高渲染宽度：ContentImage 与静态站 createGameCover 对非 16:9 游戏封面自动切换完整显示（object-contain）并叠加模糊同源背景，游戏详情页头图使用原始比例（nativeRatio）；全站游戏封面预热、静态导出与 srcset 上限升级至 1200w / 720w（含喜加一、排行榜、推荐、发售日历与游戏库）。"
+        "游戏库与发售日历每页由 20 款改为 18 款，齐平桌面三列与平板两列网格。全站游戏封面升级为高清近 16:9 比例，替代低清缩略图与旧横幅。非 16:9 封面自动完整显示并配模糊底衬，游戏详情页头图保留原比例。"
       ],
       "bodyEn": [
-        "1) Balanced pagination: Changed Game Hub (/games) and Release Calendar (/releases) page size from 20 to 18 across dynamic SSR and static Pages so every row fills 3-column desktop and 2-column tablet grids evenly.",
-        "2) HD Steam covers: Added shared Steam cover resolution and quality scoring (steam-cover.ts) prioritizing main_capsule_2x (1232×706) and main_capsule (616×353) across offers (Steam lows & price watch), rankings, releases, catalog metadata, and game-images.json, replacing blurry 231×87 thumbnails and 460×215 headers.",
-        "3) No cropped covers & higher sharpness: ContentImage and static.js now auto-contain non-16:9 game covers over a blurred backdrop while keeping 16:9/1.75:1 art edge-to-edge; Game Detail hero uses nativeRatio; media warm-up, static catalog exports, and responsive srcset caps are upgraded to 1200w / 720w across game pages."
+        "Changed Game Hub and Releases from 20 to 18 items per page so 3-column desktop and 2-column tablet rows align evenly. Upgraded Steam covers to high-resolution near-16:9 capsules across discovery pages. Non-16:9 covers now auto-contain over a blurred backdrop, and detail heroes keep native ratios."
       ]
     },
     {
       "date": "2026-12-29",
       "time": "13:37",
       "kind": "优化",
-      "title": "升级游戏库、发售日历与详情页：大图卡片、20 条分页、静态 JSON 目录、精准新闻匹配、元数据补全与中文摘要翻译",
-      "titleEn": "Upgrade Game Hub, Release Calendar, and Game Detail with widescreen cards, 20-item pagination, static JSON catalogs, precision news matching, metadata enrichment, and zh summary translation",
+      "title": "升级游戏库、发售日历与详情页的大图卡片、分页、元数据与中文摘要",
+      "titleEn": "Upgrade Game Hub, Releases, and Game Detail cards, pagination, and zh summaries",
       "body": [
-        "1) 卡片与分页重构：游戏库（/games）与发售日历（/releases）切换为顶部通栏 16:9 大图三列卡片（含 720w 媒体预热），新增 20 条分页控件（Pagination）与 URL 查询参数同步（filter/genre/platform/sort/q/bucket/focus/page），发售日历支持跨页月份标题「（续）」与「只看高关注」筛选；游戏库卡片左下角严格仅展示类型标签（不再回退平台），右侧展示免费/折后价与划线原价/免费开玩/发售日期，并补齐 Steam 好评率与两行紧凑工具栏（20 类类型、平台、5 维排序、摘要与重置）。",
-        "2) 游戏详情页完善（/games/:slug）：基础信息列表固定展示「平台」与「游戏类型」（可点击跳转 /games?genre=<slug> 筛选），补充 Steam 好评徽标，为免费开玩与榜单价格（priceSource: ranking）展示价格面板；中文页面严格要求简介含汉字，避免英文原文混入中文界面。",
-        "3) 静态快照瘦身与客户端目录（modules/game-discovery/pages.ts、scripts/export-pages.ts、deploy/pages/static.js）：/games/ 与 /releases/ 首屏仅输出 20 张 SSR 卡片，同步导出重写并校验图片 URL（maxWidth: 720、剔除本地地址与危险 storeUrl）的 data/games-catalog.json 与 data/releases-catalog.json；默认首屏零额外请求与零布局抖动，交互或带非默认参数时按需懒加载并内存缓存，完整支持分页、筛选、排序、检索、历史前进后退与失败回退原地筛选。",
-        "4) 后端目录元数据与精准新闻匹配：新增 Steam 元数据补全定时任务（catalog.steam-metadata / settings: games.metadata），补齐类型/平台/厂商/简介/评测并修复双语条目归并与纯数字 slug；为 picks.ts 全部年度冠军、提名与推荐项补齐官方 20 类类型与平台，统一封面解析；新增 news-match.ts（兼容 PostgreSQL ARE），收紧短词/多义词与负向语境规则并移除 p.search_text 粗匹配，仅在标题与摘要内匹配相关新闻。",
-        "5) 发售日历质量与前瞻清理：移除已发售的 3 款旧前瞻（影之刃零、战争机器：事变日、深海迷航 2），核实并更新保留的 11 款前瞻（如巫师 IV、犹大、王国之心 IV、腐烂国度 3、Exodus、上古卷轴 VI 等）与官方 HTTPS 封面图（game-images.json 增至 138 条）；接入运行时排行榜/优惠退役判定、成人与低信号标签过滤、假名标题中文展示回退（titleDisplayZh），并新增基于 appid + sha256 缓存的英文简介增量简体中文翻译任务（MODEL_CALLS_ENABLED=false 时安全跳过）。"
+        "游戏库与发售日历改为顶部通栏大图卡片并支持分页与链接筛选同步，游戏库卡片统一仅展示类型标签。详情页补齐平台、类型、好评率与价格信息，并收紧相关动态匹配、元数据补全与前瞻清理。发售日历新增英文简介增量简体中文翻译，静态站按需加载目录以减重首屏。"
       ],
       "bodyEn": [
-        "1) Widescreen cards & pagination: Upgrades Game Hub (/games) and Release Calendar (/releases) to 3-column full-width 16:9 cover cards with 720w media warm-up, adds shared 20-item pagination with URL query sync (filter/genre/platform/sort/q/bucket/focus/page), adds continued month headings (` (cont.)`) and the Featured-only toggle on Releases, strictly scopes the Game Hub card bottom-left slot to genres only (never falling back to platforms), shows free/discounted/struck normal price/F2P/date on the right, and adds Steam ratings plus a two-row toolbar (20 genres, platform, 5 sort modes, summary, reset).",
-        "2) Game Detail polish (/games/:slug): Always renders Platforms and Genres (clickable `/games?genre=<slug>` chips) in the metadata grid, adds Steam review badges, shows price panels for free-to-play titles and ranking-sourced prices, and guards ZH descriptions so English-only text never leaks into Chinese pages.",
-        "3) Slimmed static Pages catalogs: Keeps static /games/ and /releases/ initial HTML at 20 SSR cards and exports rewritten `data/games-catalog.json` and `data/releases-catalog.json` (720w images, zero local-origin/proxy leaks, sanitized storeUrl). Default page 1 makes zero extra requests; interactions or non-default URLs lazily fetch and cache the JSON catalogs with full pagination, filtering, sorting, search, popstate history sync, and graceful in-place fallback.",
-        "4) Catalog metadata & precision news matching: Adds the scheduled `catalog.steam-metadata` job (`settings: games.metadata`) to enrich genres, platforms, devs/publishers, descriptions, and review stats, fixes bilingual title merging and pure-numeric slugs, backfills official 20-genre labels and platforms across all picks.ts winners/nominees/items with unified cover lookup, and replaces `p.search_text` matching with PostgreSQL ARE-compatible `news-match.ts` title/summary patterns plus short-title quote and negative-context guards.",
-        "5) Release Calendar cleanup & translation: Removes 3 already-released curated entries (Phantom Blade Zero, Gears of War: E-Day, Subnautica 2), updates and attaches verified official HTTPS cover art for all 11 remaining TBA titles (138 total entries in `game-images.json`), adds runtime retirement against rankings/offers snapshots, NSFW/low-signal filtering, kana-title display fallbacks (`titleDisplayZh`), and incremental sha256-cached LLM translation of English Steam summaries into Simplified Chinese (safely skipped when `MODEL_CALLS_ENABLED=false`)."
+        "Upgraded Game Hub and Releases to widescreen cover cards with pagination and URL-synced filters, keeping genres on hub cards. Added platforms, genres, ratings, tighter news matching, metadata backfill, and TBA cleanup on detail pages. Added incremental zh release summaries and lazy static catalogs."
       ]
     },
     {
@@ -46,74 +47,62 @@
       "title": "修复静态中文页切换时左侧菜单先闪英文再变中文",
       "titleEn": "Eliminate English sidebar flash on static Chinese pages",
       "body": [
-        "静态站导出（scripts/export-pages.ts）生成 /zh/* 页面时，直接把中文 SSR 的外壳层（宽/窄左侧栏 <aside>、手机底部导航 <nav> 与回到顶部按钮无障碍文案）一并写入静态 HTML（对重复外壳片段做内存复用），再统一改写 /zh/ 链接与语言切换锚点。",
-        "此前 /zh/* 原始 HTML 外壳仍为英文，依赖 defer 脚本解析完整个文档后才替换为中文，导致打开体积较大的页面（如 /zh/games/ 约 854 KB）时左侧菜单先闪现英文再切回中文；现首屏直出中文导航且不影响正文内 <aside>。"
+        "静态中文页导出时直接写入中文侧栏、底部导航和返回顶部提示，不再等待脚本解析后补译。打开体积较大的中文页面时菜单首屏即显示中文，避免先闪英文。"
       ],
       "bodyEn": [
-        "Static snapshot exports (scripts/export-pages.ts) now bake the localized Chinese outer shell chrome (wide sidebar and narrow rail <aside>, mobile bottom <nav>, and back-to-top aria-label) directly into /zh/* HTML (with string interning to avoid extra memory cost) before rewriting /zh/ links and language switch anchors.",
-        "Previously /zh/* shipped English outer chrome and relied on the deferred static.js pass after HTML parsing completed, causing a visible flash of English menu items when navigating to large pages such as /zh/games/ (~854 KB); Chinese navigation now renders immediately on first paint while leaving inner <main> asides untouched."
+        "Static Chinese exports now bake localized sidebar, bottom navigation, and back-to-top labels directly into the HTML. Large Chinese pages now paint Chinese navigation immediately without flashing English first."
       ]
     },
     {
       "date": "2026-12-29",
       "time": "10:35",
       "kind": "修复",
-      "title": "复审收尾：加固繁简边界、发售日历退役与分页、限免边界定时、JSON-LD 本地源改写及静态检索别名与预计算",
-      "titleEn": "Final review polish across zh simplification, releases retirement & pagination, freebie boundary timers, local SITE_URL JSON-LD, and static search aliases",
+      "title": "加固繁简转换、发售日历筛选、限免定时与静态搜索体验",
+      "titleEn": "Harden zh simplification, release filtering, freebie timers, and static search",
       "body": [
-        "后端与繁简边界：1) toSimplifiedZhHtml 跳过 svg/math/noscript/template，放宽无分号数字实体匹配（如 &#40845），保留全角括号包裹与含配对括号的完整 URL（含括号内中文逗号与 a,漢 边界保护），改用带 512 层深度保护的迭代栈防超深嵌套栈溢出；2) 中文 RSS 全文按片段实际语言判定（保留日语等外文回退，简体化中文原文与已完成中文译文，X 主帖/引用帖与空 body_text 回退独立处理）；3) buildSearchText 将全部检索字段（含 originalTitle、来源名、标签与实体词）同时索引原文与简体形式，不改动同步账本或历史记录（注：修复前入库的历史数据库记录仍需单独回填 publications.search_text / pool_search 后方可用简体关键词检出）；4) queryLatest 展示标题补齐简体化，ruleTextSimilarity 复用一次归一化结果减少重复计算。",
-        "游戏库与发售日历：1) retiredCuratedKeys 在 45 天窗口与 25 条近期上限之前生效，要求显式 is_coming_soon: false（无跨区冲突）且标题/AppID 严格匹配；刷新时若快照读取失败立即中止写入，保存时事务内合并并兼容旧快照迁移；2) Steam 检索补齐最多 3 页分页与中英交错公平排序、双区 type 校验及字段级 release 回退（避免空 zh.release 遮蔽 en.release）；3) 价格历史剔除本轮抓取失败的保留行，新增 priceHistoryCurrency 避免恢复原价后隐藏合法历史，并在中英文双区统一隐藏无币种旧数据（含旧版限免标记）；4) pickBridgeIsolated 仅在单次目录构建内隔离冲突推荐项，在 400 款截断前全局记录已知 appid/epicKey 与歧义标题键并在冲突或歧义时 fail closed；5) 按独立 epicKey 隔离不同 Epic 限免商品、禁止跨语种 Epic 商店回退链接，API 的 asOfTime 使用目录缓存稳定时间戳以配合 ETag 304；动态站多批次「即将免费 / Upcoming Free」在跨越解锁边界时重新调度定时器（静态 Pages 快照状态随重新导出更新）；6) 发售日历相关动态计数与游戏库补齐繁简词项对齐，收紧低信号过滤（匹配 Foo-Demo/Foo-OST、Foo（Demo）、Foo Demo (English)、游戏体验版 等，同时保护 Foo-Demo-Day、Foo：DLC Quest 等正常标题/副标题），补齐动态页 1 title 单数与北京零点目录缓存失效。相关动态第三档仅匹配其他检索字段，绝不扫描正文全文。",
-        "静态站与 JSON-LD：1) 统一 EN（首轮 emit 前）与 ZH 的 normalizeJsonLd，解析相对路径与默认本地源 URL（兼容子路径部署），保留 emit() 的本地地址拦截守卫；#organization/#website/#dataset 与 Organization.url 统一保留根地址不加 zh/ 前缀，本地已导出的静态资源（logo/image/ImageObject.url/已导出 RSS contentUrl）映射到发布域名，未导出的动态 Dataset.distribution 端点（如 api/v1/items、openapi-v1.json）自动过滤剔除，本地未配对的中文路由回退到已导出的英文 URL，未导出的本地 ListItem.item 属性予以移除（保留公开 site.origin 链接原样），完整转义 < 与 U+2028/U+2029，并清除 EN 与 search 页 <main> 内残留 JSON-LD；2) search-index.json 收录异于展示标题的 originalTitle 及导出时预计算的简体检索别名 searchAlias（覆盖 originalTitle 与来源名）；静态 /search/ 索引 originalTitle 与 searchAlias 并通过 WeakMap 预计算归一化文本（静态 /games/ 搜索标题、类型与平台，统一 NFKC、小写、汉英边界切分并预计算卡片索引）；3) 静态 PhoneBar 绑定 resize 与 1024px 断点变更重选（桌面隐藏时不锁死 boundPhoneBars），无 IntersectionObserver 时提供 passive scroll 回退；4) 更正 2026-12-28 两条更新日志口径。"
+        "加固繁体转简体时的网址与外文片段保护，并让搜索索引同时覆盖原文与简体词形。发售日历补充安全退役、分桶补页与更精准的低信号标题过滤，游戏库同步优化限免到期切换与跨区隔离。静态站完善结构化数据地址改写、搜索别名与移动端滚动吸顶标题。"
       ],
       "bodyEn": [
-        "Backend & zh simplification: 1) toSimplifiedZhHtml skips svg/math/noscript/template, matches semicolon-less numeric entities (e.g. &#40845), keeps bracket-wrapped URLs and balanced-bracket URLs intact (including CJK comma and a,漢 boundaries), and uses an iterative stack with a 512-level depth guard; 2) zh RSS fullContent decides per fragment by actual language (preserving Japanese/foreign fallbacks, simplifying Chinese originals/completed tr_html, and handling X main/quoted posts and empty body_text fallbacks independently); 3) buildSearchText indexes both original and simplified forms across all searchable fields including originalTitle, source name, tags, and subject terms without touching the sync ledger or rewriting historical rows (historical DB rows still require a separate backfill of publications.search_text / pool_search to match Simplified queries); 4) simplifies display titles in queryLatest and avoids redundant normalization inside ruleTextSimilarity.",
-        "Game discovery & releases: 1) retiredCuratedKeys runs before the 45-day window and 25-item recent cap, requiring explicit is_coming_soon: false (no region conflict) plus strict title/AppID matching; refresh aborts snapshot writes on read failure and merges transactionally with migration from legacy snapshots; 2) adds bounded Steam search pagination (max 3 pages), fair ZH/EN interleaving, cross-region type checks, and field-level release fallbacks so an empty zh.release never shadows en.release; 3) excludes failed retained rows from price-history fetchedAt stamping, adds priceHistoryCurrency so valid histories stay visible when titles return to full price, and hides uncurrencied legacy panels/freebie flags on both zh and en; 4) pickBridgeIsolated applies within a single catalog build, captures global known appids/epicKeys and ambiguous title keys before the 400-game truncation, and fails closed on strong-ID conflicts or ambiguous keys; 5) isolates distinct epicKey entries, rejects opposing-locale Epic fallback store URLs, and uses the stable catalog cache timestamp for API asOfTime to preserve ETag 304 behavior; dynamic multi-batch upcoming freebies reschedule timers across boundaries (static Pages status updates on snapshot re-export); 6) aligns calendar related-news term expansion with game hubs, tightens low-signal filtering (catching Foo-Demo/Foo-OST, Foo（Demo）, Foo Demo (English), 游戏体验版 while protecting Foo-Demo-Day and Foo：DLC Quest), fixes dynamic `1 title` singular copy, and invalidates catalog caches at Beijing midnight. Note: related-news tier 3 matches other search fields only and never scans full article bodies.",
-        "Static Pages & JSON-LD: 1) unifies normalizeJsonLd across EN (before first emit()) and ZH, resolves relative and default local SITE_URL values (including subpath deployments) while keeping emit()'s local-address guard intact; keeps canonical root #organization/#website/#dataset and Organization.url unprefixed, maps exported local-origin assets (logo/image/ImageObject.url/exported RSS contentUrl) to published URLs, omits unexported dynamic Dataset.distribution endpoints (such as api/v1/items or openapi-v1.json), falls back local unpaired zh routes to exported EN URLs, omits unexported local ListItem.item properties while leaving public site.origin URLs untouched, escapes < and U+2028/U+2029 inside JSON-LD scripts, and strips `<script type=\"application/ld+json\">` inside `<main>` on EN and search pages; 2) search-index.json includes distinct originalTitle plus export-time simplified aliases (searchAlias for originalTitle and source name); static /search/ indexes originalTitle plus searchAlias with WeakMap-cached normalized text (static /games/ searches titles, genres, and platforms with aligned NFKC/lowercase/Han-ASCII tokenization and precomputed card normalization); 3) re-runs setupPhoneBarTitle() on resize and 1024px breakpoint changes without locking hidden desktop headers, adding a passive scroll fallback when IntersectionObserver is unavailable; 4) corrects wording in two 2026-12-28 changelog entries."
+        "Hardened Traditional-to-Simplified conversion for URLs and foreign text, and indexed original plus simplified search terms. Added safer release retirement, pagination top-ups, stricter filtering, and freebie timers. Refined static structured data, search aliases, and mobile headers."
       ]
     },
     {
       "date": "2026-12-28",
       "time": "21:57",
       "kind": "修复",
-      "title": "首轮修复代码审查 17 项缺陷（高危全清，中低危边界于次轮收尾）：旧日报撤回头条、静态手机端未读按钮、繁简归组去重、发售日历与价格历史及 JSON-LD 本地化",
-      "titleEn": "First-pass fixes for 17 code review findings across reports, grouping, game discovery, and static Pages (all high-severity resolved; medium/low edge cases closed in follow-up)",
+      "title": "集中修复日报撤回、手机端未读开关、归组去重与价格历史等多项问题",
+      "titleEn": "Batch fixes for daily withdrawals, mobile unread toggle, grouping, and price history",
       "body": [
-        "修复 3 项高危问题：1) 日报/周月报所有读写入口统一先基于原始 content 判定引用身份、撤回与替补，再在输出字段执行繁转简，修复缺 leadItemId 的旧繁体日报撤回后导语错位；2) 静态首页时间线渲染器恢复首日手机端「只看未读」入口并重建 bundle，修复手机端静态页未读按钮丢失；3) 事件归组相似度（lexicalSimilarity / ruleTextSimilarity / cardSimilarity）与周期重复标题统一先做简体规范化，保留原始证据与既有门槛，防止繁简不对称导致漏召回与重复精选。",
-        "修复 14 项中低危问题并完成核心优化：发售日历先合并 Steam 与官方前瞻再按 45 天窗口截断并统一过期策略、Steam 双区并集交错按真实分桶限额（45+25）支持有界补拉、确期月份严格按 YYYY-MM 升序不倒置、过滤规则保护 DLC Quest/试玩具并补齐繁体变体与 Play Test；游戏详情页仅同价显示「暂无波动」（两点异价展示首末价变化），旧无币种数据隐藏价格面板，价格历史按北京时间分桶且仅本轮现价行写入 pricesFetchedAt，截断后已知 AppID 禁止回退冲突同名键，Epic 免费项按去地区键合并并分流商店链接与预告文案；HTML 繁转简改用 cheerio 遍历可读文本节点保护属性/代码/注释/裸 URL，检索词与搜索投影繁简统一，游戏相关动态改用 WITH matched + ILIKE ANY；中文 JSON-LD URL 按 /zh/ 配对路径重写且移除 search 页继承的 ItemList；补齐中文 RSS 英文回退及全文/Markdown 译文/og/topics/followups 漏口；静态站 PhoneBar 恢复滚动吸顶标题，static.js 改用 WeakSet 支持切语重绑，英文单数改 1 title；抽离零 node:crypto 依赖的 games-sort.ts（固定 asOfDay 与显式 localeCompare），保护不同推荐项不被错配桥接并消除 O(n²) 查找，GameCoverPlaceholder 改用字素切分并提升对比度。"
+        "修复旧版日报撤回后导语错位、静态手机首页缺少「只看未读」入口以及繁简差异导致的归组漏召回。同步完善发售日历月份排序与配额、价格历史口径、游戏实体防误并及中文结构化数据重写。多处繁简兜底、静态语言切换重绑与无图占位样式也一并加固。"
       ],
       "bodyEn": [
-        "Fixes 3 high-severity issues: 1) Report read/write paths now resolve citations, withdrawals, and fallback leads against raw content before converting display fields to Simplified Chinese, preventing misaligned leads on legacy dailies without leadItemId; 2) Restores the mobile Unread-only toggle on the first day header in static Pages timeline exports and rebuilds the bundle; 3) Normalizes both sides to Simplified Chinese inside grouping similarity helpers (lexicalSimilarity, ruleTextSimilarity, cardSimilarity) and recurring-title checks while preserving raw evidence and thresholds.",
-        "Fixes 14 medium/low-severity issues plus core optimizations: merges Steam and curated releases before applying the 45-day cutoff with unified past-date handling, interleaves bilingual Steam candidates with real post-fetch 45+25 bucketing and bounded top-up fetches, orders upcoming months strictly by YYYY-MM, and refines low-signal title filtering (protecting DLC Quest/试玩具 while catching Traditional variants and Play Test); distinguishes two-point price changes from flat histories, hides uncurrencied legacy price panels, buckets price history by Beijing date without stamping stale rows with pricesFetchedAt, stops known Steam appids from falling back to conflicting title slugs after truncation, pairs Epic freebies by locale-free product keys with regional store links and upcoming copy; switches HTML conversion to cheerio text-node traversal preserving attributes/code/comments/raw URLs, normalizes search terms and projections, optimizes related-news matching with ILIKE ANY; localizes zh JSON-LD URLs and strips inherited ItemList from search pages; restores zh RSS English fallbacks and closes remaining simplification gaps; adds IntersectionObserver sticky PhoneBar titles on static Pages, WeakSet widget binding for language swaps, and singular `1 title`; extracts browser-safe games-sort.ts with explicit asOfDay and localeCompare, guards distinct picks from cross-bridging merges, removes O(n²) lookups, and upgrades GameCoverPlaceholder to grapheme segmentation with higher contrast."
+        "Fixed legacy daily withdrawal leads, the missing mobile Unread-only button on static home, and zh-variant grouping recall. Improved release ordering, price-history tracking, collision guards, and localized structured data. Tightened zh fallbacks, language swaps, and placeholders."
       ]
     },
     {
       "date": "2026-12-28",
       "time": "16:06",
       "kind": "修复",
-      "title": "修复静态站筛选/侧栏/日报版面/JSON-LD、游戏拆页与价格串区、发售日历截断及繁体兜底，并优化排序与移动端",
-      "titleEn": "Fix static hub filtering, sidebar/daily-section/JSON-LD bugs, split hubs, USD bleed, release truncation, and Traditional Chinese fallback",
+      "title": "修复静态筛选、游戏拆页、价格串区、发售截断与繁体漏转",
+      "titleEn": "Fix static filters, split hubs, price region bleed, release cutoff, and zh fallback",
       "body": [
-        "修复 9 项巡检问题：1) 静态站 /games/ 与 /releases/ 接入零请求原地筛选、搜索、分组计数与空态切换；2) 修复中英空格差异及双语后到条目导致的游戏实体拆页（如赛博朋克2077、极限竞速地平线5）；3) 游戏库与详情页按语言严格隔离价格分区（/zh/ 仅显示国区 CNY，/en/ 仅显示美区 USD，不再串区泄漏）；4) Steam 发售日历拆分为独立配额（即将发售 45 + 近期发售 25），避免近期发售被饿死；5) 按当日北京时间统一清理过期即将发售标记；6) 静态侧栏补齐发售日历/游戏库中文映射；7) 静态导出保留 application/ld+json 并在 /zh/ 页替换为中文结构化数据；8) 静态翻译限定仅作用于 <main> 外壳层侧栏并跳过锚点，修复 /zh/daily/「本期版面」被误改写为「游戏日报」；9) 引入 opencc-js 纯字形繁转简（t → cn），在写入侧与发布读取侧双重兜底（保留 originalTitle、原文页正文与证据引文原样）。",
-        "同步完成 6 项体验与性能优化：游戏库解耦入库保底与展示排序（限免/史低/热销/近期即将发售优先，无图无价老旧项沉底）并收紧无价卡片留白；发售日历过滤 Prologue/序章/Demo/Playtest/原声带/美术集/季票等低信号项并按有报道与官方前瞻优先排序；详情页价格轨迹少于 3 点或无波动时折叠为紧凑单行提示；站内相关动态按「标题命中 > 摘要命中 > 其他检索字段命中」排序；新增确定性色调首字母无图占位组件并收紧列表首屏预加载；手机端首页「只看未读」并入首日标题行右侧（避免按钮嵌套），并为 /games 与 /releases 启用移动端标题栏。"
+        "补齐静态游戏库与发售日历的原地筛选、搜索与中文侧栏，并保留中文结构化数据且修复日报版面名。解决游戏实体拆页、中英价格串区、近期发售被截断和过期「即将发售」标签，并新增繁体转简体兜底。同步优化默认排序、低质条目过滤、紧凑价格提示、相关动态权重与移动端排版。"
       ],
       "bodyEn": [
-        "Fixes 9 audited issues: 1) Adds zero-request client-side filtering, search, group counts, and empty states to static /games/ and /releases/; 2) Unifies split game hubs across CJK/ASCII spacing differences and late bilingual entries (e.g. Cyberpunk 2077, Forza Horizon 5); 3) Strictly partitions game-hub pricing, deals, and price history by locale (/zh/ shows CN/CNY only, /en/ shows US/USD only); 4) Gives Steam upcoming (45) and recent (25) releases independent quotas so recent launches are no longer starved; 5) Clears stale coming-soon flags when releaseDate is already past today (Beijing time); 6) Adds Releases/Games translations to the static Chinese sidebar; 7) Preserves application/ld+json in static Pages exports and swaps in localized zh JSON-LD on /zh/ routes; 8) Scopes static sidebar rewriting outside <main> and skips hash links so daily report section indexes stay intact; 9) Adds deterministic opencc-js (t → cn) Traditional-to-Simplified fallback on write and public read paths while leaving originalTitle, /original bodies, and verbatim evidence quotes untouched.",
-        "Ships 6 UX and performance improvements: decouples the 400-game inclusion floor from display ranking (freebies, historical lows, top ranked, and dated upcoming first; unpriced older entries sunk) and tightens card footer spacing; filters low-signal release entries (Prologue, Demo, Playtest, OST, Artbook, DLC/Season Pass) and ranks covered/curated titles higher; collapses flat or sparse (<3 points) price charts into a compact one-line note; weights related site news by title > summary > other search-field match; adds deterministic monogram cover placeholders and tightens eager image loading; moves the mobile home Unread-only toggle into the first day header row (sibling button, no nesting) and enables large mobile headers on /games and /releases."
+        "Added static filtering, search, Chinese sidebars, localized structured data, and fixed daily section labels. Resolved split hubs, CNY/USD price bleed, starved recent releases, stale coming-soon badges, and zh fallbacks. Improved default sorting, price notes, and mobile headers."
       ]
     },
     {
       "date": "2026-12-28",
       "time": "13:06",
-      "kind": "新增",
+      "kind": "更新",
       "title": "上线游戏详情聚合页、发售日历与 SEO/统计后台闭环",
       "titleEn": "Add Game Detail Hub, Release Calendar, and SEO/analytics admin panel",
       "body": [
-        "新增游戏库（/games）、游戏详情聚合页（/games/:slug）与发售日历（/releases），打通 Steam 即将/近期发售、已核实跨平台前瞻、喜加一、史低与价格轨迹、榜单、编辑推荐、站内报道和相关游戏；桌面侧栏与手机“我的”工具栏已接入入口，榜单、精选和喜加一卡片直达对应游戏页（手机底栏保持 5 个入口）。",
-        "新增 Google Search Console 站长验证（GOOGLE_SITE_VERIFICATION）、Cloudflare Web Analytics 免 Cookie 统计脚本注入（CF_WEB_ANALYTICS_TOKEN，严格校验 32 位十六进制，仅公开页生效，动态站与 Pages 中英文静态页共用）及管理后台 SEO 与统计页（/admin/seo），支持查看验证/统计/Sitemap 分区并手动触发 IndexNow 与百度推送。"
+        "上线游戏库、游戏详情聚合页与发售日历，打通限免、史低、价格轨迹、榜单、推荐与站内报道。桌面侧栏与手机「我的」均已接入入口，手机底栏保持五个标签。同步接入站长验证、免 Cookie 访问统计及后台推送概览。"
       ],
       "bodyEn": [
-        "Adds the Game Library (/games), Game Detail Hub (/games/:slug), and Release Calendar (/releases), unifying Steam upcoming/recent releases, verified TBA multi-platform titles, freebies, historical lows and price history, genre rankings, editorial picks, related site coverage, and similar games. Desktop sidebar and mobile Me tools now link to both pages, and ranking/pick/freebie cards open the corresponding game hub while keeping the mobile bottom bar at 5 tabs.",
-        "Adds Google Search Console verification (GOOGLE_SITE_VERIFICATION), cookie-free Cloudflare Web Analytics beacon injection (CF_WEB_ANALYTICS_TOKEN, strictly validated as 32 hex characters, public reader pages only across dynamic SSR and EN/ZH static Pages), and the admin SEO & Analytics overview (/admin/seo) with section-level sitemap counts and manual IndexNow / Baidu Push triggers."
+        "Launched the Game Hub, Game Detail pages, and Release Calendar linking freebies, lows, price history, rankings, picks, and coverage. Added desktop sidebar and mobile Me links while keeping five bottom tabs. Added search verification, cookie-free analytics, and an admin SEO overview."
       ]
     },
     {
@@ -123,40 +112,36 @@
       "title": "修复事件补处理阻塞，增强静态站发布稳定性",
       "titleEn": "Unblock editorial catch-up and improve snapshot publishing reliability",
       "body": [
-        "模型明确拒绝某条内容时保留独立事件或模板，继续处理后续归组、综述和报告。仅有标题的稿件等材料补齐后再进入分析，不再计入可处理积压。",
-        "详情页、外置媒体及 Git 传输遇到短暂故障时可重试一次。新增实际归组与双语综述的只读抽查工具。"
+        "单条内容触发审核拒绝时保留独立事件或模板，不阻塞后续归组、综述和报告生成。仅有标题的稿件会等材料补齐后再进入分析。静态站导出与发布在遇到短暂网络故障时支持重试一次。"
       ],
       "bodyEn": [
-        "Content moderation refusals leave standalone events or template text in place and allow other pending work to proceed. Title-only articles wait for supporting material before joining the analysis backlog.",
-        "Snapshot detail pages, media transfers and Git operations can retry once after transient failures. A read-only review tool samples grouping decisions and bilingual digests."
+        "Moderation refusals now leave standalone events or templates in place so other pending work continues. Title-only articles wait for supporting material before analysis. Static export and publish steps retry once after transient network errors."
       ]
     },
     {
       "date": "2026-12-28",
       "time": "00:14",
       "kind": "优化",
-      "title": "非游戏强拦截、422/抓取超时加固、百度中文页推送、替换 8 个免费信号源与 Harness 评分校准",
-      "titleEn": "Non-game prefilter hardening, 422/fetch timeout retry fixes, Baidu /zh/ push, 8 free signal feeds, and Harness scoring calibration",
+      "title": "加强非游戏拦截，替换失效信号源并优化抓取重试与评分校准",
+      "titleEn": "Stronger non-game filtering, new free signal feeds, retries, and scoring calibration",
       "body": [
-        "1) 规则预筛新增繁/英文标题级非游戏拦截（动漫番剧、演唱会、特展/原画展、真人电影等），正文含品牌名亦直接拦截，同时保留带发售/更新/DLC/联动等游戏动作词的合法资讯；2) 加固 MiniMax/LLM HTTP 422 内容审核拒绝识别（补齐 1027 / content_filter / 数字码兜底）；3) 出网连接超时收紧至 8s 且 listing-fetch 首轮按比例预留重试预算，降低米哈游官方 API 偶发慢 IP 导致的超时失败；4) 百度推送支持 BAIDU_PUSH_LOCALE_PREFIX 与 BAIDU_PUSH_TRAILING_SLASH（适配 GitHub Pages 中文 200 规范页与尾斜杠，跳过未导出的分页/原文/扩展名文件），并清理遗留的 /leaderboard/ 优先级；5) 移除被 Reddit IP 限流的 6 个订阅源，替换为 8 个实测可用免费 hot_signal 信号源（Wario64 / SteamDB / Jason Schreier / Geoff Keighley / Shinobi602 的 Bluesky RSS 及 Lemmy c/gaming、HN GameDev、Lobste.rs Games），并支持 RSS 2.0 无 <title> 条目按 <description> 兜底标题；6) 评测脚本 eval-selection-core.ts 补齐最多 2 轮 JSON 修复重试并校准 harness-editor.md 评分锚点（保持 selection.ts 门槛不变）：141 条开发集从基线 F1 0.814 / cov 0.970 提升至 F1 0.941 / acc 0.947 / cov 1.000（sb-20261227-b56bff），39 条盲测集达到 F1 0.971 / acc 0.974 / cov 1.000（sb-20261227-c9f495）。"
+        "加强繁英文非游戏标题拦截（如番剧、演唱会和展览），同时保留游戏发售、更新与联动资讯。优化内容审核拒绝识别与官方接口超时重试，并适配百度中文页推送规则。替换受限的社区订阅为八个免费游戏信号源，同步校准编辑评分标准。"
       ],
       "bodyEn": [
-        "1) Adds strong title-level Traditional Chinese/English non-game prefiltering (anime series, concerts, exhibitions, live-action movies) even when brand names appear in body text, while keeping legitimate game releases/updates/DLC/collabs; 2) Hardens HTTP 422 content-moderation refusal detection (covering 1027, content_filter, and numeric codes); 3) Caps outbound connectTimeout at 8s and reserves attempt-1 retry budget in listing-fetch to smooth transient slow-IP timeouts on Mihoyo APIs; 4) Adds BAIDU_PUSH_LOCALE_PREFIX and BAIDU_PUSH_TRAILING_SLASH for GitHub Pages /zh/ trailing-slash canonical URLs (skipping non-localized routes and files with extensions) and removes legacy /leaderboard/ ranking; 5) Replaces the 6 IP-blocked Reddit feeds with 8 live-verified free hot_signal feeds (5 Bluesky gaming accounts plus Lemmy c/gaming, HN GameDev, and Lobste.rs Games) and adds RSS 2.0 description-based title fallback for titleless items; 6) Adds 2-turn JSON repair retries to eval-selection-core.ts and calibrates harness-editor.md scoring anchors (keeping selection.ts thresholds unchanged): 141-case dev jumped from F1 0.814 / cov 0.970 to F1 0.941 / acc 0.947 / cov 1.000 (sb-20261227-b56bff), and 39-case holdout reached F1 0.971 / acc 0.974 / cov 1.000 (sb-20261227-c9f495)."
+        "Added stricter title-level filtering for anime, concerts, and exhibitions while keeping game updates and collaborations. Improved moderation-refusal handling, fetch retry budgets, and Chinese-URL Baidu push support. Replaced six blocked feeds with eight free gaming signal feeds and calibrated scoring."
       ]
     },
     {
       "date": "2026-12-27",
       "time": "21:31",
       "kind": "优化",
-      "title": "2027 节假日表、告警修复、简体中文统一、下线 hybrid、Harness 金标评测与分发/外置媒体/信号源扩展",
-      "titleEn": "2027 holiday calendar, alert fixes, Simplified Chinese prompts, hybrid removal, harness eval, and growth/media/source upgrades",
+      "title": "补齐 2027 节假日表、统一简体输出、下线旧合并模式并支持外置媒体",
+      "titleEn": "2027 holiday calendar, Simplified Chinese output, legacy mode removal, and external media",
       "body": [
-        "完成 8 项稳定性、内容质量与分发增长优化（异地自动备份按需跳过），并与线上 IndexNow / 百度站长验证（含自闭合 meta 格式修复）合并对齐；无数据库迁移、无新增 npm 依赖。",
-        "1) 补齐 2027 年中国法定节假日/调休离线表（国办发明电〔2026〕10号，29 天放假 / 5 天补班），避免 2027-01-01 月报及全年周末误入保守避峰；2) content.harness 的 job_runs.detail 补齐 peakWindow 与 H2 待补/补写前后计数，峰窗跳过、H2 补写及周月报模板出刊/空闲窗修订均输出结构化 JSON 日志；3) waitingSelectedNews 与 alerts.ts（content.process / analysis.harnessFailed）尊重 FREEZE_ARTICLES_BEFORE 过滤冻结前旧文，已停用且最后拒绝超过 7 天的旧模型 refused 告警静默过期关闭不发虚假恢复；4) 4 份 Harness 提示词统一要求中国大陆简体中文（保留专名与逐字原文引文），runner.ts 为控制/跳过/失败修复轮次补齐 completeReceipt 闭环，未配 JINA_API_KEY 时 body_fallback 平稳返回 null，listing-fetch.ts 保留脱敏后的 error.cause；5) 新增可配置 HARNESS_GROUP_RECALL_MIN（默认由 0.15 上调至 0.30）与召回诊断日志；6) 下线未启用的 hybrid 引擎（移除 merged-analysis.md、MERGED_MODEL、usesHybridPipeline 与 tests/hybrid-*.test.ts），默认引擎切为 harness（保留 rules 与 model 回退）；7) scripts/eval-selection.ts 新增 --engine harness [--rescore-band <n>] 支持五维代码算分与临界带复评并导入 SelectBench（用途 eval_harness_selection 隔离于生产统计）；8) GitHub Pages 导出保留 IndexNow 校验文件与百度验证精确自闭合 meta 格式，支持 BAIDU_SITE_VERIFICATION / BING_SITE_VERIFICATION 环境变量合并注入、零依赖 S3 兼容外置媒体增量同步（scripts/pages-media-sync.ts + --external-media-dir，同步成功后剥离 media/），验证并补测 Harness 下 T1/T1_5 飞书精选推群链路，新增 6 个 Reddit 免费 hot_signal RSS（按发帖人计独立参与方及英文词面匹配）与 4 个 T1_5 官方生态 RSS（Unreal、Unity、Godot、Khronos）。"
+        "补齐 2027 年节假日与调休表，避免周报、月报与周末处理误入避峰等待，并优化告警降噪与任务日志。统一编辑流程的简体中文输出并下线未启用的旧合并模式，补充金标评测流程。静态站支持站长验证合并注入与外置对象存储图片同步，并扩展官方生态订阅源。"
       ],
       "bodyEn": [
-        "Delivers 8 stability, quality, and growth improvements (off-host backup intentionally skipped) and merges cleanly with live IndexNow and Baidu verification changes (preserving exact self-closing meta formatting). Zero DB migrations and zero new npm dependencies.",
-        "1) Adds 2027 China statutory holiday & makeup-workday calendar (State Council notice 国办发明电〔2026〕10号, 29 holidays / 5 makeup workdays) so the 2027-01-01 monthly edition and weekends run normally; 2) Adds peakWindow and H2 before/after queue counts to content.harness job_runs.detail plus structured JSON logs for peak skips, H2 catch-ups, template period publishing, and off-peak backfills; 3) Filters pre-FREEZE_ARTICLES_BEFORE rows from waitingSelectedNews, content.process, and analysis.harnessFailed, and silently expires unused refused-model alerts after 7 days without false recovery notices; 4) Requires Mainland Simplified Chinese across all 4 Harness prompts (keeping proper nouns and verbatim quotes), closes Harness control/skip/exhausted-repair receipts via completeReceipt, skips Jina body_fallback gracefully when JINA_API_KEY is unset, and preserves sanitized error.cause details on source fetch failures; 5) Makes HARNESS_GROUP_RECALL_MIN configurable (default raised conservatively from 0.15 to 0.30) with structured recall diagnostics; 6) Removes the unused hybrid engine (merged-analysis.md, MERGED_MODEL, usesHybridPipeline, tests/hybrid-*.test.ts) and flips default GAMESNEWS_PIPELINE_ENGINE to harness (keeping rules and model as explicit fallbacks); 7) Adds --engine harness [--rescore-band <n>] to scripts/eval-selection.ts using 5D scoring, borderline rescoring, SelectBench import, and isolated eval_harness_selection receipts; 8) Preserves IndexNow <key>.txt export and Baidu self-closing verification meta formatting for Pages, supports merging BAIDU_SITE_VERIFICATION / BING_SITE_VERIFICATION env vars, adds zero-dep S3-compatible external media sync (scripts/pages-media-sync.ts + --external-media-dir stripping media/ when configured), verifies Harness Feishu selected-content push (T1/T1_5), and adds 6 free Reddit hot_signal RSS feeds with per-author heat deduplication and Harness bilingual lexical matching plus 4 T1_5 ecosystem RSS feeds (Unreal, Unity, Godot, Khronos)."
+        "Added the 2027 holiday calendar to keep weekend and monthly publishing on schedule alongside quieter alerts and clearer logs. Standardized Simplified Chinese output, retired the unused hybrid mode, and added benchmark evaluation. Added external media sync, merged verification tags, and ecosystem feeds."
       ]
     },
     {
@@ -166,10 +151,10 @@
       "title": "首页输出百度站长平台验证标签",
       "titleEn": "Baidu webmaster verification meta on the home page",
       "body": [
-        "首页 head 增加百度搜索资源平台（ziyuan.baidu.com）的 HTML 标签验证代码，用于确认 gamesnews.top 的所有权；静态快照按平台给出的自闭合格式原样输出验证 meta，验证后在平台提交新页面收录。"
+        "首页头部新增百度搜索资源平台验证标签，用于确认站点所有权。静态快照原样保留平台要求的标签格式，便于后续提交收录。"
       ],
       "bodyEn": [
-        "The home page head now includes the Baidu Search Resource Platform (ziyuan.baidu.com) HTML verification tag used to confirm ownership of gamesnews.top; the static snapshot emits the verification meta in the exact self-closing form the platform provides, before new pages are submitted for indexing."
+        "Added the Baidu Search Resource Platform verification tag to the home page head to confirm site ownership. Static snapshots preserve the exact required tag format for indexing submission."
       ]
     },
     {
@@ -179,98 +164,88 @@
       "title": "搜索引擎收录优化：IndexNow 密钥文件",
       "titleEn": "Search indexing: IndexNow key file at the site root",
       "body": [
-        "站点根目录新增 IndexNow 密钥文件，Bing 等搜索引擎在抓取新页面时可直接确认网站所有权。静态快照与动态站保持同一份密钥，首页验证标签的输出方式不变。"
+        "站点根目录新增 IndexNow 密钥文件，便于 Bing 等搜索引擎抓取新页面时确认所有权。动态站与静态快照共享同一份密钥。"
       ],
       "bodyEn": [
-        "The site root now serves the IndexNow key file so search engines such as Bing can confirm ownership when new pages are crawled. The static snapshot and dynamic site share the same key; how the home page emits verification tags is unchanged."
+        "Added the IndexNow key file at the site root so search engines such as Bing can verify ownership on crawl. Both dynamic and static editions serve the same key."
       ]
     },
     {
       "date": "2026-12-25",
       "time": "22:55",
       "kind": "优化",
-      "title": "H2 三模块 Harness 化重做与日预算扩容（350 万 raw / 5 元）",
-      "titleEn": "H2 three-module Harness redesign and daily budget expansion (3.5M raw / 5 CNY)",
+      "title": "事件归组、综述与周月报接入新版编辑流程并扩容日预算",
+      "titleEn": "Move grouping, digests, and period reports to the new pipeline with higher daily budget",
       "body": [
-        "完成 H2 三模块（事件归组 / 多报道综述 / 周月报总述）Harness 化重做与日预算扩容（item:137），无数据库迁移、无新增 npm 依赖，旧 rules/model/hybrid 引擎与旧提示词不变。",
-        "1) 新增共享 H2 工具会话底座 editorial/harness/h2.ts，复用 2026 节假日/工作日峰窗守卫、严格单路 chatTurn（熔断不切备用模型）、关思考 + 固定前缀缓存、settings['harness.schedule.budget'] 事务原子共享自然日预算与缺 usage fail-closed 止损；2) 事件归组（harness_group）：规则优先短路 0 调用（人工/历史/综合稿/信号/同 URL/高置信卡片或词面匹配），仅未命中且 ±7 天内有 Top-6 候选时调用工具语义消歧，峰窗/预算/熔断安全降级独立成事并待空闲窗自动补归组；3) 事件综述（harness_digest）：单报道事件 100% 确定性模板 0 调用，仅多报道（≥2 篇）走工具会话产出双语 digest/latest 并经视觉宽度、Tier-1 数字、品牌身份与防外文灌中文校验，失败或峰窗安全回退模板；4) 周/月报总述（harness_report）：工作日峰窗（含周一 10:00 周报与每月 1 日 10:30 月报）绝不调模型，先模板出刊并记待补标记，于空闲窗自动补写双语总述与栏目引言并保留修订；5) 默认日预算扩容至 HARNESS_BUDGET_RAW=3500000、HARNESS_BUDGET_CNY=5、HARNESS_BATCH_LIMIT=30；providers/llm.ts 维持拒绝 chatJson 并放行 HARNESS_TURN_PURPOSES 白名单（全部在 recover.ts 跨模式排除自动放行）；顺手将 alerts.ts 中的 cron.content.harness 文案对齐为 content.harness。"
+        "事件归组、多报道综述和周月报总述接入新版工具流程，单篇报道与简单匹配保持零调用规则处理。工作日高峰时段先用模板按时出刊，空闲时段再自动补写双语总述并保留修订。同步提高每日处理预算并对齐相关告警名称。"
       ],
       "bodyEn": [
-        "Completes the H2 three-module Harness redesign (event grouping, multi-report story digests, weekly/monthly report overviews) and daily budget expansion (item:137). Zero DB migrations and zero new npm dependencies; legacy rules/model/hybrid engines and prompts are unchanged.",
-        "1) Adds shared H2 session helper editorial/harness/h2.ts reusing the 2026 holiday/workday peak gate, strictly single-path chatTurn with circuit breaker (no fallback model), thinking-disabled fixed-prefix caching, transaction-serialized shared Beijing daily budget ledger, and fail-closed missing-usage stop-loss; 2) Event grouping (harness_group): deterministic short-circuits make 0 calls (manual, historical, composite, signals, same URL, high-confidence card/lexical matches), invoking tool disambiguation only on ambiguous reports with ±7-day Top-6 candidates, degrading safely to standalone stories during peak/budget/circuit gates with off-peak pending regroup; 3) Story digests (harness_digest): single-report stories remain 100% deterministic templates (0 calls), while multi-report stories (≥2) run bilingual synthesis with visual-width, Tier-1 number, brand identity, and anti-English-stuffing validation, falling back cleanly to templates; 4) Weekly/monthly overviews (harness_report): workday peak issues (including Monday 10:00 weekly and 1st 10:30 monthly) never call the model, publish immediately with template overview, and backfill bilingual overviews with audit revisions off-peak; 5) Expands defaults to HARNESS_BUDGET_RAW=3500000, HARNESS_BUDGET_CNY=5, and HARNESS_BATCH_LIMIT=30; keeps chatJson blocked under harness while allowing HARNESS_TURN_PURPOSES in chatTurn (all excluded from auto-release in recover.ts); aligns alerts.ts copy from cron.content.harness to content.harness."
+        "Moved event grouping, multi-report digests, and period report overviews onto the new tool workflow while keeping simple matches rule-based. Peak-hour issues publish immediately from templates and backfill bilingual overviews off-peak. Increased the daily processing budget and aligned alert labels."
       ]
     },
     {
       "date": "2026-12-25",
       "time": "19:10",
       "kind": "优化",
-      "title": "Harness Worker 内置空闲批循环、原子提交、告警重构与 H2 双保险（PR B，默认关闭）",
-      "titleEn": "Harness worker off-peak batch loop, atomic commit, alert refactor, and H2 double-lock (PR B, default off)",
+      "title": "新版编辑流程接入后台空闲批处理与原子提交（默认关闭）",
+      "titleEn": "Integrate off-peak batch worker loop and atomic commits (default off)",
       "body": [
-        "完成 GAMESNEWS Harness 生产接入（PR B，item:134）5 项实施；GAMESNEWS_PIPELINE_ENGINE 默认 rules、HARNESS_BATCH_MODE 默认 off，旧 rules/model/hybrid 引擎与旧提示词不变，无数据库迁移、无新增 npm 依赖。",
-        "1) 仅在 worker 服务的 docker-compose.yml env 白名单（与 .env.example）新增并严格校验 HARNESS_BATCH_MODE（off|idle|twice）、HARNESS_BATCH_LIMIT（20）、HARNESS_BUDGET_RAW（250000）、HARNESS_BUDGET_CNY（1.5）、HARNESS_RESCORE_BAND（4，严格支持 0 禁用）；新增 editorial/harness/schedule.ts 与 schedules.ts 按条件注册 cron.content.harness（idle 每 5 分钟 + 北京自然日共享预算，twice 早晚 06:15/19:15 唯一槽占用且重启不补发；retryLimit 0、超时 1800s、SIGTERM 优雅停机、锁冲突 locked 跳过不算故障、持久 stop-loss 防重试与脱敏 job_runs 摘要）；2) jobs/content.ts 在 harness 下对编辑分析稿不再入队 content.analyze（sweep 不被阻塞，残余安全排空不回写终态），直调 analyzeArticle 仍抛 HarnessPipelineGuardError，admin/content.ts 同 revision 已有分析的重评明确返回 409 Conflict；3) harness/commit.ts 通过 republishTx 与 enqueue(..., tx) 在同事务内原子完成发布投影、events.group 入队与清排队戳，stale 提交不计入 counts.processed/firstPassAccepted；4) operations/alerts.ts 将 analysis.harnessFailed 收敛至真实 failed 的 harness: 稿件，高峰窗与 twice 正常等待不误报 content.process，并新增 harness.configInvalid、harness.stopLoss、harness.missingUsage、harness.unknownYearCalendar、harness.twiceMissedSlot、harness.zeroProgress 告警；5) providers/llm.ts 加双保险拒绝 harness 下的 chatJson 与非 harness_turn 调用，并补全 H2 全下游（归组/卡片/consolidate/信号/单多综述/日报周月报/公开读取）零意外调用回归测试。未发起真实外部模型调用，未部署、未跑 A/B。"
+        "新版编辑分析流程接入后台定时批处理，支持空闲调度、预算控制与锁冲突安全跳过（默认关闭）。提交时在同一事务内完成发布、入队归组与状态清理，避免产生半成品。同时细分止损、用量异常与零进展告警，并补充下游零意外调用回归。"
       ],
       "bodyEn": [
-        "Completes the 5-item GAMESNEWS Harness worker production integration (PR B, item:134). GAMESNEWS_PIPELINE_ENGINE defaults to rules and HARNESS_BATCH_MODE defaults to off; legacy rules/model/hybrid engines and prompts are unchanged, with zero DB migrations and zero new npm dependencies.",
-        "1) Adds worker-only env whitelist in docker-compose.yml and .env.example with strict validation for HARNESS_BATCH_MODE (off|idle|twice), HARNESS_BATCH_LIMIT (20), HARNESS_BUDGET_RAW (250000), HARNESS_BUDGET_CNY (1.5), and HARNESS_RESCORE_BAND (4; 0 disables rescore without being swallowed); adds editorial/harness/schedule.ts and conditional cron.content.harness registration in schedules.ts (idle */5 with Beijing daily shared budget ledger; twice 06:15/19:15 unique slots with no backfill on restart; retryLimit 0, 1800s expiry, SIGTERM graceful stop, lock conflict ok as locked, persistent stop-loss flag, and sanitized job_runs summary); 2) Routes editorial articles around content.analyze in jobs/content.ts under harness (keeping sweep unblocked and safely draining legacy residue without mutating terminal rows), preserves HarnessPipelineGuardError on direct analyzeArticle calls, and returns 409 Conflict from admin/content.ts rerun when an analysis already exists for the current revision; 3) Moves republishTx, enqueue(events.group, tx), and queue-stamp clearing into the commit transaction in harness/commit.ts, excluding stale commits from counts.processed and firstPassAccepted; 4) Narrows analysis.harnessFailed to real failed harness: rows, suppresses false content.process alarms during peak/twice waits, and adds harness.configInvalid, harness.stopLoss, harness.missingUsage, harness.unknownYearCalendar, harness.twiceMissedSlot, and harness.zeroProgress alerts; 5) Adds a defensive double-lock in providers/llm.ts blocking chatJson and non-harness_turn calls under harness plus full downstream H2 regression tests verifying zero unintended HTTP calls and receipt_attempts. Zero real external model calls, no deploy, and no A/B run."
+        "Integrated the new analysis workflow into scheduled off-peak worker batches with budget controls and lock-safe skips (off by default). Commits now publish, queue grouping, and clear pending flags atomically. Added granular stop-loss and stall alerts plus downstream zero-call regressions."
       ]
     },
     {
       "date": "2026-12-25",
       "time": "18:12",
       "kind": "优化",
-      "title": "Harness 生产安全底座（PR A：节假日峰窗、全流程锁、单路熔断、止损、缺 usage 兜底与翻页校验）",
-      "titleEn": "Harness production safety base (PR A: holiday calendar, full-run lock, single-path circuit, stop-loss, fail-closed usage, keyset pagination)",
+      "title": "加固新版编辑流程安全底座：节假日避峰、全局锁与止损保护",
+      "titleEn": "Harden pipeline safety: holiday gate, locking, circuit breaker, and stop-loss",
       "body": [
-        "完成 GAMESNEWS Harness 生产安全底座（PR A）7 项加固；GAMESNEWS_PIPELINE_ENGINE=harness 仍保持默认关闭，旧 rules/model/hybrid 引擎与旧提示词不变（仅 operations/recover.ts 跨模式排除 harness_turn），无数据库迁移、无新增 npm 依赖、无新增环境变量，不包含 PR B 的 worker 批循环与 compose 新配置。",
-        "1) 新增离线中国法定节假日/调休表 calendar.ts（2026 年数据依据国务院办公厅国办发明电〔2025〕7号，2025-11-04；加载校验坏表拒启；未知年份保守全天避峰告警），并在每一次真实网络请求发送前（含重试、修复、临界带复评、finish）重查峰窗与 30 秒安全余量；2) 会话级 advisory lock 提前至读 checkpoint 与选候选前并延后至终报和 checkpoint 落盘后释放，关键路径校验持锁状态（丢锁终止，锁冲突退出码 2 且不污染 checkpoint）；3) chatTurn 接入既有 providers/circuit.ts 熔断器并严格保持单路无备用回退（缓存命中与本地拒绝不清熔断）；4) callWithStopLoss 对熔断、off、budget、busy、unknown、401/403 鉴权、额度耗尽、不可用输出立即止损，仅瞬断同键退避重试一次并重过门禁，operations/recover.ts 30 分钟自动放行查询跨模式排除 harness_turn；5) 真实计费调用缺失或非法 usage（缺失/负值/非整数/cached>prompt）按输入 UTF-8 上界 + 实际 max_tokens 与最坏无缓存高峰费率计费并保守停批（missing_usage），receiptIds 在 runner/commit/checkpoint/报告统一保序正安全整数去重；6) 候选筛选补齐 processing_retry_at 并改 (discovered_at, id) 键集翻页，harness runner 不再同步直连 extractArticleBody（记 filtered: waits_for_page），--article 严格拒绝空串/空项/重复 ID/>500 条并支持 id@revision 与运行中版本核对；7) scripts/harness-editor.ts 退出码规范为 0（正常/预期停止）、1（异常止损）、2（参数/锁冲突/开关未开）。本轮未发起真实外部模型调用，未运行真实 A/B。"
+        "新增离线节假日与调休避峰校验，在每次模型请求前重查时间窗与安全余量。加固全流程运行锁、单路熔断、瞬断单次重试与用量缺失止损保护，防止重复计费或异常放行。同步规范候选分页与退出状态码，该模式默认仍关闭。"
       ],
       "bodyEn": [
-        "Completes the 7-item GAMESNEWS Harness production safety base (PR A). GAMESNEWS_PIPELINE_ENGINE=harness remains default off; legacy rules/model/hybrid engines and prompts are unchanged (except operations/recover.ts excluding harness_turn across all modes). No database migrations, no new npm dependencies, no new env vars, and no PR B worker batch loop or compose config.",
-        "1) Adds offline China statutory holiday & makeup-workday calendar (calendar.ts; 2026 verified against State Council notice 国办发明电〔2025〕7号 issued 2025-11-04; strict load-time validation; conservative peak blocking + warnings for unknown years) and re-checks the peak gate plus 30s safety margin before every outbound request (including retries, repairs, borderline rescore, and finish); 2) Extends the session advisory lock from before checkpoint/candidate reads until after final report and checkpoint writes, asserting lock ownership at critical points (exit 2 on lock conflict without touching checkpoint); 3) Integrates existing providers/circuit.ts into chatTurn strictly single-path with no fallback model (cached reuse and local rejections never clear the circuit); 4) Makes callWithStopLoss stop immediately on circuit_open, off, budget, busy, unknown, 401/403 auth, quota exhaustion, and unusable output, retrying only transient outages once after backoff with full gate re-checks, while operations/recover.ts excludes harness_turn from automatic unknown-receipt release across all modes; 5) Replaces zero-cost missing/invalid usage on charged turns (missing/negative/non-integer/cached>prompt) with conservative UTF-8 upper-bound + max_tokens billing at worst-case uncached peak rates and stops the batch (missing_usage), and deduplicates receiptIds preserving order across runner/commit/checkpoint/report; 6) Adds processing_retry_at filtering and (discovered_at, id) keyset pagination to candidate scanning, removes synchronous extractArticleBody calls from the runner (skipping as filtered: waits_for_page), strictly validates --article (no empty/duplicates/>500) with id@revision and mid-run revision checks; 7) Standardizes scripts/harness-editor.ts exit codes (0 normal/expected stop, 1 abnormal stop-loss, 2 invalid args/lock conflict/engine or flag off). Zero real external model calls and no A/B run."
+        "Added offline holiday-aware peak gating checked before every outbound model call. Hardened run locking, single-path circuit breaking, transient retries, and fail-closed usage stop-loss protections. Standardized candidate pagination and exit codes while keeping the mode off by default."
       ]
     },
     {
       "date": "2026-12-25",
       "time": "12:36",
       "kind": "优化",
-      "title": "Harness v2 轻量收口（±4 临界带、边界微调、引号安全修复与前缀缓存口径）",
-      "titleEn": "Harness v2 lightweight polish (±4 borderline band, boundary refinements, quote repair, prefix cache metric)",
+      "title": "优化新版分析流程：收窄临界带、细化类目边界与缓存指标",
+      "titleEn": "Refine analysis workflow: narrower rescore band, category cues, and cache metrics",
       "body": [
-        "基于 Harness v2 A/B 诊断完成 4 项最小收口，GAMESNEWS_PIPELINE_ENGINE=harness 仍保持默认关闭，旧 rules/model/hybrid 引擎与旧提示词不变，无数据库迁移、无依赖变更。",
-        "1) 临界带复评半宽从 ±6 收窄为 ±4（默认），并在 scripts/harness-editor.ts 与 runner 选项中新增 --rescore-band <n>（非负整数，0 禁用，非法值退出 2）；2) 在 harness-editor.md 明确订阅库上下架（Game Pass/PS Plus/Netflix Games）归 订阅阵容（deals）、公司高管表态/裁员/营收/舆论风波归 行业动态（industry）且均不归 服务变更，并为 occurredAt 补充克制约束（仅随文发布/生效或有相对时间线索时才推算，纯评测/专访回顾/无发生日线索盘点仍填 null）；3) 工具参数 JSON 报语法错时增加确定性本地安全修复（仅转义字符串值内未转义双引号，拒绝截断/畸形/换行），修复后仍 100% 走完整校验门禁并记录 jsonRepairedArguments 与 warn 日志，失败则回退原精简重试与两次止损；4) 将缓存指标拆分为 fixedPrefixTokens（turn ≥ 2 首个有效 cachedTokens > 0）与 fixedPrefixCacheHitRate（min(cachedTokens, fixedPrefixTokens)/fixedPrefixTokens 均值），并保留 cacheHitRate 与同义 overallCacheHitRate 反映全 prompt 占比。本轮未跑真实模型 A/B。"
+        "将临界分数复评范围从正负 6 收窄到正负 4，减少不必要的二次调用。明确订阅阵容与行业动态的分类边界，并收紧事件发生时间推算约束。增加工具参数引号安全修复，拆分固定前缀缓存命中率指标以便评估。"
       ],
       "bodyEn": [
-        "Completes 4 minimal polish improvements for Harness v2 based on A/B diagnostics. GAMESNEWS_PIPELINE_ENGINE=harness remains default off; legacy rules/model/hybrid engines and prompts are unchanged, with no DB migrations or dependency changes.",
-        "1) Narrows the default borderline rescore half-width from ±6 to ±4 and adds --rescore-band <n> to scripts/harness-editor.ts and runner options (non-negative integer, 0 disables rescore, invalid values exit 2); 2) Clarifies in harness-editor.md that subscription catalog changes (Game Pass/PS Plus/Netflix Games) belong to 订阅阵容 (deals) and executive remarks/layoffs/revenue/controversies belong to 行业动态 (industry) rather than 服务变更, while tightening occurredAt restraint (only infer when published/effective with the article or backed by relative time cues; pure reviews/retrospective interviews/undated roundups stay null); 3) Adds deterministic local safe repair for unescaped double quotes inside JSON string values on tool-argument syntax errors (rejecting truncated/malformed/control-char JSON), still enforcing 100% of existing validation gates, logging a structured warning and counting jsonRepairedArguments, and falling back to the concise retry hint and two-strike stop-loss on failure; 4) Splits cache reporting into fixedPrefixTokens (first valid cachedTokens > 0 in charged turns >= 2) and fixedPrefixCacheHitRate (mean of min(cachedTokens, fixedPrefixTokens) / fixedPrefixTokens), while keeping cacheHitRate and overallCacheHitRate for full-prompt share. No real-model A/B was run in this polish."
+        "Narrowed the borderline rescore band from ±6 to ±4 to cut redundant second checks. Clarified subscription and industry category boundaries and tightened event-date inference rules. Added safe quote repair for malformed tool arguments and split out fixed-prefix cache metrics."
       ]
     },
     {
       "date": "2026-12-25",
       "time": "09:10",
       "kind": "优化",
-      "title": "重构编辑 Agent Harness 分析阶段 v2（默认关闭，未跑真实 A/B）",
-      "titleEn": "Refactor analysis-stage editor Agent harness v2 (opt-in, A/B pending)",
+      "title": "重构新版编辑分析流程：派生标签、五维算分与视觉宽度校验",
+      "titleEn": "Refactor analysis workflow: derived tags, five-dimension scoring, and width checks",
       "body": [
-        "基于上一轮 A/B 诊断完成编辑 Agent Harness 分析阶段 6 项架构重构，GAMESNEWS_PIPELINE_ENGINE=harness 仍保持默认关闭，旧 rules/model/hybrid 引擎、旧提示词与数据库结构不变，无新增迁移。",
-        "1) 标签与分类单一真源派生：从 submit_analysis 移除 tags 与 category，代码从 subtype 唯一派生 category 并由 resolveTaxonomy() 确定性派生 tags（含 valve→Steam，上限 5、去重稳定排序），提示词补回 4 组易混类目边界；2) 五维代码算分与临界带轻量双评：参数按先事实→后分类→再五维→再文案重排形成零思考推理链，代码按 itemType 权重计算总分并保存五维审计数据，仅 |score-threshold|≤6 临界带复用缓存前缀调用轻量 submit_rescore（max_tokens=512，实际输出 <100 tokens，不重写文案）取 floor 均值并记录双分与回执；3) 数字防编造分级门禁：源端剥离 ISO 时间戳毫秒并宽解析完整中英文数词、缩写（6m/2k/1.5b）与时间换算，输出端停止误杀孤立英文词（First/Second/May/March/Jun 等），小量纲中文数词仅记 Tier-2 软告警不阻断；4) CJK 视觉宽度门禁：summaryZh 软 190/硬 250（兜底 320）、fact.title 软 30/硬 42（兜底 60），超硬限精确反馈超出宽度，2 次自修后微超走句界安全裁剪兜底；5) fact.occurredAt 支持三层合理推算并复用共享北京时间函数校验；6) 运行报告补充固定前缀缓存命中率、首轮通过率、临界带二评次数与单篇 raw tokens，畸形工具 JSON 按工具连续计数并给出精简转义提示重试。本轮未跑 v2 真实 30 篇 A/B。"
+        "分类和标签改为由细分类型与词表确定性派生，消除重复标注与漂移。改为五维分项代码加权算分，仅对临界分条目发起轻量复评。同时升级数字防编造校验、中文视觉宽度裁剪和运行质量统计，默认仍保持关闭。"
       ],
       "bodyEn": [
-        "Refactors the opt-in analysis-stage editor Agent harness (v2) with 6 architectural improvements based on round-1 A/B diagnostics. GAMESNEWS_PIPELINE_ENGINE=harness remains default off; legacy rules/model/hybrid engines, legacy prompts and database schema are unchanged (no migrations).",
-        "1) Single-source category/tag derivation: removes tags and category from submit_analysis, derives category uniquely from subtype and tags deterministically via resolveTaxonomy() (including valve->Steam, deduplicated, stable order, max 5), and adds 4 confusable category boundaries to the prompt; 2) Five-dimension code scoring & borderline rescore: reorders submit_analysis fields into a fact-first zero-thinking chain, computes 0-100 score deterministically from itemType weights, stores 5D audit data, and runs a lightweight cached-prefix submit_rescore (max_tokens=512, actual output <100 tokens, no copy rewrite) only when |score-threshold|<=6 (floored mean, both scores and receipt recorded, graceful single-score fallback); 3) Tiered number verification: strips ISO timestamp milliseconds on source side, widens Chinese/English numerals, shorthands (6m/2k/1.5b) and time conversions, stops hard-blocking isolated English words (First/Second/May/March/Jun), and logs unmatched small unitized Chinese numerals as Tier-2 soft warnings; 4) CJK visual-width gating: summaryZh soft 190 / hard 250 (fallback 320) and fact.title soft 30 / hard 42 (fallback 60) with exact excess feedback and sentence-boundary safe truncation after 2 repairs; 5) Three-tier fact.occurredAt plausibility validation reusing shared Beijing time helpers; 6) Adds fixed-prefix cache hit rate, first-pass rate, borderline rescore count, and per-article raw tokens to run reports plus concise malformed-JSON retry hints. No real 30-article v2 A/B has been run yet."
+        "Derived categories and tags deterministically from subtypes and the taxonomy to prevent drift. Switched to code-computed five-dimension scoring with lightweight borderline rescoring. Upgraded number verification, visual-width truncation, and quality metrics while keeping the mode opt-in."
       ]
     },
     {
       "date": "2026-12-25",
       "time": "00:22",
       "kind": "优化",
-      "title": "新增编辑 Agent Harness 分析阶段（默认关闭，仅分析）",
-      "titleEn": "Add analysis-stage editor Agent harness (opt-in, analysis only)",
+      "title": "新增可选的新版编辑分析流程（默认关闭）",
+      "titleEn": "Add opt-in new editorial analysis workflow (default off)",
       "body": [
-        "新增默认关闭的 GAMESNEWS_PIPELINE_ENGINE=harness 编辑 Agent Harness 分析阶段，入口为 scripts/harness-editor.ts（支持 limit、raw/计费预算、非高峰守门、dry-run、checkpoint、报告等）；harness 下 content.analyze 明确报错不静默回退（worker 捕获后保持 new、退避且不消耗重试、不标 failed 并进入告警），归组/卡片/综述与周报月报总述均不调用模型。固定前缀为压缩版 system prompt 与 4 个工具 schema（next_articles/submit_analysis/skip_article/finish）；输入为标题+清洗正文（≤20,000 字符，超长保留头 19,000+尾 800 并标注；无正文用同样截断的摘要，正文存在时不发摘要；截断标记的合成字数不作为数字来源或引文）+ 发布时间（ISO 与北京时间，非事件发生日）+ 来源/作者/链接/原帖/引用帖/实体提示，不发图片/视觉、旧分析和信源分数门槛；仅 harness 请求按请求关闭思考（thinking disabled 与 reasoning_effort none，max_tokens 默认 4096 不叠加 reasoning 额度），原生 tools 默认并支持 JSON 协议兜底；每次调用一条 harness_turn 回执，身份含合并 extra 与 promptVersion，usage 原样保存 cached/reasoning 与延迟。确定性校验覆盖 schema/长度/中文英文/枚举与 taxonomy 归一化、数字等价（含上轮 11 个误杀修复与假数字拒绝）、机构/品牌名身份守卫（Battlefield 不误判 EA、裸 Epic 允许 Epic Games Store）、引文逐字 grounding、occurredAt 仅材料明确日期且不拿发布时间顶替、scope/fact 冲突、fact 标题字段数字/身份校验、本地禁用词替换；--article 仍校验 editorial/冻结并对跳过与状态覆盖写报告警告。最多自修 2 次；回退 A：英文失败字段独立清空并写 translationFallback 标记+warn+告警，中文关键字段失败不写半成品/不发布并记 failed+harnessFailed 告警；上下文按篇裁剪、双口径预算、非高峰禁调用、checkpoint 幂等续跑、run lock 与同错两次止损。旧 rules/model/hybrid 与旧提示词不变，translate/feedback/embedding 移除沿用前分支；未做真实 30 篇 A/B（待排），仅做 2 次最小探测确认原生 tools、关思考与固定前缀缓存可用。"
+        "新增默认关闭的新版编辑分析工具流程，支持按预算、空闲窗与断点续跑安全处理新稿件。内置数字等价、品牌身份、逐字引文与时间范围等确定性校验，最多自动修复两次。英文失败字段单独回退，中文关键字段不写半成品。"
       ],
       "bodyEn": [
-        "Adds the opt-in GAMESNEWS_PIPELINE_ENGINE=harness analysis-stage editor Agent harness, run by scripts/harness-editor.ts (limit, raw/billed budgets, off-peak gate, dry-run, checkpoint, report). Under harness, content.analyze fails explicitly instead of silently falling back (the worker keeps the article new with backoff, consumes no retries, does not mark it failed and raises an alert); grouping, cards, digests and weekly/monthly overviews make no model calls. The fixed prefix is the compressed system prompt plus four tool schemas (next_articles/submit_analysis/skip_article/finish). Input is title + cleaned body (up to 20,000 characters; longer keeps head 19,000 + tail 800 with a marker; bodyless items use the same truncated excerpt, excerpts are not sent alongside a body, and the marker count is neither grounding nor a number source), publication time (ISO and Beijing display, explicitly not the event date), source/author/url/original and quoted posts/entity hints; no images or vision, old analyses, or source score thresholds. Only harness calls disable thinking per request (thinking disabled and reasoning_effort none; max_tokens default 4096 with no reasoning headroom); native tools are the default with a JSON protocol fallback. Every call writes one harness_turn receipt whose identity includes the merged extra and promptVersion; usage keeps cached/reasoning tokens and latency. Deterministic validation covers schema/length/Chinese and English/enums and taxonomy normalization, number equivalence (including the 11 previous false rejections and invented-number rejection), organisation/brand identity guard (Battlefield does not imply EA; bare Epic allows Epic Games Store), verbatim quote grounding, occurredAt only from explicit material dates (never publication time), scope/fact conflicts, number/identity checks on fact title fields, and local wording repair; --article still enforces editorial/freeze eligibility and reports skips or state overrides. Up to two repairs; fallback A clears only failing English fields with a translationFallback marker, warn log and alert, while failed Chinese key fields write no partial analysis and are not published (failed state plus harnessFailed alert). Per-article context pruning, dual raw/billed budgets, off-peak gate, checkpoint resume without duplicate payment, run lock and stop after two identical errors. Old rules/model/hybrid and prompts are unchanged; the translate/feedback/embedding retirement stays as in the previous branch. No real 30-article A/B yet; two minimal probes confirmed native tools, thinking disabled and fixed-prefix caching."
+        "Added an opt-in editorial analysis workflow with budgets, off-peak gating, and resumable checkpoints. Built deterministic checks for numbers, brand identity, verbatim quotes, and dates with up to two repairs. Failing English fields clear independently without publishing partial Chinese entries."
       ]
     },
     {
@@ -278,14 +253,12 @@
       "time": "21:35",
       "kind": "优化",
       "title": "新增合并分析模式与归组规则化，下线全文翻译和付费向量召回",
-      "titleEn": "Add hybrid analysis mode and rule card dedupe; retire full-text translation and paid embeddings",
+      "titleEn": "Add hybrid analysis mode and rule card dedupe; retire full-text translation and embeddings",
       "body": [
-        "新增默认关闭的 GAMESNEWS_PIPELINE_ENGINE=hybrid 合并分析模式：规则预筛后每篇只调用一次模型，同时产出评分、分类事实结构与中英文标题摘要。合并调用只发送标题、导语（≤500 字、最多 2 段，首段过短顺延，无正文用摘要）、文末片段（200–250 字）和引用帖文字，不发送正文全文、首图/图片、发布时间、来源、作者和原文链接；maxTokens=8192。文案类字段校验失败按方案 A 保留原标题与原始摘要并记录告警；措辞修正改为本地确定性规则。归组保留 group_article/group_signal 模型调用，hybrid 下取消 group_review/group_fact_review/group_story/group_story_review/group_card/group_card_review 模型调用，卡片判重改用中英双语规则相似度，低置信合并、重复事实与故事合并保守跳过，事件综述单条和多条都调用模型。未设置该变量时仍为 rules，=model 回退旧模型管线；未做真实模型 A/B 验证。",
-        "下线全文翻译（content.translate 定时任务、translate_body/translate_quoted 与翻译提示词）、反馈噪音模型判断（judge_feedback）和付费向量召回（recall 改用词面相似度回退）；旧译文仍可读取，历史表结构在 Phase 1 保留。model 回退引擎的已批准变化：即使配置 embedding key 也不再向量召回（使用旧无 key 词面阈值 0.25，无引用讨论帖 signal-unmatched、rematchSignals 返回 0），全文翻译与反馈噪音判断已下线；其余旧模型调用与默认 rules 行为不变。"
+        "新增默认关闭的合并分析模式，规则预筛后单次调用同时产出评分、结构与双语摘要，并用规则完成卡片去重。同步下线全文翻译、反馈噪音判断与付费向量召回，改用词面相似度回退。既有译文仍可正常阅读。"
       ],
       "bodyEn": [
-        "Adds the opt-in GAMESNEWS_PIPELINE_ENGINE=hybrid mode: after rule prefiltering, each article makes one model call that returns the score, taxonomy/fact structure and bilingual copy. The merged call sends only the title, lead (up to 500 characters / two paragraphs, continuing past a very short first paragraph, or the excerpt when there is no body), a 200–250 character tail fragment and quoted-post text; it does not send the full body, first image or any image, publication time, source, author or original URL; maxTokens=8192. Copy-field validation failures fall back to the original title/summary with a marker and alert, and wording repair is local and deterministic. Grouping keeps group_article/group_signal model judgement; hybrid makes no group_review/group_fact_review/group_story/group_story_review/group_card/group_card_review calls, dedupes cards with bilingual rule similarity, conservatively skips low-confidence, duplicate-fact and story merges, and calls the model for single- and multi-report story digests. Unset stays rules; model keeps the old model pipeline; no real-model A/B validation yet.",
-        "Retires full-text translation (the content.translate schedule, translate_body/translate_quoted and prompts), the feedback noise model check (judge_feedback) and paid embedding recall (recall falls back to lexical similarity). Existing translations remain readable and legacy schema is kept in Phase 1. Approved changes in the model fallback engine: vector recall is gone even if embedding keys are configured (old no-key lexical threshold 0.25; discussion posts without references stay signal-unmatched and rematchSignals returns 0); full-text translation and feedback noise judging are retired; the remaining old model calls and the default rules behavior are unchanged."
+        "Added an opt-in hybrid analysis mode combining scoring, structure, and bilingual copy in one call alongside rule-based card deduplication. Retired full-text translation, feedback noise checks, and paid vector recall in favor of lexical matching. Existing translations remain readable."
       ]
     },
     {
@@ -295,10 +268,10 @@
       "title": "跳过历史空日报并停止重复告警",
       "titleEn": "Skip historical empty daily windows and stop repeated missing-report alerts",
       "body": [
-        "窗口结束后超过 48 小时且窗口内既没有条目也没有任何已评分报道的日期，定时补刊会跳过并视为成功，不再生成日报或每半小时重试失败；窗口结束不超过 48 小时，或窗口内已有条目（如补入条目）时，仍按原规则失败重试或照常出刊。日报缺失告警同步识别这类历史空窗，不再持续提醒，已有的此类告警会在下一次检查时自动关闭。"
+        "窗口结束超过 48 小时且没有任何条目与已评分报道的日期，自动跳过补刊不再反复重试。仍有条目或未满 48 小时的日期照常处理。缺失日报告警同步识别此类空窗并自动关闭。"
       ],
       "bodyEn": [
-        "Daily dates whose window closed more than 48 hours ago with no entries and zero scored reports are skipped as successful by scheduled composition instead of publishing or retrying as failures every half hour; dates within 48 hours of closing, or windows with entries (such as fill-ins), still fail and retry or publish as before. Missing-daily alerts recognize these historical empty windows, stop reminding, and close existing alerts of this kind on the next check."
+        "Daily windows closed over 48 hours ago with no entries or scored reports are now skipped instead of retried repeatedly. Recent windows or days with entries still publish as usual. Missing-report alerts recognize these empty windows and close automatically."
       ]
     },
     {
@@ -308,10 +281,10 @@
       "title": "处理链路规则化：大幅减少模型调用与 token 用量",
       "titleEn": "Rule-based pipeline: sharply fewer model calls and tokens",
       "body": [
-        "预筛、结构化、标题摘要、事件归组/去重与事件综述改为确定性规则和模板，不再调用这些步骤的模型；仅保留每题一次的精简精选评分调用（评分输入只保留标题、发布时间与正文前 1200 字）。中文和外文标题摘要均保留原标题与原文（不翻译）；英文版页面、英文 RSS 与英文 API 对中文来源也回退中文原标题/导语，不再生成英文标题或摘要（titleEn/summaryEn 留空）。推荐理由、事实条件抽取与跨来源模型归组/复核暂由规则降级。需要回滚到旧模型管线时可在环境变量设 GAMESNEWS_PIPELINE_ENGINE=model（已在 compose 白名单，改后需重建 worker 容器）。"
+        "预筛、结构提取、标题摘要、归组去重和事件综述改为确定性规则处理，仅保留精选评分调用。标题与摘要保留原标题与原文不再自动翻译，英文页对中文来源回退中文原文。必要时仍可通过配置切回旧模型流程。"
       ],
       "bodyEn": [
-        "Prefiltering, structure extraction, title/summary copy, story grouping/deduplication and story digests are now deterministic rules and templates, with no model calls for those steps. Only one compact selection-score call per scored item remains (title, publication time and the first 1,200 characters of the body). Chinese and foreign copy keep the original title and text without translation; English pages, RSS and API also fall back to the original Chinese title/lead for Chinese sources, so English title/summary fields stay empty (titleEn/summaryEn null). Reasons, condition extraction and cross-source model grouping/review degrade to rule defaults. Set GAMESNEWS_PIPELINE_ENGINE=model to roll back to the previous model pipeline (already in the compose env whitelist; recreate the worker container after changing it)."
+        "Moved prefiltering, extraction, copy, grouping, and digests to deterministic rules, keeping only compact selection scoring. Titles and summaries keep their original text without translation, with Chinese sources falling back on English pages. A fallback setting restores the prior pipeline if needed."
       ]
     },
     {
@@ -321,10 +294,10 @@
       "title": "减少模型 token 用量并提升摘要稳定性",
       "titleEn": "Reduce model token usage and improve summary reliability",
       "body": [
-        "每条资料的精选评分改为一次并保持原门槛；中文标题摘要与单篇报道的事件综述改由规则生成，不再调用摘要/综述模型（点击读者用词改写时仍可能触发改用词模型）；精简系统提示词与过长正文输入；摘要使用更充足的思考额度，空输出按失败处理并可重试；模型返回的 422 内容审核拒绝不再重复提交。"
+        "精选评分收敛为单次调用并保持原有门槛，中文摘要与单篇事件综述改由规则生成。精简系统提示与过长输入，空输出按失败重试并避免重复提交审核拒绝的稿件。"
       ],
       "bodyEn": [
-        "Selection scoring now uses one call while keeping the same threshold. Chinese-language summaries and event digests with a single report are generated by rules instead of model calls. System prompts and oversized article inputs are trimmed. Summaries receive more reasoning headroom while empty output is treated as a failure that can be retried. Content-moderation 422 refusals are no longer submitted repeatedly."
+        "Consolidated selection scoring into one call while keeping thresholds unchanged, and generated Chinese summaries and single-report digests by rule. Trimmed oversized prompts and inputs, retried empty outputs, and stopped resubmitting moderation refusals."
       ]
     },
     {
@@ -334,10 +307,10 @@
       "title": "冻结恢复前的历史稿件，恢复更新后只处理新采集内容",
       "titleEn": "Freeze pre-restore articles so only newly collected content is processed",
       "body": [
-        "恢复更新后，暂停前已存在的旧文章不再因源站后续修改标题或正文而重新进入处理队列，也不会触发分析、翻译或归组调用。旧文章内容与状态保持原样，新采集文章照常处理。"
+        "恢复更新后，暂停前已存在的旧稿件不再因源站改动而重新进入分析、翻译或归组队列。旧文章内容与状态保持原样，仅处理新采集内容。"
       ],
       "bodyEn": [
-        "After updates resume, articles that existed before the pause are no longer revised when their source changes a title or body, and they never enter analysis, translation or grouping. Their stored content and state stay unchanged while newly collected articles are processed as usual."
+        "After updates resume, articles collected before the pause no longer re-enter analysis, translation, or grouping when sources edit them. Stored entries stay unchanged while newly collected articles process normally."
       ]
     },
     {
@@ -347,10 +320,10 @@
       "title": "改进内容审核、公告采集和日报恢复",
       "titleEn": "Content checks, news collection and daily report recovery",
       "body": [
-        "审核明确拒绝的内容会同步撤下，重复处理时会核对先前的拒绝记录。新增从 Riot Games 官方站点地图查找新闻的能力，发布时间以原文为准。首次出刊失败后，系统会在次日检查是否有足够资料补齐首期。静态站发布前遇到短暂网络错误时会重查仓库容量。"
+        "审核明确拒绝的内容会同步撤下并在重试时核对先前记录。新增 Riot Games 官方站点地图采集能力，并补充首期日报失败后的次日补齐检查与发布前容量重查。"
       ],
       "bodyEn": [
-        "Rejected articles are withdrawn with the review decision. Retries check earlier refusals before making new requests. The collector can now use the official Riot Games sitemap and read publication dates from each article. After a failed first daily report, the next day’s run checks for material to recover it. Brief network failures trigger a second repository size check before publication."
+        "Refused articles are withdrawn and checked on retry before re-requesting. Added Riot Games official sitemap discovery, next-day recovery checks for failed first dailies, and repository-size rechecks on brief errors."
       ]
     },
     {
@@ -360,40 +333,36 @@
       "title": "为中英文资讯提供独立搜索入口",
       "titleEn": "Separate search URLs for English and Chinese",
       "body": [
-        "中文资讯、日报和栏目页可通过独立地址打开；现有英文地址保留，语言切换会跳到同一内容的对应版本。"
+        "中文资讯、日报和栏目页拥有独立访问地址，原有英文地址保持不变。语言切换会直接跳转到同一内容的对应版本。"
       ],
       "bodyEn": [
-        "Chinese pages have their own URLs. Existing English URLs are unchanged, and the language switch opens the corresponding version of the same page."
+        "Chinese pages now use dedicated URLs while existing English addresses remain unchanged. Switching languages jumps directly to the matching edition of the same page."
       ]
     },
     {
       "date": "2026-12-12",
       "time": "07:00",
       "kind": "优化",
-      "title": "统一文章分类标签与详情展示、新增硬件外设标签与 TGA 2026 推荐，并优化热榜与喜加一神秘游戏倒计时",
-      "titleEn": "Unified Feed & Detail Taxonomy Display, Hardware Topic Tag, TGA 2026 Picks, Hot Ranking Mentions & Mystery Freebie Countdown",
+      "title": "统一分类标签展示，新增硬件外设标签与 TGA 2026 推荐",
+      "titleEn": "Unified taxonomy display, hardware tag, TGA 2026 picks, and mystery countdowns",
       "body": [
-        "统一信息流卡片与详情页的分类、标签及推荐理由展示（首页精选与全部动态卡片均展示主分类与核心标签，全量公开资讯均展示看点理由；详情页展示「分类与标签」及非同义「相关主题」）。新增跨分类题材标签「硬件外设」并将「PC 游戏」主题规范为「PC」，支持显卡、显示器等硬件评测与促销精准归类。",
-        "「游戏推荐」已更新 2026 TGA 年度游戏《侠盗猎车手6》及全部提名作与权威评测；「喜加一」支持 Epic 假日神秘游戏解锁倒计时与已解锁 Vault 限免展示；热榜计入多新闻汇总报道的 0.5 倍减权热度信号，并修复新站点首个日报窗口冷启动跳过逻辑。"
+        "统一信息流与详情页的分类、标签和推荐理由展示，并新增「硬件外设」题材标签。游戏推荐更新 2026 TGA 年度游戏与提名，喜加一补充神秘游戏解锁倒计时。热榜与新站冷启动日报逻辑同步改进。"
       ],
       "bodyEn": [
-        "Unified category, tag, and editorial rationale display across feed cards and article detail pages (showing Category & Tags alongside non-redundant Related Topics, plus why-it-matters notes for all public articles), added the cross-cutting \"Hardware & Peripherals\" topic tag for hardware reviews and deals, and renamed the PC topic from \"PC Gaming\" to \"PC\".",
-        "Updated Game Picks with TGA 2026 Game of the Year winner Grand Theft Auto VI and its nominees, added live unlock countdowns and active $0 Vault freebie detection for Epic mystery games on Freebies, weighted roundup mentions at 0.5x in Hot Rankings, and added a cold-start guard for daily reports."
+        "Unified category, tag, and rationale display across feeds and detail pages, and added the Hardware & Peripherals tag. Updated Game Picks with TGA 2026 entries and added live mystery-game countdowns on Freebies. Tuned roundup weights in Hot rankings and cold-start daily guards."
       ]
     },
     {
       "date": "2026-12-12",
       "time": "01:17",
       "kind": "优化",
-      "title": "重构 6 类目与 4 层标签分类体系，支持独立「只看官方」筛选",
-      "titleEn": "Redesigned 6-Category Classification, 4-Tier Tags, and Composable Official Filter",
+      "title": "重构 6 类目与 4 层标签体系，支持独立「只看官方」筛选",
+      "titleEn": "Redesigned 6-category taxonomy, 4-tier tags, and official filter",
       "body": [
-        "全站筛选统一收敛为「新作发售」「版本更新」「优惠与订阅」「硬件与平台」「行业与赛事」「评测与深度」6 个互斥内容分类，并将「只看官方」拆分为可与任意分类自由组合的独立开关（桌面端筛选栏与移动端筛选抽屉均已上线，同步覆盖 GitHub Pages 静态快照）。",
-        "标签升级为「细分动作 + 厂商主体 + 题材特性 + 游戏平台」4 层严格树形校验（每条最多 5 枚，前置精准动作标签；信息流卡片自动去重与所属分类重复的首枚标签），并完善了游戏衍生影视、周边及非游戏硬件的预过滤规则与零模型成本存量回填。"
+        "全站筛选统一收敛为六大互斥内容分类，并将「只看官方」拆为可自由组合的独立开关。标签升级为四层树形校验（每条最多五枚），自动去掉与分类重复的首枚标签。同步完善非游戏周边与影视预过滤。"
       ],
       "bodyEn": [
-        "Unified site filtering into six mutually exclusive categories (Releases, Updates, Deals & Subs, Hardware, Industry, and Reviews) and separated \"Official only\" into an independent toggle composable with any category on both the live site and GitHub Pages snapshots.",
-        "Upgraded tagging to a strict 4-tier hierarchy (Subtype, Entities, Topics, Platforms; capped at 5 tags per article) with feed-card deduplication of redundant category subtypes, stricter prefiltering for non-game media/hardware, and a zero-LLM backfill script."
+        "Consolidated filtering into six mutually exclusive categories and made Official-only an independent composable toggle. Upgraded tags to a strict four-tier hierarchy capped at five per item with deduplication. Tightened prefiltering for non-game media and merchandise."
       ]
     },
     {
@@ -403,42 +372,36 @@
       "title": "站点更名为 GAMESNEWS",
       "titleEn": "The site is now GAMESNEWS",
       "body": [
-        "中英文站点、分享卡片和订阅统一使用 GAMESNEWS。访问地址和原有 10 份 RSS 订阅地址继续使用 gamesnews.top。",
-        "浏览器从新的存储键读取语言、外观、收藏和阅读状态。动态站的收藏备份仍可通过「收藏」页导入。"
+        "中英文站点、分享卡片和订阅统一更名为 GAMESNEWS，访问地址与十份 RSS 链接不变。浏览器改用新存储键保存偏好与收藏，动态站仍支持导入旧收藏备份。"
       ],
       "bodyEn": [
-        "The English and Chinese editions, share cards, and feeds now use GAMESNEWS. The site and all 10 RSS feed addresses remain on gamesnews.top.",
-        "Language, appearance, bookmarks, and reading history use new browser storage keys. You can still import a bookmark backup on the dynamic site's Saved page."
+        "Renamed both editions, share cards, and feeds to GAMESNEWS while keeping the domain and ten RSS URLs unchanged. Browser preferences and bookmarks moved to new keys, with backup import still available on the dynamic site."
       ]
     },
     {
       "date": "2026-12-06",
       "time": "09:00",
       "kind": "更新",
-      "title": "上线全站原生中英双语界面（默认英文），支持即时切换与双区游戏榜单",
-      "titleEn": "Launched Full Native Bilingual Web UI (English Default) with Instant Switching & Dual-Region Discovery",
+      "title": "上线全站原生中英双语界面与双区游戏榜单",
+      "titleEn": "Launched native bilingual UI and dual-region discovery",
       "body": [
-        "全站网页界面、导航、栏目筛选、主题目录、游戏推荐（10 套清单与 82 篇权威评测简述）、更新日志、使用规则与隐私说明现已全面支持原生中英双语，默认以英文展示并支持通过侧栏、窄屏边栏及移动端设置/顶栏一键无缝切换（EN ↔ 中文），偏好保存在浏览器本地。",
-        "「喜加一」「Steam 史低」与「全类型排行榜」同步支持美区（USD）与国区（CNY）双区数据源切换展示，英文界面下对中文一手与媒体信源明确标注 CN source / (ZH) 来源标识。"
+        "全站界面、导航、主题、游戏推荐和说明页面全面支持中英双语（默认英文），支持一键切换并记住偏好。喜加一、Steam 史低与排行榜同步支持美区美元与国区人民币双区切换。英文模式会清晰标注中文信源。"
       ],
       "bodyEn": [
-        "All reader-facing web pages, navigation, section filters, topic directory, curated Game Picks (all 10 collections and 82 review summaries), changelog, Terms of Use, and Privacy Notice now support full native English and Chinese, defaulting to English with instant zero-flash switching (`EN ↔ 中文`) across desktop, tablet rail, and mobile.",
-        "Freebies, Steam Historical Lows, and Genre Rankings support dual-region US (`USD`) and China (`CNY`) storefront data, and Chinese-language sources are clearly badged (`CN source` / `(ZH)`) in English mode."
+        "Added full native English and Chinese support across the site, defaulting to English with instant persistent switching. Freebies, Steam Lows, and Rankings now support US (USD) and China (CNY) regions. Chinese sources are clearly badged in English mode."
       ]
     },
     {
       "date": "2026-12-05",
       "time": "23:24",
       "kind": "优化",
-      "title": "移除平台与 PC 细分筛选，修复全部动态与事件归组重复新闻",
-      "titleEn": "Removed Platform & PC Sub-Filters; Fixed Duplicate News Folding in All News and Event Grouping",
+      "title": "精简平台细分筛选，折叠全部动态与归组中的重复新闻",
+      "titleEn": "Removed platform sub-filters and folded duplicate news coverage",
       "body": [
-        "下线全部动态、搜索与静态快照中的按平台/硬件/领域筛选及 PC 细分入口（保留「新作发售」「版本更新」「优惠与订阅」「游戏硬件」「行业与赛事」「评测与深度」等一级栏目）。",
-        "全部动态（/all）与静态搜索（/search/）现已按事件事实折叠同一条新闻的多家媒体报道并保留「另外 N 家也报道了」展开入口；同时修复事件归组在无向量检索时的词法召回与重复事实自动合并，减少同事件重复卡片。"
+        "移除全部动态、搜索与静态快照中的平台、硬件和领域细分筛选，保留一级栏目入口。同一事件的多家媒体报道改为自动折叠，并提供展开入口查看其余来源。无向量检索下的词法召回与重复事实合并也一并修复。"
       ],
       "bodyEn": [
-        "Retired platform/hardware/domain sub-filters and PC component sub-chips from All News, search, and static snapshots while keeping the primary editorial sections (Releases, Updates, Deals & Subs, Hardware, Industry, and Reviews).",
-        "All News (/all) and static search now fold multi-outlet coverage of the same fact with an expandable \"N more sources\" panel, alongside improved lexical recall and automatic duplicate-fact merging in story grouping."
+        "Removed platform, hardware, and domain sub-filters while keeping primary editorial sections. Multi-outlet coverage of the same event now folds behind an expandable panel. Improved lexical recall and duplicate-fact merging in story grouping."
       ]
     },
     {
@@ -446,12 +409,12 @@
       "time": "23:03",
       "kind": "下线",
       "title": "下线公开站过刊架",
-      "titleEn": "Retired Public Snapshot Archive Shelf",
+      "titleEn": "Retired public snapshot archive shelf",
       "body": [
-        "移除公开站过刊架页面（archive/）、过刊数据接口与 404 过刊回退页，超出最近 2,000 条动态窗口的过期内容将在后续发布时直接删除。"
+        "移除静态站过刊架页面、过刊接口与相关回退页。超出最近两千条窗口的过期动态将在后续发布时自动清理。"
       ],
       "bodyEn": [
-        "Removed the static snapshot archive shelf (archive/), archive data endpoints, and 404 archive fallback pages; items older than the rolling 2,000-item window are pruned on subsequent builds."
+        "Removed the static snapshot archive shelf, endpoints, and fallback pages. Items older than the rolling 2,000-entry window are pruned on subsequent builds."
       ]
     },
     {
@@ -459,14 +422,12 @@
       "time": "21:54",
       "kind": "修复",
       "title": "修复公开站快照的文件名额分配",
-      "titleEn": "Fixed File Budget Allocation for Static Snapshots",
+      "titleEn": "Fixed file budget allocation for static snapshots",
       "body": [
-        "发布时先为资讯页、搜索、过刊架和五份 RSS 预留文件名额，名额紧张时优先省略部分图片。",
-        "新版快照优先保留旧页面仍需加载的脚本、样式和时间线数据。"
+        "发布时优先为资讯页、搜索和 RSS 预留文件名额，容量紧张时再省略部分图片。同时优先保留旧页面仍在引用的脚本、样式和时间线资源。"
       ],
       "bodyEn": [
-        "Reserved file capacity first for article pages, search, archive pages, and all five RSS feeds during snapshot builds, trimming optional images first when approaching limits.",
-        "Preserved scripts, stylesheets, and timeline data still referenced by existing cached pages."
+        "Reserved static file capacity first for articles, search, and RSS feeds, trimming optional images first when near limits. Preserved scripts, styles, and timeline data still needed by cached pages."
       ]
     },
     {
@@ -474,12 +435,12 @@
       "time": "17:24",
       "kind": "修复",
       "title": "修复公开快照的发布前容量查询",
-      "titleEn": "Fixed Pre-Publish Repository Size Query for Static Snapshots",
+      "titleEn": "Fixed pre-publish repository size query for static snapshots",
       "body": [
-        "修正查询 GitHub 仓库容量的命令参数，使容量符合要求的快照能继续进入推送步骤。"
+        "修正发布前查询仓库容量的参数，确保符合限制的静态快照能够顺利完成推送。"
       ],
       "bodyEn": [
-        "Corrected CLI flags used to check target GitHub repository size so compliant static snapshots proceed cleanly to publishing."
+        "Fixed the repository-size check parameters so compliant static snapshots proceed cleanly to publishing."
       ]
     },
     {
@@ -487,59 +448,51 @@
       "time": "16:38",
       "kind": "修复",
       "title": "修复公开站更新容量限制，新增过刊架",
-      "titleEn": "Fixed Static Snapshot Size Limits and Added Archive Shelf",
+      "titleEn": "Fixed static snapshot size limits and added archive shelf",
       "body": [
-        "公开站的全部动态保留最近 2,000 条。较早的资讯可在过刊架按月浏览或搜索，旧详情链接可回到历史摘要。",
-        "公开快照为资讯页面和图片分别设定容量上限，保留上一版的关键缓存资源。五份 RSS 随公开快照更新。"
+        "静态站全部动态收敛为最近两千条，较早内容改在过刊架按月浏览或搜索。同时为页面和图片分别设定容量上限并保留关键缓存资源，RSS 随快照同步更新。"
       ],
       "bodyEn": [
-        "Scoped static All News to the latest 2,000 entries while keeping older items browsable by month and preserving fallback summaries.",
-        "Added separate file caps for article pages and images alongside key asset retention and updated RSS feeds."
+        "Scoped static All News to the latest 2,000 entries with older items browsable by month in the archive shelf. Added separate caps for pages and images, retained key assets, and updated RSS feeds."
       ]
     },
     {
       "date": "2026-12-02",
       "time": "12:34",
       "kind": "优化",
-      "title": "新增「优惠与订阅」独立分类并收紧「游戏硬件」边界与硬件筛选对齐",
-      "titleEn": "Added Dedicated \"Deals & Subscriptions\" Category & Tightened Hardware Classification",
+      "title": "新增「优惠与订阅」独立分类并收紧「游戏硬件」边界",
+      "titleEn": "Added Deals & Subscriptions category and tightened hardware boundaries",
       "body": [
-        "新增独立「优惠与订阅」主分类（game-offers）及精选/全部动态一级分栏（offers），承接数字折扣、订阅阵容、限免活动与零售商临时硬件优惠，动态站与 GitHub Pages 静态快照及现有 /topics/offers、/freebies 入口协同兼容。",
-        "收紧「游戏硬件」（platform-offers）与「行业与赛事」归类边界及 TAG_SYNONYMS / 提示词规则，避免单作配置要求、Steam Deck 帧率/认证及纯促销混入硬件与推荐标签；同步收紧硬件规则的 PC 兼容正向救回与否定排除（排除 PC Gamer 等媒体名、裸 Steam/PCIe 及明确不支持 PC 等反例），并将 hw-* 硬件子筛选严格限定至「游戏硬件」栏目作用域且保持 JS、SQL 与 GitHub Pages 静态索引导出一致。"
+        "新增独立「优惠与订阅」主分类及分栏，专门承接折扣、订阅阵容、限免与硬件促销。同时收紧游戏硬件与行业栏目边界，避免单作配置要求与纯促销混入硬件筛选。"
       ],
       "bodyEn": [
-        "Introduced a dedicated game-offers primary category and Deals & Subs section tab covering digital discounts, subscription updates, giveaways, and seasonal retailer hardware deals.",
-        "Tightened classification boundaries for Gaming Hardware (platform-offers) and Industry & Esports so single-game PC specs, Steam Deck verification notes, and pure sales stay cleanly separated."
+        "Introduced the Deals & Subscriptions primary category and section tab for discounts, subscriptions, giveaways, and promos. Tightened Gaming Hardware and Industry boundaries so game specs and pure sales stay separate."
       ]
     },
     {
       "date": "2026-12-02",
       "time": "02:30",
       "kind": "修复",
-      "title": "修复显示器与显示面板新闻误入「行业与赛事 → 开发与技术」并明确硬件归类边界",
-      "titleEn": "Fixed Monitor & Display Panel News Routing into Hardware Instead of Dev & Tech",
+      "title": "修复显示器与显示面板新闻误入「开发与技术」",
+      "titleEn": "Fixed monitor and display panel news routing into Hardware",
       "body": [
-        "「行业与赛事 → 开发与技术」移除对「面板」的泛化匹配并新增显示器与显示面板排他规则，防止显示器与面板供货/原型资讯误入开发与技术栏目，同时保留游戏引擎、兼容层、开源工具及底层图形技术正常归类。",
-        "同步在分类指引中明确硬件、显示器/显示面板与驱动新品归入「游戏硬件」，并更新静态快照组件与动态/静态回归测试。"
+        "移除「开发与技术」对「面板」的宽泛匹配并排除显示器硬件新闻，确保显示设备报道归入「游戏硬件」。游戏引擎、兼容层与底层图形技术仍正常留在「开发与技术」。"
       ],
       "bodyEn": [
-        "Removed overly broad panel matching in Industry Dev & Tech and added monitor/display exclusions so display hardware news stays under Gaming Hardware while engines, compatibility layers, and graphics tools remain in Dev & Tech.",
-        "Updated category guidelines, static snapshot components, and regression tests."
+        "Removed overly broad panel matching in Dev & Tech so monitor and display hardware news routes to Gaming Hardware. Game engines, compatibility layers, and graphics tools remain in Dev & Tech."
       ]
     },
     {
       "date": "2026-12-01",
       "time": "23:24",
       "kind": "优化",
-      "title": "行业与赛事新增六大领域细分，收紧游戏硬件主机/掌机/VR规则并清理存量非硬件条目",
-      "titleEn": "Added Six Industry Sub-Domains & Tightened Console/Handheld/VR Hardware Rules",
+      "title": "行业与赛事新增六大领域细分，收紧主机与掌机硬件规则",
+      "titleEn": "Added six industry sub-domains and tightened console/handheld hardware rules",
       "body": [
-        "「行业与赛事」栏目收窄分类边界（剔除硬件驱动、具体新作设定、周边玩偶、衍生动画与主播花边，并禁止将 TGA 等奖项评选标为「电竞」），同时下方筛选栏自动切换为 6 个扁平领域入口：厂商与人事、财报与销量、政策与法务、展会与奖项、电竞赛事、开发与技术。",
-        "「游戏硬件」的主机、掌机、VR 改用独立硬件识别规则并配合排他条件，排除会免入库、纯游戏促销、奖项评选、周边玩偶与影视应用，避免非硬件新闻仅因出现主机名称被误归类。"
+        "「行业与赛事」新增厂商与人事、财报与销量、政策与法务、展会与奖项、电竞赛事、开发与技术六个细分入口，并收紧周边与衍生内容边界。主机、掌机与 VR 改用独立硬件识别规则，排除纯促销与会免。"
       ],
       "bodyEn": [
-        "Refined Industry & Esports boundaries (excluding drivers, game lore, merch, anime tie-ins, and awards tagged as esports) and exposed six domain filters.",
-        "Switched Console, Handheld, and VR hardware classification to dedicated rules with exclusion guards against subscription lineups and game promos."
+        "Added six flat sub-domain filters under Industry & Esports while excluding unrelated merch and tie-ins. Switched console, handheld, and VR hardware classification to dedicated rules that exclude pure sales and subscriptions."
       ]
     },
     {
@@ -547,14 +500,12 @@
       "time": "22:03",
       "kind": "修复",
       "title": "游戏硬件 PC 细分新增「笔记本」「整机」并修复跨配件误命中",
-      "titleEn": "Added Laptops & Prebuilt PCs to Hardware Filters & Fixed Cross-Component Overlap",
+      "titleEn": "Added laptops and prebuilt PCs to hardware filters and fixed overlaps",
       "body": [
-        "PC 硬件细分新增「笔记本」与「整机」两项（合计 16 项），承接轻薄本、游戏本、台式机、Mini PC 及品牌整机资讯。",
-        "为硬件筛选规则引入前后端一致的排他匹配（excludeTitle）：机箱不再误入显卡/散热，笔记本与整机不再误入显卡/CPU/内存/硬盘/显示器，内存自带散热不再误入散热，显卡驱动修复 SSD 写入类新闻不再误入硬盘。"
+        "PC 硬件细分新增「笔记本」和「整机」两项，合计十六项。补充排他过滤规则，避免机箱、笔记本、整机和驱动新闻误命中显卡、内存或硬盘等其他配件。"
       ],
       "bodyEn": [
-        "Added Laptops and Prebuilt Desktops/Mini PCs to PC hardware filtering (16 categories total).",
-        "Added consistent excludeTitle rules across backend and frontend to prevent cases, laptops, RAM heatspreaders, and GPU driver SSD fixes from matching unrelated hardware components."
+        "Added Laptops and Prebuilt PCs to PC hardware filtering, bringing the total to sixteen. Added exclusion rules to stop cases, laptops, desktops, and driver updates from overlapping unrelated components."
       ]
     },
     {
@@ -562,14 +513,12 @@
       "time": "21:27",
       "kind": "优化",
       "title": "纯化「游戏硬件」分类边界并上线硬件专属 PC 细分筛选",
-      "titleEn": "Purified Gaming Hardware Category & Launched Dedicated PC Hardware Filters",
+      "titleEn": "Focused Gaming Hardware category and launched PC component filters",
       "body": [
-        "将原「平台与硬件」纯化为「游戏硬件」（保留原有底层分类与链接兼容），仅收录主机、掌机、VR 头显、PC 硬件外设及系统/固件/驱动/图形技术更新；伴随更新的免费周末归入「版本更新」，公开试玩归入「新作发售」，数字商店与订阅平台规则/活动变动归入「行业与赛事」。",
-        "动态站与 GitHub Pages 静态快照在「游戏硬件」栏目下自动切换为硬件维度筛选（PC、主机、掌机、VR，移除手游），PC 细分涵盖显卡、CPU、主板、内存、硬盘、电源、机箱、散热、风扇、显示器、键盘、鼠标、音响耳机与手柄等 14 类；其他栏目保持原有游戏平台筛选，跨栏目切换时自动清理不兼容筛选参数。"
+        "「游戏硬件」聚焦主机、掌机、VR、PC 硬件外设与系统驱动更新，免费周末、试玩与商店活动分别归回对应栏目。该栏目下自动切换为硬件维度与十四类 PC 配件筛选，切换栏目时自动清理不兼容条件。"
       ],
       "bodyEn": [
-        "Focused the platform-offers category on Gaming Hardware (consoles, handhelds, VR headsets, PC hardware/peripherals, firmware, drivers, and graphics tech) while keeping legacy links working.",
-        "Added hardware-specific PC component filtering across 14 categories on both dynamic and static editions."
+        "Focused Gaming Hardware on consoles, handhelds, VR, PC peripherals, firmware, and drivers. Added hardware-specific filters covering fourteen PC component types, clearing incompatible filters across section switches."
       ]
     },
     {
@@ -577,49 +526,38 @@
       "time": "22:04",
       "kind": "优化",
       "title": "规范备份数据库连接配置并收紧商店链接协议校验",
-      "titleEn": "Standardized Backup Database Configuration & Tightened Store Link Validation",
+      "titleEn": "Standardized backup configuration and tightened store link validation",
       "body": [
-        "后端与部署：移除容器内的 /usr/local/bin/pg_dump 覆盖脚本，在后端配置与定时备份逻辑中显式支持 BACKUP_DATABASE_URL（Docker 与非 Docker 行为一致），子进程统一清除继承凭据并将认证信息仅通过 PGUSER/PGPASSWORD 传入，报错信息同步脱敏；同步在 .env.example 与 docs/deploy.md 补全运行、迁移、备份分权连接说明。",
-        "游戏优惠快照：将 Steam 与 Epic 存储链接校验统一收紧为仅允许 HTTPS，并与其余公开优惠契约保持一致。"
+        "规范数据库备份连接配置与凭据隔离，并清理报错信息中的敏感细节。Steam 与 Epic 商店链接校验统一收紧为仅允许安全 HTTPS 地址。"
       ],
       "bodyEn": [
-        "Backend & Ops: Removed the container pg_dump wrapper, added explicit BACKUP_DATABASE_URL support with clean child-process credential isolation and sanitized errors, and documented role-separated connections.",
-        "Game Deals: Enforced strict HTTPS validation on stored Steam and Epic storefront URLs."
+        "Standardized backup database configuration with isolated credentials and sanitized error output. Tightened Steam and Epic storefront links to HTTPS-only validation."
       ]
     },
     {
       "date": "2026-11-30",
       "time": "20:36",
       "kind": "优化",
-      "title": "全面整改工程规范：加固后端安全边界、静态快照体验、发布锁回滚与测试隔离",
-      "titleEn": "Engineering Hardening: Backend Security Boundaries, Static Snapshot UX, Release Rollback & Test Isolation",
+      "title": "加固后端安全边界、静态快照交互与发布回滚机制",
+      "titleEn": "Harden backend security boundaries, static UX, and release rollback",
       "body": [
-        "后端与架构解耦：模型开关关闭时分析任务改为暂停等待而不消耗重试次数；付费服务缺预算行时默认拒绝发送；匿名反馈将限额与并发控制前移至图像解码之前；站点统计与最近精选收口至统一公开读取层并实时过滤已撤回内容；游戏优惠与史低快照补齐版本化运行时校验、存量 URL 白名单及 Steam 价格部分失败保留；下沉模块共享 HTTP 助手解除包依赖环，拆分正文提取适配器。",
-        "前端与静态快照（GitHub Pages）：译文详情补齐原文切换导出与已验证外链降级；详情抓取区分正常下架与上游异常以保护旧快照；静态弹窗补齐键盘焦点陷阱与选项卡方向键导航，搜索与收藏降级及失败重试可用，搜索框断点与平台配置统一并按项目 scope 隔离 Service Worker 缓存；去除页面底部无关框架署名，补充静态交互脚本类型检查与构建清理校验。",
-        "发布运维、迁移门禁与工程治理：release.sh 增加实例级串行进程锁、唯一临时环境变量原子替换、归档完整性校验与模式兼容判定回滚；迁移检查封堵历史编号前缀复用与回插，并发索引校验规范化定义一致性，在线白名单阻止建表内联外键；补齐分拆凭据文件忽略规则、安全默认值与排它初始化、本站私密漏洞报告渠道、独立测试库及出网隔离。"
+        "加固模型关闭暂停、付费预算拒发、反馈限流、统计收口与优惠快照校验。静态站补齐原文导出回退、弹窗焦点陷阱、方向键切换与隔离缓存。同步完善发布串行锁、回滚保护与迁移安全检查。"
       ],
       "bodyEn": [
-        "Backend: Paused analysis jobs instead of burning retries when model calls are disabled, enforced fail-closed paid service budgets, moved feedback rate-limiting before image decoding, unified public stats reads, and hardened offers snapshot validation.",
-        "Web & Static Snapshots: Added original-language Markdown export fallback, modal focus traps, arrow-key tab navigation, scoped Service Worker caches, and strict typechecking for static scripts.",
-        "Ops & Migrations: Added per-instance release locks, archive verification, rollback guards, strict migration safety checks, and isolated test databases."
+        "Hardened paused job handling, fail-closed budgets, feedback rate limits, public stats, and offer validation. Improved static exports with modal focus traps, arrow-key tabs, and scoped caches. Added release locks, rollback guards, and migration checks."
       ]
     },
     {
       "date": "2026-11-27",
       "time": "15:24",
       "kind": "优化",
-      "title": "全面加固安全防护、静态站体验、后台可访问性与发布可靠性",
-      "titleEn": "Security, Static Site Accessibility, Admin A11y & Release Reliability Hardening",
+      "title": "加固安全防护、静态站可访问性与发布可靠性",
+      "titleEn": "Harden security, static accessibility, and release reliability",
       "body": [
-        "后端与安全：收紧会话 Cookie 属性、图片代理与外部抓取校验、信任代理 IP 处理及退出与看门狗并发控制，降低异常流量与停机时的边界风险。",
-        "静态快照站（GitHub Pages）：补齐静态交互弹窗焦点与快捷键、站内原文链接与安全 URL 过滤、Service Worker 缓存裁剪并发控制、移动端深色壳体与历史资源文件容错保留。",
-        "管理后台与可访问性：补全后台独立错误边界与返回入口，修正表单标签关联、确认弹窗焦点锁定与标题语义、表格行键盘访问及切换条目时的弹窗状态残留。",
-        "部署与迁移：精简 Docker 镜像构建上下文，为服务编排补齐健康检查与镜像源构建参数，为 release.sh 增加失败回滚与旧镜像清理、为 Pages 发布增加互斥锁，并在数据库迁移中引入顾问锁与在线删索引安全校验。"
+        "收紧会话安全、图片代理与外部抓取校验，并完善静态站弹窗快捷键与深色外观适配。后台补齐错误边界、表单标签与键盘操作支持。同步增强容器健康检查、发布失败回滚与互斥锁保护。"
       ],
       "bodyEn": [
-        "Security: Tightened session cookie flags, image proxy and outbound fetch checks, trusted proxy IP handling, and watchdog concurrency.",
-        "Static Snapshots: Improved dialog focus/keyboard support, safe URL filtering, Service Worker cache pruning, and dark mobile shell chrome.",
-        "Admin & Deployment: Added admin error boundaries and keyboard accessibility, Docker healthchecks, release rollback/cleanup, Pages publish mutex, and migration advisory locks."
+        "Tightened session, proxy, and outbound-fetch checks alongside static dialog keyboard support and dark mobile styling. Added admin error boundaries, form labels, and keyboard access. Strengthened healthchecks, failure rollback, and publish locks."
       ]
     },
     {
@@ -627,31 +565,25 @@
       "time": "00:51",
       "kind": "优化",
       "title": "游戏推荐 TGA 年度改为按年份分页面展示",
-      "titleEn": "Split TGA Game of the Year Picks into Dedicated Per-Year Pages",
+      "titleEn": "Split TGA Game of the Year picks into per-year pages",
       "body": [
-        "游戏推荐（/picks）中的历年 TGA 年度游戏由单页纵向堆叠调整为按年份独立子页面（/picks/tga-game-of-the-year/<年份>），默认展示最新一届，点击顶部年份即可直接切换到对应年份的获奖作与其余提名，不再需要长距离向下翻页。",
-        "同步在页面底部补充相邻年份快捷切换，并为各年份子页面补齐独立页面标题与描述、站点地图收录以及 GitHub Pages 静态快照导出。"
+        "历年 TGA 年度游戏由单页长列表改为按年份独立子页面，默认打开最新一届并可点击顶部年份直达。页面底部补充相邻年份切换，并同步纳入站点地图与静态快照。"
       ],
       "bodyEn": [
-        "Converted the TGA Game of the Year showcase (/picks) from a long vertical stack into per-year subpages (/picks/tga-game-of-the-year/<year>), defaulting to the latest ceremony with quick year chips at the top.",
-        "Added adjacent-year navigation links at the bottom along with dedicated page metadata, sitemap entries, and static snapshot exports."
+        "Split TGA Game of the Year picks into per-year subpages opening on the latest ceremony with quick year chips. Added adjacent-year navigation, metadata, sitemap entries, and static exports."
       ]
     },
     {
       "date": "2026-11-26",
       "time": "23:19",
       "kind": "优化",
-      "title": "加固站点基础：链接安全、热度窗口与发布检查",
-      "titleEn": "Platform Foundations: Link Safety, Dynamic Heat Window & Build Checks",
+      "title": "加固链接安全、动态热度窗口与发布检查",
+      "titleEn": "Harden link safety, dynamic heat window, and build checks",
       "body": [
-        "动态站：热度页的「过去 N 小时」改为读取接口实际返回的热度窗口，不再写死 48 小时；Agent 与 Markdown 出口的链接只保留 http(s) 和站内地址，javascript:、data: 等伪协议链接按纯文本处理。",
-        "静态站：站点根地址标记改为与站名无关的 snapshot-site-root，换站名不再影响静态搜索与导航脚本；CI 会校验 Pages 交互脚本与源码一致。",
-        "部署与开发：数据库口令不再有默认值，为空时 docker compose 直接报错并提示运行 node scripts/init-env.ts；类型检查覆盖 scripts/ 和 deploy/pages/，新增 oxlint 与 .editorconfig。无需数据库迁移，没有新的必填环境变量。"
+        "热度页改为读取接口返回的实际统计窗口，外部导出只保留安全网页与站内链接。静态站统一站点根地址标记并校验打包脚本与源码一致。同步强化默认安全配置与自动化检查。"
       ],
       "bodyEn": [
-        "Dynamic site: Hot ranking now reads the API's dynamic windowHours instead of hardcoding 48h, and Agent/Markdown exports strip non-http(s) pseudo-protocol links.",
-        "Static site: Standardized the snapshot-site-root marker and added CI checks ensuring static bundles match source.",
-        "Dev & Ops: Removed default DB passwords, expanded typecheck to scripts/ and deploy/pages/, and added oxlint and .editorconfig."
+        "Updated Hot ranking to display the actual API window and stripped unsafe pseudo-protocol links from exports. Standardized the static site root marker and added bundle drift checks. Removed default passwords and broadened automated checks."
       ]
     },
     {
@@ -659,47 +591,38 @@
       "time": "20:51",
       "kind": "优化",
       "title": "修复静态站组合筛选、主题翻页与报告订阅",
-      "titleEn": "Fixed Static Combined Filters, Topic Pagination & Report RSS Feeds",
+      "titleEn": "Fix static combined filters, topic pagination, and report RSS feeds",
       "body": [
-        "在静态站可以同时选择栏目和游戏平台，例如「新作发售 + Steam」。平台归类同时修正了普通 Steam 游戏动态误入 Steam Deck、任天堂资讯误入 Switch 2 的情况。",
-        "静态站主题页支持翻到后续页面，日报、周报和月报页面也提供可用的 RSS 订阅地址。",
-        "信源撤回全文授权后，动态站会立即按新授权限制正文展示和搜索。读者反馈提交后由后台处理。"
+        "静态站支持同时按栏目与平台组合筛选，并修正普通 Steam 与任天堂报道的误归类。主题页支持翻页，日报、周报和月报补充可用订阅地址。信源撤回全文授权后会立即限制正文展示。"
       ],
       "bodyEn": [
-        "Enabled combined section and platform filtering in static snapshots while tightening Steam Deck and Switch 2 classification.",
-        "Added topic pagination and working RSS feed links on Daily, Weekly, and Monthly report pages, plus immediate full-text revocation enforcement."
+        "Enabled combined section and platform filters in static snapshots and tightened Steam Deck and Switch 2 matching. Added topic pagination and working RSS links on period reports. Full-text revocations now take effect immediately."
       ]
     },
     {
       "date": "2026-11-26",
       "time": "03:20",
       "kind": "优化",
-      "title": "重做游戏推荐页版式：引用式评测、历年按年跳转与统一切换控件",
-      "titleEn": "Redesigned Game Picks Layout: Editorial Pull-Quotes, Year Navigation & Unified Pill Tabs",
+      "title": "重做游戏推荐页版式：引用式评测与历年快速跳转",
+      "titleEn": "Redesign Game Picks with editorial pull-quotes and year navigation",
       "body": [
-        "游戏推荐（/picks）整页重排：专题标题、款数与更新时间合并为页头，历年 TGA 与编辑部清单共用同一套卡片节奏，评测简述改为引用式通栏，按约 40 字的中文阅读行宽排版，不再塞进卡片里的第二个方框。",
-        "历年 TGA 卡片采用封面与标题上方并排、评测通栏居下的布局，其余提名在桌面一行 5 部、手机一行 3 部，并在页头下方新增按年份快速跳转。",
-        "专题切换改用站内统一的胶囊切换控件并自动换行展示全部专题；宽屏下编辑部清单改为双栏卡片，排名与「站内动态」「奖项来源」入口就近排布。"
+        "游戏推荐页合并页头信息并统一卡片节奏，评测简述改为更易阅读的引用式通栏。历年年度游戏优化封面与提名网格排版，并补充按年跳转与自动换行的专题切换。"
       ],
       "bodyEn": [
-        "Redesigned /picks with a unified header, editorial pull-quote styling for review summaries, and consistent card rhythms across TGA winners and curated lists.",
-        "Updated TGA layouts with side-by-side cover/title headers, responsive 5-column/3-column nominee grids, wrapping pill switchers, and two-column desktop editorial grids."
+        "Redesigned Game Picks with a unified header, consistent cards, and readable pull-quote review summaries. Refined TGA nominee grids, added year jump links, and switched tabs to wrapping pills."
       ]
     },
     {
       "date": "2026-11-25",
       "time": "02:30",
       "kind": "优化",
-      "title": "打通榜单/推荐/史低与站内动态联动、接入 Steam 官方 -100% 限免并补齐分享图字体",
-      "titleEn": "Linked Discovery Pages to Site News, Added Steam -100% Giveaways & Expanded OG Fonts",
+      "title": "打通榜单与站内动态联动，接入 Steam 官方限免与分享图字体",
+      "titleEn": "Link discovery cards to news, add Steam giveaways, and expand OG fonts",
       "body": [
-        "排行榜（/rankings）、游戏推荐（/picks，含历年 TGA 年度冠军与其余提名）、喜加一（/freebies）与 Steam 史低（/freebies/steam）的游戏卡片新增「站内动态」入口，动态站与 Pages 静态快照均可一键跳转搜索站内已收录的发售、更新与评测资讯。",
-        "喜加一接入 Steam 官方限时 -100% 永久入库活动核查作为第二个官方来源，经 Steam 商店详情二次确认原价 > 0、现价 = 0、国区人民币计价、非免费周末试玩与常驻 F2P 且具备明确截止时间后展示。",
-        "为喜加一、排行榜与游戏推荐补齐专属社交分享图（/og/pages/freebies.png、rankings.png、picks.png）并纳入 Pages 静态快照导出，同步修正 /picks 元数据为 10 套专题，并在 OG 分享图与海报管线补齐繁日韩及拉丁变音符字体，避免缺字。"
+        "排行榜、游戏推荐、喜加一和 Steam 史低卡片新增「站内动态」入口，一键查看相关资讯。喜加一接入经二次核实的 Steam 限时免费永久入库活动。同步补齐板块分享图与多语种字体支持。"
       ],
       "bodyEn": [
-        "Added \"Site News\" search links across Rankings, Game Picks, Freebies, and Steam Lows cards on both dynamic and static sites.",
-        "Added verified Steam -100% keep-forever giveaways alongside Epic Games Store giveaways, plus dedicated OG share cards and CJK/diacritic font support."
+        "Added Site News links on Rankings, Game Picks, Freebies, and Steam Lows cards. Added verified Steam -100% keep-forever giveaways alongside Epic offers. Added dedicated share cards and CJK/diacritic font support."
       ]
     },
     {
@@ -707,16 +630,12 @@
       "time": "13:15",
       "kind": "优化",
       "title": "全站图片加载提速与本地长缓存优化",
-      "titleEn": "Site-Wide Image Loading Speedups & Long-Lived Asset Caching",
+      "titleEn": "Speed up image loading and enable long-lived asset caching",
       "body": [
-        "为精选、全部动态、热点榜、游戏推荐、排行榜、喜加一、Steam 史低与事件页补齐首屏高优预加载与 <link rel=\"preload\">，消除开图前等待 CSS 与布局的延迟。",
-        "在 336w 与 720w 之间新增 480w 中间清晰度档位，并按各页面展示槽位裁剪 srcset 上限与修正 sizes，确保高分屏清晰度的同时避免小图与列表卡加载过大资源；优化动态站与静态快照首屏体积。",
-        "静态站启用只缓存不可变哈希媒体与脚本样式的轻量 Service Worker（不缓存页面与数据），突破托管 10 分钟缓存上限实现跨页与回访秒开；同步修复《Minecraft》官方封面失效并新增全站板块图片自动预热。",
-        "静态站补充 Speculation Rules 站内链接轻度预取（鼠标悬停或轻按时提前预取页面 HTML），并为热点榜、游戏推荐与 Steam 史低等长列表接入视口外原生跳过绘制（content-visibility: auto），缩短板块切换等待与滚动渲染开销。"
+        "为精选、热点、榜单与推荐等页面补齐首屏预加载，并新增中档清晰度候选以平衡清晰与流量。静态站启用轻量长缓存、悬停轻度预取与视口外跳过绘制，缩短切换与滚动等待。同步修复个别失效官方封面。"
       ],
       "bodyEn": [
-        "Added high-priority above-the-fold image preloading, an intermediate 480w srcset tier, and accurate slot sizes caps across feeds and discovery pages.",
-        "Enabled a lightweight immutable-asset Service Worker, Speculation Rules prefetching, and content-visibility: auto on static snapshots."
+        "Added above-the-fold preloading and an intermediate responsive size tier to balance sharpness and bandwidth. Enabled immutable-asset caching, hover prefetching, and offscreen content skipping on static snapshots. Fixed a broken official cover."
       ]
     },
     {
@@ -724,31 +643,25 @@
       "time": "22:00",
       "kind": "优化",
       "title": "加速游戏日报与事件时间线图片加载",
-      "titleEn": "Accelerated Image Loading for Reports & Story Timelines",
+      "titleEn": "Accelerate image loading for reports and story timelines",
       "body": [
-        "精简日报、周报、月报版面配图，保留头条主图与各版面主条目配图，去掉「今日看点」「相关报道」「快讯」的重复与密集小图。",
-        "修复报告页头条重复出图以及报告主条目、事件页时间线配图漏传 sizes 的问题，避免小缩略图在高分屏加载 1200w/1600w 大图。",
-        "新增报告出刊自动预热媒体与并发转码提速，优化反代图片转发路径，并精简静态快照报告导航数据体积。"
+        "精简日报、周报和月报中的重复小图，保留头条与各版面主条目配图。修复报告头条重复出图与缩略图误拉取过宽大图的问题，并开启出刊自动预热与更快转发。"
       ],
       "bodyEn": [
-        "Streamlined report layouts to keep lead and section story images without repetitive thumbnail clutter in highlights, related links, or flashes.",
-        "Fixed duplicate lead images, missing sizes attributes, and added automatic media warming upon report publication."
+        "Trimmed duplicate thumbnails in reports while keeping lead and section story images. Fixed duplicate lead images and oversized thumbnail downloads, and added automatic media warm-up on publish."
       ]
     },
     {
       "date": "2026-11-18",
       "time": "18:55",
       "kind": "优化",
-      "title": "全站体验优化：两级平台筛选、主题去空壳补源、扩展 10 套游戏推荐与正式条款",
-      "titleEn": "Site-Wide Polish: Two-Tier Platform Filters, 17 New Sources, 10 Game Pick Collections & Formal Policies",
+      "title": "两级平台筛选、增补 17 个信源、扩展 10 套推荐与正式条款",
+      "titleEn": "Two-tier platform filters, 17 new sources, 10 pick lists, and formal policies",
       "body": [
-        "精选首页与全部动态的「按平台找」重构为单行五大类（PC、主机、手游、掌机、VR），点击任意大类后再展开对应子平台，大幅释放首屏阅读空间；「主题」页按近期精选数排序并折叠近期暂无更新的冷门主题，同步将底部推荐卡片改为紧凑胶囊入口。",
-        "增补 IGN 中国、巴哈姆特 GNN、游研社、触乐、4Gamers、Automaton West 等 17 个中文媒体与厂商游戏公告信源；「游戏推荐」（/picks）新增单人剧情神作、国产单机精品、耐刷杀时间、掌机与 Steam Deck、低配爽玩与多人派对 6 大专题并全部配齐官方封面与深度评测简述。",
-        "「排行榜」（/rankings）手机端新增单行横向滑动类型条并默认折叠 4 大分组面板；「使用规则」与「隐私说明」更新为契合本站匿名只读与 GitHub Pages 托管规范的正式版本（v1.0）。"
+        "「按平台找」重构为五大类展开子平台，释放首屏空间，冷门主题默认折叠。新增十七个中文媒体与官方信源，并将游戏推荐扩展到十套配齐封面与评测简述的专题。同步完善排行榜手机横向标签并上线正式条款与隐私说明。"
       ],
       "bodyEn": [
-        "Added 17 gaming media and publisher sources, expanded Game Picks (/picks) to 10 collections with cover art and review summaries, and compacted quiet topics.",
-        "Added horizontal mobile genre tabs on /rankings and published formal v1.0 Terms of Use and Privacy Notice."
+        "Rebuilt platform filtering into two tiers and collapsed quiet topics to free above-the-fold space. Added 17 Chinese media and publisher sources and expanded Game Picks to 10 curated lists. Added mobile genre tabs and formal v1.0 policies."
       ]
     },
     {
@@ -756,14 +669,12 @@
       "time": "17:45",
       "kind": "优化",
       "title": "优化「游戏推荐」直达浏览体验与左侧导航顺序",
-      "titleEn": "Streamlined Direct Browsing on Game Picks & Refined Sidebar Ordering",
+      "titleEn": "Streamline direct browsing on Game Picks and sidebar ordering",
       "body": [
-        "移除「游戏推荐」（/picks）独立的概览封面页：访问 /picks 时直接展示历年 TGA 年度游戏必玩推荐，并通过顶部短标签胶囊一键切换「TGA 年度」「3A 入门」「情侣双人」「儿童 Switch」。",
-        "将电脑端左侧导航栏「内容」分组调整为：精选、全部游戏动态、热点榜、游戏日报、排行榜、游戏推荐、喜加一、主题、收藏，并修复「喜加一」空状态中指向游戏推荐的链接。"
+        "访问游戏推荐时直接进入历年 TGA 年度游戏推荐，顶部胶囊可一键切换其余专题。同步调整电脑端侧栏内容分组顺序，并修正喜加一空状态内的跳转链接。"
       ],
       "bodyEn": [
-        "Opened /picks directly onto the featured collection with top pill tabs for instant switching.",
-        "Organized the desktop sidebar Content section and fixed the Game Picks link in the Freebies empty state."
+        "Opened Game Picks directly onto TGA winners with top pill tabs for quick switching. Reordered desktop sidebar items and fixed the Game Picks link in the Freebies empty state."
       ]
     },
     {
@@ -771,14 +682,12 @@
       "time": "15:15",
       "kind": "更新",
       "title": "独立上线「游戏推荐」与 20 大类型热度「排行榜」",
-      "titleEn": "Launched Standalone \"Game Picks\" & 20-Genre Steam \"Rankings\"",
+      "titleEn": "Launch standalone Game Picks and 20-genre Steam Rankings",
       "body": [
-        "新建独立板块「游戏推荐」（/picks），迁入适合情侣的双人游戏、适合小朋友的 Switch 游戏、3A 入门作与历年 TGA 年度游戏（2014–2025），并为全部推荐作品补齐权威媒体深度评测简述与原文链接。",
-        "重新设计「排行榜」（/rankings），覆盖动作、角色扮演、射击、ARPG 与类魂、策略战棋、模拟经营、VR 游戏等全部 20 个游戏类型，每日自动同步 Steam 平台当前热销前十与国区售价口碑，在电脑侧栏与手机「我的」页均可直接进入。"
+        "独立上线「游戏推荐」，汇总历年 TGA 年度游戏与多套编辑清单并配齐评测简述。全新重做「排行榜」，覆盖二十个游戏类型并每日同步 Steam 热销榜、国区售价与口碑。"
       ],
       "bodyEn": [
-        "Launched Game Picks (/picks) featuring TGA Game of the Year winners (2014–2025) and curated collections backed by authoritative reviews.",
-        "Redesigned Rankings (/rankings) covering 20 Steam genres synced daily with top-selling titles, prices, and review ratings."
+        "Launched Game Picks with TGA winners (2014–2025) and review-backed curated lists. Rebuilt Rankings across twenty genres synced daily with Steam top sellers, prices, and ratings."
       ]
     },
     {
@@ -786,14 +695,12 @@
       "time": "13:50",
       "kind": "优化",
       "title": "重做顶部分类为五大事件类别，对齐卡片角标",
-      "titleEn": "Reorganized Top Section Tabs & Aligned Card Category Badges",
+      "titleEn": "Reorganize top section tabs and align card category badges",
       "body": [
-        "精选首页与全部动态的顶部分类重构为：新作发售、版本更新、平台与硬件、行业与赛事、评测与深度，并将原“一手”移至末尾更名为“官方公告”；新分类与下方平台入口正交组合、覆盖全部收录资讯，不再漏掉独立新作或平台动态。",
-        "单条资讯卡片类别角标同步对齐为“平台与硬件”“评测与分析”（保留原有底层分类链接与历史报告栏目）。移除资讯流内的编辑推荐横条，保留侧栏与主题页内的排行榜入口。"
+        "顶部分类重构为新作发售、版本更新、平台与硬件、行业与赛事、评测与深度，末尾保留官方公告入口。卡片角标同步对齐，并移除信息流内的推荐横条，保留侧栏排行榜入口。"
       ],
       "bodyEn": [
-        "Consolidated top-level feed filters into Releases, Updates, Hardware, Industry, Reviews, and Official announcements.",
-        "Aligned card category badges and kept rankings accessible from the sidebar and topic directory."
+        "Consolidated top tabs into Releases, Updates, Hardware, Industry, Reviews, and Official announcements. Aligned card badges and moved focus away from inline pick banners while keeping sidebar rankings."
       ]
     },
     {
@@ -801,13 +708,12 @@
       "time": "12:35",
       "kind": "更新",
       "title": "手游入口更名为 Apple Store，按平台找新增 VR 分类",
-      "titleEn": "Renamed Mobile Filter to Apple Store & Added VR Platform Group",
+      "titleEn": "Rename mobile filter to Apple Store and add VR platform group",
       "body": [
-        "“按平台找”中的手游子平台入口名称与链接参数由 App Store 更名为 Apple Store，仍同时归集 Apple Store、App Store、Apple Arcade 与 iOS 相关报道。",
-        "“按平台找”新增第五组 VR，包含 Meta Quest、PS VR2、SteamVR 与 PICO，并同步打通 VR 标签、主题目录（/topics/vr）、头显硬件识别以及 UploadVR、Road to VR、SteamVR 官方更新信源。"
+        "手游子平台名称统一更名为 Apple Store，继续涵盖 iOS 与 Apple Arcade 报道。平台筛选新增 VR 分组，打通 Meta Quest、PS VR2、SteamVR 与 PICO 相关主题和官方信源。"
       ],
       "bodyEn": [
-        "Updated mobile sub-platform naming to Apple Store and added VR (Meta Quest, PS VR2, SteamVR, PICO) with UploadVR, Road to VR, and SteamVR sources."
+        "Renamed the mobile sub-platform filter to Apple Store covering iOS and Apple Arcade news. Added a VR group linking Meta Quest, PS VR2, SteamVR, and PICO topics and official sources."
       ]
     },
     {
@@ -815,12 +721,12 @@
       "time": "10:57",
       "kind": "更新",
       "title": "Steam 史低精简为热销前 100 款",
-      "titleEn": "Focused Steam Historical Lows on the Top 100 Best Sellers",
+      "titleEn": "Focus Steam historical lows on the top 100 best sellers",
       "body": [
-        "按 Steam 国区热销顺序展示最多 100 款已核实达到史低的游戏，每页 20 款，最多 5 页；更多优惠可通过页面顶部的 IsThereAnyDeal 入口查看。原有热门游戏价格跟踪默认折叠。"
+        "按 Steam 国区热销顺序展示最多一百款已核实的史低游戏，每页二十款。更多优惠可通过顶部外部入口查看，原热门价格跟踪默认折叠。"
       ],
       "bodyEn": [
-        "Displayed up to 100 verified Steam historical lows ordered by top sellers (20 per page) and collapsed the legacy price-watch table by default."
+        "Showcased up to 100 verified Steam historical lows ordered by top sellers at 20 per page. Linked out for broader deals and collapsed the legacy price-watch table by default."
       ]
     },
     {
@@ -828,15 +734,12 @@
       "time": "09:00",
       "kind": "更新",
       "title": "免费领取收敛为 Epic，Steam 史低覆盖全站当前史低",
-      "titleEn": "Focused Freebies on Verified Epic Giveaways & Added ITAD Steam Historical Lows",
+      "titleEn": "Focus freebies on Epic and add ITAD Steam historical lows",
       "body": [
-        "免费领取移除 PS Plus 会员权益与 GamerPower 自动采集及来源状态，只保留已核实的 Epic 官方限免；页面另附 GamerPower 赠品外链入口，第三方条件以原站为准，不计入本站收录数。",
-        "Steam 史低新增“正在史低”：从 Steam 中国区当前折扣中筛出价格不高于 ITAD 记录 Steam 商店史低的游戏，按同一 App、CNY 和低价日期核对；全站总数实时计算，页面展示降幅最大的 1000 款并分页，另保留最热玩前 100 的本站跟踪最低。",
-        "ITAD 记录不保证覆盖自发售以来全部历史，本站跟踪最低也不包含此前历史；不使用美元跨店价格或换汇结果充当 Steam 国区史低。"
+        "免费领取收敛为已核实的 Epic 官方限免，第三方赠品改作外链参考。Steam 史低新增按同币种同区核对的当前史低列表，并明确区分提供方历史与本站跟踪最低。"
       ],
       "bodyEn": [
-        "Scoped verified free giveaways to Epic Games Store while linking GamerPower externally.",
-        "Added \"Current Historical Lows\" cross-checked against IsThereAnyDeal native-currency Steam records without cross-region currency conversions."
+        "Scoped verified free giveaways to Epic Games Store with external links for third-party offers. Added current Steam historical lows cross-checked in native currency, separate from tracked lows."
       ]
     },
     {
@@ -844,14 +747,12 @@
       "time": "01:28",
       "kind": "修复",
       "title": "精简免费活动，改善图片清晰度与排版",
-      "titleEn": "Streamlined Free Offers & Improved Responsive Image Sharpness",
+      "titleEn": "Streamline free offers and improve responsive image sharpness",
       "body": [
-        "移除 FreeToGame 长期免费游戏目录及其采集，不再用常驻 F2P 名单充当喜加一活动；保留其他来源的活动和 Steam 价格历史。",
-        "内容卡片统一横向图片比例，避免不同封面导致大小不齐；文章详情保留原图比例，不拉伸图片。",
-        "图片增加 1200 和 1600 像素响应式候选，改善大图与高清屏显示；对误取的源站缩略图验证高清版本后升级，不把低清图放大冒充高清。动态站与 Pages 快照共用相同规则。"
+        "从喜加一移除长期免费目录，保留限时活动与价格历史。卡片统一横向比例、详情保留原图比例，并补充高清响应式候选以提升大图清晰度。"
       ],
       "bodyEn": [
-        "Removed evergreen FreeToGame F2P listings from giveaways, standardized 16:9 card aspect ratios, preserved native aspect ratios on article pages, and added 1200w/1600w srcset candidates."
+        "Removed evergreen free-to-play listings from giveaways while keeping time-limited offers and price history. Standardized card aspect ratios, preserved native detail images, and added sharper responsive image tiers."
       ]
     },
     {
@@ -859,14 +760,12 @@
       "time": "23:24",
       "kind": "更新",
       "title": "Steam 国区历史价与多来源免费游戏",
-      "titleEn": "Added Steam Historical Price Records & Multi-Source Free Game Tracking",
+      "titleEn": "Add Steam historical price records and multi-source free games",
       "body": [
-        "Steam 折扣新增 ITAD 收录的国区 CNY 历史最低记录、发生日期和原始链接，与本站跟踪最低分开展示；不保证覆盖发售以来全历史，缺失记录不以美元跨店低价或换汇结果替代。",
-        "免费活动增加美服 PS Plus 月度会员权益与 FreeToGame 的 Windows 长期免费/F2P 目录，按限时领取、试玩、会员权益和 F2P 分组。每项注明来源、条件和地区；会员权益非无条件永久赠送，F2P 可能内购且不保证永久运营。",
-        "每个来源独立显示核查及最后成功时间，失败保留仍有效的旧记录；修复空结果处理和未知时区截止日期，未核实的永久领取不会显示为喜加一。动态站和 Pages 快照保留相同数据、配图和来源链接。"
+        "Steam 折扣接入国区人民币历史最低记录与来源链接，并与本站跟踪最低分开标注。免费活动扩展多类来源并独立显示核查时间，失败时保留旧的有效记录。"
       ],
       "bodyEn": [
-        "Added ITAD historical low data, per-source verification timestamps, and resilient error retention across dynamic and static snapshots."
+        "Added native-currency historical low records alongside tracked lows on Steam deals. Expanded free-offer sources with per-source check timestamps and resilient retention of valid entries."
       ]
     },
     {
@@ -874,13 +773,12 @@
       "time": "15:40",
       "kind": "修复",
       "title": "更正 Steam 价格口径",
-      "titleEn": "Corrected Steam Regional Pricing Methodology",
+      "titleEn": "Correct Steam regional pricing methodology",
       "body": [
-        "移除不适用于国区的美元跨店低价及采集任务。Steam 折扣页只显示本站跟踪的中国区价格，并注明跟踪起点和此前历史未知；本站已有人民币价格记录不受影响。",
-        "优惠快照改为数据库事务保存，修复并发任务相互覆盖和进程中断后无法更新的问题。来源失败不再被当作空活动清单；未经核实的旧免费许可和聚合重复项不再显示为可永久领取。"
+        "移除不适用于国区的美元跨店低价，Steam 折扣仅展示国区人民币价格与跟踪起点。优惠快照改为事务保存，避免并发覆盖或因抓取失败清空有效记录。"
       ],
       "bodyEn": [
-        "Removed cross-region USD fallback pricing from CNY tracking, moved offers snapshots into database transactions, and prevented failed fetches from wiping valid offers."
+        "Removed cross-region USD fallback prices from China-region tracking, showing CNY prices and tracking start dates only. Switched offer snapshots to transactional saves to prevent overwrites or wipes."
       ]
     },
     {
@@ -888,13 +786,12 @@
       "time": "14:05",
       "kind": "更新",
       "title": "多平台免费活动与价格跟踪（后续已更正）",
-      "titleEn": "Multi-Platform Free Offers & Price Watch (Later Refined)",
+      "titleEn": "Multi-platform free offers and price watch (later refined)",
       "body": [
-        "此前尝试过 Steam 免费活动检索和 GamerPower 社区聚合；未经核实的免费许可不再标为永久领取。活动条件、地区与期限以商店页面为准。",
-        "当时新增的美元跨店低价并不等于 Steam 中国区史低，已在后续更新中移除。"
+        "初期尝试接入多平台免费活动线索与社区聚合，未经核实的免费许可不标为永久领取。当时引入的美元跨店低价已在后续版本中移除。"
       ],
       "bodyEn": [
-        "Initial exploration of Steam giveaway discovery and GamerPower aggregation; unverified free licenses were excluded from keep-forever giveaways."
+        "Explored multi-platform giveaway discovery while excluding unverified licenses from keep-forever labels. Cross-region USD lows added here were removed in a later update."
       ]
     },
     {
@@ -902,14 +799,12 @@
       "time": "10:11",
       "kind": "更新",
       "title": "新闻与游戏条目全面配图",
-      "titleEn": "Added Verified Artwork & Official Covers Across News and Games",
+      "titleEn": "Add verified artwork and official covers across news and games",
       "body": [
-        "全部动态、精选、搜索、收藏、热点、事件和日报周报月报里的新闻条目展示各自的代表图；图片先经解码验证，跟踪像素、站点 Logo 和加载失败的地址不会充当配图，无图条目保持纯文字并记录原因。静态快照同样保存并展示这些图片，不再限制只保存前 40 张。",
-        "喜加一的免费游戏和 Steam 折扣、排行榜的每个获奖者、提名和编辑推荐都展示该游戏自己的封面；封面来自商店或官方页面并标注来源，同一游戏跨榜单复用，不与续作、重制版混用。",
-        "Epic 免费名单改用商店的官方页面映射生成链接，即将开始的免费活动在仍收费时就会列出；Steam 价格历史与恢复原价、跌出热门榜的游戏不再丢失已记录的最低价，已过期的领取活动不再显示。"
+        "新闻列表、详情与报告全面展示经校验的代表图，剔除跟踪像素与站点图标。喜加一、排行榜与推荐条目统一配齐官方封面，并优化 Epic 映射与价格历史留存。"
       ],
       "bodyEn": [
-        "Added decoded, verified representative images across feeds, stories, and reports, alongside official game covers on Freebies, Rankings, and Game Picks."
+        "Displayed verified representative images across feeds, stories, and reports while filtering trackers and logos. Added official game covers on Freebies, Rankings, and Picks alongside improved price-history retention."
       ]
     },
     {
@@ -917,15 +812,12 @@
       "time": "00:14",
       "kind": "更新",
       "title": "按平台、内容与榜单重新整理导航",
-      "titleEn": "Reorganized Navigation by Platform, Content Type & Charts",
+      "titleEn": "Reorganize navigation by platform, content type, and charts",
       "body": [
-        "全部动态的一级标签改为大厂新作、重要游戏更新、行业工作室、游戏评测、游戏攻略、硬件与外设、电竞新闻和游戏推荐；硬件新闻不再因为带“电竞”标签落进赛事，推荐类盘点也不再混进评测。",
-        "“按兴趣找”改为“按平台找”：PC 下分 Steam、Epic、Ubisoft、GOG、EA App、Battle.net，主机下分 PlayStation、Xbox，手游下分 Google Play、App Store，掌机下分 Switch、Steam Deck、PS Vita。入口按标签、标题和原文域名归集，可能有遗漏。",
-        "新增“喜加一”：免费领取从 Epic 商店公开名单读取当前与即将开始的活动，Steam 史低跟踪热门游戏的到手价。史低是本站从 2026-11-17 起记录的最低价格，不包含此前历史；领取条件、地区和期限以商店为准。",
-        "主题页下新增“排行榜”：TGA 2014–2025 年度游戏的获奖者与提名，以及情侣双人、小朋友的 Switch 游戏、3A 入门三份编辑推荐；榜单人工维护，不是销量或评分榜。"
+        "调整全部动态一级标签并将兴趣筛选升级为「按平台找」，覆盖 PC、主机、手游与掌机。同步上线「喜加一」、Steam 价格跟踪及 TGA 2014–2025 与编辑推荐榜单。"
       ],
       "bodyEn": [
-        "Introduced platform navigation, launched the Freebies & Steam Deals tracker, and added TGA 2014–2025 winners and curated lists under Topics."
+        "Refined top content tags and replaced topic chips with platform navigation across PC, console, mobile, and handheld. Launched Freebies, Steam price tracking, and curated TGA 2014–2025 and editor charts."
       ]
     },
     {
@@ -933,13 +825,12 @@
       "time": "22:41",
       "kind": "优化",
       "title": "更容易按平台和兴趣查找资讯",
-      "titleEn": "Easier Filtering by Platform & Topic",
+      "titleEn": "Easier filtering by platform and topic",
       "body": [
-        "首页和全部动态新增平台与内容入口，可直接查找 PC、主机、手游、掌机、Steam、硬件、限时免费、电竞等资讯。",
-        "分类中的“平台”更名为“平台与优惠”；游戏硬件入口也会按标题归集部分历史资讯。标签与标题匹配可能有遗漏，限时免费可能包含试玩，领取条件请以商店页面为准。"
+        "首页和全部动态新增平台与兴趣快捷入口，覆盖 PC、主机、手游、掌机、硬件和限免等主题。相关分类更名为「平台与优惠」，并补充历史资讯归集。"
       ],
       "bodyEn": [
-        "Added quick platform and topic shortcuts on Featured and All News for PC, console, mobile, handheld, Steam, hardware, and esports."
+        "Added quick platform and topic shortcuts on Featured and All News for PC, console, mobile, handheld, hardware, and giveaways. Renamed the category to Platforms & Deals and improved archive matching."
       ]
     },
     {
@@ -947,13 +838,12 @@
       "time": "21:04",
       "kind": "更新",
       "title": "增加游戏硬件与限免资讯",
-      "titleEn": "Added Gaming Hardware & Giveaway Sources",
+      "titleEn": "Add gaming hardware and giveaway sources",
       "body": [
-        "新增游戏硬件和掌机资讯信源，以及 Steam、Epic、GOG 的第三方限免线索。领取条件与截止时间请以商店页面为准。",
-        "优化动态站的新闻列表返回体验，修复部分 WebKit 浏览器返回长列表时可能崩溃的问题。"
+        "新增游戏硬件、掌机及多平台限免线索信源。同步优化长列表返回体验，修复部分浏览器返回时可能崩溃的问题。"
       ],
       "bodyEn": [
-        "Added hardware, handheld, and giveaway news sources and fixed WebKit back-navigation crashes on long feeds."
+        "Added gaming hardware, handheld, and giveaway news sources. Improved back navigation on long lists to prevent crashes in some browsers."
       ]
     },
     {
@@ -961,13 +851,12 @@
       "time": "11:35",
       "kind": "优化",
       "title": "修复精选日期与阅读交互",
-      "titleEn": "Fixed Featured Feed Dates & Reading Interactions",
+      "titleEn": "Fix featured feed dates and reading interactions",
       "body": [
-        "精选中合并事件的新报道按实际日期展示；当天没有新精选事件时展示最新动态。",
-        "修复手机搜索、返回、收藏、分类及未读筛选，以及事件页的筛选、排序与热度图交互。"
+        "合并事件的新报道改按实际日期展示，当天无精选时补出最新动态。修复手机搜索、返回、收藏、筛选及事件页交互问题。"
       ],
       "bodyEn": [
-        "Displayed merged story reports under their actual publication date and fixed mobile search, bookmarks, filters, and story heat-chart controls."
+        "Shown merged story reports under their actual publication dates with latest news filling quiet days. Fixed mobile search, back, bookmarks, filters, and story-page controls."
       ]
     },
     {
@@ -975,13 +864,12 @@
       "time": "10:10",
       "kind": "更新",
       "title": "热点榜和信源更新",
-      "titleEn": "Hot Ranking & Gaming Source Expansion",
+      "titleEn": "Hot ranking and gaming source expansion",
       "body": [
-        "热点榜增加最近游戏动态，单条报道与多来源热点分开展示。",
-        "扩充 PC、主机、手游和游戏官方信源；同一机构的多个站点在热度计算中合并。"
+        "热点榜补充最近游戏动态并将单条报道与多源热点分开展示。扩充多平台官方与媒体信源，合并同一机构旗下站点的热度计数。"
       ],
       "bodyEn": [
-        "Expanded PC, console, mobile, and first-party gaming sources and consolidated multi-site publishers in Hot heat scoring."
+        "Added recent game updates to Hot rankings and separated single reports from multi-source stories. Expanded official and media sources while merging publisher heat counts."
       ]
     },
     {
@@ -989,13 +877,12 @@
       "time": "10:00",
       "kind": "优化",
       "title": "完善资讯浏览与阅读",
-      "titleEn": "Improved Feed Browsing & Reading Experience",
+      "titleEn": "Improve feed browsing and reading experience",
       "body": [
-        "精选时间线支持继续滚动加载，搜索和分类分页覆盖更多已收录内容。",
-        "恢复首页热点、关于页动效与日报页面的部分原有呈现，并修复更新日志筛选。"
+        "精选时间线支持滚动加载更多，搜索与分类分页覆盖更多已收录内容。恢复首页热点、关于页动效与日报排版，并修复更新日志筛选。"
       ],
       "bodyEn": [
-        "Added infinite scrolling on Featured, expanded search pagination, and restored the home hot strip and SignalRiver animation."
+        "Added infinite scrolling on Featured and expanded search and category pagination. Restored the home hot strip, About animation, and report styling, and fixed changelog filtering."
       ]
     },
     {

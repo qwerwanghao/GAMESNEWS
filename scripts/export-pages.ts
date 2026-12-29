@@ -1014,10 +1014,66 @@ const collectMediaTree = (value: unknown, maxWidth?: number, depth = 0, key = ""
   if (typeof value !== "object") return;
   for (const [name, child] of Object.entries(value)) collectMediaTree(child, maxWidth, depth + 1, name);
 };
+const JSON_LD_URL_KEYS = new Set(["url", "@id", "item", "mainEntityOfPage"]);
+const JSON_LD_ASSET_KEYS = new Set(["logo", "image", "contentUrl"]);
+const ROOT_ENTITY_HASHES = new Set(["#organization", "#website", "#dataset"]);
+
+function hasLdType(node: Record<string, unknown>, target: string): boolean {
+  const type = node["@type"];
+  return type === target || (Array.isArray(type) && type.includes(target));
+}
+
+function isLocalOrigin(parsed: URL): boolean {
+  return parsed.origin === origin || ((parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") && parsed.port === "3000");
+}
+
+function localRelativePath(parsed: URL): string {
+  const baseNoSlash = site.pathname.slice(0, -1);
+  if (site.pathname !== "/" && parsed.pathname.startsWith(site.pathname)) {
+    return parsed.pathname.slice(site.pathname.length);
+  }
+  if (baseNoSlash && parsed.pathname === baseNoSlash) return "";
+  return parsed.pathname.slice(1);
+}
+
+function localProxyOrMediaUrl(raw: string): URL | null {
+  const isRelative = raw.startsWith("/") && !raw.startsWith("//");
+  const parsed = isRelative ? URL.parse(raw, origin) : URL.parse(raw);
+  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return null;
+  if (!isRelative && !isLocalOrigin(parsed) && parsed.origin !== site.origin) return null;
+  const rel = (isRelative ? parsed.pathname.slice(1) : localRelativePath(parsed)).replace(/^\/+/, "");
+  return /^(?:api\/img-proxy|media\/)/.test(rel) ? new URL(`/${rel}${parsed.search}`, origin) : null;
+}
+
+const collectJsonLdMedia = (rawLd: string) => {
+  let parsed: unknown;
+  try { parsed = JSON.parse(rawLd); }
+  catch { return; }
+  const walk = (value: unknown, key?: string, parentNode?: Record<string, unknown>): void => {
+    if (typeof value === "string") {
+      if (key && (JSON_LD_ASSET_KEYS.has(key) || (key === "url" && parentNode && hasLdType(parentNode, "ImageObject")))) {
+        const proxyLocal = localProxyOrMediaUrl(value);
+        if (proxyLocal) collectMedia(proxyLocal.pathname + proxyLocal.search, true);
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) walk(entry, key, parentNode);
+      return;
+    }
+    if (value && typeof value === "object") {
+      const node = value as Record<string, unknown>;
+      for (const [k, v] of Object.entries(node)) walk(v, k, node);
+    }
+  };
+  walk(parsed);
+};
+
 for (const route of [...pages.keys()].sort()) {
   const $ = load(pageMarkup(route)!);
   $("img[src], video[poster]").each((_i, el) => { collectMedia($(el).attr("src")); collectMedia($(el).attr("poster")); });
   $("img[srcset], source[srcset]").each((_i, el) => { collectSrcset($(el).attr("srcset") ?? ""); });
+  $('head script[type="application/ld+json"]').each((_i, el) => { collectJsonLdMedia($(el).html() ?? ""); });
 }
 // The pool, module and hot JSON surfaces ship in the snapshot or feed its client-side
 // redraws; their images are part of the export even when no server page rendered them.
@@ -1728,10 +1784,6 @@ async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title
   }
 }
 
-const JSON_LD_URL_KEYS = new Set(["url", "@id", "item", "mainEntityOfPage"]);
-const JSON_LD_ASSET_KEYS = new Set(["logo", "image", "contentUrl"]);
-const ROOT_ENTITY_HASHES = new Set(["#organization", "#website", "#dataset"]);
-
 type JsonLdNormalizeOptions = {
   lang: SiteLang;
   pairedRoutes?: ReadonlySet<string>;
@@ -1739,29 +1791,16 @@ type JsonLdNormalizeOptions = {
   isOrganization?: boolean;
 };
 
-function hasLdType(node: Record<string, unknown>, target: string): boolean {
-  const type = node["@type"];
-  return type === target || (Array.isArray(type) && type.includes(target));
-}
-
-function isLocalOrigin(parsed: URL): boolean {
-  return parsed.origin === origin || ((parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") && parsed.port === "3000");
-}
-
-function localRelativePath(parsed: URL): string {
-  const baseNoSlash = site.pathname.slice(0, -1);
-  if (site.pathname !== "/" && parsed.pathname.startsWith(site.pathname)) {
-    return parsed.pathname.slice(site.pathname.length);
-  }
-  if (baseNoSlash && parsed.pathname === baseNoSlash) return "";
-  return parsed.pathname.slice(1);
-}
-
 function isExportedStaticAsset(rel: string): boolean {
   return rel === "icon.png" || rel.startsWith("og/") || rel.startsWith("media/") || rel.startsWith("assets/") || feedDocuments.has(rel);
 }
 
-function normalizeJsonLdAssetUrl(raw: string): string {
+function normalizeJsonLdAssetUrl(raw: string): string | null {
+  const proxyLocal = localProxyOrMediaUrl(raw);
+  if (proxyLocal) {
+    const saved = media.get(mediaIdentity(proxyLocal)) ?? null;
+    return saved ? mediaUrl(saved) : null;
+  }
   const parsed = URL.parse(raw);
   if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return raw;
   if (!isLocalOrigin(parsed)) return raw;
@@ -1845,11 +1884,11 @@ function normalizeJsonLd(raw: string, opts: Omit<JsonLdNormalizeOptions, "isOrga
     return null;
   }
   if (!parsed || typeof parsed !== "object") return null;
+  const isAssetKey = (key: string | undefined, parentNode?: Record<string, unknown>) =>
+    Boolean(key && (JSON_LD_ASSET_KEYS.has(key) || (key === "url" && parentNode && hasLdType(parentNode, "ImageObject"))));
   const rewrite = (value: unknown, key?: string, parentNode?: Record<string, unknown>): unknown => {
     if (typeof value === "string") {
-      if (key && (JSON_LD_ASSET_KEYS.has(key) || (key === "url" && parentNode && hasLdType(parentNode, "ImageObject")))) {
-        return normalizeJsonLdAssetUrl(value);
-      }
+      if (isAssetKey(key, parentNode)) return normalizeJsonLdAssetUrl(value);
       return key && JSON_LD_URL_KEYS.has(key)
         ? normalizeJsonLdUrl(value, { ...opts, isOrganization: parentNode ? hasLdType(parentNode, "Organization") : false })
         : value;
@@ -1858,7 +1897,8 @@ function normalizeJsonLd(raw: string, opts: Omit<JsonLdNormalizeOptions, "isOrga
       const items = key === "distribution" && parentNode && hasLdType(parentNode, "Dataset")
         ? value.filter((entry) => !isUnexportedLocalDistribution(entry))
         : value;
-      return items.map((entry) => rewrite(entry, key, parentNode));
+      const rewritten = items.map((entry) => rewrite(entry, key, parentNode));
+      return isAssetKey(key, parentNode) ? rewritten.filter((entry) => entry !== null) : rewritten;
     }
     if (value && typeof value === "object") {
       const node = value as Record<string, unknown>;
@@ -1866,13 +1906,21 @@ function normalizeJsonLd(raw: string, opts: Omit<JsonLdNormalizeOptions, "isOrga
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(node)) {
         if (isListItem && k === "item" && typeof v === "string" && shouldOmitListItemUrl(v, opts)) continue;
-        out[k] = rewrite(v, k, node);
+        const childIsAsset = isAssetKey(k, node);
+        const rewritten = rewrite(v, k, node);
+        if (childIsAsset && (rewritten === null || (Array.isArray(rewritten) && rewritten.length === 0))) continue;
+        out[k] = rewritten;
+      }
+      if (hasLdType(node, "ImageObject") && Object.prototype.hasOwnProperty.call(node, "url") && !Object.prototype.hasOwnProperty.call(out, "url")) {
+        return null;
       }
       return out;
     }
     return value;
   };
-  return JSON.stringify(rewrite(parsed))
+  const result = rewrite(parsed);
+  if (result === null) return null;
+  return JSON.stringify(result)
     .replace(/</g, "\\u003c")
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029");

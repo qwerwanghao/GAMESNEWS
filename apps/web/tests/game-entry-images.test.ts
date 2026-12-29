@@ -899,6 +899,52 @@ test("game hub, release calendar, and game detail support pagination, big cover 
     searchQuery: "Test Game 2",
   };
 
+  // Game Detail VideoGame JSON-LD selects the widest <= 1200w srcSet candidate and falls back to image.url
+  const { meta: gameDetailMeta } = await import("../../../modules/game-discovery/web/routes/game-detail.tsx");
+  const ldImageOf = (img: Record<string, unknown>) => {
+    const tags = gameDetailMeta({
+      loaderData: { asOfTime: "2026-12-29T04:00:00.000Z", game: { ...detailGame, image: img } },
+      matches: [],
+      location: { search: "?lang=zh" },
+    } as never) as Array<Record<string, unknown>>;
+    const ld = tags.find((t) => "script:ld+json" in t)?.["script:ld+json"] as Array<Record<string, unknown>> | undefined;
+    return ld?.find((n) => n["@type"] === "VideoGame")?.image;
+  };
+  const seoSiteUrl = (await import("../../../apps/web/app/lib/seo.ts")).siteUrl();
+  assert.equal(
+    ldImageOf({
+      url: "/api/img-proxy?u=https%3A%2F%2Fcdn.example%2Fcover.jpg&mode=card",
+      srcSet: "/api/img-proxy?u=https%3A%2F%2Fcdn.example%2Fcover.jpg&mode=card 336w, /api/img-proxy?u=https%3A%2F%2Fcdn.example%2Fcover.jpg&mode=thumb 720w, /api/img-proxy?u=https%3A%2F%2Fcdn.example%2Fcover.jpg&mode=image-1200 1200w, /api/img-proxy?u=https%3A%2F%2Fcdn.example%2Fcover.jpg&mode=full 1600w",
+      width: 1232,
+      height: 706,
+      alt: "Cover",
+      sourceUrl: "https://store.example/app/1",
+    }),
+    `${seoSiteUrl}/api/img-proxy?u=https%3A%2F%2Fcdn.example%2Fcover.jpg&mode=image-1200`,
+  );
+  assert.equal(
+    ldImageOf({
+      url: "https://cdn.example/card-336.jpg",
+      srcSet: "https://cdn.example/card-336.jpg 336w, https://cdn.example/thumb-720.jpg 720w, https://cdn.example/full-1600.jpg 1600w",
+      width: 720,
+      height: 405,
+      alt: "Cover",
+      sourceUrl: "https://store.example/app/1",
+    }),
+    "https://cdn.example/thumb-720.jpg",
+  );
+  assert.equal(
+    ldImageOf({
+      url: "/api/img-proxy?u=https%3A%2F%2Fcdn.example%2Ffallback.jpg&mode=card",
+      srcSet: undefined,
+      width: 616,
+      height: 353,
+      alt: "Cover",
+      sourceUrl: "https://store.example/app/1",
+    }),
+    `${seoSiteUrl}/api/img-proxy?u=https%3A%2F%2Fcdn.example%2Ffallback.jpg&mode=card`,
+  );
+
   const web = await startWebServer(fakeApi((url) => {
     if (url.pathname === "/api/site/games") return { updatedAt: "2026-12-29T04:00:00.000Z", asOfDay: "2026-12-29", asOfTime: "2026-12-29T04:00:00.000Z", total: sampleGames.length, games: sampleGames };
     if (url.pathname === "/api/site/releases") return { fetchedAt: "2026-12-29T04:00:00.000Z", total: sampleReleases.length, items: sampleReleases };
