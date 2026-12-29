@@ -1,8 +1,13 @@
 // 发售日历后台采集任务：通过 guardedFetch 拉取 Steam 即将发售与近期热销新游，并用 IStoreBrowseService/GetItems/v1/ 双语补全详情后写入 settings 快照。
+import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { config } from "@gamesnews/backend/config";
+import { modelFor } from "@gamesnews/backend/editorial/models";
 import { logError } from "@gamesnews/backend/lib/log-error";
 import { guardedFetch, requireOk } from "@gamesnews/backend/lib/http-fetch";
 import { shutdownSignal } from "@gamesnews/backend/lib/shutdown";
+import { toSimplifiedZh } from "@gamesnews/backend/lib/zh-simplified";
+import { chatTurn, extractJson, type ChatTurnOptions, type ChatTurnResult } from "@gamesnews/backend/providers/llm";
 import {
   CURATED_RELEASES,
   extractAppidsFromSteamSearchHtml,
@@ -16,6 +21,18 @@ import {
   type StoredReleaseItem,
 } from "../../releases.ts";
 import { loadReleasesSnapshot, saveReleasesSnapshot } from "../publication/releases.ts";
+import { mapSteamTagsToGenres } from "./catalog-metadata.ts";
+
+const HAN_RE = /\p{Script=Han}/u;
+const TRANSLATE_BATCH_SIZE = 10;
+const TRANSLATE_PROMPT_VERSION = "release-summary-zh-v1";
+const TRANSLATE_SYSTEM_PROMPT = [
+  "你是游戏行业资讯编辑。把输入的 Steam 英文游戏短简介翻译成自然、克制的简体中文。",
+  "严格要求：",
+  "1. 仅输出合法 JSON 对象，格式为 {\"translations\": {\"<appid>\": \"<简体中文简介>\"}}。",
+  "2. 每条译文不超过 120 个汉字/字符，忠实原意，不要添加原文没有的评价、发售日或营销口号。",
+  "3. 保留专有名词与英文游戏名/系列名的通用写法，不要逐字生硬直译。",
+].join("\n");
 
 async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
@@ -55,6 +72,7 @@ async function fetchBrowseItems(
         include_release: true,
         include_basic_info: true,
         include_platforms: true,
+        include_tag_count: 10,
       },
     });
     const url = `${RELEASES_SOURCE.steamBrowseItems}?input_json=${encodeURIComponent(inputJson)}`;
@@ -223,14 +241,151 @@ export async function collectSteamReleases(
   return { items, zhItems, enItems };
 }
 
+export interface TranslateReleaseSummariesDeps {
+  modelCallsEnabled?: boolean;
+  model?: () => Promise<string>;
+  callTurn?: (opts: ChatTurnOptions) => Promise<Pick<ChatTurnResult, "content">>;
+}
+
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+function enrichReleaseGenres(
+  items: readonly StoredReleaseItem[],
+  zhItems: readonly SteamBrowseReleaseItem[],
+  enItems: readonly SteamBrowseReleaseItem[],
+): StoredReleaseItem[] {
+  const tagsByAppid = new Map<number, number[]>();
+  for (const row of zhItems) {
+    if (row.appid && row.tagids?.length && !tagsByAppid.has(row.appid)) tagsByAppid.set(row.appid, row.tagids);
+  }
+  for (const row of enItems) {
+    if (row.appid && row.tagids?.length) tagsByAppid.set(row.appid, row.tagids);
+  }
+  return items.map((item) => {
+    if (item.source !== "steam" || !item.appid) return item;
+    const tagids = tagsByAppid.get(item.appid);
+    if (!tagids?.length) return item;
+    const mapped = mapSteamTagsToGenres(tagids);
+    if (!mapped.genres.length) return item;
+    return {
+      ...item,
+      genres: mapped.genres,
+      genresEn: mapped.genresEn,
+    };
+  });
+}
+
+function trimZhSummary(raw: string): string {
+  const clean = toSimplifiedZh(raw.replace(/\s+/g, " ").trim());
+  if (clean.length <= 120) return clean;
+  return clean.slice(0, 119).replace(/[，、；,;\s]+$/, "") + "…";
+}
+
+/** 增量翻译缺少中文原生简介的 Steam 发售条目：命中 appid + summaryEnHash 缓存则零模型成本复用，失败仅记录告警不阻断刷新。 */
+export async function translateReleaseSummaries(
+  items: readonly StoredReleaseItem[],
+  existingSnapshot: ReleasesSnapshot,
+  deps?: TranslateReleaseSummariesDeps,
+): Promise<StoredReleaseItem[]> {
+  const cache = new Map<number, { hash: string; translated: string }>();
+  for (const prev of existingSnapshot.items) {
+    if (!prev.appid || !prev.summaryEnHash || !prev.summaryZhTranslated) continue;
+    if (!HAN_RE.test(prev.summaryZhTranslated)) continue;
+    cache.set(prev.appid, { hash: prev.summaryEnHash, translated: prev.summaryZhTranslated });
+  }
+
+  const out: StoredReleaseItem[] = items.map((item) => ({ ...item }));
+  const pending: Array<{ idx: number; appid: number; title: string; sourceText: string; hash: string }> = [];
+
+  for (let idx = 0; idx < out.length; idx++) {
+    const item = out[idx]!;
+    if (item.source !== "steam" || !item.appid) continue;
+    if (item.summary && HAN_RE.test(item.summary)) continue;
+    const sourceText = item.summaryEn?.trim() || item.summary?.trim() || "";
+    if (!sourceText) continue;
+    const hash = sha256Hex(sourceText);
+    const cached = cache.get(item.appid);
+    if (cached && cached.hash === hash) {
+      out[idx] = { ...item, summaryZhTranslated: cached.translated, summaryEnHash: hash };
+      continue;
+    }
+    pending.push({ idx, appid: item.appid, title: item.titleEn || item.title, sourceText, hash });
+  }
+
+  if (!pending.length) return out;
+  const enabled = deps?.modelCallsEnabled ?? config.modelCallsEnabled;
+  if (!enabled) return out;
+
+  const callTurn = deps?.callTurn ?? chatTurn;
+  let resolvedModel: string;
+  try {
+    resolvedModel = await (deps?.model ? deps.model() : modelFor("harness"));
+  } catch (error) {
+    console.error(JSON.stringify({ level: "warn", msg: "release summary translation model unavailable", surface: "releases", err: logError(error) }));
+    return out;
+  }
+
+  for (let i = 0; i < pending.length; i += TRANSLATE_BATCH_SIZE) {
+    const batch = pending.slice(i, i + TRANSLATE_BATCH_SIZE);
+    const batchHash = sha256Hex(batch.map((b) => `${b.appid}:${b.hash}`).join("|")).slice(0, 16);
+    try {
+      const res = await callTurn({
+        model: resolvedModel,
+        purpose: "release_summary_translate",
+        subject: `releases:translate:${batchHash}`,
+        promptVersion: TRANSLATE_PROMPT_VERSION,
+        messages: [
+          { role: "system", content: TRANSLATE_SYSTEM_PROMPT },
+          {
+            role: "user",
+            content: JSON.stringify({
+              items: batch.map((b) => ({ appid: String(b.appid), title: b.title, summaryEn: b.sourceText })),
+            }),
+          },
+        ],
+        json: true,
+        temperature: 0.1,
+        omitReasoningHeadroom: true,
+        maxTokens: 2048,
+      });
+      const parsed = extractJson(res.content);
+      const translations = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as { translations?: unknown }).translations
+        : null;
+      if (!translations || typeof translations !== "object" || Array.isArray(translations)) {
+        throw new Error("invalid translations object in model output");
+      }
+      const map = translations as Record<string, unknown>;
+      for (const entry of batch) {
+        const raw = map[String(entry.appid)];
+        if (typeof raw !== "string") continue;
+        const clean = trimZhSummary(raw);
+        if (!clean || !HAN_RE.test(clean)) continue;
+        out[entry.idx] = {
+          ...out[entry.idx]!,
+          summaryZhTranslated: clean,
+          summaryEnHash: entry.hash,
+        };
+      }
+    } catch (error) {
+      console.error(JSON.stringify({ level: "warn", msg: "release summary translation failed", surface: "releases", batchHash, err: logError(error) }));
+    }
+  }
+  return out;
+}
+
 export async function refreshReleases(signal: AbortSignal = shutdownSignal.signal): Promise<ReleasesSnapshot> {
   const nowMs = Date.now();
   const existing = await loadReleasesSnapshot();
-  const { items, zhItems, enItems } = await collectSteamReleases({
+  const { items: rawItems, zhItems, enItems } = await collectSteamReleases({
     fetchSearchAppids,
     fetchBrowseItems,
     signal,
   }, nowMs);
+  const itemsWithGenres = enrichReleaseGenres(rawItems, zhItems, enItems);
+  const items = await translateReleaseSummaries(itemsWithGenres, existing);
   const retiredCuratedKeys = mergeRetiredCuratedKeys(existing, zhItems, enItems, CURATED_RELEASES, nowMs);
 
   const snapshot: ReleasesSnapshot = {

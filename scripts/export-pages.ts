@@ -397,6 +397,16 @@ for (const [id, item] of firstPartyPoolItems) {
   }
 }
 const moduleRoutes = new Map(snapshots.flatMap(({ routes }) => Object.entries(routes)));
+const moduleFiles = new Map<string, string>();
+for (const snapshot of snapshots) {
+  for (const [file, content] of Object.entries(snapshot.files ?? {})) {
+    const normalized = file.replace(/^\/+/, "");
+    if (!/^[a-z0-9][a-z0-9/_.-]*$/i.test(normalized) || normalized.split("/").some((part) => !part || part === "." || part === "..")) {
+      throw new Error(`Unsafe module Pages file path: ${file}`);
+    }
+    moduleFiles.set(normalized, content);
+  }
+}
 // Keep compressed SSR responses between passes. Parsing a page only materializes that page.
 const pages = new Map<string, Uint8Array>();
 let stagedBytes = 0;
@@ -901,6 +911,7 @@ const bilingualCandidates = new Set([...pages.keys()].filter((route) =>
   !isExcludedSitemapRoute(route) && !noindex(load(pageMarkup(route)!))));
 fileReservations.reserve([
   ...[...pages.keys()].map((route) => `${route}index.html`),
+  ...moduleFiles.keys(),
   "about-data.json", "search-index.json", "search-feed.json", "search/index.html", ".nojekyll",
   "robots.txt", "sitemap.xml", ...(cname ? ["CNAME"] : []),
   ...(indexNowKey !== null ? [`${indexNowKey}.txt`] : []),
@@ -1012,6 +1023,15 @@ for (const route of [...pages.keys()].sort()) {
 // redraws; their images are part of the export even when no server page rendered them.
 for (const item of poolItems.values()) collectMediaTree(item.image, 720);
 for (const item of firstPartyOnlyItems.values()) collectMediaTree(item.image, 720);
+const parsedModuleJson = new Map<string, unknown>();
+for (const [file, content] of moduleFiles) {
+  if (!file.startsWith("data/") || !file.endsWith(".json")) continue;
+  try {
+    const parsed = JSON.parse(content) as unknown;
+    parsedModuleJson.set(file, parsed);
+    collectMediaTree(parsed, 720);
+  } catch { /* Non-JSON or malformed content will still be checked by emit(). */ }
+}
 for (const snapshot of snapshots) {
   for (const { image, maxWidth } of snapshot.media) collectMediaTree(image, maxWidth);
 }
@@ -1156,10 +1176,51 @@ function mediaImage(source: unknown): { url: string; width?: number; height?: nu
     ...(typeof view.alt === "string" && view.alt.trim() ? { alt: view.alt.trim() } : {}),
   };
 }
+function rewriteCatalogImage(raw: unknown, maxWidth: number): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rewritten = rewriteMediaTree(raw, maxWidth) as Record<string, unknown>;
+  const url = typeof rewritten.url === "string" && rewritten.url ? rewritten.url : null;
+  if (!url) return null;
+  const out: Record<string, unknown> = { url };
+  if (typeof rewritten.srcSet === "string" && rewritten.srcSet) out.srcSet = rewritten.srcSet;
+  if (typeof rewritten.width === "number" && Number.isFinite(rewritten.width)) out.width = rewritten.width;
+  if (typeof rewritten.height === "number" && Number.isFinite(rewritten.height)) out.height = rewritten.height;
+  if (typeof rewritten.alt === "string" && rewritten.alt.trim()) out.alt = rewritten.alt.trim();
+  if (typeof rewritten.sourceUrl === "string" && rewritten.sourceUrl) {
+    const safeSource = externalMedia(rewritten.sourceUrl);
+    if (safeSource) out.sourceUrl = safeSource;
+  }
+  return out;
+}
+function rewriteModuleDataTree(value: unknown, maxWidth: number, key = ""): unknown {
+  if (key === "image") return rewriteCatalogImage(value, maxWidth);
+  if (key === "storeUrl") return typeof value === "string" ? original(value) : value;
+  if (typeof value === "string") {
+    const local = asLocal(value);
+    if (local && /^\/(?:api\/img-proxy|media\/)/.test(local.pathname)) {
+      const file = mediaFile(value);
+      return file ? mediaUrl(file) : null;
+    }
+    return value;
+  }
+  if (Array.isArray(value)) return value.map((entry) => rewriteModuleDataTree(entry, maxWidth));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, rewriteModuleDataTree(entry, maxWidth, name)]));
+  }
+  return value;
+}
 await emit("about-data.json", JSON.stringify({
   sources: stats?.sampleSources ?? [],
   latest: (stats?.latest ?? []).filter((item) => idPattern.test(item.id) && pages.has(`items/${item.id}/`)).map((item) => rewriteMediaTree(item, 720)),
 }));
+for (const [file, content] of moduleFiles) {
+  const parsed = parsedModuleJson.get(file);
+  if (parsed !== undefined) {
+    await emit(file, JSON.stringify(rewriteModuleDataTree(parsed, 720)));
+  } else {
+    await emit(file, content);
+  }
+}
 const indexEntries = [
   ...[...poolItems.values()].map((item) => ({ item, firstPartyOnly: false })),
   ...[...firstPartyOnlyItems.values()].map((item) => ({ item, firstPartyOnly: true })),

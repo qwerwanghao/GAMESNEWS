@@ -5,6 +5,7 @@ import { gameDiscoveryServer } from "@gamesnews/game-discovery/server";
 import { gameDiscoveryPages } from "@gamesnews/game-discovery/pages";
 import {
   buildGameCatalog,
+  extractBilingualTitles,
   extractEpicProductKey,
   gameSearchTerms,
   MAX_CATALOG_GAMES,
@@ -12,6 +13,8 @@ import {
   sortGamesForDisplay,
   toGameSlug,
 } from "../games.ts";
+import { buildGameNewsMatchers, buildGameNewsSqlPatterns } from "../news-match.ts";
+import { mapSteamTagsToGenres } from "../backend/jobs/catalog-metadata.ts";
 import {
   compatibleStoreUrl,
   isGameUpcoming,
@@ -40,7 +43,7 @@ import {
 } from "../releases.ts";
 import { collectSteamReleases } from "../backend/jobs/releases.ts";
 import { projectReleasesSnapshot } from "../backend/publication/releases.ts";
-import { expandedGameSearchPatterns, extractPriceHistoryForRegion } from "../backend/publication/games.ts";
+import { extractPriceHistoryForRegion } from "../backend/publication/games.ts";
 import { coverMonogram, describePriceTrend } from "../web/game-display.ts";
 import { gameHubHref } from "../web/game-links.ts";
 import type { PickCollectionView, RankingsResponse, ReleasesResponse, OffersResponse } from "../contracts.ts";
@@ -306,7 +309,7 @@ test("Steam release parsing and curated deduplication sort cleanly", () => {
         appid: 1003, type: 0, name: "Adult Blocked", content_descriptorids: [3], is_coming_soon: true,
       },
       {
-        appid: 1004, type: 0, name: "Phantom Blade Zero", is_coming_soon: true,
+        appid: 1004, type: 0, name: "Intergalactic: The Heretic Prophet", is_coming_soon: true,
         release: { is_coming_soon: true, custom_release_date_message: "TBA" },
         platforms: { windows: true },
         assets: { asset_url_format: "steam/apps/1004/${FILENAME}", header: "header.jpg" },
@@ -320,7 +323,7 @@ test("Steam release parsing and curated deduplication sort cleanly", () => {
       { appid: 1002, type: 0, name: "Past Stamp Game", is_coming_soon: true },
       { appid: 1005, type: 0, name: "Recent Stale Upcoming", is_coming_soon: true },
       { appid: 1006, type: 0, name: "Today Launch", is_coming_soon: true },
-      { appid: 1004, type: 0, name: "Phantom Blade Zero", is_coming_soon: true },
+      { appid: 1004, type: 0, name: "Intergalactic: The Heretic Prophet", is_coming_soon: true },
       {
         appid: 1007, type: 0, name: "EN Only Launch", is_coming_soon: true,
         release: { is_coming_soon: true, steam_release_date: Math.floor(Date.parse("2027-03-01T00:00:00Z") / 1000) },
@@ -375,10 +378,10 @@ test("Steam release parsing and curated deduplication sort cleanly", () => {
   );
 
   assert.equal(merged.some((m) => m.title === "Old Release"), false, "releases older than 45 days are excluded");
-  const pbz = merged.filter((m) => (m.titleEn ?? m.title) === "Phantom Blade Zero");
-  assert.equal(pbz.length, 1, "Steam and curated Phantom Blade Zero deduplicate cleanly");
-  assert.equal(pbz[0]!.title, "影之刃零", "curated Chinese title preserved");
-  assert.ok(pbz[0]!.platforms.includes("PC") && pbz[0]!.platforms.includes("PlayStation"));
+  const curatedDup = merged.filter((m) => (m.titleEn ?? m.title) === "Intergalactic: The Heretic Prophet");
+  assert.equal(curatedDup.length, 1, "Steam and curated entries deduplicate cleanly");
+  assert.equal(curatedDup[0]!.title, "星际：异端先知", "curated Chinese title preserved");
+  assert.ok(curatedDup[0]!.platforms.includes("PC") && curatedDup[0]!.platforms.includes("PlayStation"));
   assert.equal(merged[0]!.releaseDate, "2026-12-28", "same-day upcoming sorts ahead of 2027-02-14");
   assert.equal(merged.some((m) => m.title === "Recent Hit"), true, "recent releases remain visible");
   assert.equal(merged.at(-1)!.comingSoon, false, "recent releases sort after upcoming");
@@ -1003,11 +1006,11 @@ test("retired curated keys prevent resurrection across refreshes even after leav
 
   const zhItems: SteamBrowseReleaseItem[] = [
     {
-      appid: 4115450, type: 0, name: "影之刃零", is_coming_soon: false,
+      appid: 500001, type: 0, name: "星际：异端先知", is_coming_soon: false,
       release: { is_coming_soon: false, steam_release_date: pbzPastSec },
     },
     {
-      appid: 910001, type: 0, name: "Judas",
+      appid: 388860, type: 0, name: "犹大",
       release: { is_coming_soon: false, steam_release_date: judasTodaySec },
     },
     // Adult-flagged item and type!==0 item must NOT retire matching curated entries.
@@ -1016,7 +1019,7 @@ test("retired curated keys prevent resurrection across refreshes even after leav
       release: { is_coming_soon: false, steam_release_date: adultBlockedSec },
     },
     {
-      appid: 910003, type: 1, name: "Exodus", is_coming_soon: false,
+      appid: 910003, type: 1, name: "Marvel's Blade", is_coming_soon: false,
       release: { is_coming_soon: false, steam_release_date: adultBlockedSec },
     },
     // Low-signal DLC entry must NOT retire Witcher IV.
@@ -1026,31 +1029,31 @@ test("retired curated keys prevent resurrection across refreshes even after leav
     },
   ];
   const enItems: SteamBrowseReleaseItem[] = [
-    { appid: 4115450, type: 0, name: "Phantom Blade Zero" },
-    { appid: 910001, type: 0, name: "Judas" },
+    { appid: 500001, type: 0, name: "Intergalactic: The Heretic Prophet" },
+    { appid: 388860, type: 0, name: "Judas" },
     { appid: 910002, type: 0, name: "OD" },
-    { appid: 910003, type: 0, name: "Exodus" },
+    { appid: 910003, type: 0, name: "Marvel's Blade" },
     { appid: 910004, type: 0, name: "The Witcher IV: Soundtrack" },
   ];
 
   const retired = collectRetiredCuratedKeys(zhItems, enItems, CURATED_RELEASES, nowMs);
-  assert.ok(retired.includes("curated:phantom blade zero"));
-  assert.ok(retired.includes("curated:judas"));
+  assert.ok(retired.includes("curated:intergalactic the heretic prophet"));
+  assert.ok(retired.includes("appid:388860"));
   assert.ok(!retired.includes("curated:od"), "adult-flagged item must not retire curated entry");
-  assert.ok(!retired.includes("curated:exodus"), "non-game type in zh must not retire curated entry");
-  assert.ok(!retired.includes("curated:the witcher iv"), "low-signal title must not retire curated entry");
+  assert.ok(!retired.includes("curated:marvels blade"), "non-game type in zh must not retire curated entry");
+  assert.ok(!retired.includes("appid:5660540"), "low-signal title must not retire curated entry");
 
-  // Refresh 1 saved retiredCuratedKeys; Refresh 2 no longer sees Phantom Blade Zero in Steam's list.
+  // Refresh 1 saved retiredCuratedKeys; Refresh 2 no longer sees retired entries in Steam's list.
   const secondRefreshSnapshot = {
     fetchedAt: "2027-01-15T00:00:00Z",
     items: [],
     retiredCuratedKeys: [...new Set([...retired, ...collectRetiredCuratedKeys([], [], CURATED_RELEASES, nowMs)])],
   };
   const projected = projectReleasesSnapshot(secondRefreshSnapshot, Date.parse("2027-01-15T00:00:00Z"));
-  assert.equal(projected.items.some((i) => i.titleEn === "Phantom Blade Zero"), false, "retired curated PBZ stays suppressed");
+  assert.equal(projected.items.some((i) => i.titleEn === "Intergalactic: The Heretic Prophet"), false, "retired curated entry stays suppressed");
   assert.equal(projected.items.some((i) => i.titleEn === "Judas"), false, "retired curated Judas stays suppressed");
   assert.equal(projected.items.some((i) => i.titleEn === "OD"), true, "non-retired curated OD stays visible");
-  assert.equal(projected.items.some((i) => i.titleEn === "Exodus"), true, "non-retired curated Exodus stays visible");
+  assert.equal(projected.items.some((i) => i.titleEn === "Marvel's Blade"), true, "non-retired curated Marvel's Blade stays visible");
 });
 
 test("parseSteamReleaseItems interleaves ZH/EN fairly, avoids empty zh.release shadowing, enforces cross-region type, and paginates recent search", async () => {
@@ -1336,9 +1339,12 @@ test("extractPriceHistoryForRegion avoids stamping fetchedAt on failed retained 
   );
   assert.deepEqual(fullPriceHistory.map((p) => p.price), [14900, 17880]);
 
-  const patterns = expandedGameSearchPatterns({ title: "傳說對決", titleEn: "Arena of Valor" });
-  assert.ok(patterns.includes("%传说对决%"), "Traditional search term is simplified");
-  assert.ok(patterns.includes("%傳說對決%"), "original Traditional term differing from simplified is retained");
+  const patterns = buildGameNewsSqlPatterns({ title: "傳說對決", titleEn: "Arena of Valor" });
+  const matcher = buildGameNewsMatchers({ title: "傳說對決", titleEn: "Arena of Valor" });
+  assert.ok(patterns.some((p) => p.positiveRegex.includes("传说对决")), "Traditional search term is simplified");
+  assert.ok(patterns.some((p) => p.positiveRegex.includes("傳說對決")), "original Traditional term differing from simplified is retained");
+  assert.equal(matcher.matchesText("传说对决新赛季上线"), true);
+  assert.equal(matcher.matchesText("傳說對決新賽季上線"), true);
 });
 
 test("strict curated retirement guards missing/conflicted comingSoon, Remastered titles, appid-scoped matching, and legacy migration", () => {
@@ -1399,14 +1405,14 @@ test("strict curated retirement guards missing/conflicted comingSoon, Remastered
 
   // Legacy migration from snapshot lacking retiredCuratedKeys.
   const legacyItems = [
-    { appid: 4115450, title: "影之刃零", titleEn: "Phantom Blade Zero", releaseDate: "2026-10-29", comingSoon: false, platforms: ["PC"], source: "steam" as const },
+    { appid: 500001, title: "星际：异端先知", titleEn: "Intergalactic: The Heretic Prophet", releaseDate: "2026-10-29", comingSoon: false, platforms: ["PC"], source: "steam" as const },
     { appid: 9001, title: "Judas Remastered", titleEn: "Judas Remastered", releaseDate: "2026-12-01", comingSoon: false, platforms: ["PC"], source: "steam" as const },
     { appid: 9002, title: "OD", titleEn: "OD", releaseDate: "2026-12-01", comingSoon: true, platforms: ["PC"], source: "steam" as const },
     { appid: 777, title: "Bound App", titleEn: "Bound App", releaseDate: "2026-12-28", comingSoon: false, platforms: ["PC"], source: "steam" as const },
   ];
   assert.deepEqual(
     collectRetiredFromStoredItems(legacyItems, [...CURATED_RELEASES, ...customCurated], nowMs),
-    ["appid:777", "curated:phantom blade zero"],
+    ["appid:777", "curated:intergalactic the heretic prophet"],
   );
   const mergedKeys = mergeRetiredCuratedKeys(
     { fetchedAt: "2026-12-20T00:00:00Z", items: legacyItems },
@@ -1415,7 +1421,7 @@ test("strict curated retirement guards missing/conflicted comingSoon, Remastered
     [...CURATED_RELEASES, ...customCurated],
     nowMs,
   );
-  assert.deepEqual(mergedKeys, ["appid:777", "curated:judas", "curated:phantom blade zero"]);
+  assert.deepEqual(mergedKeys, ["appid:777", "curated:intergalactic the heretic prophet", "curated:judas"]);
   // When retiredCuratedKeys already exists (even if empty), migration does not run again.
   assert.deepEqual(
     mergeRetiredCuratedKeys(
@@ -1629,4 +1635,287 @@ test("compatibleStoreUrl, nextFreebieTransitionMs, normalizeGameSearchText, and 
   for (const keep of ["Foo-Demo-Day", "DLC Quest", "Foo：DLC Quest", "试玩具", "Frostpunk", "GHOST", "DemoMan"]) {
     assert.equal(isLowSignalReleaseTitle(keep, keep), false, `must not filter ${keep}`);
   }
+});
+
+test("buildGameNewsMatchers prevents prefix splitting, enforces boundaries, guards ambiguous titles, and emits PG-compatible regexes", () => {
+  const assertPgCompatible = (game: { title: string; titleEn?: string | null }) => {
+    for (const p of buildGameNewsSqlPatterns(game)) {
+      assert.ok(p.positiveRegex.length > 0);
+      assert.doesNotMatch(p.positiveRegex, /\(\?<!|\(\?<=/, "PG ARE forbids JS lookbehind");
+      assert.doesNotMatch(p.positiveRegex, /\\p\{/, "PG ARE forbids \\p{} escapes");
+      new RegExp(p.positiveRegex, "i");
+      if (p.negativeRegex) {
+        assert.doesNotMatch(p.negativeRegex, /\(\?<!|\(\?<=/, "PG ARE forbids JS lookbehind");
+        assert.doesNotMatch(p.negativeRegex, /\\p\{/, "PG ARE forbids \\p{} escapes");
+        new RegExp(p.negativeRegex, "i");
+      }
+    }
+  };
+
+  // Never split franchise prefixes on :, ：, /, —, – or |.
+  const project = buildGameNewsMatchers({ title: "Project: Nova", titleEn: "Project: Nova" });
+  assertPgCompatible({ title: "Project: Nova", titleEn: "Project: Nova" });
+  assert.equal(project.matchesText("Project Hail Mary movie trailer"), false);
+  assert.equal(project.matchesText("New open-source project launched"), false);
+  assert.equal(project.matchesText("Project: Nova reveals gameplay"), true);
+
+  const blade = buildGameNewsMatchers({ title: "漫威：刀锋战士", titleEn: "Marvel's Blade" });
+  assert.equal(blade.matchesText("《漫威蜘蛛侠2》更新"), false);
+  assert.equal(blade.matchesText("漫威影业公布新片单"), false);
+  assert.equal(blade.matchesText("漫威：刀锋战士 公开开发进展"), true);
+  assert.equal(blade.matchesText("Marvel’s Blade gets concept art"), true);
+
+  const intergalactic = buildGameNewsMatchers({ title: "星际：异端先知", titleEn: "Intergalactic: The Heretic Prophet" });
+  assert.equal(intergalactic.matchesText("《星际拓荒》Steam 史低"), false);
+  assert.equal(intergalactic.matchesText("星际争霸联赛开幕"), false);
+  assert.equal(intergalactic.matchesText("星际：异端先知 确认剧情细节"), true);
+
+  const fate = buildGameNewsMatchers({ title: "Fate/EXTRA Record", titleEn: "Fate/EXTRA Record" });
+  assert.equal(fate.matchesText("Fate/Grand Order 新活动"), false);
+  assert.equal(fate.matchesText("Fate/stay night 复刻"), false);
+  assert.equal(fate.matchesText("《Fate》系列消息"), false);
+  assert.equal(fate.matchesText("Fate/EXTRA Record 确定延期"), true);
+
+  const horizon = buildGameNewsMatchers({ title: "地平线：零之曙光", titleEn: "Horizon Zero Dawn" });
+  assert.equal(horizon.matchesText("《极限竞速：地平线5》新赛季"), false);
+  assert.equal(horizon.matchesText("《地平线》新作传闻"), false);
+  assert.equal(horizon.matchesText("地平线：零之曙光 重制版发售"), true);
+
+  const odyssey = buildGameNewsMatchers({ title: "刺客信条：奥德赛", titleEn: "Assassin's Creed Odyssey" });
+  assert.equal(odyssey.matchesText("《超级马力欧：奥德赛》销量新高"), false);
+  assert.equal(odyssey.matchesText("《奥德赛》电影预告"), false);
+  assert.equal(odyssey.matchesText("刺客信条：奥德赛 迎 60 帧补丁"), true);
+
+  // Word boundary safety.
+  const gta5 = buildGameNewsMatchers({ title: "侠盗猎车手5", titleEn: "Grand Theft Auto V" });
+  assert.equal(gta5.matchesText("Grand Theft Auto VI launches in 2026"), false);
+  assert.equal(gta5.matchesText("Grand Theft Auto V Enhanced arrives on PC"), true);
+
+  const alienIso = buildGameNewsMatchers({ title: "异形：隔离", titleEn: "Alien: Isolation" });
+  assert.equal(alienIso.matchesText("Alienware announces new gaming laptop"), false);
+  assert.equal(alienIso.matchesText("Alien Isolation sequel confirmed"), true);
+
+  const fallout4 = buildGameNewsMatchers({ title: "辐射4", titleEn: "Fallout 4" });
+  assert.equal(fallout4.matchesText("Fallout 40th anniversary retrospective"), false);
+  assert.equal(fallout4.matchesText("Fallout 4 next-gen patch released"), true);
+  assert.equal(fallout4.matchesText("辐射 4 次世代更新上线"), true);
+
+  // Short & ambiguous title guards.
+  const rust = buildGameNewsMatchers({ title: "Rust", titleEn: "Rust" });
+  assertPgCompatible({ title: "Rust", titleEn: "Rust" });
+  assert.equal(rust.matchesText("用 Rust 重写 Linux 内核工具"), false);
+  assert.equal(rust.matchesText("Written in Rust for performance"), false);
+  assert.equal(rust.matchesText("《Rust》新版本更新内容一览"), true);
+
+  const control = buildGameNewsMatchers({ title: "控制", titleEn: "Control" });
+  assertPgCompatible({ title: "控制", titleEn: "Control" });
+  assert.equal(control.matchesText("美国收紧芯片 export control 出口管制"), false);
+  assert.equal(control.matchesText("企业争夺控制权"), false);
+  assert.equal(control.matchesText("Control Resonant 公布实机预告"), false);
+  assert.equal(control.matchesText("《控制：共鸣》最新截图"), false);
+  assert.equal(control.matchesText("《控制》开发商 Remedy 发布新补丁"), true);
+  assert.equal(control.matchesText("《控制》优化 DualSense 手柄震动体验"), true);
+  assert.equal(control.matchesText("《Control》adds DLSS support"), true);
+
+  const od = buildGameNewsMatchers({ title: "OD", titleEn: "OD" });
+  assertPgCompatible({ title: "OD", titleEn: "OD" });
+  assert.equal(od.matchesText("ODST squad returns"), false);
+  assert.equal(od.matchesText("Hospital reports accidental OD"), false);
+  assert.equal(od.matchesText("小岛秀夫恐怖新作《OD》发布先导预告"), true);
+  assert.equal(od.matchesText("Kojima's OD gets a new teaser"), true);
+
+  for (const han2 of ["犹大", "缺氧", "蜃海", "孤城", "战意", "剑星"]) {
+    const m = buildGameNewsMatchers({ title: han2 });
+    assertPgCompatible({ title: han2 });
+    assert.equal(m.matchesText(`关于${han2}的普通讨论`), false, `${han2} bare text must not match`);
+    assert.equal(m.matchesText(`《${han2}》公布最新消息`), true, `${han2} in 《》 must match`);
+    assert.equal(m.matchesText(`「${han2}」发售日期确认`), true, `${han2} in 「」 must match`);
+  }
+
+  // Bilingual Steam title extraction preserves both full titles without breaking colon/slash titles.
+  assert.deepEqual(extractBilingualTitles("人类一败涂地 / Human Fall Flat"), ["人类一败涂地", "Human Fall Flat"]);
+  assert.deepEqual(extractBilingualTitles("潜水员戴夫 DAVE THE DIVER"), ["潜水员戴夫", "DAVE THE DIVER"]);
+  assert.deepEqual(extractBilingualTitles("漫威：刀锋战士"), []);
+  assert.deepEqual(extractBilingualTitles("Fate/EXTRA Record"), []);
+  assert.deepEqual(extractBilingualTitles("暗喻幻想：ReFantazio"), []);
+
+  const hff = buildGameNewsMatchers({ title: "人类一败涂地 / Human Fall Flat" });
+  assert.equal(hff.matchesText("《人类一败涂地》新关卡上线"), true);
+  assert.equal(hff.matchesText("Human Fall Flat tops 50M copies"), true);
+  const dave = buildGameNewsMatchers({ title: "潜水员戴夫 DAVE THE DIVER" });
+  assert.equal(dave.matchesText("潜水员戴夫联动新 DLC"), true);
+  assert.equal(dave.matchesText("DAVE THE DIVER hits PlayStation"), true);
+});
+
+test("toGameSlug rejects pure numeric slugs, buildGameCatalog merges bilingual Steam titles, passes through ranking prices/reviews, and enriches metadata", () => {
+  assert.equal(toGameSlug("2", "死斗2", 9001), "steam-9001");
+  assert.equal(toGameSlug("4", "战地4", 9002), "steam-9002");
+  assert.equal(toGameSlug("5", "某某5", 9003), "steam-9003");
+  assert.match(toGameSlug("2", "纯数字无编号"), /^game-[a-f0-9]{8}$/);
+  assert.equal(toGameSlug("A", "单字母", 9004), "steam-9004");
+  assert.equal(toGameSlug("OD", "OD"), "od");
+
+  // mapSteamTagsToGenres respects mustTagIds, excludeTagIds, primaryTopN, priority ordering and max 3 unique slugs.
+  const mapped = mapSteamTagsToGenres([19, 29482, 122, 1695, 701, 21, 1742]);
+  assert.deepEqual(mapped.genreSlugs, ["action", "arpg-souls", "rpg"], "excluded open-world (tag 701) skipped, top 3 sorted by earliest tag pos");
+  assert.deepEqual(mapped.genres, ["动作", "ARPG与类魂", "角色扮演"]);
+  assert.deepEqual(mapped.genresEn, ["Action", "ARPG & Soulslike", "RPG"]);
+
+  const picks: PickCollectionView[] = [
+    {
+      slug: "picks-test",
+      kind: "editorial",
+      title: "测试精选",
+      titleEn: "Test Picks",
+      description: "desc",
+      updatedAt: "2026-12-01",
+      items: [
+        {
+          rank: 1, name: "Human: Fall Flat", zh: "人类一败涂地",
+          platforms: ["PC", "Switch"], genres: ["多人合作与派对"], genresEn: ["Co-op & Party"],
+          note: "n", review: { title: "R", source: "IGN", url: "https://www.ign.com/hff", summary: "s" },
+        },
+        {
+          rank: 2, name: "Dave the Diver", zh: "潜水员戴夫",
+          platforms: ["PC", "Switch"], genres: ["模拟经营"], genresEn: ["Simulation & Management"],
+          note: "n", review: { title: "R", source: "IGN", url: "https://www.ign.com/dave", summary: "s" },
+        },
+        {
+          rank: 3, name: "Death Stranding 2: On the Beach", zh: "死亡搁浅2：冥滩之上",
+          platforms: ["PS5"], genres: ["冒险叙事"], genresEn: ["Adventure & Narrative"],
+          note: "n", review: { title: "R", source: "IGN", url: "https://www.ign.com/ds2", summary: "s" },
+        },
+      ],
+    },
+  ];
+
+  const rankings: RankingsResponse = {
+    fetchedAt: "2026-12-28T00:00:00Z",
+    groups: [{ key: "core", name: "核心" }],
+    genres: [{
+      slug: "coop-party", label: "多人合作与派对", labelEn: "Co-op & Party", title: "合作榜", group: "core",
+      description: "d", sourceUrl: "https://store.steampowered.com/", fetchedAt: "2026-12-28T00:00:00Z",
+      items: [
+        {
+          rank: 1, appid: 477160, title: "人类一败涂地 / Human Fall Flat",
+          url: "https://store.steampowered.com/app/477160/",
+          isFree: false, finalPrice: 2340, normalPrice: 7800, discountPercent: 70, currency: "CNY",
+          reviewLabel: "特别好评", percentPositive: 94, reviewCount: 150000, releaseDate: "2016-07-22", image: null,
+        },
+        {
+          rank: 2, appid: 1868140, title: "潜水员戴夫 DAVE THE DIVER",
+          url: "https://store.steampowered.com/app/1868140/",
+          isFree: false, finalPrice: 5600, normalPrice: 8000, discountPercent: 30, currency: "CNY",
+          reviewLabel: "好评如潮", percentPositive: 97, reviewCount: 120000, releaseDate: "2023-06-28", image: null,
+        },
+        {
+          rank: 3, appid: 730, title: "Counter-Strike 2",
+          url: "https://store.steampowered.com/app/730/",
+          isFree: true, finalPrice: null, normalPrice: null, discountPercent: 0, currency: "CNY",
+          reviewLabel: "特别好评", percentPositive: 86, reviewCount: 8000000, releaseDate: "2012-08-21", image: null,
+        },
+        {
+          rank: 4, appid: 3280350, title: "死亡搁浅2",
+          url: "https://store.steampowered.com/app/3280350/",
+          isFree: false, finalPrice: 29800, normalPrice: 29800, discountPercent: 0, currency: "CNY",
+          reviewLabel: "好评如潮", percentPositive: 96, reviewCount: 25000, releaseDate: "2026-03-19", image: null,
+        },
+      ],
+      itemsEn: [
+        {
+          rank: 3, appid: 730, title: "Counter-Strike 2",
+          url: "https://store.steampowered.com/app/730/",
+          isFree: true, finalPrice: null, normalPrice: null, discountPercent: 0, currency: "USD",
+          reviewLabel: "Very Positive", percentPositive: 86, reviewCount: 8000000, releaseDate: "2012-08-21", image: null,
+        },
+      ],
+    }],
+  };
+
+  const catalog = buildGameCatalog({
+    picks,
+    rankings,
+    metadata: {
+      fetchedAt: "2026-12-28T00:00:00Z",
+      items: {
+        "3280350": {
+          appid: 3280350,
+          titleZh: "死亡搁浅2：冥滩之上",
+          titleEn: "Death Stranding 2: On the Beach",
+          genres: ["冒险叙事", "开放世界与沙盒"],
+          genresEn: ["Adventure & Narrative", "Open World & Sandbox"],
+          genreSlugs: ["adventure", "open-world"],
+          platforms: ["PC"],
+          developers: ["KOJIMA PRODUCTIONS"],
+          publishers: ["Sony Interactive Entertainment"],
+          releaseDate: "2026-03-19",
+          shortDescription: "山姆踏上连接大陆的新旅程。",
+          shortDescriptionEn: "Sam sets out on a new journey to connect the world.",
+          reviewPercent: 96,
+          reviewCount: 28000,
+          reviewLabel: "好评如潮",
+        },
+        "990001": {
+          appid: 990001,
+          titleZh: "中文标题游戏",
+          titleEn: "Real English Name",
+          genres: ["策略战棋"],
+          genresEn: ["Strategy & Tactics"],
+          genreSlugs: ["strategy"],
+          platforms: ["PC", "macOS"],
+          developers: ["Studio X"],
+          publishers: ["Pub Y"],
+          releaseDate: "2025-05-01",
+          shortDescription: "中文商店简介。",
+          shortDescriptionEn: "English store description.",
+          reviewPercent: 91,
+          reviewCount: 3000,
+          reviewLabel: "特别好评",
+        },
+      },
+    },
+    releases: {
+      fetchedAt: "2026-12-28T00:00:00Z",
+      total: 1,
+      items: [{
+        slug: "steam-990001", appid: 990001, title: "中文标题游戏", titleEn: "中文标题游戏",
+        releaseDate: "2025-05-01", comingSoon: false, platforms: ["PC"], source: "steam",
+      }],
+    },
+  });
+
+  const hff = catalog.bySlug.get("human-fall-flat");
+  assert.ok(hff && hff.appid === 477160 && hff.inPicks && hff.inRankings, "bilingual slash Steam title merges with pick");
+  assert.equal(hff.regions?.zh.priceSource, "ranking");
+  assert.equal(hff.regions?.zh.finalPrice, 2340);
+  assert.equal(hff.regions?.zh.currency, "CNY");
+  assert.equal(hff.regions?.en.priceSource, null, "ranking CNY price must not leak into EN");
+  assert.equal(hff.reviewPercent, 94);
+  assert.equal(hff.reviewCount, 150000);
+  assert.equal(hff.reviewLabel, "特别好评");
+
+  const dave = catalog.bySlug.get("dave-the-diver");
+  assert.ok(dave && dave.appid === 1868140 && dave.inPicks && dave.inRankings, "bilingual space Steam title merges with pick");
+  assert.ok(dave.genreSlugs?.includes("simulation") && dave.genreSlugs?.includes("coop-party"));
+
+  const cs2 = catalog.bySlug.get("counter-strike-2");
+  assert.ok(cs2);
+  assert.equal(cs2.isFree, true);
+  assert.equal(cs2.regions?.zh.isFree, true);
+  assert.equal(cs2.regions?.zh.priceSource, "ranking");
+  assert.equal(cs2.regions?.en.isFree, true);
+  assert.equal(cs2.regions?.en.currency, "USD");
+
+  const ds2 = catalog.bySlug.get("death-stranding-2-on-the-beach");
+  assert.ok(ds2 && ds2.appid === 3280350 && ds2.inPicks && ds2.inRankings, "metadata.titleEn merges 死亡搁浅2 with Death Stranding 2 pick");
+  assert.ok(ds2.platforms.includes("PS5") && ds2.platforms.includes("PC"));
+  assert.ok(ds2.genreSlugs?.includes("adventure") && ds2.genreSlugs?.includes("open-world"));
+  assert.equal(ds2.reviewCount, 28000);
+  assert.equal(ds2.developers[0], "KOJIMA PRODUCTIONS");
+
+  const fixedEn = catalog.bySlug.get("real-english-name");
+  assert.ok(fixedEn && fixedEn.titleEn === "Real English Name", "metadata.titleEn replaces Chinese-in-titleEn");
+  assert.deepEqual(fixedEn.genreSlugs, ["strategy"]);
+  assert.ok(fixedEn.platforms.includes("macOS"));
+  assert.equal(fixedEn.shortDescription, "中文商店简介。");
 });

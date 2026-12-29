@@ -1822,53 +1822,1056 @@
     }
   }
 
+  const GAME_PAGE_SIZE = 20;
+  const HAN_RE = /\p{Script=Han}/u;
+  const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const COVER_PALETTES = [
+    "bg-accent-soft border-accent/25 text-accent",
+    "bg-bg-sunk border-line text-ink",
+    "bg-hot/10 border-hot/25 text-hot",
+    "bg-surface border-line-strong text-ink",
+  ];
+  const VALID_GAME_FILTERS = new Set(["all", "deals", "rankings", "picks", "releases"]);
+  const VALID_GAME_SORTS = new Set(["default", "discount", "price_asc", "rating", "upcoming"]);
+  const VALID_RELEASE_BUCKETS = new Set(["all", "upcoming", "recent"]);
+  const VALID_PLATFORMS = new Set(["all", "PC", "PlayStation", "Switch", "Xbox"]);
+
+  /**
+   * @typedef {{
+   *   url: string;
+   *   srcSet?: string;
+   *   width?: number;
+   *   height?: number;
+   *   alt?: string;
+   *   sourceUrl?: string;
+   * }} CatalogImage
+   * @typedef {{
+   *   hasFreebie?: boolean;
+   *   hasSteamLow?: boolean;
+   *   discountPercent?: number | null;
+   *   finalPrice?: number | null;
+   *   normalPrice?: number | null;
+   *   currency?: string | null;
+   *   freebieStartsAt?: string | null;
+   *   isFree?: boolean;
+   *   priceSource?: string | null;
+   * }} CatalogRegionSummary
+   * @typedef {{
+   *   slug: string;
+   *   title: string;
+   *   titleEn?: string;
+   *   genres?: string[];
+   *   genresEn?: string[];
+   *   genreSlugs?: string[];
+   *   platforms?: string[];
+   *   releaseDate?: string | null;
+   *   releaseWindow?: string | null;
+   *   comingSoon?: boolean;
+   *   image?: CatalogImage | null;
+   *   inRankings?: boolean;
+   *   inPicks?: boolean;
+   *   inReleases?: boolean;
+   *   topRank?: number | null;
+   *   latestPickYear?: number | null;
+   *   isFree?: boolean;
+   *   reviewPercent?: number | null;
+   *   reviewCount?: number | null;
+   *   regions?: { zh?: CatalogRegionSummary; en?: CatalogRegionSummary } | null;
+   *   searchText?: string;
+   * }} CatalogGame
+   * @typedef {{ slug: string; label: string; labelEn: string }} CatalogGenreOption
+   * @typedef {{ updatedAt?: string | null; asOfDay?: string | null; genres?: CatalogGenreOption[]; games: CatalogGame[] }} GamesCatalogData
+   * @typedef {{
+   *   slug: string;
+   *   title: string;
+   *   titleEn?: string | null;
+   *   titleDisplayZh?: string | null;
+   *   releaseDate?: string | null;
+   *   releaseWindow?: string | null;
+   *   comingSoon?: boolean;
+   *   platforms?: string[];
+   *   genres?: string[];
+   *   genresEn?: string[];
+   *   developers?: string[];
+   *   publishers?: string[];
+   *   storeUrl?: string | null;
+   *   source?: string;
+   *   image?: CatalogImage | null;
+   *   relatedNewsCount?: number;
+   *   highSignal?: boolean;
+   *   summary?: string | null;
+   *   summaryEn?: string | null;
+   *   summarySource?: string | null;
+   * }} CatalogRelease
+   * @typedef {{ fetchedAt?: string | null; items: CatalogRelease[] }} ReleasesCatalogData
+   */
+
+  /** @param {string | null | undefined} startsAt @param {number} nowMs */
+  function isUpcomingFreebie(startsAt, nowMs) {
+    if (!startsAt) return false;
+    const ms = Date.parse(startsAt);
+    return Number.isFinite(ms) && ms > nowMs;
+  }
+
+  /** @param {CatalogGame} game @param {string} today */
+  function isGameUpcoming(game, today) {
+    return Boolean(game.comingSoon) && !(game.releaseDate && game.releaseDate < today);
+  }
+
+  /** @param {CatalogGame} game @param {SiteLang} lang @returns {CatalogRegionSummary} */
+  function regionSummaryFor(game, lang) {
+    const region = game.regions?.[lang];
+    if (region) return region;
+    return {
+      hasFreebie: false,
+      hasSteamLow: false,
+      discountPercent: null,
+      finalPrice: null,
+      normalPrice: null,
+      currency: null,
+      isFree: Boolean(game.isFree),
+    };
+  }
+
+  /**
+   * @param {string[]} platforms
+   * @param {string} target
+   * @returns {boolean}
+   */
+  function matchesGamePlatform(platforms, target) {
+    const clean = target.trim();
+    if (!clean || clean === "all") return true;
+    const lowerTarget = clean.toLowerCase();
+    return platforms.some((p) => {
+      const lower = p.toLowerCase();
+      if (lowerTarget === "switch") return lower.includes("switch") || lower.includes("nintendo");
+      if (lowerTarget === "playstation") return lower.includes("playstation") || lower.startsWith("ps");
+      if (lowerTarget === "pc") return lower.includes("pc") || lower.includes("windows") || lower.includes("macos") || lower.includes("linux");
+      return lower.includes(lowerTarget);
+    });
+  }
+
+  /** @param {string} input */
+  function hashTitle(input) {
+    let h = 2166136261;
+    for (let i = 0; i < input.length; i++) {
+      h ^= input.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return Math.abs(h);
+  }
+
+  /** @param {string} text @returns {string[]} */
+  function graphemes(text) {
+    if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+      return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text), (s) => s.segment);
+    }
+    return Array.from(text);
+  }
+
+  /** @param {string} title */
+  function coverMonogram(title) {
+    const clean = title.replace(/[《》〈〉「」『』【】™®©℠:：—–-]+/g, " ").trim();
+    if (!clean) return "G";
+    const all = graphemes(clean);
+    const hanChars = all.filter((g) => HAN_RE.test(g));
+    const latinNumRe = /^[\p{Script=Latin}\p{Number}]/u;
+    const firstValid = all.find((g) => HAN_RE.test(g) || latinNumRe.test(g));
+    if (!firstValid) return "G";
+    if (HAN_RE.test(firstValid)) return hanChars.slice(0, 2).join("") || "游";
+    const latinWords = clean
+      .split(/\s+/)
+      .map((word) => graphemes(word).filter((g) => latinNumRe.test(g)))
+      .filter((word) => word.length > 0);
+    const latinChars = latinWords.flat();
+    if (latinChars.length < 2 && hanChars.length > 0) return hanChars.slice(0, 2).join("");
+    if (latinWords.length >= 2) return `${latinWords[0]?.[0] || ""}${latinWords[1]?.[0] || ""}`.toUpperCase();
+    return latinChars.slice(0, 2).join("").toUpperCase() || "G";
+  }
+
+  /** @param {string} title @param {string | null} label */
+  function createGamePlaceholder(title, label) {
+    const palette = COVER_PALETTES[hashTitle(title) % COVER_PALETTES.length] || COVER_PALETTES[0];
+    const box = node("div", `flex aspect-video shrink-0 flex-col items-center justify-center gap-0.5 rounded-none border-0 border-b border-line-soft px-1.5 text-center select-none w-full ${palette}`);
+    box.setAttribute("aria-hidden", "true");
+    box.append(node("span", "font-bold leading-none tracking-[0.04em] text-[18px]", coverMonogram(title)));
+    if (label) {
+      box.append(node("span", "max-w-full truncate text-[9.5px] font-medium uppercase tracking-[0.06em] text-ink-2", label));
+    }
+    return box;
+  }
+
+  /** @param {CatalogImage | null | undefined} image @param {string} alt @param {string} fallbackTitle @param {string | null} fallbackLabel */
+  function createGameCover(image, alt, fallbackTitle, fallbackLabel) {
+    const safeSrc = image ? safeHttpUrl(image.url) : "";
+    if (!image || !safeSrc) return createGamePlaceholder(fallbackTitle, fallbackLabel);
+    const wrap = node("span", "relative block shrink-0 overflow-hidden rounded-none bg-bg-sunk w-full");
+    wrap.setAttribute("data-content-image", "");
+    wrap.setAttribute("data-image-status", "pending");
+    wrap.style.aspectRatio = "16 / 9";
+    const img = document.createElement("img");
+    img.src = safeSrc;
+    if (typeof image.srcSet === "string" && image.srcSet.trim()) {
+      const safeCandidates = image.srcSet
+        .split(",")
+        .map((part) => part.trim())
+        .flatMap((part) => {
+          const match = /^(\S+)(?:\s+(\d+w|(?:\d+(?:\.\d+)?|\.\d+)x))?$/.exec(part);
+          if (!match) return [];
+          const candidateUrl = safeHttpUrl(match[1]);
+          return candidateUrl ? [match[2] ? `${candidateUrl} ${match[2]}` : candidateUrl] : [];
+        });
+      if (safeCandidates.length) {
+        img.srcset = safeCandidates.join(", ");
+        img.sizes = "(min-width: 1024px) 340px, (min-width: 640px) 48vw, calc(100vw - 32px)";
+      }
+    }
+    img.width = typeof image.width === "number" && image.width > 0 ? image.width : 640;
+    img.height = typeof image.height === "number" && image.height > 0 ? image.height : 360;
+    img.alt = (typeof image.alt === "string" && image.alt.trim()) ? image.alt.trim() : alt;
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.referrerPolicy = "no-referrer";
+    img.className = "size-full object-cover";
+    img.addEventListener("load", () => wrap.setAttribute("data-image-status", "loaded"), { once: true });
+    img.addEventListener("error", () => {
+      wrap.replaceWith(createGamePlaceholder(fallbackTitle, fallbackLabel));
+    }, { once: true });
+    wrap.append(img);
+    return wrap;
+  }
+
+  /** @param {string} pathD @param {number} size */
+  function createSvgIcon(pathD, size) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("width", String(size));
+    svg.setAttribute("height", String(size));
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.75");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const pathEl = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    pathEl.setAttribute("d", pathD);
+    svg.append(pathEl);
+    return svg;
+  }
+
+  /** @param {number} cents @param {string | null | undefined} currency @param {SiteLang} lang */
+  function formatHubPrice(cents, currency, lang) {
+    const code = currency || (lang === "en" ? "USD" : "CNY");
+    try {
+      return new Intl.NumberFormat(lang === "zh" ? "zh-CN" : "en-US", {
+        style: "currency",
+        currency: code,
+        maximumFractionDigits: 2,
+      }).format(cents / 100);
+    } catch {
+      return `${(cents / 100).toFixed(2)} ${code}`;
+    }
+  }
+
+  /** @param {number} count @param {SiteLang} lang */
+  function formatReviewCount(count, lang) {
+    if (lang === "zh") {
+      if (count >= 10_000) return `${(count / 10_000).toFixed(count >= 100_000 ? 0 : 1)} 万评`;
+      return `${count.toLocaleString("zh-CN")} 评`;
+    }
+    if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M reviews`;
+    if (count >= 1_000) return `${(count / 1_000).toFixed(count >= 100_000 ? 0 : 1)}k reviews`;
+    return `${count.toLocaleString("en-US")} reviews`;
+  }
+
+  /** @param {string | null} raw */
+  function parsePageParam(raw) {
+    const parsed = Number.parseInt(raw || "1", 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+  }
+
+  /**
+   * @template T
+   * @param {T[]} items
+   * @param {number} page
+   * @param {number} [pageSize]
+   */
+  function paginateItems(items, page, pageSize = GAME_PAGE_SIZE) {
+    const total = items.length;
+    const safeSize = Math.max(1, Math.floor(pageSize));
+    const totalPages = Math.max(1, Math.ceil(total / safeSize));
+    const safePage = Number.isFinite(page) ? Math.min(totalPages, Math.max(1, Math.floor(page))) : 1;
+    const startIndex = total === 0 ? 0 : (safePage - 1) * safeSize;
+    const endIndex = total === 0 ? 0 : Math.min(total, startIndex + safeSize);
+    return { items: items.slice(startIndex, endIndex), page: safePage, totalPages, total, startIndex, endIndex };
+  }
+
+  /** @param {number} page @param {number} totalPages @returns {Array<number | "ellipsis">} */
+  function buildPageTokens(page, totalPages) {
+    if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
+    if (page <= 4) return [1, 2, 3, 4, 5, "ellipsis", totalPages];
+    if (page >= totalPages - 3) return [1, "ellipsis", totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+    return [1, "ellipsis", page - 1, page, page + 1, "ellipsis", totalPages];
+  }
+
+  /**
+   * @param {number} page
+   * @param {number} totalPages
+   * @param {number} total
+   * @param {string} dataAttr
+   * @param {SiteLang} lang
+   * @returns {HTMLElement | null}
+   */
+  function renderPaginationNav(page, totalPages, total, dataAttr, lang) {
+    if (totalPages <= 1) return null;
+    const nav = node("nav", "mt-6 flex flex-col items-center justify-between gap-3 border-t border-line-soft pt-4 sm:flex-row");
+    nav.setAttribute("data-pagination", "");
+    nav.setAttribute(dataAttr, "");
+    nav.setAttribute("aria-label", lang === "en" ? "Pagination" : "分页导航");
+
+    const summary = node("p", "num text-[12.5px] text-ink-4",
+      lang === "en" ? `Page ${page} of ${totalPages} · ${total} titles` : `第 ${page} / ${totalPages} 页 · 共 ${total} 款`);
+    summary.setAttribute("data-pagination-summary", "");
+    nav.append(summary);
+
+    const group = node("div", "flex flex-wrap items-center justify-center gap-1.5");
+    const navBtnClass = "inline-flex min-h-9 items-center justify-center rounded-full border border-line bg-surface px-3 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-line disabled:hover:text-ink-2";
+    /** @param {string} text @param {number} targetPage @param {boolean} disabled @param {string} ariaLabel */
+    const mkNavBtn = (text, targetPage, disabled, ariaLabel) => {
+      const btn = node("button", navBtnClass, text);
+      btn.type = "button";
+      btn.dataset.page = String(targetPage);
+      btn.disabled = disabled;
+      btn.setAttribute("aria-label", ariaLabel);
+      return btn;
+    };
+
+    group.append(
+      mkNavBtn(lang === "en" ? "First" : "首页", 1, page <= 1, lang === "en" ? "First page" : "第一页"),
+      mkNavBtn(lang === "en" ? "Prev" : "上一页", Math.max(1, page - 1), page <= 1, lang === "en" ? "Previous page" : "上一页"),
+    );
+    for (const token of buildPageTokens(page, totalPages)) {
+      if (token === "ellipsis") {
+        const el = node("span", "inline-flex min-h-9 min-w-6 items-center justify-center text-[12.5px] text-ink-4", "…");
+        el.setAttribute("aria-hidden", "true");
+        group.append(el);
+      } else {
+        const active = token === page;
+        const btn = node(
+          "button",
+          `num inline-flex min-h-9 min-w-9 items-center justify-center rounded-control border px-2 text-[12.5px] font-medium transition-colors ${
+            active
+              ? "border-accent bg-accent font-semibold text-accent-contrast"
+              : "border-line bg-surface text-ink-2 hover:border-line-strong hover:text-accent"
+          }`,
+          String(token),
+        );
+        btn.type = "button";
+        btn.dataset.page = String(token);
+        btn.setAttribute("aria-label", lang === "en" ? `Page ${token}` : `第 ${token} 页`);
+        if (active) btn.setAttribute("aria-current", "page");
+        group.append(btn);
+      }
+    }
+    group.append(
+      mkNavBtn(lang === "en" ? "Next" : "下一页", Math.min(totalPages, page + 1), page >= totalPages, lang === "en" ? "Next page" : "下一页"),
+      mkNavBtn(lang === "en" ? "Last" : "末页", totalPages, page >= totalPages, lang === "en" ? "Last page" : "最后一页"),
+    );
+    nav.append(group);
+    return nav;
+  }
+
+  /** @param {CatalogGame[]} games @param {SiteLang} lang @param {string} today @param {string} mode */
+  function sortGamesCatalog(games, lang, today, mode) {
+    const locale = lang === "zh" ? "zh-CN" : "en-US";
+    /** @param {CatalogGame} a @param {CatalogGame} b */
+    const cmpTitle = (a, b) => (a.titleEn || a.title).localeCompare(b.titleEn || b.title, locale);
+
+    if (mode === "discount") {
+      return [...games].sort((a, b) => {
+        const ra = regionSummaryFor(a, lang);
+        const rb = regionSummaryFor(b, lang);
+        return Number(Boolean(rb.hasFreebie)) - Number(Boolean(ra.hasFreebie))
+          || (rb.discountPercent ?? 0) - (ra.discountPercent ?? 0)
+          || (a.topRank ?? 999) - (b.topRank ?? 999)
+          || cmpTitle(a, b);
+      });
+    }
+    if (mode === "price_asc") {
+      /** @param {CatalogGame} g @returns {[number, number]} */
+      const rankOf = (g) => {
+        const r = regionSummaryFor(g, lang);
+        if (r.hasFreebie) return [0, 0];
+        if (r.isFree || g.isFree) return [1, 0];
+        if (r.finalPrice !== null && r.finalPrice !== undefined) return [2, r.finalPrice];
+        return [3, Infinity];
+      };
+      return [...games].sort((a, b) => {
+        const [ta, pa] = rankOf(a);
+        const [tb, pb] = rankOf(b);
+        return ta - tb
+          || (pa === pb ? 0 : pa - pb)
+          || (a.topRank ?? 999) - (b.topRank ?? 999)
+          || cmpTitle(a, b);
+      });
+    }
+    if (mode === "rating") {
+      return [...games].sort((a, b) => {
+        const hasA = a.reviewPercent !== null && a.reviewPercent !== undefined ? 0 : 1;
+        const hasB = b.reviewPercent !== null && b.reviewPercent !== undefined ? 0 : 1;
+        if (hasA !== hasB) return hasA - hasB;
+        return (b.reviewPercent ?? 0) - (a.reviewPercent ?? 0)
+          || (b.reviewCount ?? 0) - (a.reviewCount ?? 0)
+          || (a.topRank ?? 999) - (b.topRank ?? 999)
+          || cmpTitle(a, b);
+      });
+    }
+    if (mode === "upcoming") {
+      return [...games].sort((a, b) => {
+        const ua = isGameUpcoming(a, today);
+        const ub = isGameUpcoming(b, today);
+        if (ua !== ub) return Number(ub) - Number(ua);
+        if (ua) {
+          return (a.releaseDate ?? "9999-99-99").localeCompare(b.releaseDate ?? "9999-99-99", "en-US")
+            || (a.topRank ?? 999) - (b.topRank ?? 999)
+            || cmpTitle(a, b);
+        }
+        return (b.releaseDate ?? "0000-00-00").localeCompare(a.releaseDate ?? "0000-00-00", "en-US")
+          || (a.topRank ?? 999) - (b.topRank ?? 999)
+          || cmpTitle(a, b);
+      });
+    }
+    /** @param {CatalogGame} g */
+    const bucketOf = (g) => {
+      const r = regionSummaryFor(g, lang);
+      const hasPrice = r.finalPrice !== null && r.finalPrice !== undefined;
+      const upcoming = isGameUpcoming(g, today);
+      if (r.hasFreebie) return 0;
+      if (r.hasSteamLow) return 1;
+      if (g.inRankings) return 2;
+      if (upcoming && g.releaseDate) return 3;
+      if (g.inPicks && (g.image || hasPrice || (g.latestPickYear ?? 0) >= 2020)) return 4;
+      if (hasPrice || upcoming) return 5;
+      return 6;
+    };
+    return [...games].sort((a, b) => {
+      const ba = bucketOf(a);
+      const bb = bucketOf(b);
+      if (ba !== bb) return ba - bb;
+      const ra = regionSummaryFor(a, lang);
+      const rb = regionSummaryFor(b, lang);
+      if (ba === 1) {
+        return (rb.discountPercent ?? 0) - (ra.discountPercent ?? 0)
+          || (a.topRank ?? 999) - (b.topRank ?? 999)
+          || cmpTitle(a, b);
+      }
+      if (ba === 2) {
+        return (a.topRank ?? 999) - (b.topRank ?? 999)
+          || Number(Boolean(rb.hasSteamLow)) - Number(Boolean(ra.hasSteamLow))
+          || cmpTitle(a, b);
+      }
+      if (ba === 3) {
+        return (a.releaseDate ?? "9999-99-99").localeCompare(b.releaseDate ?? "9999-99-99", "en-US")
+          || cmpTitle(a, b);
+      }
+      if (ba === 4 || ba === 6) {
+        const hasPriceA = ra.finalPrice !== null && ra.finalPrice !== undefined ? 0 : 1;
+        const hasPriceB = rb.finalPrice !== null && rb.finalPrice !== undefined ? 0 : 1;
+        return (b.latestPickYear ?? 0) - (a.latestPickYear ?? 0)
+          || hasPriceA - hasPriceB
+          || Number(Boolean(b.image)) - Number(Boolean(a.image))
+          || cmpTitle(a, b);
+      }
+      if (ba === 5) {
+        return Number(Boolean(b.image)) - Number(Boolean(a.image))
+          || (rb.discountPercent ?? 0) - (ra.discountPercent ?? 0)
+          || cmpTitle(a, b);
+      }
+      return cmpTitle(a, b);
+    });
+  }
+
+  /**
+   * @param {CatalogGame} game
+   * @param {string} genreSlug
+   * @param {CatalogGenreOption[]} genreOptions
+   */
+  function matchesGameGenre(game, genreSlug, genreOptions) {
+    const clean = genreSlug.trim();
+    if (!clean || clean === "all") return true;
+    if (Array.isArray(game.genreSlugs) && game.genreSlugs.includes(clean)) return true;
+    const cfg = genreOptions.find((opt) => opt.slug === clean);
+    if (!cfg) return false;
+    const targetEn = cfg.labelEn.toLowerCase();
+    return (game.genres || []).includes(cfg.label) || (game.genresEn || []).some((g) => g.toLowerCase() === targetEn);
+  }
+
+  /**
+   * @param {CatalogGame} game
+   * @param {CatalogRegionSummary} region
+   * @param {string} today
+   */
+  function gameFlagsFor(game, region, today) {
+    /** @type {string[]} */
+    const flags = [];
+    if (region.hasFreebie || region.hasSteamLow) flags.push("deals");
+    if (game.inRankings) flags.push("rankings");
+    if (game.inPicks) flags.push("picks");
+    if (isGameUpcoming(game, today)) flags.push("releases");
+    return flags.join(",");
+  }
+
+  /** @param {CatalogGame} game @param {SiteLang} lang @param {string} today @param {number} nowMs */
+  function buildGameCard(game, lang, today, nowMs) {
+    const region = regionSummaryFor(game, lang);
+    const upcoming = isGameUpcoming(game, today);
+    const upcomingFreebie = Boolean(region.hasFreebie) && isUpcomingFreebie(region.freebieStartsAt, nowMs);
+    const mainTitle = lang === "en" ? (game.titleEn || game.title) : game.title;
+    const subTitle = lang === "zh" && game.titleEn && game.titleEn !== game.title ? game.titleEn : null;
+    const genres = lang === "en" ? (game.genresEn || []) : (game.genres || []);
+    const genreLine = genres.slice(0, 2).join(" · ");
+    const hasPrice = region.finalPrice !== null && region.finalPrice !== undefined;
+    const isF2P = Boolean(region.isFree || game.isFree);
+    const hasNormalStrike = hasPrice && region.normalPrice !== null && region.normalPrice !== undefined && region.normalPrice > (region.finalPrice ?? 0);
+
+    const li = node("li", "card flex h-full flex-col overflow-hidden transition-colors hover:border-line-strong");
+    li.setAttribute("data-game-card", "");
+    li.dataset.gameSlug = game.slug;
+    li.dataset.gameFlags = gameFlagsFor(game, region, today);
+    li.dataset.gameGenres = (game.genreSlugs || []).join(",");
+    li.dataset.gamePlatforms = (game.platforms || []).map((p) => p.toLowerCase()).join(",");
+    li.dataset.gameSearch = game.searchText || normalizeSearchText([game.title, game.titleEn, ...(game.genres || []), ...(game.genresEn || []), ...(game.platforms || [])].filter(Boolean).join(" "));
+
+    const link = node("a", "group flex h-full flex-col");
+    link.href = readerUrl(`games/${encodeURIComponent(game.slug)}/`);
+
+    const coverWrap = node("div", "relative overflow-hidden");
+    coverWrap.append(createGameCover(game.image, mainTitle, game.titleEn || mainTitle, genres[0] ?? game.releaseWindow ?? null));
+
+    /** @type {Array<{ label: string; className: string }>} */
+    const coverBadges = [];
+    if (region.hasFreebie) {
+      coverBadges.push({
+        label: upcomingFreebie ? (lang === "en" ? "Upcoming Free" : "即将免费") : (lang === "en" ? "Free" : "免费"),
+        className: "bg-accent text-accent-contrast shadow-[var(--shadow-card)]",
+      });
+    }
+    if (region.hasSteamLow) {
+      coverBadges.push({
+        label: lang === "en" ? "Hist. Low" : "史低",
+        className: "bg-hot text-white shadow-[var(--shadow-card)]",
+      });
+    }
+    if (coverBadges.length < 2 && game.inRankings && game.topRank !== null && game.topRank !== undefined) {
+      coverBadges.push({
+        label: `Top #${game.topRank}`,
+        className: "num border border-accent/25 bg-surface/90 text-accent backdrop-blur-sm",
+      });
+    }
+    if (coverBadges.length < 2 && upcoming) {
+      coverBadges.push({
+        label: lang === "en" ? "Upcoming" : "即将发售",
+        className: "border border-line bg-surface/90 text-ink backdrop-blur-sm",
+      });
+    }
+    if (coverBadges.length > 0) {
+      const overlay = node("div", "pointer-events-none absolute left-2.5 top-2.5 z-10 flex flex-wrap gap-1.5 text-[11px]");
+      for (const badge of coverBadges.slice(0, 2)) {
+        overlay.append(node("span", `rounded-full px-2 py-0.5 font-semibold leading-tight ${badge.className}`, badge.label));
+      }
+      coverWrap.append(overlay);
+    }
+
+    const body = node("div", "flex flex-1 flex-col gap-2 p-3.5 sm:p-4");
+    const titleWrap = node("div", "min-w-0");
+    titleWrap.append(node("h2", "line-clamp-2 break-words text-[15.5px] font-semibold leading-snug text-ink group-hover:text-accent group-hover:underline", mainTitle));
+    if (subTitle) titleWrap.append(node("p", "mt-0.5 truncate text-[12px] text-ink-4", subTitle));
+    body.append(titleWrap);
+
+    if (game.reviewPercent != null || game.inPicks) {
+      const metaRow = node("div", "flex flex-wrap items-center gap-1.5 text-[12px] text-ink-3");
+      if (game.reviewPercent != null) {
+        const ratingText = lang === "en"
+          ? `${game.reviewPercent}% positive${game.reviewCount != null ? ` · ${formatReviewCount(game.reviewCount, "en")}` : ""}`
+          : `${game.reviewPercent}% 好评${game.reviewCount != null ? ` · ${formatReviewCount(game.reviewCount, "zh")}` : ""}`;
+        metaRow.append(node("span", "num", ratingText));
+      }
+      if (game.inPicks) {
+        metaRow.append(node("span", "rounded-full border border-line bg-bg-sunk px-2 py-0.5 text-[11px] font-medium text-ink-2", lang === "en" ? "Pick" : "推荐"));
+      }
+      body.append(metaRow);
+    }
+
+    const footer = node("div", "mt-auto flex items-center justify-between gap-2 border-t border-line-soft pt-2.5 text-[12px]");
+    // Left footer slot strictly renders genres only — never fall back to platforms.
+    const leftSlot = node("span", "min-w-0 truncate text-ink-4", genreLine);
+    leftSlot.setAttribute("data-game-genres-slot", "");
+    footer.append(leftSlot);
+
+    if (region.hasFreebie) {
+      footer.append(node("span", "shrink-0 font-semibold text-accent", upcomingFreebie ? (lang === "en" ? "Upcoming Free" : "即将免费") : (lang === "en" ? "Free" : "免费")));
+    } else if (hasPrice) {
+      const priceWrap = node("span", "flex shrink-0 items-baseline gap-1.5");
+      if (region.discountPercent) {
+        priceWrap.append(node("span", "num rounded-mark bg-accent px-1.5 py-0.5 text-[10.5px] font-bold leading-none text-accent-contrast", `-${region.discountPercent}%`));
+      }
+      priceWrap.append(node("span", "num font-semibold text-ink", formatHubPrice(region.finalPrice ?? 0, region.currency, lang)));
+      if (hasNormalStrike) {
+        priceWrap.append(node("span", "num text-[11px] text-ink-4 line-through", formatHubPrice(region.normalPrice ?? 0, region.currency, lang)));
+      }
+      footer.append(priceWrap);
+    } else if (isF2P) {
+      footer.append(node("span", "shrink-0 font-medium text-ink-2", lang === "en" ? "Free to Play" : "免费开玩"));
+    } else if (game.releaseDate || game.releaseWindow) {
+      footer.append(node("span", "num shrink-0 text-ink-4", game.releaseDate ?? game.releaseWindow ?? ""));
+    }
+
+    body.append(footer);
+    link.append(coverWrap, body);
+    li.append(link);
+    return li;
+  }
+
+  /** @param {CatalogRelease} item */
+  function releaseGroupKey(item) {
+    if (item.comingSoon && item.releaseDate) return item.releaseDate.slice(0, 7);
+    if (item.comingSoon) return "tba";
+    return "recent";
+  }
+
+  /** @param {string} key @param {SiteLang} lang @param {boolean} continued */
+  function releaseGroupLabel(key, lang, continued) {
+    let base = key;
+    if (key === "tba") base = lang === "en" ? "Announced · Window / TBA" : "已公布 · 时间待定";
+    else if (key === "recent") base = lang === "en" ? "Recently Released (Past 45 Days)" : "近期发售（近 45 天）";
+    else {
+      const match = /^(\d{4})-(\d{2})$/.exec(key);
+      if (match) {
+        const year = match[1] || "";
+        const monthIdx = Number(match[2]) - 1;
+        base = lang === "en" ? `${MONTHS_EN[monthIdx] ?? match[2]} ${year}` : `${year} 年 ${monthIdx + 1} 月`;
+      }
+    }
+    return continued ? `${base}${lang === "en" ? " (cont.)" : "（续）"}` : base;
+  }
+
+  /** @param {CatalogRelease} item @param {SiteLang} lang */
+  function buildReleaseCard(item, lang) {
+    const mainTitle = lang === "en" ? (item.titleEn || item.title) : (item.titleDisplayZh || item.title);
+    const subTitle = lang === "zh" && item.titleEn && item.titleEn !== mainTitle ? item.titleEn : null;
+    // On ZH strictly require Han characters — never leak English-only summaries.
+    const summary = lang === "en"
+      ? (item.summaryEn || item.summary || null)
+      : (item.summary && HAN_RE.test(item.summary) ? item.summary : null);
+    const genres = lang === "en" ? (item.genresEn || []) : (item.genres || []);
+    const platforms = item.platforms || [];
+    const dateLabel = item.releaseDate ? item.releaseDate : (item.releaseWindow || (lang === "en" ? "TBA" : "待定"));
+    const href = item.slug
+      ? readerUrl(`games/${encodeURIComponent(item.slug)}/`)
+      : readerUrl(`search/?q=${encodeURIComponent(mainTitle)}`);
+    const isFocus = item.highSignal === true || item.source === "curated" || (item.relatedNewsCount ?? 0) > 0;
+
+    const li = node("li", "card flex h-full flex-col overflow-hidden transition-colors hover:border-line-strong");
+    li.setAttribute("data-release-card", "");
+    li.dataset.releaseBucket = item.comingSoon ? "upcoming" : "recent";
+    li.dataset.releasePlatforms = platforms.map((p) => p.toLowerCase()).join(",");
+    li.dataset.releaseFeatured = isFocus ? "1" : "0";
+
+    const mainLink = node("a", "group flex flex-1 flex-col");
+    mainLink.href = href;
+
+    const coverWrap = node("div", "relative overflow-hidden");
+    coverWrap.append(createGameCover(item.image, mainTitle, item.titleEn || mainTitle, dateLabel));
+    const overlay = node("div", "pointer-events-none absolute left-2.5 top-2.5 z-10 flex flex-wrap gap-1.5 text-[11px]");
+    overlay.append(
+      node(
+        "span",
+        `num rounded-full px-2 py-0.5 font-semibold leading-tight ${
+          item.comingSoon
+            ? "bg-accent text-accent-contrast shadow-[var(--shadow-card)]"
+            : "border border-line bg-surface/90 text-ink backdrop-blur-sm"
+        }`,
+        dateLabel,
+      ),
+      node(
+        "span",
+        "rounded-full border border-line bg-surface/90 px-2 py-0.5 font-medium leading-tight text-ink-2 backdrop-blur-sm",
+        item.source === "steam" ? "Steam" : (lang === "en" ? "Curated" : "官方前瞻"),
+      ),
+    );
+    coverWrap.append(overlay);
+
+    const body = node("div", "flex flex-1 flex-col gap-2 p-3.5 sm:p-4");
+    const titleWrap = node("div", "min-w-0");
+    titleWrap.append(node("h3", "line-clamp-2 break-words text-[15.5px] font-semibold leading-snug text-ink group-hover:text-accent group-hover:underline", mainTitle));
+    if (subTitle) titleWrap.append(node("p", "mt-0.5 truncate text-[12px] text-ink-4", subTitle));
+    body.append(titleWrap);
+
+    if (platforms.length > 0 || genres.length > 0 || Boolean(item.relatedNewsCount)) {
+      const chips = node("div", "flex flex-wrap gap-1 text-[11px]");
+      for (const platform of platforms) {
+        chips.append(node("span", "rounded-mark border border-line-soft px-1.5 py-px text-ink-3", platform));
+      }
+      for (const genre of genres.slice(0, 2)) {
+        chips.append(node("span", "rounded-mark border border-line-soft bg-bg-sunk/70 px-1.5 py-px text-ink-3", genre));
+      }
+      if (item.relatedNewsCount) {
+        chips.append(node("span", "num rounded-mark bg-accent-soft px-1.5 py-px font-medium text-accent",
+          lang === "en" ? `${item.relatedNewsCount} news` : `${item.relatedNewsCount} 篇报道`));
+      }
+      body.append(chips);
+    }
+
+    if (summary) {
+      body.append(node("p", "line-clamp-2 text-[13px] leading-relaxed text-ink-3", summary));
+    }
+
+    mainLink.append(coverWrap, body);
+    li.append(mainLink);
+
+    const footer = node("div", "mt-auto flex items-center justify-between gap-2 border-t border-line-soft px-3.5 py-2.5 text-[12px] sm:px-4");
+    const devText = item.developers?.length ? item.developers.join(" / ") : (item.publishers?.join(" / ") ?? "");
+    footer.append(node("span", "truncate text-ink-4", devText));
+    const actions = node("div", "flex shrink-0 items-center gap-3");
+    const safeStore = safeHttpUrl(item.storeUrl);
+    if (safeStore) {
+      const storeLink = node("a", "inline-flex items-center gap-0.5 text-ink-3 hover:text-accent", lang === "en" ? "Store" : "商店");
+      storeLink.href = safeStore;
+      storeLink.target = "_blank";
+      storeLink.rel = "noopener noreferrer";
+      storeLink.append(createSvgIcon("M14 5h5v5M10 14L19 5M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5", 11));
+      actions.append(storeLink);
+    }
+    const detailLink = node("a", "inline-flex items-center gap-0.5 font-medium text-accent hover:underline", lang === "en" ? "Details" : "详情");
+    detailLink.href = href;
+    detailLink.append(createSvgIcon("M9 6l6 6-6 6", 12));
+    actions.append(detailLink);
+    footer.append(actions);
+    li.append(footer);
+    return li;
+  }
+
+  /** @type {Promise<GamesCatalogData> | null} */
+  let gamesCatalogPromise = null;
+  /** @returns {Promise<GamesCatalogData>} */
+  function loadGamesCatalog() {
+    if (!gamesCatalogPromise) {
+      const pending = fetch(url("data/games-catalog.json"), { credentials: "omit" })
+        .then(async (r) => {
+          if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) throw new Error("Games catalog unavailable");
+          const data = /** @type {GamesCatalogData} */ (await r.json());
+          if (!data || !Array.isArray(data.games)) throw new Error("Invalid games catalog");
+          return data;
+        })
+        .catch((error) => {
+          if (gamesCatalogPromise === pending) gamesCatalogPromise = null;
+          throw error;
+        });
+      gamesCatalogPromise = pending;
+    }
+    return gamesCatalogPromise;
+  }
+
+  /** @type {Promise<ReleasesCatalogData> | null} */
+  let releasesCatalogPromise = null;
+  /** @returns {Promise<ReleasesCatalogData>} */
+  function loadReleasesCatalog() {
+    if (!releasesCatalogPromise) {
+      const pending = fetch(url("data/releases-catalog.json"), { credentials: "omit" })
+        .then(async (r) => {
+          if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) throw new Error("Releases catalog unavailable");
+          const data = /** @type {ReleasesCatalogData} */ (await r.json());
+          if (!data || !Array.isArray(data.items)) throw new Error("Invalid releases catalog");
+          return data;
+        })
+        .catch((error) => {
+          if (releasesCatalogPromise === pending) releasesCatalogPromise = null;
+          throw error;
+        });
+      releasesCatalogPromise = pending;
+    }
+    return releasesCatalogPromise;
+  }
+
+  /** @type {(() => void) | null} */
+  let activeGamesPopstate = null;
+  /** @type {(() => void) | null} */
+  let activeReleasesPopstate = null;
+  let catalogPopstateBound = false;
+  function ensureCatalogPopstate() {
+    if (catalogPopstateBound) return;
+    catalogPopstateBound = true;
+    window.addEventListener("popstate", () => {
+      if (activeGamesPopstate) activeGamesPopstate();
+      if (activeReleasesPopstate) activeReleasesPopstate();
+    });
+  }
+
   /** @type {WeakSet<HTMLElement>} */
   const boundGamesHubs = new WeakSet();
   function setupGamesHub() {
     const rootEl = document.querySelector("[data-games-hub]");
     if (!(rootEl instanceof HTMLElement) || boundGamesHubs.has(rootEl)) return;
     boundGamesHubs.add(rootEl);
+    ensureCatalogPopstate();
+
     const filterTabs = [...rootEl.querySelectorAll('[data-games-filters] [role="tab"]')].filter((el) => el instanceof HTMLElement);
     const tablist = rootEl.querySelector('[data-games-filters] [role="tablist"]');
     const searchInput = rootEl.querySelector("[data-games-search]");
+    const genreSelect = rootEl.querySelector("[data-games-genre]");
+    const platformSelect = rootEl.querySelector("[data-games-platform]");
+    const sortSelect = rootEl.querySelector("[data-games-sort]");
+    const summaryEl = rootEl.querySelector("[data-games-summary]");
     const listEl = rootEl.querySelector("[data-games-list]");
     const emptyEl = rootEl.querySelector("[data-games-empty]");
-    const cards = [...rootEl.querySelectorAll("[data-game-card]")].filter((el) => el instanceof HTMLElement);
-    if (!cards.length) return;
-    const indexedCards = cards.map((card) => ({
-      card,
-      flags: (card.dataset.gameFlags || "").split(",").filter(Boolean),
-      search: normalizeSearchText(card.dataset.gameSearch || ""),
+    const toolbarEl = rootEl.querySelector("[data-games-filters]")?.closest(".scroll-mt-4") || rootEl;
+    const ssrCards = [...rootEl.querySelectorAll("[data-game-card]")].filter((el) => el instanceof HTMLElement);
+    const indexedSsrCards = ssrCards.map((cardEl) => ({
+      cardEl,
+      flags: (cardEl.dataset.gameFlags || "").split(",").filter(Boolean),
+      genres: (cardEl.dataset.gameGenres || "").split(",").filter(Boolean),
+      platforms: (cardEl.dataset.gamePlatforms || "").split(",").filter(Boolean),
+      search: normalizeSearchText(cardEl.dataset.gameSearch || ""),
     }));
 
-    let activeFilter = filterTabs.find((tab) => tab.getAttribute("aria-selected") === "true")?.dataset.tabKey || "all";
+    /** @returns {{ filter: string; genre: string; platform: string; sort: string; q: string; page: number }} */
+    function readUrlState() {
+      const sp = new URLSearchParams(location.search);
+      const rawFilter = sp.get("filter") || "all";
+      const rawGenre = sp.get("genre") || "all";
+      const rawPlatform = sp.get("platform") || "all";
+      const rawSort = sp.get("sort") || "default";
+      return {
+        filter: VALID_GAME_FILTERS.has(rawFilter) ? rawFilter : "all",
+        genre: rawGenre || "all",
+        platform: VALID_PLATFORMS.has(rawPlatform) ? rawPlatform : "all",
+        sort: VALID_GAME_SORTS.has(rawSort) ? rawSort : "default",
+        q: sp.get("q") || "",
+        page: parsePageParam(sp.get("page")),
+      };
+    }
 
-    function apply() {
-      const q = searchInput instanceof HTMLInputElement ? normalizeSearchText(searchInput.value.trim()) : "";
+    /** @param {{ filter: string; genre: string; platform: string; sort: string; q: string; page: number }} st */
+    function isDefaultState(st) {
+      return st.filter === "all" && st.genre === "all" && st.platform === "all" && st.sort === "default" && !st.q.trim() && st.page === 1;
+    }
+
+    /** @param {{ filter: string; genre: string; platform: string; sort: string; q: string; page: number }} st @param {boolean} push */
+    function writeUrlState(st, push) {
+      const next = new URL(location.href);
+      if (st.filter === "all") next.searchParams.delete("filter"); else next.searchParams.set("filter", st.filter);
+      if (st.genre === "all") next.searchParams.delete("genre"); else next.searchParams.set("genre", st.genre);
+      if (st.platform === "all") next.searchParams.delete("platform"); else next.searchParams.set("platform", st.platform);
+      if (st.sort === "default") next.searchParams.delete("sort"); else next.searchParams.set("sort", st.sort);
+      if (!st.q.trim()) next.searchParams.delete("q"); else next.searchParams.set("q", st.q);
+      if (st.page <= 1) next.searchParams.delete("page"); else next.searchParams.set("page", String(st.page));
+      if (next.href === location.href) return;
+      if (push) history.pushState({ gamesnewsCatalog: true }, "", next);
+      else history.replaceState({ gamesnewsCatalog: true }, "", next);
+    }
+
+    let state = readUrlState();
+    let renderSeq = 0;
+
+    /** @type {HTMLButtonElement | null} */
+    let resetBtn = rootEl.querySelector("[data-games-reset]") instanceof HTMLButtonElement
+      ? /** @type {HTMLButtonElement} */ (rootEl.querySelector("[data-games-reset]"))
+      : null;
+
+    function ensureResetButton() {
+      if (resetBtn && resetBtn.isConnected) return resetBtn;
+      if (!(summaryEl instanceof HTMLElement) || !summaryEl.parentElement) return null;
+      const btn = node("button", "inline-flex min-h-8 items-center rounded-full border border-line bg-surface px-3 text-[12px] font-medium text-ink-2 transition-colors hover:border-accent hover:text-accent", L("Reset", "重置"));
+      btn.type = "button";
+      btn.setAttribute("data-games-reset", "");
+      btn.addEventListener("click", () => {
+        state = { filter: "all", genre: "all", platform: "all", sort: "default", q: "", page: 1 };
+        syncControls();
+        writeUrlState(state, false);
+        void renderFromCatalog(false);
+      });
+      summaryEl.parentElement.append(btn);
+      resetBtn = btn;
+      return btn;
+    }
+
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        state = { filter: "all", genre: "all", platform: "all", sort: "default", q: "", page: 1 };
+        syncControls();
+        writeUrlState(state, false);
+        void renderFromCatalog(false);
+      });
+    }
+
+    function syncControls() {
+      const targetTab = filterTabs.find((tab) => (tab.dataset.tabKey || "all") === state.filter);
+      if (tablist && targetTab) movePillThumb(tablist, targetTab);
+      if (genreSelect instanceof HTMLSelectElement) {
+        genreSelect.value = [...genreSelect.options].some((o) => o.value === state.genre) ? state.genre : "all";
+      }
+      if (platformSelect instanceof HTMLSelectElement) {
+        platformSelect.value = [...platformSelect.options].some((o) => o.value === state.platform) ? state.platform : "all";
+      }
+      if (sortSelect instanceof HTMLSelectElement) {
+        sortSelect.value = [...sortSelect.options].some((o) => o.value === state.sort) ? state.sort : "default";
+      }
+      if (searchInput instanceof HTMLInputElement && searchInput.value !== state.q) {
+        searchInput.value = state.q;
+      }
+      const active = !isDefaultState({ ...state, page: 1 });
+      const btn = active ? ensureResetButton() : resetBtn;
+      if (btn) {
+        btn.hidden = !active;
+        btn.textContent = L("Reset", "重置");
+      }
+    }
+
+    function applySsrFallback() {
+      const q = normalizeSearchText(state.q.trim());
       const qWords = q ? q.split(/\s+/).filter(Boolean) : [];
       let visible = 0;
-      for (const { card, flags, search } of indexedCards) {
-        const matchFilter = activeFilter === "all" || flags.includes(activeFilter);
+      for (const { cardEl, flags, genres, platforms, search } of indexedSsrCards) {
+        const matchFilter = state.filter === "all" || flags.includes(state.filter);
+        const matchGenre = state.genre === "all" || genres.includes(state.genre);
+        const matchPlatform = matchesGamePlatform(platforms, state.platform);
         const matchQuery = !qWords.length || qWords.every((word) => search.includes(word));
-        const show = matchFilter && matchQuery;
-        card.hidden = !show;
+        const show = matchFilter && matchGenre && matchPlatform && matchQuery;
+        cardEl.hidden = !show;
         if (show) visible++;
       }
       if (listEl instanceof HTMLElement) listEl.hidden = visible === 0;
       if (emptyEl instanceof HTMLElement) emptyEl.hidden = visible > 0;
     }
 
+    /** @param {boolean} scrollTop */
+    async function renderFromCatalog(scrollTop) {
+      if (!rootEl.isConnected) return;
+      const seq = ++renderSeq;
+      /** @type {GamesCatalogData} */
+      let catalog;
+      try {
+        catalog = await loadGamesCatalog();
+      } catch {
+        if (seq !== renderSeq || !rootEl.isConnected) return;
+        applySsrFallback();
+        if (state.page > 1 && summaryEl instanceof HTMLElement) {
+          summaryEl.textContent = L("Failed to load full catalog. Please retry.", "完整列表加载失败，请重试。");
+        }
+        return;
+      }
+      if (seq !== renderSeq || !rootEl.isConnected) return;
+
+      const lang = getLang();
+      const today = catalog.asOfDay || new Date().toISOString().slice(0, 10);
+      const nowMs = Date.now();
+      const genreOptions = Array.isArray(catalog.genres) ? catalog.genres : [];
+      const sorted = sortGamesCatalog(catalog.games, lang, today, state.sort);
+      const q = normalizeSearchText(state.q.trim());
+      const qWords = q ? q.split(/\s+/).filter(Boolean) : [];
+      const filtered = sorted.filter((game) => {
+        const r = regionSummaryFor(game, lang);
+        if (state.filter === "deals" && !r.hasFreebie && !r.hasSteamLow) return false;
+        if (state.filter === "rankings" && !game.inRankings) return false;
+        if (state.filter === "picks" && !game.inPicks) return false;
+        if (state.filter === "releases" && !isGameUpcoming(game, today)) return false;
+        if (!matchesGameGenre(game, state.genre, genreOptions)) return false;
+        if (!matchesGamePlatform(game.platforms || [], state.platform)) return false;
+        if (!qWords.length) return true;
+        const haystack = game.searchText || normalizeSearchText([game.title, game.titleEn, ...(game.genres || []), ...(game.genresEn || []), ...(game.platforms || [])].filter(Boolean).join(" "));
+        return qWords.every((w) => haystack.includes(w));
+      });
+
+      const pageData = paginateItems(filtered, state.page, GAME_PAGE_SIZE);
+      if (listEl instanceof HTMLElement) {
+        listEl.replaceChildren(...pageData.items.map((game) => buildGameCard(game, lang, today, nowMs)));
+        listEl.hidden = pageData.total === 0;
+      }
+      if (emptyEl instanceof HTMLElement) emptyEl.hidden = pageData.total > 0;
+      if (summaryEl instanceof HTMLElement) {
+        summaryEl.textContent = pageData.total > 0
+          ? (lang === "en" ? `${pageData.total} titles · Page ${pageData.page}/${pageData.totalPages}` : `共 ${pageData.total} 款 · 第 ${pageData.page} / ${pageData.totalPages} 页`)
+          : (lang === "en" ? "0 titles" : "共 0 款");
+      }
+
+      const existingPag = rootEl.querySelector("[data-games-pagination]");
+      const nextPag = renderPaginationNav(pageData.page, pageData.totalPages, pageData.total, "data-games-pagination", lang);
+      if (existingPag) {
+        if (nextPag) existingPag.replaceWith(nextPag);
+        else existingPag.remove();
+      } else if (nextPag && listEl) {
+        listEl.after(nextPag);
+      }
+
+      if (scrollTop && toolbarEl instanceof HTMLElement) {
+        toolbarEl.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+      }
+    }
+
     for (const tab of filterTabs) {
       tab.addEventListener("click", () => {
-        activeFilter = tab.dataset.tabKey || "all";
-        if (tablist) movePillThumb(tablist, tab);
-        apply();
+        state = { ...state, filter: tab.dataset.tabKey || "all", page: 1 };
+        syncControls();
+        writeUrlState(state, false);
+        void renderFromCatalog(false);
+      });
+    }
+    if (genreSelect instanceof HTMLSelectElement) {
+      genreSelect.addEventListener("change", () => {
+        state = { ...state, genre: genreSelect.value || "all", page: 1 };
+        syncControls();
+        writeUrlState(state, false);
+        void renderFromCatalog(false);
+      });
+    }
+    if (platformSelect instanceof HTMLSelectElement) {
+      platformSelect.addEventListener("change", () => {
+        state = { ...state, platform: platformSelect.value || "all", page: 1 };
+        syncControls();
+        writeUrlState(state, false);
+        void renderFromCatalog(false);
+      });
+    }
+    if (sortSelect instanceof HTMLSelectElement) {
+      sortSelect.addEventListener("change", () => {
+        state = { ...state, sort: sortSelect.value || "default", page: 1 };
+        syncControls();
+        writeUrlState(state, false);
+        void renderFromCatalog(false);
       });
     }
     if (searchInput instanceof HTMLInputElement) {
-      searchInput.addEventListener("input", apply);
+      searchInput.addEventListener("input", () => {
+        state = { ...state, q: searchInput.value, page: 1 };
+        syncControls();
+        writeUrlState(state, false);
+        void renderFromCatalog(false);
+      });
     }
-    apply();
+    rootEl.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target.closest("[data-games-pagination] button[data-page]") : null;
+      if (!(target instanceof HTMLButtonElement) || target.disabled) return;
+      const nextPage = parsePageParam(target.dataset.page || null);
+      if (nextPage === state.page) return;
+      state = { ...state, page: nextPage };
+      syncControls();
+      writeUrlState(state, true);
+      void renderFromCatalog(true);
+    });
+
+    activeGamesPopstate = () => {
+      if (!rootEl.isConnected) return;
+      state = readUrlState();
+      syncControls();
+      void renderFromCatalog(false);
+    };
+
+    const ssrFilter = filterTabs.find((tab) => tab.getAttribute("aria-selected") === "true")?.dataset.tabKey || "all";
+    if (!isDefaultState(state) || ssrFilter !== "all") {
+      if (isDefaultState(state) && ssrFilter !== "all") state.filter = ssrFilter;
+      syncControls();
+      void renderFromCatalog(false);
+    }
   }
 
   /** @type {WeakSet<HTMLElement>} */
@@ -1877,43 +2880,88 @@
     const rootEl = document.querySelector("[data-releases-calendar]");
     if (!(rootEl instanceof HTMLElement) || boundReleasesCalendars.has(rootEl)) return;
     boundReleasesCalendars.add(rootEl);
+    ensureCatalogPopstate();
+
     const bucketTabs = [...rootEl.querySelectorAll('[data-releases-buckets] [role="tab"]')].filter((el) => el instanceof HTMLElement);
     const tablist = rootEl.querySelector('[data-releases-buckets] [role="tablist"]');
     const platformBtns = [...rootEl.querySelectorAll("[data-release-platform]")].filter((el) => el instanceof HTMLButtonElement);
-    const groups = [...rootEl.querySelectorAll("[data-release-group]")].filter((el) => el instanceof HTMLElement);
+    const focusBtn = rootEl.querySelector("[data-release-focus]");
+    const summaryEl = rootEl.querySelector("[data-releases-summary]");
+    const ssrGroups = [...rootEl.querySelectorAll("[data-release-group]")].filter((el) => el instanceof HTMLElement);
     const groupsWrap = rootEl.querySelector("[data-releases-groups]");
     const emptyEl = rootEl.querySelector("[data-releases-empty]");
-    if (!groups.length) return;
+    const toolbarEl = rootEl.querySelector("[data-releases-buckets]")?.closest(".scroll-mt-4") || rootEl;
 
-    let activeBucket = bucketTabs.find((tab) => tab.getAttribute("aria-selected") === "true")?.dataset.tabKey || "all";
-    let activePlatform = platformBtns.find((btn) => btn.getAttribute("aria-pressed") === "true")?.dataset.releasePlatform || "all";
-
-    /**
-     * @param {string} platformsAttr
-     * @param {string} target
-     * @returns {boolean}
-     */
-    function matchPlatform(platformsAttr, target) {
-      if (target === "all") return true;
-      const lowerTarget = target.toLowerCase();
-      return platformsAttr.split(",").filter(Boolean).some((p) => {
-        if (lowerTarget === "switch") return p.includes("switch") || p.includes("nintendo");
-        if (lowerTarget === "playstation") return p.includes("playstation") || p.startsWith("ps");
-        return p.includes(lowerTarget);
-      });
+    /** @returns {{ bucket: string; platform: string; focus: boolean; page: number }} */
+    function readUrlState() {
+      const sp = new URLSearchParams(location.search);
+      const rawBucket = sp.get("bucket") || "all";
+      const rawPlatform = sp.get("platform") || "all";
+      return {
+        bucket: VALID_RELEASE_BUCKETS.has(rawBucket) ? rawBucket : "all",
+        platform: VALID_PLATFORMS.has(rawPlatform) ? rawPlatform : "all",
+        focus: sp.get("focus") === "1",
+        page: parsePageParam(sp.get("page")),
+      };
     }
 
-    function apply() {
+    /** @param {{ bucket: string; platform: string; focus: boolean; page: number }} st */
+    function isDefaultState(st) {
+      return st.bucket === "all" && st.platform === "all" && !st.focus && st.page === 1;
+    }
+
+    /** @param {{ bucket: string; platform: string; focus: boolean; page: number }} st @param {boolean} push */
+    function writeUrlState(st, push) {
+      const next = new URL(location.href);
+      if (st.bucket === "all") next.searchParams.delete("bucket"); else next.searchParams.set("bucket", st.bucket);
+      if (st.platform === "all") next.searchParams.delete("platform"); else next.searchParams.set("platform", st.platform);
+      if (!st.focus) next.searchParams.delete("focus"); else next.searchParams.set("focus", "1");
+      if (st.page <= 1) next.searchParams.delete("page"); else next.searchParams.set("page", String(st.page));
+      if (next.href === location.href) return;
+      if (push) history.pushState({ gamesnewsCatalog: true }, "", next);
+      else history.replaceState({ gamesnewsCatalog: true }, "", next);
+    }
+
+    let state = readUrlState();
+    let renderSeq = 0;
+
+    function syncControls() {
+      const targetTab = bucketTabs.find((tab) => (tab.dataset.tabKey || "all") === state.bucket);
+      if (tablist && targetTab) movePillThumb(tablist, targetTab);
+      for (const candidate of platformBtns) {
+        const active = (candidate.dataset.releasePlatform || "all") === state.platform;
+        candidate.setAttribute("aria-pressed", String(active));
+        for (const cls of ["border-accent", "bg-accent", "font-semibold", "text-accent-contrast"]) {
+          candidate.classList.toggle(cls, active);
+        }
+        for (const cls of ["border-line", "bg-surface", "text-ink-2", "hover:border-line-strong", "hover:text-ink"]) {
+          candidate.classList.toggle(cls, !active);
+        }
+      }
+      if (focusBtn instanceof HTMLButtonElement) {
+        focusBtn.setAttribute("aria-pressed", String(state.focus));
+        for (const cls of ["border-accent", "bg-accent-soft", "font-semibold", "text-accent"]) {
+          focusBtn.classList.toggle(cls, state.focus);
+        }
+        for (const cls of ["border-line", "bg-surface", "text-ink-2", "hover:border-line-strong", "hover:text-ink"]) {
+          focusBtn.classList.toggle(cls, !state.focus);
+        }
+      }
+    }
+
+    function applySsrFallback() {
       const lang = getLang();
       let totalVisible = 0;
-      for (const group of groups) {
+      for (const group of ssrGroups) {
         const cards = [...group.querySelectorAll("[data-release-card]")].filter((el) => el instanceof HTMLElement);
         let groupVisible = 0;
-        for (const card of cards) {
-          const cardBucket = card.dataset.releaseBucket || "";
-          const matchBucket = activeBucket === "all" || cardBucket === activeBucket;
-          const ok = matchBucket && matchPlatform(card.dataset.releasePlatforms || "", activePlatform);
-          card.hidden = !ok;
+        for (const cardEl of cards) {
+          const cardBucket = cardEl.dataset.releaseBucket || "";
+          const matchBucket = state.bucket === "all" || cardBucket === state.bucket;
+          const matchFocus = !state.focus || cardEl.dataset.releaseFeatured === "1";
+          const platforms = (cardEl.dataset.releasePlatforms || "").split(",").filter(Boolean);
+          const ok = matchBucket && matchFocus && matchesGamePlatform(platforms, state.platform);
+          cardEl.hidden = !ok;
           if (ok) groupVisible++;
         }
         group.hidden = groupVisible === 0;
@@ -1925,30 +2973,147 @@
       if (emptyEl instanceof HTMLElement) emptyEl.hidden = totalVisible > 0;
     }
 
+    /** @param {boolean} scrollTop */
+    async function renderFromCatalog(scrollTop) {
+      if (!rootEl.isConnected) return;
+      const seq = ++renderSeq;
+      /** @type {ReleasesCatalogData} */
+      let catalog;
+      try {
+        catalog = await loadReleasesCatalog();
+      } catch {
+        if (seq !== renderSeq || !rootEl.isConnected) return;
+        applySsrFallback();
+        if (state.page > 1 && summaryEl instanceof HTMLElement) {
+          summaryEl.textContent = L("Failed to load full calendar. Please retry.", "完整日历加载失败，请重试。");
+        }
+        return;
+      }
+      if (seq !== renderSeq || !rootEl.isConnected) return;
+
+      const lang = getLang();
+      const filtered = catalog.items.filter((item) => {
+        if (state.bucket === "upcoming" && !item.comingSoon) return false;
+        if (state.bucket === "recent" && item.comingSoon) return false;
+        if (!matchesGamePlatform(item.platforms || [], state.platform)) return false;
+        if (state.focus && !(item.highSignal === true || item.source === "curated" || (item.relatedNewsCount ?? 0) > 0)) return false;
+        return true;
+      });
+
+      const pageData = paginateItems(filtered, state.page, GAME_PAGE_SIZE);
+      /** @type {Set<string>} */
+      const prevKeys = new Set();
+      for (let i = 0; i < pageData.startIndex; i++) {
+        const prevItem = filtered[i];
+        if (prevItem) prevKeys.add(releaseGroupKey(prevItem));
+      }
+      /** @type {Map<string, CatalogRelease[]>} */
+      const grouped = new Map();
+      for (const item of pageData.items) {
+        const key = releaseGroupKey(item);
+        const list = grouped.get(key);
+        if (list) list.push(item);
+        else grouped.set(key, [item]);
+      }
+
+      if (groupsWrap instanceof HTMLElement) {
+        /** @type {HTMLElement[]} */
+        const sections = [];
+        for (const [key, items] of grouped) {
+          const section = node("section");
+          section.setAttribute("data-release-group", "");
+          const headingId = `release-group-${key}`;
+          section.setAttribute("aria-labelledby", headingId);
+          const header = node("div", "mb-3 flex items-center gap-3");
+          const h2 = node("h2", "text-[17px] font-bold text-ink", releaseGroupLabel(key, lang, prevKeys.has(key)));
+          h2.id = headingId;
+          const line = node("span", "h-px flex-1 bg-line-soft");
+          line.setAttribute("aria-hidden", "true");
+          const count = node("span", "num text-[12px] font-medium text-ink-4",
+            lang === "en" ? `${items.length} ${items.length === 1 ? "title" : "titles"}` : `${items.length} 款`);
+          count.setAttribute("data-release-group-count", "");
+          header.append(h2, line, count);
+          const ul = node("ul", "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3");
+          for (const item of items) ul.append(buildReleaseCard(item, lang));
+          section.append(header, ul);
+          sections.push(section);
+        }
+        groupsWrap.replaceChildren(...sections);
+        groupsWrap.hidden = sections.length === 0;
+      }
+      if (emptyEl instanceof HTMLElement) emptyEl.hidden = pageData.total > 0;
+      if (summaryEl instanceof HTMLElement) {
+        summaryEl.textContent = pageData.total > 0
+          ? (lang === "en" ? `${pageData.total} titles · Page ${pageData.page}/${pageData.totalPages}` : `共 ${pageData.total} 款 · 第 ${pageData.page} / ${pageData.totalPages} 页`)
+          : (lang === "en" ? "0 titles" : "共 0 款");
+      }
+
+      const existingPag = rootEl.querySelector("[data-releases-pagination]");
+      const nextPag = renderPaginationNav(pageData.page, pageData.totalPages, pageData.total, "data-releases-pagination", lang);
+      if (existingPag) {
+        if (nextPag) existingPag.replaceWith(nextPag);
+        else existingPag.remove();
+      } else if (nextPag && groupsWrap) {
+        groupsWrap.after(nextPag);
+      }
+
+      if (scrollTop && toolbarEl instanceof HTMLElement) {
+        toolbarEl.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+      }
+    }
+
     for (const tab of bucketTabs) {
       tab.addEventListener("click", () => {
-        activeBucket = tab.dataset.tabKey || "all";
-        if (tablist) movePillThumb(tablist, tab);
-        apply();
+        state = { ...state, bucket: tab.dataset.tabKey || "all", page: 1 };
+        syncControls();
+        writeUrlState(state, false);
+        void renderFromCatalog(false);
       });
     }
     for (const btn of platformBtns) {
       btn.addEventListener("click", () => {
-        activePlatform = btn.dataset.releasePlatform || "all";
-        for (const candidate of platformBtns) {
-          const active = candidate === btn;
-          candidate.setAttribute("aria-pressed", String(active));
-          for (const cls of ["border-accent", "bg-accent", "font-semibold", "text-accent-contrast"]) {
-            candidate.classList.toggle(cls, active);
-          }
-          for (const cls of ["border-line", "bg-surface", "text-ink-2", "hover:border-line-strong", "hover:text-ink"]) {
-            candidate.classList.toggle(cls, !active);
-          }
-        }
-        apply();
+        state = { ...state, platform: btn.dataset.releasePlatform || "all", page: 1 };
+        syncControls();
+        writeUrlState(state, false);
+        void renderFromCatalog(false);
       });
     }
-    apply();
+    if (focusBtn instanceof HTMLButtonElement) {
+      focusBtn.addEventListener("click", () => {
+        state = { ...state, focus: !state.focus, page: 1 };
+        syncControls();
+        writeUrlState(state, false);
+        void renderFromCatalog(false);
+      });
+    }
+    rootEl.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target.closest("[data-releases-pagination] button[data-page]") : null;
+      if (!(target instanceof HTMLButtonElement) || target.disabled) return;
+      const nextPage = parsePageParam(target.dataset.page || null);
+      if (nextPage === state.page) return;
+      state = { ...state, page: nextPage };
+      syncControls();
+      writeUrlState(state, true);
+      void renderFromCatalog(true);
+    });
+
+    activeReleasesPopstate = () => {
+      if (!rootEl.isConnected) return;
+      state = readUrlState();
+      syncControls();
+      void renderFromCatalog(false);
+    };
+
+    const ssrBucket = bucketTabs.find((tab) => tab.getAttribute("aria-selected") === "true")?.dataset.tabKey || "all";
+    const ssrPlatform = platformBtns.find((btn) => btn.getAttribute("aria-pressed") === "true")?.dataset.releasePlatform || "all";
+    const ssrFocus = focusBtn instanceof HTMLButtonElement && focusBtn.getAttribute("aria-pressed") === "true";
+    if (!isDefaultState(state) || ssrBucket !== "all" || ssrPlatform !== "all" || ssrFocus) {
+      if (isDefaultState(state)) {
+        state = { bucket: ssrBucket, platform: ssrPlatform, focus: ssrFocus, page: 1 };
+      }
+      syncControls();
+      void renderFromCatalog(false);
+    }
   }
 
   translateChrome(getLang());

@@ -51,5 +51,7 @@ export interface PagesExportModule {
     routes: Record<string, string>;
     /** Extra image references whose renditions may not appear in the SSR markup. */
     media: Array<{ image: unknown; maxWidth: number }>;
+    /** Extra static JSON/text files written into the output directory (e.g. "data/games-catalog.json"). */
+    files?: Record<string, string>;
   }>;
 }

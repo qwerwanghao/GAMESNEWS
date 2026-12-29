@@ -3,6 +3,7 @@ import { logError } from "@gamesnews/backend/lib/log-error";
 import { shutdownSignal } from "@gamesnews/backend/lib/shutdown";
 import type { Scheduled } from "@gamesnews/backend/modules";
 import { importLegacyOffers } from "../publication/offers.ts";
+import { primeCatalogMetadata, refreshCatalogMetadata } from "./catalog-metadata.ts";
 import { primeOffers, refreshFreeOffers, refreshSteamFreeOffers, refreshSteamPrices, refreshSteamStoreLows } from "./offers.ts";
 import { primeRankings, refreshGenreRankings } from "./rankings.ts";
 import { primeReleases, refreshReleases } from "./releases.ts";
@@ -29,6 +30,10 @@ async function refresh<T>(surface: Surface, run: (signal: AbortSignal) => Promis
 
 /** Every entry checks the worker's shutdown signal before fetching, while waiting and before writing. */
 const scheduled = (surface: Surface, run: (signal: AbortSignal) => Promise<unknown>) => () => refresh(surface, run, shutdownSignal.signal);
+const scheduledMetadata = (run: (signal: AbortSignal) => Promise<unknown>) => () => {
+  shutdownSignal.signal.throwIfAborted();
+  return run(shutdownSignal.signal);
+};
 
 export const schedules: Scheduled[] = [
   { name: "offers.free", cron: "0 */3 * * *", when: collecting, run: scheduled("offers", (signal) => refreshFreeOffers(signal)) },
@@ -37,6 +42,7 @@ export const schedules: Scheduled[] = [
   { name: "offers.steam-lows", cron: "40 9 * * *", missed: "once", when: collecting, run: scheduled("offers", (signal) => refreshSteamStoreLows(signal)) },
   { name: "rankings.steam-genres", cron: "25 9 * * *", missed: "once", when: collecting, run: scheduled("rankings", (signal) => refreshGenreRankings({ signal })) },
   { name: "releases.steam-upcoming", cron: "50 9 * * *", missed: "once", when: collecting, run: scheduled("releases", (signal) => refreshReleases(signal)) },
+  { name: "catalog.steam-metadata", cron: "55 9 * * *", missed: "once", when: collecting, run: scheduledMetadata((signal) => refreshCatalogMetadata(signal)) },
 ];
 
 /** Prime the first snapshots alongside normal work so they do not wait until the next cron slot. */
@@ -51,6 +57,7 @@ export async function primeGameDiscovery(): Promise<void> {
     primeOffers().then(() => warm("offers")).catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "offers", err: logError(error) }))),
     primeRankings().then(() => warm("rankings")).catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "rankings", err: logError(error) }))),
     primeReleases().then(() => warm("releases")).catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "releases", err: logError(error) }))),
+    primeCatalogMetadata(shutdownSignal.signal).catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "catalog-metadata", err: logError(error) }))),
     warm("picks").catch((error) => console.error(JSON.stringify({ level: "warn", msg: "prime failed", surface: "picks", err: logError(error) }))),
   ]);
 }

@@ -1,24 +1,8 @@
 // 游戏推荐只读发布层：静态挂载权威媒体评测与精确匹配的官方封面图。
-import { readFileSync } from "node:fs";
-import type { ImageView } from "@gamesnews/contracts/site";
 import type { PickCollectionView, PicksResponse } from "../../contracts.ts";
 import { buildGameCatalog } from "../../games.ts";
 import { PICKS, type PickCollection } from "../../picks.ts";
-import { imageView, type ImageSource } from "@gamesnews/backend/publication/images";
-
-type Candidate = Omit<ImageSource, "alt"> & { name: string };
-const candidates = JSON.parse(readFileSync(new URL("../../game-images.json", import.meta.url), "utf8")) as Candidate[];
-const byName = new Map<string, Candidate | null>();
-for (const candidate of candidates) {
-  // 重名候选无法唯一确定所属作品时宁缺毋滥。
-  byName.set(candidate.name, byName.has(candidate.name) ? null : candidate);
-}
-
-function cover(name: string, alt?: string): ImageView | null {
-  const candidate = byName.get(name);
-  if (!candidate) return null;
-  return imageView({ ...candidate, alt: alt ?? name, type: "game-cover" });
-}
+import { coverForGame } from "./covers.ts";
 
 // 预计算推荐游戏 slug（PICKS 为 Tier 1，与完整目录生成的 slug 完全一致，且保持零数据库依赖）。
 const pickCatalog = buildGameCatalog({
@@ -42,10 +26,14 @@ function pickView(pick: PickCollection): PickCollectionView {
         return {
           ...year,
           ...(slug ? { slug } : {}),
-          winnerImage: cover(year.winner, year.winnerZh),
+          winnerImage: coverForGame([year.winner, year.winnerZh], year.winnerZh ?? year.winner),
           nominees: year.nominees.map((nominee) => {
             const nomineeSlug = pickSlug(nominee.name, nominee.zh);
-            return { ...nominee, ...(nomineeSlug ? { slug: nomineeSlug } : {}), image: cover(nominee.name, nominee.zh) };
+            return {
+              ...nominee,
+              ...(nomineeSlug ? { slug: nomineeSlug } : {}),
+              image: coverForGame([nominee.name, nominee.zh], nominee.zh ?? nominee.name),
+            };
           }),
         };
       }),
@@ -53,7 +41,11 @@ function pickView(pick: PickCollection): PickCollectionView {
     ...(pick.items && {
       items: pick.items.map((item) => {
         const slug = pickSlug(item.name, item.zh);
-        return { ...item, ...(slug ? { slug } : {}), image: cover(item.name, item.zh) };
+        return {
+          ...item,
+          ...(slug ? { slug } : {}),
+          image: coverForGame([item.name, item.zh], item.zh ?? item.name),
+        };
       }),
     }),
   };

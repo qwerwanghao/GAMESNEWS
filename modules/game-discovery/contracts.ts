@@ -88,6 +88,9 @@ export interface PickNomineeView {
   name: string;
   zh?: string;
   slug?: string;
+  platforms?: string[];
+  genres?: string[];
+  genresEn?: string[];
   image?: ImageView | null;
 }
 
@@ -96,6 +99,9 @@ export interface PickYearView {
   winner: string;
   winnerZh?: string;
   slug?: string;
+  platforms?: string[];
+  genres?: string[];
+  genresEn?: string[];
   winnerImage?: ImageView | null;
   review: PickReviewView;
   nominees: PickNomineeView[];
@@ -105,6 +111,8 @@ export interface PickYearView {
 export interface PickItemView extends PickNomineeView {
   rank: number;
   platforms?: string[];
+  genres?: string[];
+  genresEn?: string[];
   note: string;
   noteEn?: string;
   review: PickReviewView;
@@ -237,6 +245,9 @@ export interface ReleaseCalendarItem {
   relatedNewsCount?: number;
   summary?: string | null;
   summaryEn?: string | null;
+  summarySource?: "native" | "translated" | "en";
+  titleDisplayZh?: string;
+  highSignal?: boolean;
 }
 
 export interface ReleasesResponse {
@@ -291,6 +302,8 @@ export interface GameHubRegionSummary {
   normalPrice: number | null;
   currency: string | null;
   freebieStartsAt?: string | null;
+  isFree?: boolean;
+  priceSource?: "freebie" | "low" | "watch" | "ranking" | null;
 }
 
 export interface GameHubRegionDetail extends GameHubRegionSummary {
@@ -310,6 +323,7 @@ export interface GameHubSummary {
   platforms: string[];
   genres: string[];
   genresEn: string[];
+  genreSlugs?: string[];
   releaseDate?: string | null;
   releaseWindow?: string | null;
   comingSoon?: boolean;
@@ -320,6 +334,10 @@ export interface GameHubSummary {
   finalPrice?: number | null;
   normalPrice?: number | null;
   currency?: string | null;
+  isFree?: boolean;
+  reviewPercent?: number | null;
+  reviewCount?: number | null;
+  reviewLabel?: string | null;
   inRankings?: boolean;
   inPicks?: boolean;
   inReleases?: boolean;
@@ -364,4 +382,28 @@ export interface GameHubDetail extends GameHubSummary {
 export interface GameDetailResponse {
   asOfTime?: string;
   game: GameHubDetail;
+}
+
+/** 后台 Steam 游戏元数据补全快照条目（settings: games.metadata）。 */
+export interface CatalogMetadataEntry {
+  appid: number;
+  titleZh?: string | null;
+  titleEn?: string | null;
+  genres: string[];
+  genresEn: string[];
+  genreSlugs: string[];
+  platforms: string[];
+  developers: string[];
+  publishers: string[];
+  releaseDate?: string | null;
+  shortDescription?: string | null;
+  shortDescriptionEn?: string | null;
+  reviewPercent?: number | null;
+  reviewCount?: number | null;
+  reviewLabel?: string | null;
+}
+
+export interface CatalogMetadataSnapshot {
+  fetchedAt: string | null;
+  items: Record<string, CatalogMetadataEntry>;
 }

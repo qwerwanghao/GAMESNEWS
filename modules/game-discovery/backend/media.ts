@@ -21,7 +21,7 @@ export async function prepareOffersMedia(): Promise<PrepareMediaResult> {
       ...offers.steam.map((game) => game.image),
       ...(en?.steamLows ?? []).map((deal) => deal.image),
       ...(en?.steam ?? []).map((game) => game.image),
-    ]).filter((r) => r.mode === "card"),
+    ]).filter((r) => CARD_THUMB.has(r.mode)),
   ];
   return prepareRenditions(renditions);
 }
@@ -30,7 +30,7 @@ export async function prepareRankingsMedia(): Promise<PrepareMediaResult> {
   if (process.env.COLLECT_ENABLED !== "true") return { ...EMPTY_RESULT };
   const rankings = await loadRankings();
   const renditions = proxiedRenditions(rankings.genres.flatMap((g) => [...g.items, ...(g.itemsEn ?? [])].map((item) => item.image)))
-    .filter((r) => CARD_480.has(r.mode));
+    .filter((r) => CARD_THUMB.has(r.mode));
   return prepareRenditions(renditions);
 }
 
@@ -53,6 +53,6 @@ export async function prepareReleasesMedia(): Promise<PrepareMediaResult> {
   if (process.env.COLLECT_ENABLED !== "true") return { ...EMPTY_RESULT };
   const snapshot = await loadReleasesSnapshot();
   const releases = projectReleasesSnapshot(snapshot);
-  const renditions = proxiedRenditions(releases.items.map((item) => item.image)).filter((r) => CARD_480.has(r.mode));
+  const renditions = proxiedRenditions(releases.items.map((item) => item.image)).filter((r) => CARD_THUMB.has(r.mode));
   return prepareRenditions(renditions);
 }

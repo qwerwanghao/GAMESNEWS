@@ -2,6 +2,8 @@
 import { createHash } from "node:crypto";
 import { beijingDate } from "@gamesnews/contracts/time";
 import type {
+  CatalogMetadataEntry,
+  CatalogMetadataSnapshot,
   FreeOffer,
   GameHubDetail,
   GameHubPickBadge,
@@ -20,12 +22,13 @@ import type {
   SteamPriceWatch,
 } from "./contracts.ts";
 import { regionSummaryFor, sortGamesForDisplay } from "./games-sort.ts";
+import { GENRE_RANKINGS, translateSteamReviewLabel, type GenreRankingConfig } from "./rankings.ts";
 
 export { regionSummaryFor, sortGamesForDisplay };
 
 export const MAX_CATALOG_GAMES = 400;
 
-const EDITION_SUFFIX_RE =
+export const EDITION_SUFFIX_RE =
   /(?:\s+|[:：—–-]\s*)(?:终极版|豪华版|增强版|标准版|黄金版|数字版|完全版|年度版|导演剪辑版|决定版|重制版|纪念版|典藏版|Special Edition|Deluxe Edition|Ultimate Edition|Standard Edition|Gold Edition|Enhanced(?: Edition)?|Complete Edition|Definitive Edition|Digital Edition|Game of the Year Edition|GOTY Edition|Director'?s Cut|Remastered|Anniversary Edition|Collector'?s Edition)$/i;
 
 const GENERIC_EN_TERMS = new Set([
@@ -46,6 +49,103 @@ const GENERIC_ZH_TERMS = new Set([
 
 const HAN_RE = /\p{Script=Han}/u;
 const ASCII_WORD_RE = /^[a-z0-9][a-z0-9\s:'&+.-]*$/i;
+const BILINGUAL_NOISE_PREFIX_RE = /^(?:part|vol|volume|ep|episode|chapter|season|edition|deluxe|ultimate|special|standard|complete|definitive|director|collector|anniversary|remake|remastered|hd|vr|goty|game of the year)\b/i;
+
+const GENRE_BY_SLUG = new Map<string, GenreRankingConfig>();
+const GENRE_BY_LABEL = new Map<string, GenreRankingConfig>();
+const GENRE_BY_LABEL_EN = new Map<string, GenreRankingConfig>();
+for (const cfg of GENRE_RANKINGS) {
+  GENRE_BY_SLUG.set(cfg.slug, cfg);
+  GENRE_BY_LABEL.set(cfg.label, cfg);
+  GENRE_BY_LABEL_EN.set(cfg.labelEn.toLowerCase(), cfg);
+}
+
+function countHanChars(text: string): number {
+  let n = 0;
+  for (const ch of text) {
+    if (HAN_RE.test(ch)) n++;
+  }
+  return n;
+}
+
+/**
+ * 识别 Steam 商店常见的双语合并标题并提取完整的双语标题对，绝不拆分冒号标题（如 "漫威：刀锋战士"）或纯英文斜杠标题（如 "Fate/EXTRA Record"）：
+ * - 斜杠分隔："人类一败涂地 / Human Fall Flat"（恰好一边含汉字、一边纯拉丁字母）
+ * - 空格分隔："潜水员戴夫 DAVE THE DIVER"（中文前缀 + 至少 2 个英文单词的纯 ASCII 后缀，且前缀不以冒号/破折号结尾）
+ */
+export function extractBilingualTitles(raw: string): string[] {
+  if (!raw) return [];
+  let clean = raw
+    .replace(/[™®©℠]/g, "")
+    .normalize("NFKC")
+    .replace(/[《》〈〉「」『』【】]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  for (let i = 0; i < 3; i++) {
+    const stripped = clean.replace(EDITION_SUFFIX_RE, "").trim();
+    if (!stripped || stripped === clean) break;
+    clean = stripped;
+  }
+  if (!clean) return [];
+
+  // 1. Slash / fullwidth bar bilingual pair: exactly one Han side and one Latin side.
+  const slashParts = clean.split(/\s*[/／|｜]\s*/).map((p) => p.trim()).filter(Boolean);
+  if (slashParts.length === 2) {
+    const [a, b] = slashParts as [string, string];
+    const aHasHan = HAN_RE.test(a);
+    const bHasHan = HAN_RE.test(b);
+    if (aHasHan !== bHasHan) {
+      const zh = aHasHan ? a : b;
+      const en = aHasHan ? b : a;
+      if (countHanChars(zh) >= 2 && /[a-z]/i.test(en) && en.length >= 3 && !/[a-z]{3,}/i.test(zh)) {
+        return [zh, en];
+      }
+    }
+  }
+
+  // 2. Space-separated Han prefix + multi-word ASCII suffix: "潜水员戴夫 DAVE THE DIVER".
+  const hanThenAscii = /^(.+?)\s+([A-Za-z][A-Za-z0-9\s:'’&!+.,–—-]*)$/.exec(clean);
+  if (hanThenAscii) {
+    const zh = hanThenAscii[1]!.trim();
+    const en = hanThenAscii[2]!.trim();
+    const words = en.split(/\s+/).filter((w) => /[a-z]/i.test(w));
+    const letters = (en.match(/[a-z]/gi) ?? []).length;
+    if (
+      HAN_RE.test(zh)
+      && countHanChars(zh) >= 2
+      && !/[:：—–-]$/.test(zh)
+      && !/[a-z]{3,}/i.test(zh)
+      && !HAN_RE.test(en)
+      && words.length >= 2
+      && letters >= 4
+      && !BILINGUAL_NOISE_PREFIX_RE.test(en)
+    ) {
+      return [zh, en];
+    }
+  }
+
+  // 3. Space-separated multi-word ASCII prefix + Han suffix: "DAVE THE DIVER 潜水员戴夫".
+  const asciiThenHan = /^([A-Za-z][A-Za-z0-9\s:'’&!+.,–—-]*?)\s+(\p{Script=Han}.+)$/u.exec(clean);
+  if (asciiThenHan) {
+    const en = asciiThenHan[1]!.trim();
+    const zh = asciiThenHan[2]!.trim();
+    const words = en.split(/\s+/).filter((w) => /[a-z]/i.test(w));
+    const letters = (en.match(/[a-z]/gi) ?? []).length;
+    if (
+      !HAN_RE.test(en)
+      && !/[:：—–-]$/.test(en)
+      && words.length >= 2
+      && letters >= 4
+      && !BILINGUAL_NOISE_PREFIX_RE.test(en)
+      && countHanChars(zh) >= 2
+      && !/[a-z]{3,}/i.test(zh)
+    ) {
+      return [zh, en];
+    }
+  }
+
+  return [];
+}
 
 function shortHash(input: string): string {
   return createHash("sha1").update(input.normalize("NFKC").trim().toLowerCase()).digest("hex").slice(0, 8);
@@ -122,12 +222,19 @@ function asciiKebab(raw: string): string {
   return (lastDash >= 24 ? clipped.slice(0, lastDash) : clipped).replace(/-+$/g, "");
 }
 
-/** 生成稳定的 ASCII kebab-case slug；纯中文无拉丁字母时回退为 steam-<appid> 或 game-<hash>。 */
+function isValidSlugCandidate(slug: string): boolean {
+  if (!slug) return false;
+  if (/^\d+$/.test(slug)) return false;
+  if (slug.length < 2) return false;
+  return true;
+}
+
+/** 生成稳定的 ASCII kebab-case slug；纯中文、纯数字（如 "2"/"4"/"5"）或过短片段回退为 steam-<appid> 或 game-<hash>。 */
 export function toGameSlug(nameEn: string, nameZh?: string | null, appid?: number | null): string {
   const fromEn = asciiKebab(nameEn || "");
-  if (fromEn) return fromEn;
+  if (isValidSlugCandidate(fromEn)) return fromEn;
   const fromZhLatin = nameZh ? asciiKebab(nameZh) : "";
-  if (fromZhLatin) return fromZhLatin;
+  if (isValidSlugCandidate(fromZhLatin)) return fromZhLatin;
   if (Number.isSafeInteger(appid) && (appid ?? 0) > 0) return `steam-${appid}`;
   return `game-${shortHash(nameZh || nameEn || "unknown")}`;
 }
@@ -137,6 +244,15 @@ export interface CatalogSources {
   rankings?: RankingsResponse | { genres?: GenreRankingView[] | Record<string, { items?: GenreRankingGame[]; itemsEn?: GenreRankingGame[] }> } | null;
   releases?: ReleasesResponse | null;
   picks?: readonly PickCollectionView[] | null;
+  metadata?: CatalogMetadataSnapshot | null;
+}
+
+interface RankingPriceState {
+  isFree: boolean;
+  finalPrice: number | null;
+  normalPrice: number | null;
+  discountPercent: number;
+  currency: "CNY" | "USD";
 }
 
 interface MutableRegionState {
@@ -144,6 +260,7 @@ interface MutableRegionState {
   freebie: FreeOffer | null;
   steamLow: SteamHistoricalLowDeal | null;
   steamWatch: SteamPriceWatch | null;
+  rankingPrice: RankingPriceState | null;
 }
 
 interface MutableGame {
@@ -159,6 +276,7 @@ interface MutableGame {
   platforms: Set<string>;
   genres: Set<string>;
   genresEn: Set<string>;
+  genreSlugs: Set<string>;
   developers: Set<string>;
   publishers: Set<string>;
   releaseDate: string | null;
@@ -167,6 +285,9 @@ interface MutableGame {
   storeUrl: string | null;
   shortDescription: string | null;
   shortDescriptionEn: string | null;
+  reviewPercent: number | null;
+  reviewCount: number | null;
+  reviewLabel: string | null;
   image: GameHubDetail["image"];
   zh: MutableRegionState;
   en: MutableRegionState;
@@ -194,6 +315,65 @@ function addAll(target: Set<string>, values: readonly (string | null | undefined
   }
 }
 
+function addGenres(
+  entry: MutableGame,
+  genres?: readonly (string | null | undefined)[],
+  genresEn?: readonly (string | null | undefined)[],
+  genreSlugs?: readonly (string | null | undefined)[],
+): void {
+  for (const raw of genreSlugs ?? []) {
+    const slug = raw?.trim();
+    const cfg = slug ? GENRE_BY_SLUG.get(slug) : undefined;
+    if (cfg) {
+      entry.genreSlugs.add(cfg.slug);
+      entry.genres.add(cfg.label);
+      entry.genresEn.add(cfg.labelEn);
+    }
+  }
+  for (const raw of genres ?? []) {
+    const clean = raw?.trim();
+    if (!clean) continue;
+    entry.genres.add(clean);
+    const cfg = GENRE_BY_LABEL.get(clean) ?? GENRE_BY_LABEL_EN.get(clean.toLowerCase()) ?? GENRE_BY_SLUG.get(clean);
+    if (cfg) {
+      entry.genreSlugs.add(cfg.slug);
+      entry.genresEn.add(cfg.labelEn);
+    }
+  }
+  for (const raw of genresEn ?? []) {
+    const clean = raw?.trim();
+    if (!clean) continue;
+    entry.genresEn.add(clean);
+    const cfg = GENRE_BY_LABEL_EN.get(clean.toLowerCase()) ?? GENRE_BY_LABEL.get(clean) ?? GENRE_BY_SLUG.get(clean);
+    if (cfg) {
+      entry.genreSlugs.add(cfg.slug);
+      entry.genres.add(cfg.label);
+    }
+  }
+}
+
+function mergeReview(
+  entry: MutableGame,
+  percent: number | null | undefined,
+  count: number | null | undefined,
+  label: string | null | undefined,
+): void {
+  const validPct = typeof percent === "number" && Number.isSafeInteger(percent) && percent >= 0 && percent <= 100 ? percent : null;
+  const validCnt = typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : null;
+  const validLabel = translateSteamReviewLabel(label, "zh");
+  if (validPct === null && validCnt === null && !validLabel) return;
+
+  const prevCnt = entry.reviewCount ?? -1;
+  const incomingCnt = validCnt ?? -1;
+  if (entry.reviewPercent === null && validPct !== null) entry.reviewPercent = validPct;
+  else if (validPct !== null && incomingCnt > prevCnt) entry.reviewPercent = validPct;
+
+  if (validCnt !== null && incomingCnt > prevCnt) entry.reviewCount = validCnt;
+
+  if (!entry.reviewLabel && validLabel) entry.reviewLabel = validLabel;
+  else if (validLabel && incomingCnt > prevCnt) entry.reviewLabel = validLabel;
+}
+
 function mergeTitle(current: string, candidate: string | null | undefined, preferHan: boolean): string {
   const clean = candidate?.trim();
   if (!clean) return current;
@@ -205,11 +385,17 @@ function mergeTitle(current: string, candidate: string | null | undefined, prefe
 
 function pickKey(title: string | null | undefined, titleEn: string | null | undefined): string[] {
   const out: string[] = [];
-  for (const raw of [titleEn, title]) {
-    if (!raw) continue;
+  const push = (raw: string | null | undefined) => {
+    if (!raw) return;
     const key = normalizeGameKey(raw);
     if (key.length >= 2 && !out.includes(key)) out.push(key);
-  }
+    for (const part of extractBilingualTitles(raw)) {
+      const partKey = normalizeGameKey(part);
+      if (partKey.length >= 2 && !out.includes(partKey)) out.push(partKey);
+    }
+  };
+  push(titleEn);
+  push(title);
   return out;
 }
 
@@ -261,15 +447,68 @@ function pairByAppid<T extends { appid: number }>(zhList: readonly T[], enList: 
 }
 
 function toRegionSummary(region: MutableRegionState): GameHubRegionSummary {
-  const priceSource = region.steamLow ?? region.steamWatch;
+  if (region.steamLow) {
+    return {
+      hasFreebie: Boolean(region.freebie),
+      hasSteamLow: true,
+      discountPercent: region.steamLow.discountPercent,
+      finalPrice: region.steamLow.finalPrice,
+      normalPrice: region.steamLow.normalPrice,
+      currency: region.steamLow.currency,
+      freebieStartsAt: region.freebie?.startsAt ?? null,
+      isFree: false,
+      priceSource: "low",
+    };
+  }
+  if (region.steamWatch) {
+    return {
+      hasFreebie: Boolean(region.freebie),
+      hasSteamLow: false,
+      discountPercent: region.steamWatch.discountPercent,
+      finalPrice: region.steamWatch.finalPrice,
+      normalPrice: region.steamWatch.normalPrice,
+      currency: region.steamWatch.currency,
+      freebieStartsAt: region.freebie?.startsAt ?? null,
+      isFree: false,
+      priceSource: "watch",
+    };
+  }
+  if (region.rankingPrice) {
+    return {
+      hasFreebie: Boolean(region.freebie),
+      hasSteamLow: false,
+      discountPercent: region.rankingPrice.isFree ? 0 : region.rankingPrice.discountPercent,
+      finalPrice: region.rankingPrice.isFree ? null : region.rankingPrice.finalPrice,
+      normalPrice: region.rankingPrice.isFree ? null : region.rankingPrice.normalPrice,
+      currency: region.rankingPrice.currency,
+      freebieStartsAt: region.freebie?.startsAt ?? null,
+      isFree: region.rankingPrice.isFree,
+      priceSource: "ranking",
+    };
+  }
+  if (region.freebie) {
+    return {
+      hasFreebie: true,
+      hasSteamLow: false,
+      discountPercent: null,
+      finalPrice: null,
+      normalPrice: null,
+      currency: region.freebie.currency ?? null,
+      freebieStartsAt: region.freebie.startsAt ?? null,
+      isFree: false,
+      priceSource: "freebie",
+    };
+  }
   return {
-    hasFreebie: Boolean(region.freebie),
-    hasSteamLow: Boolean(region.steamLow),
-    discountPercent: priceSource?.discountPercent ?? null,
-    finalPrice: priceSource?.finalPrice ?? null,
-    normalPrice: priceSource?.normalPrice ?? null,
-    currency: region.freebie?.currency ?? priceSource?.currency ?? null,
-    freebieStartsAt: region.freebie?.startsAt ?? null,
+    hasFreebie: false,
+    hasSteamLow: false,
+    discountPercent: null,
+    finalPrice: null,
+    normalPrice: null,
+    currency: null,
+    freebieStartsAt: null,
+    isFree: false,
+    priceSource: null,
   };
 }
 
@@ -291,6 +530,11 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
   const alive = new Set<MutableGame>();
   const byAppidInternal = new Map<number, MutableGame>();
   const byKeyInternal = new Map<string, MutableGame>();
+  const metadataByAppid = new Map<number, CatalogMetadataEntry>();
+  for (const [k, entry] of Object.entries(sources.metadata?.items ?? {})) {
+    const id = Number.isSafeInteger(entry.appid) && entry.appid > 0 ? entry.appid : Number.parseInt(k, 10);
+    if (Number.isSafeInteger(id) && id > 0) metadataByAppid.set(id, entry);
+  }
   let seq = 0;
 
   function mergeRegionState(target: MutableRegionState, incoming: MutableRegionState): void {
@@ -298,6 +542,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     if (!target.freebie && incoming.freebie) target.freebie = incoming.freebie;
     if (!target.steamLow && incoming.steamLow) target.steamLow = incoming.steamLow;
     if (!target.steamWatch && incoming.steamWatch) target.steamWatch = incoming.steamWatch;
+    if (!target.rankingPrice && incoming.rankingPrice) target.rankingPrice = incoming.rankingPrice;
   }
 
   function absorb(target: MutableGame, donor: MutableGame): MutableGame {
@@ -327,6 +572,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     for (const v of donor.platforms) target.platforms.add(v);
     for (const v of donor.genres) target.genres.add(v);
     for (const v of donor.genresEn) target.genresEn.add(v);
+    for (const v of donor.genreSlugs) target.genreSlugs.add(v);
     for (const v of donor.developers) target.developers.add(v);
     for (const v of donor.publishers) target.publishers.add(v);
     if (!target.releaseDate && donor.releaseDate) target.releaseDate = donor.releaseDate;
@@ -335,6 +581,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     if (!target.storeUrl && donor.storeUrl) target.storeUrl = donor.storeUrl;
     if (!target.shortDescription && donor.shortDescription) target.shortDescription = donor.shortDescription;
     if (!target.shortDescriptionEn && donor.shortDescriptionEn) target.shortDescriptionEn = donor.shortDescriptionEn;
+    mergeReview(target, donor.reviewPercent, donor.reviewCount, donor.reviewLabel);
     if (!target.image && donor.image) target.image = donor.image;
     mergeRegionState(target.zh, donor.zh);
     mergeRegionState(target.en, donor.en);
@@ -370,7 +617,13 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
   }): MutableGame {
     const appid = Number.isSafeInteger(opts.appid) && (opts.appid ?? 0) > 0 ? opts.appid! : null;
     const epicKey = opts.epicKey?.trim().toLowerCase() || null;
+    const meta = appid ? metadataByAppid.get(appid) : undefined;
     const keys = [...pickKey(opts.title, opts.titleEn)];
+    if (meta) {
+      for (const metaKey of pickKey(meta.titleZh, meta.titleEn)) {
+        if (!keys.includes(metaKey)) keys.push(metaKey);
+      }
+    }
     for (const extra of opts.extraKeys ?? []) {
       const clean = extra?.trim().toLowerCase();
       if (clean && !keys.includes(clean)) keys.push(clean);
@@ -456,6 +709,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       platforms: new Set(),
       genres: new Set(),
       genresEn: new Set(),
+      genreSlugs: new Set(),
       developers: new Set(),
       publishers: new Set(),
       releaseDate: null,
@@ -464,9 +718,12 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       storeUrl: null,
       shortDescription: null,
       shortDescriptionEn: null,
+      reviewPercent: null,
+      reviewCount: null,
+      reviewLabel: null,
       image: null,
-      zh: { storeUrl: null, freebie: null, steamLow: null, steamWatch: null },
-      en: { storeUrl: null, freebie: null, steamLow: null, steamWatch: null },
+      zh: { storeUrl: null, freebie: null, steamLow: null, steamWatch: null, rankingPrice: null },
+      en: { storeUrl: null, freebie: null, steamLow: null, steamWatch: null, rankingPrice: null },
       rankings: new Map(),
       picks: [],
       inReleases: false,
@@ -494,6 +751,8 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
         title: year.winnerZh ?? year.winner,
         titleEn: year.winner,
       });
+      addAll(winner.platforms, year.platforms);
+      addGenres(winner, year.genres, year.genresEn);
       if (!winner.image && year.winnerImage) winner.image = year.winnerImage;
       if (winner.latestPickYear === null || year.year > winner.latestPickYear) winner.latestPickYear = year.year;
       winner.picks.push({
@@ -510,6 +769,8 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
           title: nominee.zh ?? nominee.name,
           titleEn: nominee.name,
         });
+        addAll(entry.platforms, nominee.platforms);
+        addGenres(entry, nominee.genres, nominee.genresEn);
         if (!entry.image && nominee.image) entry.image = nominee.image;
         if (entry.latestPickYear === null || year.year > entry.latestPickYear) entry.latestPickYear = year.year;
         entry.picks.push({
@@ -528,6 +789,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
         titleEn: item.name,
       });
       addAll(entry.platforms, item.platforms);
+      addGenres(entry, item.genres, item.genresEn);
       if (!entry.image && item.image) entry.image = item.image;
       entry.picks.push({
         pickSlug: pick.slug,
@@ -598,8 +860,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       titleEn: rel.titleEn ?? (!HAN_RE.test(rel.title) ? rel.title : undefined),
     });
     addAll(entry.platforms, rel.platforms);
-    addAll(entry.genres, rel.genres);
-    addAll(entry.genresEn, rel.genresEn);
+    addGenres(entry, rel.genres, rel.genresEn);
     addAll(entry.developers, rel.developers);
     addAll(entry.publishers, rel.publishers);
     if (!entry.releaseDate && rel.releaseDate) entry.releaseDate = rel.releaseDate;
@@ -644,12 +905,31 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
         titleEn: en?.title ?? (zh && !HAN_RE.test(zh.title) ? zh.title : undefined),
       });
       entry.platforms.add("PC");
-      entry.genres.add(genre.label);
-      entry.genresEn.add(genre.labelEn);
+      addGenres(entry, [genre.label], [genre.labelEn], [genre.slug]);
       if (!entry.releaseDate && (zh?.releaseDate || en?.releaseDate)) entry.releaseDate = zh?.releaseDate ?? en?.releaseDate ?? null;
       if (!entry.storeUrl) entry.storeUrl = zh?.url ?? en?.url ?? null;
       if (zh && !entry.zh.storeUrl) entry.zh.storeUrl = zh.url;
       if (en && !entry.en.storeUrl) entry.en.storeUrl = en.url;
+      if (zh && zh.currency === "CNY" && !entry.zh.rankingPrice) {
+        entry.zh.rankingPrice = {
+          isFree: zh.isFree,
+          finalPrice: zh.isFree ? null : zh.finalPrice,
+          normalPrice: zh.isFree ? null : zh.normalPrice,
+          discountPercent: zh.isFree ? 0 : zh.discountPercent,
+          currency: "CNY",
+        };
+      }
+      if (en && en.currency === "USD" && !entry.en.rankingPrice) {
+        entry.en.rankingPrice = {
+          isFree: en.isFree,
+          finalPrice: en.isFree ? null : en.finalPrice,
+          normalPrice: en.isFree ? null : en.normalPrice,
+          discountPercent: en.isFree ? 0 : en.discountPercent,
+          currency: "USD",
+        };
+      }
+      if (zh) mergeReview(entry, zh.percentPositive, zh.reviewCount, zh.reviewLabel);
+      if (en) mergeReview(entry, en.percentPositive, en.reviewCount, en.reviewLabel);
       if (!entry.image && (zh?.image || en?.image)) entry.image = zh?.image ?? en?.image ?? null;
       const existingBadge = entry.rankings.get(genre.slug);
       if (!existingBadge || rank < existingBadge.rank) {
@@ -687,9 +967,30 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
     }
   }
 
-  // Normalize stale comingSoon flags for any entry whose release date has already passed.
+  // Apply Steam catalog metadata enrichment (non-Han titleEn repair, genres, platforms, studios, reviews, descriptions).
   const activeEntries = entries.filter((entry) => alive.has(entry));
   for (const entry of activeEntries) {
+    const meta = entry.appid ? metadataByAppid.get(entry.appid) : undefined;
+    if (meta) {
+      if (meta.titleEn && !HAN_RE.test(meta.titleEn) && HAN_RE.test(entry.titleEn)) {
+        entry.titleEn = meta.titleEn;
+      }
+      if (meta.titleZh && HAN_RE.test(meta.titleZh) && !HAN_RE.test(entry.title)) {
+        entry.title = meta.titleZh;
+      }
+      addGenres(entry, meta.genres, meta.genresEn, meta.genreSlugs);
+      addAll(entry.platforms, meta.platforms);
+      addAll(entry.developers, meta.developers);
+      addAll(entry.publishers, meta.publishers);
+      if (!entry.releaseDate && meta.releaseDate) entry.releaseDate = meta.releaseDate;
+      if (!entry.shortDescription && meta.shortDescription && HAN_RE.test(meta.shortDescription)) {
+        entry.shortDescription = meta.shortDescription;
+      }
+      if (!entry.shortDescriptionEn && meta.shortDescriptionEn) {
+        entry.shortDescriptionEn = meta.shortDescriptionEn;
+      }
+      mergeReview(entry, meta.reviewPercent, meta.reviewCount, meta.reviewLabel);
+    }
     if (entry.releaseDate && entry.releaseDate < today) {
       entry.comingSoon = false;
     }
@@ -753,6 +1054,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       platforms: [...entry.platforms],
       genres: [...entry.genres],
       genresEn: [...entry.genresEn],
+      genreSlugs: [...entry.genreSlugs],
       releaseDate: entry.releaseDate,
       releaseWindow: entry.releaseWindow,
       comingSoon: entry.comingSoon,
@@ -764,6 +1066,10 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       finalPrice: zhSummary.finalPrice,
       normalPrice: zhSummary.normalPrice,
       currency: zhSummary.currency,
+      isFree: zhSummary.isFree,
+      reviewPercent: entry.reviewPercent,
+      reviewCount: entry.reviewCount,
+      reviewLabel: entry.reviewLabel,
       inRankings: rankings.length > 0,
       inPicks: entry.picks.length > 0,
       inReleases: entry.inReleases,
@@ -814,6 +1120,7 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       platforms: g.platforms,
       genres: g.genres,
       genresEn: g.genresEn,
+      genreSlugs: g.genreSlugs,
       releaseDate: g.releaseDate,
       releaseWindow: g.releaseWindow,
       comingSoon: g.comingSoon,
@@ -824,6 +1131,10 @@ export function buildGameCatalog(sources: CatalogSources, nowMs = Date.now()): B
       finalPrice: g.finalPrice,
       normalPrice: g.normalPrice,
       currency: g.currency,
+      isFree: g.isFree,
+      reviewPercent: g.reviewPercent,
+      reviewCount: g.reviewCount,
+      reviewLabel: g.reviewLabel,
       inRankings: g.inRankings,
       inPicks: g.inPicks,
       inReleases: g.inReleases,

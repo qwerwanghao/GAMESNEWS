@@ -1284,5 +1284,99 @@
     "url": "https://www.nintendo.com/eu/media/images/assets/nintendo_switch_2_games/thelegendofzeldaocarinaoftime/banners/16x9_PDP_NSwitch2_TloZOcarinaOfTime_AnniLogo_image1280w.jpg",
     "width": 1280,
     "height": 720
+  },
+  {
+    "name": "The Witcher IV",
+    "aliases": ["巫师 IV", "巫师4", "The Witcher 4"],
+    "storeId": 5660540,
+    "sourceUrl": "https://store.steampowered.com/app/5660540/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/5660540/51bc49afd5d0ea7b6cd7f8939e13dc25223ee218/header_2x.jpg?t=1797610662",
+    "width": 920,
+    "height": 430
+  },
+  {
+    "name": "Intergalactic: The Heretic Prophet",
+    "aliases": ["星际：异端先知"],
+    "sourceUrl": "https://www.playstation.com/en-us/games/intergalactic-the-heretic-prophet/",
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/Intergalactic-keyart-01-en-13dec24?$1600px$",
+    "width": 1600,
+    "height": 900
+  },
+  {
+    "name": "The Elder Scrolls VI",
+    "aliases": ["上古卷轴 VI", "上古卷轴6", "The Elder Scrolls VI: Sentinel", "上古卷轴 VI：Sentinel"],
+    "sourceUrl": "https://news.xbox.com/en-us/2026/11/03/the-elder-scrolls-vi-official-name-reveal/",
+    "url": "https://xboxwire.thesourcemediaassets.com/sites/2/2026/11/TES-VI-Sentinel-Hero-73987caa05ad2617d75f.jpg",
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "name": "Judas",
+    "aliases": ["犹大"],
+    "storeId": 388860,
+    "sourceUrl": "https://store.steampowered.com/app/388860/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/388860/93e7815cd551e5e796310ae2a8c6efd980b463dc/header_2x.jpg?t=1796959613",
+    "width": 920,
+    "height": 430
+  },
+  {
+    "name": "Kingdom Hearts IV",
+    "aliases": ["王国之心 IV", "王国之心4", "KINGDOM HEARTS IV"],
+    "storeId": 3216600,
+    "sourceUrl": "https://store.steampowered.com/app/3216600/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3216600/cb9efcc0c932cb31f32d4f89c0709bcc805798eb/header_2x.jpg?t=1797852049",
+    "width": 920,
+    "height": 430
+  },
+  {
+    "name": "State of Decay 3",
+    "aliases": ["腐烂国度 3", "腐烂国度3"],
+    "storeId": 1340720,
+    "sourceUrl": "https://store.steampowered.com/app/1340720/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1340720/45dc128cbf1d0498c8ca15663d60aafbf33690e6/header_2x.jpg?t=1796995213",
+    "width": 920,
+    "height": 430
+  },
+  {
+    "name": "Marvel's Blade",
+    "aliases": ["漫威：刀锋战士", "刀锋战士"],
+    "sourceUrl": "https://news.xbox.com/en-us/2023/12/07/marvels-blade-game-in-development-by-arkane-lyon/",
+    "url": "https://xboxwire.thesourcemediaassets.com/sites/2/2023/12/BLADE-0d1fd1a567962174253b.jpg",
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "name": "OD",
+    "aliases": ["OD"],
+    "sourceUrl": "https://www.xbox.com/en-US/games/od",
+    "url": "https://assets.xboxservices.com/assets/e7/11/e711b6d3-6162-4ad3-a5c2-340d42ed834f.jpg?n=917391_GLP-Page-Hero-1084_1920x1080_02.jpg",
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "name": "Physint",
+    "aliases": ["Physint", "PHYSINT"],
+    "sourceUrl": "https://news.xbox.com/en-us/2026/09/17/physint-lead-role-bill-skarsgard-kojima-productions-xbox/",
+    "url": "https://xboxwire.thesourcemediaassets.com/sites/2/2026/09/KJPXBOX_1920x1080-144d62236979c87b4dfd.jpg",
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "name": "Exodus",
+    "aliases": ["Exodus", "EXODUS", "大迁离"],
+    "storeId": 3230960,
+    "sourceUrl": "https://store.steampowered.com/app/3230960/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3230960/c7daff445142b7d24677b2e962bd84314da0b813/header_2x.jpg?t=1797624577",
+    "width": 920,
+    "height": 430
+  },
+  {
+    "name": "Light No Fire",
+    "aliases": ["Light No Fire", "无火之光", "Light No Fire 无火之光"],
+    "storeId": 2719590,
+    "sourceUrl": "https://store.steampowered.com/app/2719590/",
+    "url": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2719590/capsule_616x353.jpg",
+    "width": 616,
+    "height": 353
   }
 ]

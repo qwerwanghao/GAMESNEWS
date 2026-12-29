@@ -51,6 +51,10 @@ export interface SteamReleaseRawImage {
 export interface StoredReleaseItem extends Omit<ReleaseCalendarItem, "image" | "relatedNewsCount" | "slug"> {
   slug?: string;
   image?: SteamReleaseRawImage | null;
+  /** 英文短简介的简体中文增量翻译缓存（仅在原生 summary 无汉字时生成并复用）。 */
+  summaryZhTranslated?: string | null;
+  /** 生成 summaryZhTranslated 时对应的英文源文本 sha256。 */
+  summaryEnHash?: string | null;
 }
 
 export interface ReleasesSnapshot {
@@ -63,6 +67,7 @@ export interface SteamBrowseReleaseItem {
   appid?: number;
   type?: number;
   name?: string;
+  tagids?: number[];
   is_coming_soon?: boolean;
   content_descriptorids?: number[];
   release?: {
@@ -92,21 +97,21 @@ export interface SteamBrowseReleaseItem {
 /** 仅收录已正式公布、状态保守可靠的主机独占或多平台重点前瞻；未公布确切日期时只填 window/TBA，绝不虚构具体日期。 */
 export const CURATED_RELEASES: readonly Omit<ReleaseCalendarItem, "slug" | "relatedNewsCount" | "image">[] = [
   {
-    appid: null,
+    appid: 5660540,
     title: "巫师 IV",
     titleEn: "The Witcher IV",
     releaseDate: null,
-    releaseWindow: "TBA",
+    releaseWindow: "2028",
     comingSoon: true,
     platforms: ["PC", "PlayStation", "Xbox"],
     genres: ["角色扮演", "开放世界"],
     genresEn: ["RPG", "Open World"],
     developers: ["CD Projekt Red"],
     publishers: ["CD Projekt"],
-    storeUrl: null,
+    storeUrl: "https://store.steampowered.com/app/5660540/",
     source: "curated",
-    summary: "CD Projekt Red 打造的全新《巫师》传奇首部曲，以希里为主角开启新篇章。",
-    summaryEn: "The first installment in CD Projekt Red's new Witcher saga, starring Ciri as protagonist.",
+    summary: "CD Projekt Red 打造的全新《巫师》传奇首部曲，以希里为主角开启新篇章，官方目标 2028 年发售。",
+    summaryEn: "The first installment in CD Projekt Red's new Witcher saga, starring Ciri as protagonist, targeting 2028.",
   },
   {
     appid: null,
@@ -127,40 +132,6 @@ export const CURATED_RELEASES: readonly Omit<ReleaseCalendarItem, "slug" | "rela
   },
   {
     appid: null,
-    title: "影之刃零",
-    titleEn: "Phantom Blade Zero",
-    releaseDate: null,
-    releaseWindow: "TBA",
-    comingSoon: true,
-    platforms: ["PC", "PlayStation"],
-    genres: ["动作", "武侠"],
-    genresEn: ["Action", "Wuxia"],
-    developers: ["S-GAME"],
-    publishers: ["S-GAME"],
-    storeUrl: null,
-    source: "curated",
-    summary: "灵游坊打造的黑暗武侠高速动作 RPG，融合传统武打设计、冷兵器连招与蒸汽朋克美学。",
-    summaryEn: "A dark wuxia action RPG by S-GAME blending martial arts choreography with steampunk flair.",
-  },
-  {
-    appid: null,
-    title: "战争机器：事变日",
-    titleEn: "Gears of War: E-Day",
-    releaseDate: null,
-    releaseWindow: "TBA",
-    comingSoon: true,
-    platforms: ["PC", "Xbox"],
-    genres: ["射击", "动作"],
-    genresEn: ["Shooter", "Action"],
-    developers: ["The Coalition"],
-    publishers: ["Xbox Game Studios"],
-    storeUrl: null,
-    source: "curated",
-    summary: "重返兽族首次入侵锡拉星的“事变日”，聚焦年轻马库斯与多姆的生存之战。",
-    summaryEn: "A prequel returning to Emergence Day, following young Marcus Fenix and Dom Santiago.",
-  },
-  {
-    appid: null,
     title: "上古卷轴 VI",
     titleEn: "The Elder Scrolls VI",
     releaseDate: null,
@@ -173,76 +144,59 @@ export const CURATED_RELEASES: readonly Omit<ReleaseCalendarItem, "slug" | "rela
     publishers: ["Bethesda Softworks"],
     storeUrl: null,
     source: "curated",
-    summary: "Bethesda 正式公布的《上古卷轴》系列正统续作，目前仍在开发中。",
-    summaryEn: "Bethesda Game Studios' officially announced next mainline entry in The Elder Scrolls series.",
+    summary: "Bethesda 正式公布的《上古卷轴》系列正统续作，副标题为 Sentinel，舞台聚焦落锤省。",
+    summaryEn: "Bethesda Game Studios' next mainline Elder Scrolls entry, officially subtitled Sentinel and set in Hammerfell.",
   },
   {
-    appid: null,
+    appid: 388860,
     title: "犹大",
     titleEn: "Judas",
     releaseDate: null,
-    releaseWindow: "TBA",
+    releaseWindow: "2027",
     comingSoon: true,
     platforms: ["PC", "PlayStation", "Xbox"],
     genres: ["射击", "叙事"],
     genresEn: ["Shooter", "Narrative"],
     developers: ["Ghost Story Games"],
-    publishers: ["2K"],
-    storeUrl: null,
+    publishers: ["Ghost Story Games"],
+    storeUrl: "https://store.steampowered.com/app/388860/",
     source: "curated",
-    summary: "《生化奇兵》主创 Ken Levine 领衔的单人叙事第一人称射击新作。",
-    summaryEn: "A single-player narrative FPS led by BioShock creator Ken Levine at Ghost Story Games.",
+    summary: "《生化奇兵》主创 Ken Levine 领衔的单人叙事第一人称射击新作，预计 2027 年发售。",
+    summaryEn: "A single-player narrative FPS led by BioShock creator Ken Levine at Ghost Story Games, slated for 2027.",
   },
   {
-    appid: null,
+    appid: 3216600,
     title: "王国之心 IV",
     titleEn: "Kingdom Hearts IV",
     releaseDate: null,
-    releaseWindow: "TBA",
+    releaseWindow: "2027",
     comingSoon: true,
-    platforms: ["PlayStation", "Xbox"],
+    platforms: ["PC", "PlayStation", "Xbox", "Switch 2"],
     genres: ["动作角色扮演"],
     genresEn: ["Action RPG"],
     developers: ["Square Enix"],
     publishers: ["Square Enix"],
-    storeUrl: null,
+    storeUrl: "https://store.steampowered.com/app/3216600/",
     source: "curated",
-    summary: "系列迈向“失落大师篇”，索拉在现实风格都市 Quadratum 展开全新冒险。",
-    summaryEn: "Kicking off the Lost Master Arc as Sora awakens in the realistic metropolis of Quadratum.",
+    summary: "系列迈向“失落大师篇”，索拉在现实风格都市 Quadratum 展开全新冒险，预计 2027 年底发售。",
+    summaryEn: "Kicking off the Lost Master Arc as Sora awakens in Quadratum, scheduled for late 2027.",
   },
   {
-    appid: null,
+    appid: 1340720,
     title: "腐烂国度 3",
     titleEn: "State of Decay 3",
-    releaseDate: null,
-    releaseWindow: "TBA",
+    releaseDate: "2027-03-02",
+    releaseWindow: null,
     comingSoon: true,
     platforms: ["PC", "Xbox"],
     genres: ["生存", "合作"],
     genresEn: ["Survival", "Co-op"],
     developers: ["Undead Labs"],
-    publishers: ["Xbox Game Studios"],
-    storeUrl: null,
+    publishers: ["Secret Mode"],
+    storeUrl: "https://store.steampowered.com/app/1340720/",
     source: "curated",
-    summary: "末日丧尸开放世界生存系列新作，强化社区经营与多人协同玩法。",
-    summaryEn: "The next entry in Undead Labs' open-world zombie survival series with expanded co-op.",
-  },
-  {
-    appid: null,
-    title: "深海迷航 2",
-    titleEn: "Subnautica 2",
-    releaseDate: null,
-    releaseWindow: "TBA",
-    comingSoon: true,
-    platforms: ["PC", "Xbox"],
-    genres: ["生存", "探索"],
-    genresEn: ["Survival", "Exploration"],
-    developers: ["Unknown Worlds Entertainment"],
-    publishers: ["Krafton"],
-    storeUrl: null,
-    source: "curated",
-    summary: "前往全新外星海洋世界的生存探索续作，首次支持多人联机合作。",
-    summaryEn: "A new alien ocean survival adventure adding optional multiplayer co-op for the first time.",
+    summary: "末日丧尸开放世界生存系列新作，2027 年 3 月 2 日开启 PC/Xbox 抢先体验，完整版规划登陆 PS5。",
+    summaryEn: "The next entry in Undead Labs' open-world zombie survival series, entering Early Access on March 2, 2027.",
   },
   {
     appid: null,
@@ -285,35 +239,35 @@ export const CURATED_RELEASES: readonly Omit<ReleaseCalendarItem, "slug" | "rela
     releaseDate: null,
     releaseWindow: "TBA",
     comingSoon: true,
-    platforms: ["PlayStation"],
+    platforms: ["PC", "Xbox"],
     genres: ["潜行", "动作"],
     genresEn: ["Stealth", "Action"],
     developers: ["Kojima Productions"],
-    publishers: ["Sony Interactive Entertainment"],
+    publishers: ["Xbox Game Studios"],
     storeUrl: null,
     source: "curated",
-    summary: "小岛秀夫与索尼合作开发的次世代动作谍报游戏。",
-    summaryEn: "A next-generation action espionage game developed by Kojima Productions with Sony.",
+    summary: "小岛秀夫打造的次世代动作谍报游戏，2026 年 9 月起由 Xbox Game Studios 接手发行。",
+    summaryEn: "A next-generation action espionage game by Kojima Productions, published by Xbox Game Studios since September 2026.",
   },
   {
-    appid: null,
+    appid: 3230960,
     title: "Exodus",
     titleEn: "Exodus",
-    releaseDate: null,
-    releaseWindow: "TBA",
+    releaseDate: "2027-04-07",
+    releaseWindow: null,
     comingSoon: true,
     platforms: ["PC", "PlayStation", "Xbox"],
     genres: ["动作角色扮演", "科幻"],
     genresEn: ["Action RPG", "Sci-Fi"],
     developers: ["Archetype Entertainment"],
     publishers: ["Wizards of the Coast"],
-    storeUrl: null,
+    storeUrl: "https://store.steampowered.com/app/3230960/",
     source: "curated",
-    summary: "前 BioWare 核心团队打造的科幻叙事 RPG，主打星际旅行中的时间膨胀抉择。",
-    summaryEn: "A sci-fi narrative RPG from former BioWare veterans built around relativistic time dilation.",
+    summary: "前 BioWare 核心团队打造的科幻叙事 RPG，主打时间膨胀抉择，定档 2027 年 4 月 7 日发售。",
+    summaryEn: "A sci-fi narrative RPG from former BioWare veterans built around time dilation, launching April 7, 2027.",
   },
   {
-    appid: null,
+    appid: 2719590,
     title: "Light No Fire",
     titleEn: "Light No Fire",
     releaseDate: null,
@@ -324,7 +278,7 @@ export const CURATED_RELEASES: readonly Omit<ReleaseCalendarItem, "slug" | "rela
     genresEn: ["Adventure", "Sandbox"],
     developers: ["Hello Games"],
     publishers: ["Hello Games"],
-    storeUrl: null,
+    storeUrl: "https://store.steampowered.com/app/2719590/",
     source: "curated",
     summary: "《无人深空》开发商打造的奇幻开放世界新作，舞台是一颗等比尺度的完整星球。",
     summaryEn: "Hello Games' fantasy sandbox adventure set on a single planet scaled to Earth.",
@@ -339,6 +293,27 @@ const LOW_SIGNAL_RELEASE_EN_RE = new RegExp(
 );
 const LOW_SIGNAL_RELEASE_ZH_RE =
   /(?:游戏试玩版|遊戲試玩版|试玩版|試玩版|游戏体验版|遊戲體驗版|体验版|體驗版|测试版|測試版|原声带|原聲帶|原声集|原聲集|美术集|美術集|设定集|設定集|季票|扩充票|擴充票)(?:$|[\s:：—–\-|/(（)）\]、，.])|(?:^|[\s:：—–\-|/(（[])(?:试玩|試玩|序章)(?:版)?(?:$|[\s)）\]])|(?:试玩|試玩|序章)$/;
+const LOW_SIGNAL_SPAM_EN_RE =
+  /(?:^|[\s:：—–\-|/(（[])(?:hentai|nsfw|futanari|porn(?:ographic)?|erotic\s+novel|nude\s+patch|uncensored\s+patch|adult\s+(?:only|patch)|18\+\s*(?:patch|dlc)|sex\s+with\s+(?:hitler|stalin|putin|trump|biden|girls|femboys|furry)|furry\s+hitler|asset\s+flip|starter\s+pack|cosmetic\s+pack|skin\s+pack|weapon\s+pack|currency\s+pack|sound\s+effect(?:s)?\s+pack|wallpaper(?:s)?\s+pack|avatar(?:s)?\s+pack|deluxe\s+(?:edition\s+)?upgrade|collector'?s\s+edition\s+upgrade|pre-?order\s+bonus)(?:$|[\s)）\].,:!！?？—–-])/i;
+const LOW_SIGNAL_SPAM_ZH_RE =
+  /(?:成人补丁|成人內容|成人内容|去码补丁|去碼補丁|无码补丁|無碼補丁|涩涩|黄油|绅士补丁|紳士補丁|豪华版升级|豪華版升級|典藏版升级|典藏版升級|预购奖励|預購獎勵|皮肤包|外觀包|外观包|武器包|新手礼包|新手禮包|货币包|貨幣包|壁纸包|壁紙包|头像包|頭像包|音效包)/;
+const HAN_RE = /\p{Script=Han}/u;
+/** 仅匹配真正的平假名/片假名字母，排除中文标题偶用的间隔号 ・(\u30fb) 与长音符号 ー(\u30fc)。 */
+const JP_KANA_LETTER_RE = /[\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fd-\u30ff]/;
+const LATIN_LETTER_RE = /[A-Za-z]/;
+const ADULT_TAG_IDS = new Set([9130]);
+const SEXUAL_CONTENT_TAG_ID = 12095;
+
+/** 当 Steam 中文名含日文假名而英文名为干净拉丁字母时，供中文视图优先展示英文名（保留原 title 供归一键与匹配）。 */
+export function resolveReleaseTitleDisplayZh(title: string, titleEn?: string | null): string | undefined {
+  const cleanTitle = title.trim();
+  const cleanEn = titleEn?.trim();
+  if (!cleanTitle || !cleanEn || cleanTitle === cleanEn) return undefined;
+  if (!JP_KANA_LETTER_RE.test(cleanTitle)) return undefined;
+  if (HAN_RE.test(cleanEn) || JP_KANA_LETTER_RE.test(cleanEn)) return undefined;
+  if (!LATIN_LETTER_RE.test(cleanEn) || cleanEn.length < 2) return undefined;
+  return cleanEn;
+}
 
 /** 严格标题键：保留版本后缀（如 Remastered），防止衍生版误伤人工前瞻本体。 */
 export function strictReleaseTitleKey(title: string): string {
@@ -368,12 +343,22 @@ export function curatedIdentityKey(entry: Pick<ReleaseCalendarItem, "appid" | "t
   return `curated:${strictReleaseTitleKey(entry.titleEn ?? "") || strictReleaseTitleKey(entry.title)}`;
 }
 
-/** 过滤非游戏本体的低信号条目（序章、Demo、Play Test、原声带、美术集、设定集、季票/扩充票/DLC 等）；避免误杀 DLC Quest、试玩具、Frostpunk、GHOST、DemoMan 等正常作品。 */
+/** 过滤非游戏本体、成人/NSFW 与垃圾/营销包等低信号条目；避免误杀 Foo-Demo-Day、DLC Quest、试玩具、Frostpunk、GHOST、DemoMan 等正常作品。 */
 export function isLowSignalReleaseTitle(title: string, titleEn?: string | null): boolean {
   return [title, titleEn ?? ""].some((raw) => {
     const clean = raw.trim();
-    return Boolean(clean) && (LOW_SIGNAL_RELEASE_EN_RE.test(clean) || LOW_SIGNAL_RELEASE_ZH_RE.test(clean));
+    return Boolean(clean) && (
+      LOW_SIGNAL_RELEASE_EN_RE.test(clean)
+      || LOW_SIGNAL_RELEASE_ZH_RE.test(clean)
+      || LOW_SIGNAL_SPAM_EN_RE.test(clean)
+      || LOW_SIGNAL_SPAM_ZH_RE.test(clean)
+    );
   });
+}
+
+function hasAdultSteamTags(tagids: readonly number[] | undefined): boolean {
+  if (!tagids?.length) return false;
+  return tagids.slice(0, 3).includes(SEXUAL_CONTENT_TAG_ID) || tagids.some((id) => ADULT_TAG_IDS.has(id));
 }
 
 /** 交错合并双区搜索候选 AppID 并去重，避免单区列表填满后饿死另一区。 */
@@ -505,6 +490,7 @@ function normalizedReleaseEntry(
   if ((zh?.type !== undefined && zh.type !== 0) || (en?.type !== undefined && en.type !== 0)) return null;
   if ((zh?.content_descriptorids ?? []).some((id) => id === 3 || id === 4)) return null;
   if ((en?.content_descriptorids ?? []).some((id) => id === 3 || id === 4)) return null;
+  if (hasAdultSteamTags(zh?.tagids) || hasAdultSteamTags(en?.tagids)) return null;
 
   const titleZh = zh?.name?.trim() || en?.name?.trim();
   const titleEn = en?.name?.trim() || titleZh;
@@ -769,6 +755,9 @@ export function mergeReleases<T extends {
   relatedNewsCount?: number;
   summary?: string | null;
   summaryEn?: string | null;
+  summarySource?: "native" | "translated" | "en";
+  titleDisplayZh?: string;
+  highSignal?: boolean;
 }>(
   steamItems: readonly T[],
   curatedItems: readonly T[],
@@ -832,6 +821,8 @@ export function mergeReleases<T extends {
         publishers: target.publishers?.length ? target.publishers : curated.publishers,
         summary: target.summary || curated.summary,
         summaryEn: target.summaryEn || curated.summaryEn,
+        summarySource: target.summary ? target.summarySource : curated.summarySource,
+        image: target.image ?? curated.image,
         releaseWindow: targetStillComingSoon ? (target.releaseWindow || curated.releaseWindow) : target.releaseWindow,
       };
       continue;

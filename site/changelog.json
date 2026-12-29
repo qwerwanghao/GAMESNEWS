@@ -1,6 +1,27 @@
 {
-  "latestVersion": "2026-12-29T12:20",
+  "latestVersion": "2026-12-29T13:37",
   "releases": [
+    {
+      "date": "2026-12-29",
+      "time": "13:37",
+      "kind": "优化",
+      "title": "升级游戏库、发售日历与详情页：大图卡片、20 条分页、静态 JSON 目录、精准新闻匹配、元数据补全与中文摘要翻译",
+      "titleEn": "Upgrade Game Hub, Release Calendar, and Game Detail with widescreen cards, 20-item pagination, static JSON catalogs, precision news matching, metadata enrichment, and zh summary translation",
+      "body": [
+        "1) 卡片与分页重构：游戏库（/games）与发售日历（/releases）切换为顶部通栏 16:9 大图三列卡片（含 720w 媒体预热），新增 20 条分页控件（Pagination）与 URL 查询参数同步（filter/genre/platform/sort/q/bucket/focus/page），发售日历支持跨页月份标题「（续）」与「只看高关注」筛选；游戏库卡片左下角严格仅展示类型标签（不再回退平台），右侧展示免费/折后价与划线原价/免费开玩/发售日期，并补齐 Steam 好评率与两行紧凑工具栏（20 类类型、平台、5 维排序、摘要与重置）。",
+        "2) 游戏详情页完善（/games/:slug）：基础信息列表固定展示「平台」与「游戏类型」（可点击跳转 /games?genre=<slug> 筛选），补充 Steam 好评徽标，为免费开玩与榜单价格（priceSource: ranking）展示价格面板；中文页面严格要求简介含汉字，避免英文原文混入中文界面。",
+        "3) 静态快照瘦身与客户端目录（modules/game-discovery/pages.ts、scripts/export-pages.ts、deploy/pages/static.js）：/games/ 与 /releases/ 首屏仅输出 20 张 SSR 卡片，同步导出重写并校验图片 URL（maxWidth: 720、剔除本地地址与危险 storeUrl）的 data/games-catalog.json 与 data/releases-catalog.json；默认首屏零额外请求与零布局抖动，交互或带非默认参数时按需懒加载并内存缓存，完整支持分页、筛选、排序、检索、历史前进后退与失败回退原地筛选。",
+        "4) 后端目录元数据与精准新闻匹配：新增 Steam 元数据补全定时任务（catalog.steam-metadata / settings: games.metadata），补齐类型/平台/厂商/简介/评测并修复双语条目归并与纯数字 slug；为 picks.ts 全部年度冠军、提名与推荐项补齐官方 20 类类型与平台，统一封面解析；新增 news-match.ts（兼容 PostgreSQL ARE），收紧短词/多义词与负向语境规则并移除 p.search_text 粗匹配，仅在标题与摘要内匹配相关新闻。",
+        "5) 发售日历质量与前瞻清理：移除已发售的 3 款旧前瞻（影之刃零、战争机器：事变日、深海迷航 2），核实并更新保留的 11 款前瞻（如巫师 IV、犹大、王国之心 IV、腐烂国度 3、Exodus、上古卷轴 VI 等）与官方 HTTPS 封面图（game-images.json 增至 138 条）；接入运行时排行榜/优惠退役判定、成人与低信号标签过滤、假名标题中文展示回退（titleDisplayZh），并新增基于 appid + sha256 缓存的英文简介增量简体中文翻译任务（MODEL_CALLS_ENABLED=false 时安全跳过）。"
+      ],
+      "bodyEn": [
+        "1) Widescreen cards & pagination: Upgrades Game Hub (/games) and Release Calendar (/releases) to 3-column full-width 16:9 cover cards with 720w media warm-up, adds shared 20-item pagination with URL query sync (filter/genre/platform/sort/q/bucket/focus/page), adds continued month headings (` (cont.)`) and the Featured-only toggle on Releases, strictly scopes the Game Hub card bottom-left slot to genres only (never falling back to platforms), shows free/discounted/struck normal price/F2P/date on the right, and adds Steam ratings plus a two-row toolbar (20 genres, platform, 5 sort modes, summary, reset).",
+        "2) Game Detail polish (/games/:slug): Always renders Platforms and Genres (clickable `/games?genre=<slug>` chips) in the metadata grid, adds Steam review badges, shows price panels for free-to-play titles and ranking-sourced prices, and guards ZH descriptions so English-only text never leaks into Chinese pages.",
+        "3) Slimmed static Pages catalogs: Keeps static /games/ and /releases/ initial HTML at 20 SSR cards and exports rewritten `data/games-catalog.json` and `data/releases-catalog.json` (720w images, zero local-origin/proxy leaks, sanitized storeUrl). Default page 1 makes zero extra requests; interactions or non-default URLs lazily fetch and cache the JSON catalogs with full pagination, filtering, sorting, search, popstate history sync, and graceful in-place fallback.",
+        "4) Catalog metadata & precision news matching: Adds the scheduled `catalog.steam-metadata` job (`settings: games.metadata`) to enrich genres, platforms, devs/publishers, descriptions, and review stats, fixes bilingual title merging and pure-numeric slugs, backfills official 20-genre labels and platforms across all picks.ts winners/nominees/items with unified cover lookup, and replaces `p.search_text` matching with PostgreSQL ARE-compatible `news-match.ts` title/summary patterns plus short-title quote and negative-context guards.",
+        "5) Release Calendar cleanup & translation: Removes 3 already-released curated entries (Phantom Blade Zero, Gears of War: E-Day, Subnautica 2), updates and attaches verified official HTTPS cover art for all 11 remaining TBA titles (138 total entries in `game-images.json`), adds runtime retirement against rankings/offers snapshots, NSFW/low-signal filtering, kana-title display fallbacks (`titleDisplayZh`), and incremental sha256-cached LLM translation of English Steam summaries into Simplified Chinese (safely skipped when `MODEL_CALLS_ENABLED=false`)."
+      ]
+    },
     {
       "date": "2026-12-29",
       "time": "12:20",

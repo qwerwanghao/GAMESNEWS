@@ -1,20 +1,26 @@
 // 发售日历只读发布层：读取 PostgreSQL settings 快照并合并人工维护的主机/多平台前瞻，空库安全返回 HTTP 200。
+import { beijingDate } from "@gamesnews/contracts/time";
 import type { ReleaseCalendarItem, ReleasesResponse } from "../../contracts.ts";
-import { gameSearchTerms } from "../../games.ts";
+import { buildGameNewsSqlPatterns } from "../../news-match.ts";
 import {
   CURATED_RELEASES,
   mergeReleases,
+  resolveReleaseTitleDisplayZh,
   sortReleases,
+  strictReleaseTitleKey,
   type ReleasesSnapshot,
   type SteamReleaseRawImage,
   type StoredReleaseItem,
 } from "../../releases.ts";
 import { sql } from "@gamesnews/backend/db";
-import { toSimplifiedZh } from "@gamesnews/backend/lib/zh-simplified";
 import { imageView } from "@gamesnews/backend/publication/images";
 import { listedCondition } from "@gamesnews/backend/publication/scope";
+import { coverForGame } from "./covers.ts";
+import { loadOffersSnapshot, type OffersSnapshot } from "./offers.ts";
+import { loadRankingsSnapshot, type RankingsSnapshot } from "./rankings.ts";
 
 const SETTINGS_KEY = "releases.snapshot";
+const HAN_RE = /\p{Script=Han}/u;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const isDateTime = (v: unknown): v is string => typeof v === "string" && Number.isFinite(Date.parse(v));
@@ -57,6 +63,8 @@ function validStoredItem(raw: unknown): StoredReleaseItem | null {
     image: validImage(raw.image),
     ...(typeof raw.summary === "string" ? { summary: raw.summary } : {}),
     ...(typeof raw.summaryEn === "string" ? { summaryEn: raw.summaryEn } : {}),
+    ...(typeof raw.summaryZhTranslated === "string" && raw.summaryZhTranslated.trim() ? { summaryZhTranslated: raw.summaryZhTranslated.trim() } : {}),
+    ...(typeof raw.summaryEnHash === "string" && raw.summaryEnHash.trim() ? { summaryEnHash: raw.summaryEnHash.trim() } : {}),
   };
 }
 
@@ -102,83 +110,193 @@ export async function saveReleasesSnapshot(snapshot: ReleasesSnapshot): Promise<
   });
 }
 
-export function projectReleasesSnapshot(snapshot: ReleasesSnapshot, nowMs = Date.now()): ReleasesResponse {
-  const steamProjected: ReleaseCalendarItem[] = snapshot.items.map((item) => ({
-    slug: item.slug ?? "",
-    appid: item.appid ?? null,
-    title: item.title,
-    ...(item.titleEn ? { titleEn: item.titleEn } : {}),
-    releaseDate: item.releaseDate,
-    releaseWindow: item.releaseWindow ?? null,
-    comingSoon: item.comingSoon,
-    platforms: item.platforms,
-    ...(item.genres?.length ? { genres: item.genres } : {}),
-    ...(item.genresEn?.length ? { genresEn: item.genresEn } : {}),
-    ...(item.developers?.length ? { developers: item.developers } : {}),
-    ...(item.publishers?.length ? { publishers: item.publishers } : {}),
-    storeUrl: item.storeUrl ?? null,
-    source: item.source,
-    image: item.image ? imageView(item.image, item.storeUrl ?? undefined) : null,
-    relatedNewsCount: 0,
-    summary: item.summary ?? null,
-    summaryEn: item.summaryEn ?? null,
-  }));
+/** 从排行榜与优惠快照推导已在售/已发售的运行期退役键（即使超出 45 天近期窗口也不再复活人工前瞻）。 */
+export function collectRuntimeRetiredKeys(
+  rankings: RankingsSnapshot | null | undefined,
+  offers: OffersSnapshot | null | undefined,
+  today: string,
+): Set<string> {
+  const retired = new Set<string>();
+  const futureCuratedAppids = new Set<number>();
+  for (const c of CURATED_RELEASES) {
+    if (c.appid && c.releaseDate && c.releaseDate > today) futureCuratedAppids.add(c.appid);
+  }
+  const addIdAndTitle = (appid: number | null | undefined, title: string | null | undefined) => {
+    if (appid && Number.isSafeInteger(appid) && appid > 0) retired.add(`appid:${appid}`);
+    const key = title ? strictReleaseTitleKey(title) : "";
+    if (key.length >= 2) {
+      retired.add(key);
+      retired.add(`curated:${key}`);
+    }
+  };
+
+  if (rankings?.genres) {
+    for (const bucket of Object.values(rankings.genres)) {
+      for (const item of [...(bucket.items ?? []), ...(bucket.itemsEn ?? [])]) {
+        const hasFutureReleaseDate = Boolean(item.releaseDate && item.releaseDate > today);
+        if (hasFutureReleaseDate) continue;
+        // Rankings rows with releaseDate <= today, player reviews, or no future date represent live released titles.
+        if ((item.releaseDate && item.releaseDate <= today) || (item.reviewCount ?? 0) > 0 || !item.releaseDate) {
+          addIdAndTitle(item.appid, item.title);
+        }
+      }
+    }
+  }
+
+  const scanOffers = (region: {
+    steam?: Array<{ appid: number; title: string; discountPercent: number; finalPrice: number }>;
+    steamLows?: Array<{ appid: number; title: string }>;
+    steamHistory?: Array<{ appid: number; title: string; discountPercent: number }>;
+    free?: Array<{ title: string; store: string }>;
+  } | null | undefined) => {
+    if (!region) return;
+    for (const deal of region.steamLows ?? []) {
+      addIdAndTitle(deal.appid, deal.title);
+    }
+    for (const item of region.steam ?? []) {
+      if (item.discountPercent > 0 || !futureCuratedAppids.has(item.appid)) {
+        addIdAndTitle(item.appid, item.title);
+      }
+    }
+    for (const item of region.steamHistory ?? []) {
+      if (item.discountPercent > 0) addIdAndTitle(item.appid, item.title);
+    }
+    for (const offer of region.free ?? []) {
+      addIdAndTitle(null, offer.title);
+    }
+  };
+  scanOffers(offers);
+  scanOffers(offers?.en);
+
+  return retired;
+}
+
+function projectSummary(item: StoredReleaseItem): {
+  summary: string | null;
+  summaryEn: string | null;
+  summarySource: "native" | "translated" | "en";
+} {
+  const rawSummary = item.summary?.trim() || null;
+  const rawEn = item.summaryEn?.trim() || null;
+  const rawTranslated = item.summaryZhTranslated?.trim() || null;
+  const summaryEn = rawEn ?? (rawSummary && !HAN_RE.test(rawSummary) ? rawSummary : null);
+  if (rawSummary && HAN_RE.test(rawSummary)) {
+    return { summary: rawSummary, summaryEn, summarySource: "native" };
+  }
+  if (rawTranslated && HAN_RE.test(rawTranslated)) {
+    return { summary: rawTranslated, summaryEn, summarySource: "translated" };
+  }
+  return { summary: null, summaryEn, summarySource: "en" };
+}
+
+export function projectReleasesSnapshot(
+  snapshot: ReleasesSnapshot,
+  nowMs = Date.now(),
+  extraRetiredKeys?: ReadonlySet<string>,
+): ReleasesResponse {
+  const steamProjected: ReleaseCalendarItem[] = snapshot.items.map((item) => {
+    const summaryFields = projectSummary(item);
+    const titleDisplayZh = item.source === "steam" ? resolveReleaseTitleDisplayZh(item.title, item.titleEn) : undefined;
+    return {
+      slug: item.slug ?? "",
+      appid: item.appid ?? null,
+      title: item.title,
+      ...(item.titleEn ? { titleEn: item.titleEn } : {}),
+      ...(titleDisplayZh ? { titleDisplayZh } : {}),
+      releaseDate: item.releaseDate,
+      releaseWindow: item.releaseWindow ?? null,
+      comingSoon: item.comingSoon,
+      platforms: item.platforms,
+      ...(item.genres?.length ? { genres: item.genres } : {}),
+      ...(item.genresEn?.length ? { genresEn: item.genresEn } : {}),
+      ...(item.developers?.length ? { developers: item.developers } : {}),
+      ...(item.publishers?.length ? { publishers: item.publishers } : {}),
+      storeUrl: item.storeUrl ?? null,
+      source: item.source,
+      image: item.image
+        ? imageView(item.image, item.storeUrl ?? undefined)
+        : coverForGame([item.titleEn, item.title], item.title),
+      relatedNewsCount: 0,
+      highSignal: item.source === "curated",
+      ...summaryFields,
+    };
+  });
   const curatedProjected: ReleaseCalendarItem[] = CURATED_RELEASES.map((item) => ({
     ...item,
     slug: "",
-    image: null,
+    image: coverForGame([item.titleEn, item.title], item.title),
     relatedNewsCount: 0,
+    highSignal: true,
+    summarySource: item.summary && HAN_RE.test(item.summary) ? "native" : "en",
   }));
-  const retiredSet = snapshot.retiredCuratedKeys?.length ? new Set(snapshot.retiredCuratedKeys) : undefined;
+  const combinedRetired = new Set<string>(snapshot.retiredCuratedKeys ?? []);
+  if (extraRetiredKeys?.size) {
+    for (const key of extraRetiredKeys) combinedRetired.add(key);
+  }
+  const retiredSet = combinedRetired.size ? combinedRetired : undefined;
   const items = mergeReleases(steamProjected, curatedProjected, nowMs, retiredSet);
   return { fetchedAt: snapshot.fetchedAt, items, total: items.length };
-}
-
-function escapeLike(term: string): string {
-  return `%${term.replace(/[\\%_]/g, "\\$&")}%`;
 }
 
 async function countRelatedNews(items: readonly ReleaseCalendarItem[], now: Date): Promise<number[]> {
   if (!items.length) return [];
   const keys: string[] = [];
-  const patterns: string[] = [];
+  const positives: string[] = [];
+  const negatives: Array<string | null> = [];
   items.forEach((item, idx) => {
-    const terms = gameSearchTerms({ title: item.title, titleEn: item.titleEn ?? item.title });
-    const expanded = new Set<string>();
-    for (const term of terms) {
-      const simplified = toSimplifiedZh(term);
-      if (simplified) expanded.add(simplified);
-      if (term && term !== simplified) expanded.add(term);
-    }
-    for (const term of expanded) {
+    const patterns = buildGameNewsSqlPatterns({ title: item.title, titleEn: item.titleEn ?? item.title })
+      .filter((p) => p.positiveRegex.trim().length > 0);
+    for (const p of patterns) {
       keys.push(String(idx));
-      patterns.push(escapeLike(term));
+      positives.push(p.positiveRegex);
+      negatives.push(p.negativeRegex);
     }
   });
   if (!keys.length) return items.map(() => 0);
   const rows = await sql<{ k: string; cnt: number }[]>`
-    WITH terms(k, pattern) AS (
-      SELECT * FROM unnest(${keys}::text[], ${patterns}::text[])
+    WITH pats(k, pos, neg) AS (
+      SELECT * FROM unnest(${keys}::text[], ${positives}::text[], ${negatives}::text[])
     )
-    SELECT t.k, count(DISTINCT p.article_id)::int AS cnt
-    FROM terms t
+    SELECT pats.k, count(DISTINCT p.article_id)::int AS cnt
+    FROM pats
     JOIN publications p ON ${listedCondition(now)}
-      AND (p.search_text ILIKE t.pattern ESCAPE '\\' OR p.title ILIKE t.pattern ESCAPE '\\' OR COALESCE(p.title_en, '') ILIKE t.pattern ESCAPE '\\')
-    GROUP BY t.k`;
+      AND (
+        p.title ~* pats.pos
+        OR COALESCE(p.title_en, '') ~* pats.pos
+        OR COALESCE(p.summary, '') ~* pats.pos
+        OR COALESCE(p.summary_en, '') ~* pats.pos
+      )
+      AND (
+        pats.neg IS NULL
+        OR concat_ws(E'\n', p.title, COALESCE(p.title_en, ''), COALESCE(p.summary, ''), COALESCE(p.summary_en, '')) !~* pats.neg
+      )
+    GROUP BY pats.k`;
   const counts = new Map(rows.map((r) => [Number(r.k), r.cnt]));
   return items.map((_, idx) => counts.get(idx) ?? 0);
 }
 
 export async function loadReleases(nowMs = Date.now()): Promise<ReleasesResponse> {
-  const snapshot = await loadReleasesSnapshot();
-  const base = projectReleasesSnapshot(snapshot, nowMs);
+  const [snapshot, rankingsSnapshot, offersSnapshot] = await Promise.all([
+    loadReleasesSnapshot(),
+    loadRankingsSnapshot().catch(() => null),
+    loadOffersSnapshot().catch(() => null),
+  ]);
+  const extraRetired = collectRuntimeRetiredKeys(rankingsSnapshot, offersSnapshot, beijingDate(nowMs));
+  const base = projectReleasesSnapshot(snapshot, nowMs, extraRetired);
   const [counts, { attachReleaseSlugs }] = await Promise.all([
     countRelatedNews(base.items, new Date(nowMs)).catch(() => base.items.map(() => 0)),
     import("./games.ts"),
   ]);
   const withCounts: ReleasesResponse = {
     ...base,
-    items: sortReleases(base.items.map((item, idx) => ({ ...item, relatedNewsCount: counts[idx] ?? 0 }))),
+    items: sortReleases(base.items.map((item, idx) => {
+      const relatedNewsCount = counts[idx] ?? 0;
+      return {
+        ...item,
+        relatedNewsCount,
+        highSignal: Boolean(item.source === "curated" || relatedNewsCount > 0),
+      };
+    })),
   };
   return attachReleaseSlugs(withCounts);
 }

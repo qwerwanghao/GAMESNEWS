@@ -4,6 +4,7 @@ import Fastify from "fastify";
 import { gameDiscoveryServer } from "@gamesnews/game-discovery/server";
 import type { ImageView } from "@gamesnews/contracts/site";
 import type { PickCollectionView } from "@gamesnews/game-discovery/contracts";
+import { GENRE_RANKINGS } from "../rankings.ts";
 import { readFileSync } from "node:fs";
 
 const candidates = JSON.parse(readFileSync(new URL("../game-images.json", import.meta.url), "utf8")) as {
@@ -115,6 +116,29 @@ test("every pick entry keeps exact cover attribution and a complete authoritativ
       "Elden Ring Shadow of the Erdtree",
     ]) {
       assert.ok(names.includes(name), name);
+    }
+
+    const validGenres = new Map(GENRE_RANKINGS.map((g) => [g.label, g.labelEn]));
+    const checkMeta = (label: string, entry: { platforms?: string[]; genres?: string[]; genresEn?: string[] }) => {
+      assert.ok(entry.platforms && entry.platforms.length > 0, `${label} missing platforms`);
+      assert.ok(entry.genres && entry.genres.length > 0, `${label} missing genres`);
+      assert.ok(entry.genresEn && entry.genresEn.length === entry.genres.length, `${label} genres/genresEn mismatch`);
+      for (let i = 0; i < entry.genres.length; i++) {
+        const expectedEn = validGenres.get(entry.genres[i]!);
+        assert.ok(expectedEn, `${label} uses unknown genre "${entry.genres[i]}"`);
+        assert.equal(entry.genresEn[i], expectedEn, `${label} genreEn mismatch for "${entry.genres[i]}"`);
+      }
+    };
+    for (const pick of picks) {
+      for (const year of pick.years ?? []) {
+        checkMeta(`${pick.slug} ${year.year} winner ${year.winner}`, year);
+        for (const nominee of year.nominees) {
+          checkMeta(`${pick.slug} ${year.year} nominee ${nominee.name}`, nominee);
+        }
+      }
+      for (const item of pick.items ?? []) {
+        checkMeta(`${pick.slug} #${item.rank} ${item.name}`, item);
+      }
     }
   } finally {
     globalThis.fetch = originalFetch;

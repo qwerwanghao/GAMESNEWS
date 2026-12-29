@@ -1,6 +1,6 @@
 // 游戏详情聚合页（Game Detail Hub）只读发布层：
-// 聚合 picks、offers、releases、rankings 构建统一目录（60s TTL + settings updated_at 校验），
-// 并在详情页按 listedCondition() 匹配站内标题、摘要与 search_text（不含正文全文扫描）。
+// 聚合 picks、offers、releases、rankings 与 games.metadata 构建统一目录（60s TTL + settings updated_at 校验），
+// 并在详情页按 listedCondition() 与 news-match 正则精准匹配标题与摘要（不扫描 p.search_text 或正文全文）。
 import { beijingDate } from "@gamesnews/contracts/time";
 import type {
   GameDetailResponse,
@@ -15,11 +15,13 @@ import type {
   ReleasesResponse,
   SteamPriceWatch,
 } from "../../contracts.ts";
-import { buildGameCatalog, gameSearchTerms, sortGamesForDisplay, type BuiltCatalog } from "../../games.ts";
+import { buildGameCatalog, sortGamesForDisplay, type BuiltCatalog } from "../../games.ts";
+import { buildGameNewsSqlPatterns } from "../../news-match.ts";
 import { sql } from "@gamesnews/backend/db";
 import { toSimplifiedZh, toSimplifiedZhNullable } from "@gamesnews/backend/lib/zh-simplified";
 import { listedCondition } from "@gamesnews/backend/publication/scope";
 import { publicSourceName } from "@gamesnews/backend/publication/rules";
+import { loadCatalogMetadataSnapshot } from "../jobs/catalog-metadata.ts";
 import { emptyOffers, loadOffersSnapshot, projectOffersSnapshot, type OffersSnapshot } from "./offers.ts";
 import { loadPicks } from "./picks.ts";
 import { loadRankingsSnapshot, projectRankingsSnapshot } from "./rankings.ts";
@@ -42,7 +44,7 @@ let cachedCatalog: CachedCatalog | null = null;
 async function readSettingsStamp(): Promise<{ stamp: string; updatedAt: string | null }> {
   const rows = await sql<{ key: string; updated_at: Date | string }[]>`
     SELECT key, updated_at FROM settings
-    WHERE key IN ('offers.snapshot', 'rankings.snapshot', 'releases.snapshot')
+    WHERE key IN ('offers.snapshot', 'rankings.snapshot', 'releases.snapshot', 'games.metadata')
     ORDER BY key`;
   let latestMs = 0;
   let latestIso: string | null = null;
@@ -71,10 +73,11 @@ async function loadCatalog(): Promise<CachedCatalog> {
     return cachedCatalog;
   }
 
-  const [offersSnapshot, rankingsSnapshot, releasesSnapshot] = await Promise.all([
+  const [offersSnapshot, rankingsSnapshot, releasesSnapshot, metadataSnapshot] = await Promise.all([
     loadOffersSnapshot().catch(() => null),
     loadRankingsSnapshot().catch(() => null),
     loadReleasesSnapshot().catch(() => ({ fetchedAt: null, items: [] })),
+    loadCatalogMetadataSnapshot().catch(() => null),
   ]);
 
   const offers = offersSnapshot ? projectOffersSnapshot(offersSnapshot) : emptyOffers();
@@ -82,7 +85,7 @@ async function loadCatalog(): Promise<CachedCatalog> {
   const releases = projectReleasesSnapshot(releasesSnapshot, now);
   const { picks } = loadPicks();
 
-  const catalog = buildGameCatalog({ offers, rankings, releases, picks }, now);
+  const catalog = buildGameCatalog({ offers, rankings, releases, picks, metadata: metadataSnapshot }, now);
   cachedCatalog = {
     builtAt: now,
     builtAtIso: new Date(now).toISOString(),
@@ -106,22 +109,6 @@ export async function loadGamesIndex(): Promise<GamesIndexResponse> {
     total: games.length,
     games,
   };
-}
-
-function escapeLike(term: string): string {
-  return `%${term.replace(/[\\%_]/g, "\\$&")}%`;
-}
-
-/** 将游戏检索词经繁转简规范化并保留不同于简体的原词，构造 LIKE/ILIKE 模式。 */
-export function expandedGameSearchPatterns(game: { title: string; titleEn: string }): string[] {
-  const rawTerms = gameSearchTerms({ title: game.title, titleEn: game.titleEn });
-  const out = new Set<string>();
-  for (const term of rawTerms) {
-    const simplified = toSimplifiedZh(term);
-    if (simplified) out.add(simplified);
-    if (term && term !== simplified) out.add(term);
-  }
-  return [...out].map(escapeLike);
 }
 
 /**
@@ -209,10 +196,13 @@ export function extractPriceHistoryForRegion(
   return [...points.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
-/** 查询与游戏相关的公开资讯（仅匹配 p.search_text / title / title_en，并按 title / summary 优先级排序；不扫描正文全文）。 */
+/** 查询与游戏相关的公开资讯（仅用 news-match 正则匹配 title / title_en / summary / summary_en，绝不扫描 search_text 或正文全文）。 */
 async function queryRelatedNews(game: GameHubDetail): Promise<GameHubNewsItem[]> {
-  const patterns = expandedGameSearchPatterns({ title: game.title, titleEn: game.titleEn });
-  if (!patterns.length) return [];
+  const sqlPatterns = buildGameNewsSqlPatterns({ title: game.title, titleEn: game.titleEn })
+    .filter((p) => p.positiveRegex.trim().length > 0);
+  if (!sqlPatterns.length) return [];
+  const pos = sqlPatterns.map((p) => p.positiveRegex);
+  const neg = sqlPatterns.map((p) => p.negativeRegex);
   const now = new Date();
   const rows = await sql<{
     id: string;
@@ -225,26 +215,35 @@ async function queryRelatedNews(game: GameHubDetail): Promise<GameHubNewsItem[]>
     source_name: string;
     selected: boolean;
   }[]>`
-    WITH matched AS (
+    WITH pats(pos, neg) AS (
+      SELECT * FROM unnest(${pos}::text[], ${neg}::text[])
+    ),
+    matched AS (
       SELECT p.article_id AS id, p.title, p.title_en, p.summary, p.summary_en,
-             p.category, p.timeline_at, s.name AS source_name, p.selected
+             p.category, p.timeline_at, s.name AS source_name, p.selected,
+             BOOL_OR(p.title ~* pats.pos OR COALESCE(p.title_en, '') ~* pats.pos) AS title_hit
       FROM publications p
       JOIN sources s ON s.id = p.source_id
-      WHERE ${listedCondition(now)}
-        AND (
-          p.search_text ILIKE ANY(${patterns}::text[])
-          OR p.title ILIKE ANY(${patterns}::text[])
-          OR COALESCE(p.title_en, '') ILIKE ANY(${patterns}::text[])
+      JOIN pats ON (
+        (
+          p.title ~* pats.pos
+          OR COALESCE(p.title_en, '') ~* pats.pos
+          OR COALESCE(p.summary, '') ~* pats.pos
+          OR COALESCE(p.summary_en, '') ~* pats.pos
         )
+        AND (
+          pats.neg IS NULL
+          OR concat_ws(E'\n', p.title, COALESCE(p.title_en, ''), COALESCE(p.summary, ''), COALESCE(p.summary_en, '')) !~* pats.neg
+        )
+      )
+      WHERE ${listedCondition(now)}
+      GROUP BY p.article_id, p.title, p.title_en, p.summary, p.summary_en,
+               p.category, p.timeline_at, s.name, p.selected
     )
     SELECT id, title, title_en, summary, summary_en, category, timeline_at, source_name, selected
     FROM matched
     ORDER BY
-      CASE
-        WHEN title ILIKE ANY(${patterns}::text[]) OR COALESCE(title_en, '') ILIKE ANY(${patterns}::text[]) THEN 0
-        WHEN COALESCE(summary, '') ILIKE ANY(${patterns}::text[]) OR COALESCE(summary_en, '') ILIKE ANY(${patterns}::text[]) THEN 1
-        ELSE 2
-      END ASC,
+      CASE WHEN title_hit THEN 0 ELSE 1 END ASC,
       selected DESC,
       timeline_at DESC,
       id DESC

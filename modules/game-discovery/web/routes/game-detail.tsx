@@ -4,7 +4,7 @@ import { Link, useLoaderData, type LoaderFunctionArgs, type MetaArgs } from "rea
 import { isChineseSource, type SiteLang } from "@gamesnews/contracts/locale";
 import { beijingDate } from "@gamesnews/contracts/time";
 import type { GameDetailResponse, GameHubDetail, GameHubPricePoint, GameHubRegionDetail, GameHubSummary } from "../../contracts.ts";
-import { compatibleStoreUrl, isUpcomingFreebie, nextFreebieTransitionMs } from "../../games-sort.ts";
+import { compatibleStoreUrl, isUpcomingFreebie, nextFreebieTransitionMs, resolveGenreSlug } from "../../games-sort.ts";
 import { siteCopy } from "@gamesnews/site";
 import { cachedPage, loadOr404 } from "@gamesnews/web/lib/api.server.ts";
 import { metaLang, t, useDocumentTitle, useLang } from "@gamesnews/web/lib/i18n.tsx";
@@ -24,6 +24,8 @@ export const handle: Screen = { home: "me", name: "游戏详情", nameEn: "Game 
 export { pageHeaders as headers } from "@gamesnews/web/lib/api.server.ts";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
+const HAN_RE = /\p{Script=Han}/u;
+
 export async function loader({ params, request }: LoaderFunctionArgs) {
   const slug = params.slug ?? "";
   const data = await loadOr404<GameDetailResponse>(`/api/site/games/${encodeURIComponent(slug)}`, { signal: request.signal });
@@ -34,6 +36,12 @@ function displayTitle(game: Pick<GameHubDetail, "title" | "titleEn">, lang: Site
   return lang === "en" ? (game.titleEn || game.title) : game.title;
 }
 
+function displayDescription(game: Pick<GameHubDetail, "shortDescription" | "shortDescriptionEn">, lang: SiteLang): string | null {
+  if (lang === "en") return game.shortDescriptionEn || game.shortDescription || null;
+  // On ZH strictly require Han characters — never leak English-only description into ZH detail page.
+  return game.shortDescription && HAN_RE.test(game.shortDescription) ? game.shortDescription : null;
+}
+
 export function meta({ loaderData, matches, location }: MetaArgs & { loaderData?: Awaited<ReturnType<typeof loader>>["data"] }) {
   const lang = metaLang(matches, location);
   const game = loaderData?.game;
@@ -42,7 +50,7 @@ export function meta({ loaderData, matches, location }: MetaArgs & { loaderData?
   }
   const title = displayTitle(game, lang);
   const sub = lang === "zh" && game.titleEn && game.titleEn !== game.title ? ` (${game.titleEn})` : "";
-  const desc = (lang === "en" ? (game.shortDescriptionEn || game.shortDescription) : (game.shortDescription || game.shortDescriptionEn))
+  const desc = displayDescription(game, lang)
     || (lang === "en"
       ? `${title}: price history, Steam genre rankings, critic reviews, release details, and related ${siteCopy(lang).name} coverage.`
       : `${title}${sub} 的价格史低、Steam 类型排名、权威媒体评测、发售信息与站内相关动态汇总。`);
@@ -98,6 +106,7 @@ function regionDetailFor(game: GameHubDetail, lang: SiteLang): GameHubRegionDeta
     finalPrice: matchPrice ? (game.finalPrice ?? null) : null,
     normalPrice: matchPrice ? (game.normalPrice ?? null) : null,
     currency: matchPrice ? (game.currency ?? null) : null,
+    isFree: game.isFree,
     storeUrl: compatibleStoreUrl(freebie?.url ?? steamLow?.url ?? steamWatch?.url ?? (matchPrice ? game.storeUrl : null), lang),
     freebie,
     steamLow,
@@ -173,6 +182,7 @@ function PriceTrendChart({ points, currency, lang }: { points: GameHubPricePoint
 function RelatedCard({ game }: { game: GameHubSummary }) {
   const lang = useLang();
   const title = displayTitle(game, lang);
+  const genreLine = (lang === "en" ? game.genresEn : game.genres).slice(0, 2).join(" · ");
   return (
     <li className="card overflow-hidden transition-colors hover:border-line-strong">
       <IntentLink to={`/games/${encodeURIComponent(game.slug)}`} className="group flex items-center gap-3 p-3">
@@ -183,9 +193,7 @@ function RelatedCard({ game }: { game: GameHubSummary }) {
         )}
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-ink group-hover:text-accent group-hover:underline">{title}</p>
-          <p className="mt-0.5 truncate text-[11.5px] text-ink-4">
-            {(lang === "en" ? game.genresEn : game.genres).slice(0, 2).join(" · ") || game.platforms.slice(0, 2).join(" / ")}
-          </p>
+          <p className="mt-0.5 truncate text-[11.5px] text-ink-4">{genreLine}</p>
         </div>
       </IntentLink>
     </li>
@@ -199,7 +207,7 @@ export default function GameDetailPage() {
   const region = regionDetailFor(game, lang);
   const title = displayTitle(game, lang);
   const subTitle = lang === "zh" && game.titleEn && game.titleEn !== game.title ? game.titleEn : null;
-  const description = lang === "en" ? (game.shortDescriptionEn || game.shortDescription) : (game.shortDescription || game.shortDescriptionEn);
+  const description = displayDescription(game, lang);
   const genres = lang === "en" ? game.genresEn : game.genres;
   const newsHref = gameNewsHref(game.searchQuery || title);
   useDocumentTitle(titled(title, lang));
@@ -224,16 +232,27 @@ export default function GameDetailPage() {
   );
   const activeFreebie = region.freebie && !isExpiredFreebie ? region.freebie : null;
   const showFreebieBadge = region.hasFreebie && !isExpiredFreebie;
-  // Legacy payloads without regions and without currency cannot be formatted safely; hide the price panel.
   const effectiveCurrency = region.steamLow?.currency ?? region.steamWatch?.currency ?? region.currency ?? region.priceHistoryCurrency ?? null;
-  const hasPricePanel = (Boolean(game.regions) || game.currency != null)
-    && Boolean(activeFreebie || region.steamLow || region.steamWatch || (region.priceHistory.length >= 2 && effectiveCurrency));
+  const isF2P = Boolean(region.isFree || game.isFree);
+  const hasListingPrice = Boolean(isF2P || (region.finalPrice !== null && region.finalPrice !== undefined));
+  // Legacy payloads without regions and without currency cannot be formatted safely unless F2P; hide otherwise.
+  const hasPricePanel = (Boolean(game.regions) || game.currency != null || isF2P)
+    && Boolean(activeFreebie || region.steamLow || region.steamWatch || hasListingPrice || (region.priceHistory.length >= 2 && effectiveCurrency));
   const hasRankOrPicks = game.rankings.length > 0 || game.picks.length > 0;
   const primaryStoreUrl = compatibleStoreUrl(
     region.storeUrl ?? activeFreebie?.url ?? region.steamLow?.url ?? region.steamWatch?.url ?? game.storeUrl,
     lang,
   );
   const upcomingFreebie = Boolean(activeFreebie && isUpcomingFreebie(freebieStartsAt, nowMs));
+  const reviewBadge = game.reviewPercent != null
+    ? lang === "en"
+      ? game.reviewCount != null
+        ? `${game.reviewPercent}% Positive · ${game.reviewCount.toLocaleString("en-US")} reviews`
+        : `${game.reviewPercent}% Positive`
+      : game.reviewCount != null
+        ? `${game.reviewPercent}% 好评 · ${game.reviewCount.toLocaleString("zh-CN")} 条评测`
+        : `${game.reviewPercent}% 好评`
+    : null;
 
   return (
     <div className="pb-14">
@@ -260,7 +279,7 @@ export default function GameDetailPage() {
           ) : (
             <GameCoverPlaceholder
               title={game.titleEn || title}
-              label={game.platforms[0] ?? game.releaseWindow ?? null}
+              label={genres[0] ?? game.releaseWindow ?? null}
               size="lg"
               className="w-full sm:w-64 lg:w-80"
             />
@@ -288,6 +307,11 @@ export default function GameDetailPage() {
                   {t(lang, `Steam Top #${game.topRank}`, `热销第 ${game.topRank} 名`)}
                 </span>
               )}
+              {reviewBadge && (
+                <span data-game-review-badge="" className="num rounded-full border border-line bg-bg-sunk px-2.5 py-0.5 font-medium text-ink-2">
+                  {reviewBadge}
+                </span>
+              )}
             </div>
 
             <h1 data-page-title="" className="mt-2 break-words text-[24px] font-bold leading-[1.25] text-ink sm:text-[28px]">
@@ -299,19 +323,47 @@ export default function GameDetailPage() {
               <p className="mt-3 max-w-[56ch] text-[14px] leading-relaxed text-ink-2">{description}</p>
             )}
 
-            <dl className="mt-4 grid grid-cols-1 gap-2 text-[12.5px] sm:grid-cols-2">
+            <dl className="mt-4 grid grid-cols-1 gap-2.5 text-[12.5px] sm:grid-cols-2">
               {(game.releaseDate || game.releaseWindow) && (
                 <div className="flex gap-2">
                   <dt className="shrink-0 text-ink-4">{t(lang, "Release", "发售日期")}</dt>
                   <dd className="num font-medium text-ink-2">{game.releaseDate ?? game.releaseWindow}</dd>
                 </div>
               )}
-              {game.platforms.length > 0 && (
-                <div className="flex gap-2">
-                  <dt className="shrink-0 text-ink-4">{t(lang, "Platforms", "平台")}</dt>
-                  <dd className="font-medium text-ink-2">{game.platforms.join(" / ")}</dd>
-                </div>
-              )}
+              <div className="flex gap-2" data-game-platforms-row="">
+                <dt className="shrink-0 text-ink-4">{t(lang, "Platforms", "平台")}</dt>
+                <dd className={game.platforms.length > 0 ? "font-medium text-ink-2" : "text-ink-4"}>
+                  {game.platforms.length > 0 ? game.platforms.join(" / ") : t(lang, "TBD", "待补充")}
+                </dd>
+              </div>
+              <div className="flex items-start gap-2 sm:col-span-2" data-game-genres-row="">
+                <dt className="shrink-0 pt-0.5 text-ink-4">{t(lang, "Genres", "游戏类型")}</dt>
+                <dd className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  {genres.length > 0 ? (
+                    genres.map((g, idx) => {
+                      const slug = resolveGenreSlug(g, idx, game);
+                      if (slug) {
+                        return (
+                          <IntentLink
+                            key={`${slug}-${g}`}
+                            to={`/games?genre=${encodeURIComponent(slug)}`}
+                            className="inline-flex items-center rounded-mark border border-line-soft bg-bg-sunk/70 px-2 py-0.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:border-accent hover:text-accent"
+                          >
+                            {g}
+                          </IntentLink>
+                        );
+                      }
+                      return (
+                        <span key={g} className="inline-flex items-center rounded-mark border border-line-soft bg-bg-sunk/70 px-2 py-0.5 text-[11.5px] text-ink-3">
+                          {g}
+                        </span>
+                      );
+                    })
+                  ) : (
+                    <span className="text-ink-4">{t(lang, "TBD", "待补充")}</span>
+                  )}
+                </dd>
+              </div>
               {game.developers.length > 0 && (
                 <div className="flex gap-2">
                   <dt className="shrink-0 text-ink-4">{t(lang, "Developer", "开发商")}</dt>
@@ -325,16 +377,6 @@ export default function GameDetailPage() {
                 </div>
               )}
             </dl>
-
-            {genres.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {genres.map((g) => (
-                  <span key={g} className="rounded-mark border border-line-soft bg-bg-sunk/70 px-2 py-0.5 text-[11.5px] text-ink-3">
-                    {g}
-                  </span>
-                ))}
-              </div>
-            )}
 
             <div className="mt-5 flex flex-wrap items-center gap-2.5">
               {primaryStoreUrl && (
@@ -439,6 +481,37 @@ export default function GameDetailPage() {
                   {" · "}
                   <span className="num">{beijingDate(region.steamWatch.trackedLowAt)}</span>
                 </p>
+              </div>
+            )}
+
+            {!region.steamLow && !region.steamWatch && hasListingPrice && (
+              <div className="rounded-tile border border-line bg-bg-sunk/50 p-3.5" data-game-listing-price="">
+                <p className="text-[12px] font-semibold text-ink-3">
+                  {region.priceSource === "ranking"
+                    ? t(lang, "Steam Store Price", "Steam 当前售价")
+                    : t(lang, "Current Store Price", "当前商店价格")}
+                </p>
+                {region.finalPrice !== null && region.finalPrice !== undefined && !(isF2P && region.finalPrice === 0) ? (
+                  <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
+                    {region.discountPercent ? (
+                      <span className="num rounded-mark bg-accent px-1.5 py-0.5 text-[11.5px] font-bold text-accent-contrast">
+                        -{region.discountPercent}%
+                      </span>
+                    ) : null}
+                    <span className="num text-[19px] font-bold text-ink">{formatPrice(region.finalPrice, effectiveCurrency, lang)}</span>
+                    {region.normalPrice !== null && region.normalPrice !== undefined && region.normalPrice > region.finalPrice && (
+                      <span className="num text-[12.5px] text-ink-4 line-through">{formatPrice(region.normalPrice, effectiveCurrency, lang)}</span>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-1.5 text-[18px] font-bold text-ink">{t(lang, "Free to Play", "免费开玩")}</p>
+                )}
+                {primaryStoreUrl && (
+                  <a href={primaryStoreUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+                    {t(lang, "Open store page", "前往商店查看")}
+                    <IconExternal size={12} />
+                  </a>
+                )}
               </div>
             )}
           </div>

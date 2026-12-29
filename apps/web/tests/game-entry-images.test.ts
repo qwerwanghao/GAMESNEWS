@@ -743,3 +743,203 @@ test("freebies mystery card renders unlock countdown attribute, Mystery badge, a
   assert.equal(formatUnlockCountdown(target, Date.parse(target) - (2 * 86_400 + 3 * 3600 + 4 * 60 + 5) * 1000, "zh"), "距解锁还有 2 天 03 小时 04 分 05 秒");
   assert.equal(formatUnlockCountdown(target, Date.parse(target) - (2 * 86_400 + 3 * 3600 + 4 * 60 + 5) * 1000, "en"), "Unlocks in 2d 03h 04m 05s");
 });
+
+test("game hub, release calendar, and game detail support pagination, big cover cards, genre-only left slot, clickable genre chips, and ZH summary guard", async () => {
+  const { filterGames, filterReleases, paginateItems, sortGamesForDisplay } = await import("../../../modules/game-discovery/games-sort.ts");
+  const cover = { ...image("hub"), url: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", srcSet: undefined };
+  const sampleGames = Array.from({ length: 25 }, (_, i) => {
+    const n = i + 1;
+    const isNoGenre = n === 1;
+    const hasLow = n === 2;
+    const isF2P = n === 3;
+    const isUpcoming = n === 4;
+    return {
+      slug: `game-${n}`,
+      appid: 1000 + n,
+      title: `测试游戏 ${n}`,
+      titleEn: `Test Game ${n}`,
+      platforms: isNoGenre ? ["PC", "PlayStation"] : ["PC"],
+      genres: isNoGenre ? [] : (n % 2 === 0 ? ["动作"] : ["角色扮演"]),
+      genresEn: isNoGenre ? [] : (n % 2 === 0 ? ["Action"] : ["RPG"]),
+      genreSlugs: isNoGenre ? [] : (n % 2 === 0 ? ["action"] : ["rpg"]),
+      releaseDate: isUpcoming ? "2027-02-15" : `2025-01-${String((n % 28) + 1).padStart(2, "0")}`,
+      releaseWindow: isUpcoming ? "2027 Q1" : null,
+      comingSoon: isUpcoming,
+      image: cover,
+      inRankings: n <= 5,
+      inPicks: n === 2,
+      inReleases: isUpcoming,
+      topRank: n <= 5 ? n : null,
+      latestPickYear: n === 2 ? 2025 : null,
+      isFree: isF2P,
+      reviewPercent: n === 5 ? 98 : 80,
+      reviewCount: n === 5 ? 50000 : 1200,
+      regions: {
+        zh: {
+          hasFreebie: n === 1,
+          hasSteamLow: hasLow,
+          discountPercent: hasLow ? 80 : (n === 5 ? 20 : 0),
+          finalPrice: isF2P ? null : (n === 1 ? null : (hasLow ? 2900 : 9800)),
+          normalPrice: isF2P ? null : (n === 1 ? null : (hasLow ? 14500 : 12200)),
+          currency: "CNY",
+          isFree: isF2P,
+          priceSource: hasLow ? ("low" as const) : (isF2P || n === 1 ? null : ("ranking" as const)),
+        },
+        en: {
+          hasFreebie: n === 1,
+          hasSteamLow: hasLow,
+          discountPercent: hasLow ? 80 : (n === 5 ? 20 : 0),
+          finalPrice: isF2P ? null : (n === 1 ? null : (hasLow ? 499 : 1999)),
+          normalPrice: isF2P ? null : (n === 1 ? null : (hasLow ? 2499 : 2499)),
+          currency: "USD",
+          isFree: isF2P,
+          priceSource: hasLow ? ("low" as const) : (isF2P || n === 1 ? null : ("ranking" as const)),
+        },
+      },
+    };
+  });
+
+  // Pure helper checks
+  assert.equal(sortGamesForDisplay(sampleGames, "zh", "2026-12-29", "discount")[0]?.slug, "game-1");
+  assert.equal(sortGamesForDisplay(sampleGames, "zh", "2026-12-29", "discount")[1]?.slug, "game-2");
+  assert.equal(sortGamesForDisplay(sampleGames, "zh", "2026-12-29", "rating")[0]?.slug, "game-5");
+  assert.equal(sortGamesForDisplay(sampleGames, "zh", "2026-12-29", "upcoming")[0]?.slug, "game-4");
+  assert.equal(filterGames(sampleGames, { genre: "action", lang: "zh", asOfDay: "2026-12-29" }).every((g) => g.genreSlugs?.includes("action")), true);
+  assert.equal(paginateItems(sampleGames, 2, 20).items.length, 5);
+  assert.equal(paginateItems(sampleGames, 99, 20).page, 2);
+
+  const sampleReleases = Array.from({ length: 24 }, (_, i) => {
+    const n = i + 1;
+    const isEnglishOnly = n === 1;
+    const isFeatured = n <= 3 || n === 22;
+    return {
+      slug: `rel-${n}`,
+      appid: 2000 + n,
+      title: `Release ${n}`,
+      titleEn: `Release ${n}`,
+      titleDisplayZh: `发售测试 ${n}`,
+      releaseDate: n <= 22 ? "2027-01-20" : "2027-02-10",
+      releaseWindow: null,
+      comingSoon: true,
+      platforms: n % 2 === 0 ? ["PC", "PlayStation"] : ["Switch"],
+      genres: ["动作"],
+      genresEn: ["Action"],
+      developers: ["Studio"],
+      publishers: ["Publisher"],
+      storeUrl: `https://store.steampowered.com/app/${2000 + n}/`,
+      source: n === 2 ? ("curated" as const) : ("steam" as const),
+      image: cover,
+      relatedNewsCount: n === 3 ? 2 : 0,
+      highSignal: isFeatured,
+      summary: isEnglishOnly ? "English only summary should never show on ZH." : `中文简介 ${n}，将在近期发售。`,
+      summaryEn: `English summary ${n}`,
+    };
+  });
+  assert.equal(filterReleases(sampleReleases, { focus: true }).length, 4);
+
+  const detailGame = {
+    ...sampleGames[1]!,
+    developers: ["Dev Studio"],
+    publishers: ["Pub Studio"],
+    storeUrl: "https://store.steampowered.com/app/1002/",
+    shortDescription: "English only description must stay hidden in ZH.",
+    shortDescriptionEn: "Detailed English description.",
+    priceHistory: [],
+    priceHistoryCurrency: "CNY" as const,
+    regions: {
+      zh: {
+        hasFreebie: false,
+        hasSteamLow: false,
+        discountPercent: 25,
+        finalPrice: 7500,
+        normalPrice: 10000,
+        currency: "CNY",
+        isFree: false,
+        priceSource: "ranking" as const,
+        storeUrl: "https://store.steampowered.com/app/1002/",
+        freebie: null,
+        steamLow: null,
+        steamWatch: null,
+        priceHistory: [],
+        priceHistoryCurrency: "CNY" as const,
+      },
+      en: {
+        hasFreebie: false,
+        hasSteamLow: false,
+        discountPercent: 25,
+        finalPrice: 1499,
+        normalPrice: 1999,
+        currency: "USD",
+        isFree: false,
+        priceSource: "ranking" as const,
+        storeUrl: "https://store.steampowered.com/app/1002/",
+        freebie: null,
+        steamLow: null,
+        steamWatch: null,
+        priceHistory: [],
+        priceHistoryCurrency: "USD" as const,
+      },
+    },
+    rankings: [{ genreSlug: "action", genreLabel: "动作", genreLabelEn: "Action", rank: 2 }],
+    picks: [],
+    news: [],
+    related: [],
+    searchQuery: "Test Game 2",
+  };
+
+  const web = await startWebServer(fakeApi((url) => {
+    if (url.pathname === "/api/site/games") return { updatedAt: "2026-12-29T04:00:00.000Z", asOfDay: "2026-12-29", asOfTime: "2026-12-29T04:00:00.000Z", total: sampleGames.length, games: sampleGames };
+    if (url.pathname === "/api/site/releases") return { fetchedAt: "2026-12-29T04:00:00.000Z", total: sampleReleases.length, items: sampleReleases };
+    if (url.pathname === "/api/site/games/game-2") return { asOfTime: "2026-12-29T04:00:00.000Z", game: detailGame };
+  }));
+
+  const browser = await chromium.launch({ channel: "chromium" });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    // Game Hub in ZH: page 1 has 20 items, genre-only left slot never shows platforms, big 16:9 covers
+    await visit(page, web.origin + "/games?lang=zh");
+    await expect(page.locator("[data-game-card]")).toHaveCount(20);
+    await expect(page.locator("[data-games-pagination]")).toBeVisible();
+    await expect(page.locator("[data-games-summary]")).toContainText("共 25 款 · 第 1 / 2 页");
+    const noGenreLeftText = await page.locator('[data-game-card][data-game-slug="game-1"] [data-game-genres-slot]').textContent();
+    assert.equal(noGenreLeftText?.trim(), "", "empty genres must leave left footer slot blank without platform fallback");
+
+    // Go to page 2 and verify URL sync + 5 remaining items
+    await page.locator('[data-games-pagination] button[data-page="2"]').first().click();
+    await expect(page).toHaveURL(/page=2/);
+    await expect(page.locator("[data-game-card]")).toHaveCount(5);
+
+    // Filter by genre=action resets to page 1
+    await page.locator("[data-games-genre]").selectOption("action");
+    await expect(page).toHaveURL(/genre=action/);
+    await expect(page).not.toHaveURL(/page=2/);
+    assert.ok(await page.locator("[data-game-card]").count() > 0);
+    await expect(page.locator("[data-games-reset]")).toBeVisible();
+    await page.locator("[data-games-reset]").click();
+    await expect(page.locator("[data-game-card]")).toHaveCount(20);
+
+    // Releases in ZH: 20 per page, English-only summary hidden on ZH, cont. month heading on page 2, focus toggle
+    await visit(page, web.origin + "/releases?lang=zh");
+    await expect(page.locator("[data-release-card]")).toHaveCount(20);
+    await expect(page.getByText("English only summary should never show on ZH.")).toHaveCount(0);
+    await expect(page.getByText("发售测试 1", { exact: true })).toBeVisible();
+    await page.locator('[data-releases-pagination] button[data-page="2"]').first().click();
+    await expect(page).toHaveURL(/page=2/);
+    await expect(page.locator("[data-release-card]")).toHaveCount(4);
+    await expect(page.locator("[data-release-group] h2").first()).toContainText("（续）");
+    await page.locator("[data-release-focus]").click();
+    await expect(page).toHaveURL(/focus=1/);
+    await expect(page.locator("[data-release-card]")).toHaveCount(4);
+
+    // Game Detail in ZH: clickable genre chip links to /games?genre=action, English-only description hidden, ranking price panel & review badge shown
+    await visit(page, web.origin + "/games/game-2?lang=zh");
+    await expect(page.locator('[data-game-genres-row] a[href="/games?genre=action"]')).toBeVisible();
+    await expect(page.locator("[data-game-platforms-row]")).toContainText("PC");
+    await expect(page.locator("[data-game-review-badge]")).toContainText("80% 好评");
+    await expect(page.locator("[data-game-listing-price]")).toContainText("Steam 当前售价");
+    await expect(page.getByText("English only description must stay hidden in ZH.")).toHaveCount(0);
+  } finally {
+    await browser.close();
+    await web.stop();
+  }
+});
