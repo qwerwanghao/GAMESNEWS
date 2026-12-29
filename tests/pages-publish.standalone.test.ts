@@ -3429,3 +3429,90 @@ test("export-pages.ts maps default local SITE_URL JSON-LD assets, filters unexpo
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("export-pages.ts bakes Chinese sidebar, bottom nav, and back-to-top chrome into raw /zh/* HTML without JS", async () => {
+  const published = "https://example.invalid/";
+  const renderShell = (isZh: boolean, routePath: string) => {
+    const langAttr = isZh ? "zh-CN" : "en";
+    const railNav = isZh
+      ? `<aside class="w-16"><a href="/" aria-label="GAMESNEWS 首页">Logo</a><nav aria-label="主导航"><a href="/"><span>精选</span></a><a href="/all"><span>全部</span></a><a href="/more"><span>我的</span></a></nav><button data-lang-switch="compact" type="button">中</button></aside>`
+      : `<aside class="w-16"><a href="/" aria-label="GAMESNEWS Home">Logo</a><nav aria-label="Primary navigation"><a href="/"><span>Featured</span></a><a href="/all"><span>All</span></a><a href="/more"><span>More</span></a></nav><button data-lang-switch="compact" type="button">EN</button></aside>`;
+    const wideAside = isZh
+      ? `<aside class="w-[180px]"><a href="/" aria-label="GAMESNEWS 首页">GAMESNEWS</a><nav aria-label="主导航"><div><div>内容</div><div><a href="/"><span>精选</span></a><a href="/all"><span>全部游戏动态</span></a><a href="/releases"><span>发售日历</span></a><a href="/games"><span>游戏库</span></a></div></div><div><div>更多</div><div><a href="/about"><span>关于</span></a></div></div></nav><div data-lang-switch="pill"><span aria-hidden="true"></span><button type="button" data-lang-choice="en" class="text-ink-4 hover:text-ink-2">EN</button><button type="button" data-lang-choice="zh" class="text-ink">中</button></div></aside>`
+      : `<aside class="w-[180px]"><a href="/" aria-label="GAMESNEWS Home">GAMESNEWS</a><nav aria-label="Primary navigation"><div><div>Content</div><div><a href="/"><span>Featured</span></a><a href="/all"><span>All News</span></a><a href="/releases"><span>Releases</span></a><a href="/games"><span>Games</span></a></div></div><div><div>More</div><div><a href="/about"><span>About</span></a></div></div></nav><div data-lang-switch="pill"><span aria-hidden="true"></span><button type="button" data-lang-choice="en" class="text-ink">EN</button><button type="button" data-lang-choice="zh" class="text-ink-4 hover:text-ink-2">中</button></div></aside>`;
+    const bottomNav = isZh
+      ? `<nav aria-label="底部导航"><a href="/"><span>精选</span></a><a href="/games"><span>游戏库</span></a><a href="/more"><span>我的</span></a></nav>`
+      : `<nav aria-label="Bottom navigation"><a href="/"><span>Featured</span></a><a href="/games"><span>Games</span></a><a href="/more"><span>More</span></a></nav>`;
+    const backTop = isZh
+      ? `<button type="button" data-back-to-top="" aria-label="回到顶部"></button>`
+      : `<button type="button" data-back-to-top="" aria-label="Back to top"></button>`;
+    const mainAside = isZh ? `<aside data-inner-content="zh">本期版面</aside>` : `<aside data-inner-content="en">In this issue</aside>`;
+    const heading = routePath === "/games" ? (isZh ? "游戏库" : "Games") : routePath === "/releases" ? (isZh ? "发售日历" : "Releases") : (isZh ? "精选" : "Featured");
+    const main = `<main id="main"><h1>${heading}</h1>${mainAside}<a href="/">Home</a><a href="/games">Games</a><a href="/releases">Releases</a></main>`;
+    return `<!DOCTYPE html><html lang="${langAttr}"><head><meta charset="utf-8"><title>${heading} · GAMESNEWS</title><meta name="description" content="desc"><link rel="canonical" href="${published}${routePath.slice(1)}"><link rel="stylesheet" href="/assets/site.css"></head><body><a href="#main">Skip to main content</a>${railNav}${main}${wideAside}${bottomNav}${backTop}</body></html>`;
+  };
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, "http://127.0.0.1");
+    if (url.pathname === "/assets/site.css") { res.writeHead(200, { "content-type": "text/css" }).end("main { display: block; }"); return; }
+    if (url.pathname === "/og/site.png" || url.pathname === "/icon.png") {
+      res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      return;
+    }
+    if (url.pathname.startsWith("/feed")) { res.writeHead(404).end(); return; }
+    if (url.pathname === "/api/v1/items") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schemaVersion: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/timeline") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ cards: [], nextCursor: null, dayCounts: {}, filters: { category: null, channel: null, tag: null } })); return; }
+    if (url.pathname === "/api/site/pool") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ pageCount: 1, items: [] })); return; }
+    if (url.pathname === "/api/site/hot") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [] })); return; }
+    if (url.pathname === "/api/site/stats") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ latest: [], sampleSources: [] })); return; }
+    if (url.pathname.startsWith("/api/")) { res.writeHead(200, { "content-type": "application/json" }).end("{}"); return; }
+    const isZh = url.searchParams.get("lang") === "zh";
+    res.writeHead(200, { "content-type": "text/html" }).end(renderShell(isZh, url.pathname));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const src = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const root = await mkdtemp(path.join(tmpdir(), "gamesnews-pages-zh-chrome-"));
+  const output = path.join(root, "snapshot");
+  try {
+    const child = spawn(process.execPath, ["scripts/export-pages.ts", "--source", src, "--url", published, "--output", output], {
+      env: { ...process.env, MEDIA_BASE_URL: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const status = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
+    assert.equal(status, 0, stderr);
+
+    const $zhGames = load(await readFile(path.join(output, "zh/games/index.html"), "utf8"));
+    const zhOuterAsides = $zhGames("aside").filter((_i, el) => !$zhGames(el).closest("main").length);
+    assert.equal(zhOuterAsides.length, 2);
+    const zhWideText = zhOuterAsides.eq(1).text();
+    for (const label of ["内容", "精选", "全部游戏动态", "发售日历", "游戏库", "更多"]) {
+      assert.ok(zhWideText.includes(label), `expected Chinese sidebar label "${label}" in raw /zh/games/index.html`);
+    }
+    for (const enLabel of ["Featured", "All News", "Releases", "Games"]) {
+      assert.ok(!zhWideText.includes(enLabel), `unexpected English sidebar label "${enLabel}" in raw /zh/games/index.html`);
+    }
+    assert.equal(zhOuterAsides.eq(1).find('nav a[href="https://example.invalid/zh/games/"]').length, 1);
+    assert.equal(zhOuterAsides.eq(1).find('nav a[href="https://example.invalid/zh/releases/"]').length, 1);
+    assert.equal(zhOuterAsides.eq(1).find('[data-lang-switch="pill"] a[data-lang-choice="zh"][aria-current="page"]').length, 1);
+    assert.equal(zhOuterAsides.eq(0).find('a[title="切换到 English"]').text(), "中");
+    const zhBottomNav = $zhGames('nav[aria-label="底部导航"]');
+    assert.equal(zhBottomNav.length, 1);
+    assert.ok(zhBottomNav.text().includes("游戏库") && !zhBottomNav.text().includes("Games"));
+    assert.equal($zhGames("button[data-back-to-top]").attr("aria-label"), "回到顶部");
+    assert.equal($zhGames('main aside[data-inner-content="zh"]').text(), "本期版面");
+
+    const $enGames = load(await readFile(path.join(output, "games/index.html"), "utf8"));
+    const enOuterAsides = $enGames("aside").filter((_i, el) => !$enGames(el).closest("main").length);
+    const enWideText = enOuterAsides.eq(1).text();
+    for (const label of ["Content", "Featured", "All News", "Releases", "Games"]) {
+      assert.ok(enWideText.includes(label), `expected English sidebar label "${label}" in raw /games/index.html`);
+    }
+    assert.equal($enGames('nav[aria-label="Bottom navigation"]').length, 1);
+    assert.equal($enGames("button[data-back-to-top]").attr("aria-label"), "Back to top");
+    assert.equal($enGames('main aside[data-inner-content="en"]').text(), "In this issue");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});

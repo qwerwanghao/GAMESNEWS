@@ -1,6 +1,21 @@
 {
-  "latestVersion": "2026-12-29T10:35",
+  "latestVersion": "2026-12-29T12:20",
   "releases": [
+    {
+      "date": "2026-12-29",
+      "time": "12:20",
+      "kind": "修复",
+      "title": "修复静态中文页切换时左侧菜单先闪英文再变中文",
+      "titleEn": "Eliminate English sidebar flash on static Chinese pages",
+      "body": [
+        "静态站导出（scripts/export-pages.ts）生成 /zh/* 页面时，直接把中文 SSR 的外壳层（宽/窄左侧栏 <aside>、手机底部导航 <nav> 与回到顶部按钮无障碍文案）一并写入静态 HTML（对重复外壳片段做内存复用），再统一改写 /zh/ 链接与语言切换锚点。",
+        "此前 /zh/* 原始 HTML 外壳仍为英文，依赖 defer 脚本解析完整个文档后才替换为中文，导致打开体积较大的页面（如 /zh/games/ 约 854 KB）时左侧菜单先闪现英文再切回中文；现首屏直出中文导航且不影响正文内 <aside>。"
+      ],
+      "bodyEn": [
+        "Static snapshot exports (scripts/export-pages.ts) now bake the localized Chinese outer shell chrome (wide sidebar and narrow rail <aside>, mobile bottom <nav>, and back-to-top aria-label) directly into /zh/* HTML (with string interning to avoid extra memory cost) before rewriting /zh/ links and language switch anchors.",
+        "Previously /zh/* shipped English outer chrome and relied on the deferred static.js pass after HTML parsing completed, causing a visible flash of English menu items when navigating to large pages such as /zh/games/ (~854 KB); Chinese navigation now renders immediately on first paint while leaving inner <main> asides untouched."
+      ]
+    },
     {
       "date": "2026-12-29",
       "time": "10:35",

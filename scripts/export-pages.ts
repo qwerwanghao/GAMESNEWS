@@ -1604,6 +1604,14 @@ const localizedMetadata = [
 ];
 const zhMetadata = new Map<string, Map<string, string>>();
 const zhJsonLd = new Map<string, string[]>();
+const chromePool = new Map<string, string>();
+const internChrome = (html: string): string => {
+  const cached = chromePool.get(html);
+  if (cached !== undefined) return cached;
+  chromePool.set(html, html);
+  return html;
+};
+const zhChrome = new Map<string, { asides: string[]; navs: string[]; backToTopLabel?: string }>();
 const zhGoogleIndexBlocked = new Set<string>();
 const enGoogleIndexBlocked = new Set<string>();
 async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title: string } | null> {
@@ -1638,6 +1646,18 @@ async function fetchZhFragment(route: string): Promise<{ mainHtml: string; title
       }
       zhMetadata.set(route, meta);
       if (ldScripts.length) zhJsonLd.set(route, ldScripts);
+      const asides = $zh("aside")
+        .filter((_i, el) => $zh(el).parents("body").length > 0 && !$zh(el).closest("main").length)
+        .toArray()
+        .map((el) => internChrome($zh.html(el)));
+      const navs = $zh("nav")
+        .filter((_i, el) => $zh(el).parents("body").length > 0 && !$zh(el).closest("main, aside").length)
+        .toArray()
+        .map((el) => internChrome($zh.html(el)));
+      const backToTopLabel = $zh("button[data-back-to-top]").first().attr("aria-label")?.trim() || undefined;
+      if (asides.length || navs.length || backToTopLabel) {
+        zhChrome.set(route, { asides, navs, backToTopLabel });
+      }
       if (hasIndexBlock($zh, "googlebot")) zhGoogleIndexBlocked.add(route);
     }
     return mainHtml ? { mainHtml, title } : null;
@@ -2163,6 +2183,26 @@ function setPageLocale($: ReturnType<typeof load>, route: string, lang: SiteLang
     const translation = $("#snapshot-lang-zh");
     $("title").first().text(translation.attr("data-title")!);
     $("main#main").html(translation.html()!);
+    if (translation.next("script").text() === zhSwapInit) translation.next("script").remove();
+    translation.remove();
+    const chrome = zhChrome.get(route);
+    if (chrome) {
+      const enAsides = $("aside").filter((_i, el) => $(el).parents("body").length > 0 && !$(el).closest("main").length);
+      if (chrome.asides.length > 0 && enAsides.length === chrome.asides.length) {
+        enAsides.each((i, el) => {
+          $(el).replaceWith(chrome.asides[i]!);
+        });
+      }
+      const enNavs = $("nav").filter((_i, el) => $(el).parents("body").length > 0 && !$(el).closest("main, aside").length);
+      if (chrome.navs.length > 0 && enNavs.length === chrome.navs.length) {
+        enNavs.each((i, el) => {
+          $(el).replaceWith(chrome.navs[i]!);
+        });
+      }
+      if (chrome.backToTopLabel) {
+        $("button[data-back-to-top]").attr("aria-label", chrome.backToTopLabel);
+      }
+    }
     for (const selector of localizedMetadata) {
       $(selector).remove();
       const content = zhMetadata.get(route)?.get(selector);
