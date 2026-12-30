@@ -403,6 +403,21 @@ test("industry/sources.json uses only supported configs and platform rules cover
     "https://www.techspot.com/downloads/drivers/essentials/nvidia-geforce-hotfix/",
   ]);
 
+  const pocketTactics = sources.find((s) => s.id === "rss-pocket-tactics");
+  assert.ok(pocketTactics, "missing rss-pocket-tactics");
+  const admittedPocketTactics = admitListing([
+    { url: "https://www.pockettactics.com/free-monopoly-go-dice", title: "Free Monopoly Go dice links, new for today (December 2026)" },
+    { url: "https://www.pockettactics.com/bingo-blitz/free-credits", title: "Bingo Blitz free credits December 2026" },
+    { url: "https://www.pockettactics.com/coin-master/free-spins", title: "Coin Master free spins December 2026" },
+    { url: "https://www.pockettactics.com/match-masters/free-coins", title: "Match Masters free coins links" },
+    { url: "https://www.pockettactics.com/gamesir-x5-lite-review", title: "GameSir X5 Lite Xbox 25th anniversary controller review - a triumph for console lovers" },
+    { url: "https://www.pockettactics.com/silver-palace-release", title: "New gacha game Silver Palace is out now" },
+  ] as unknown as Candidate[], pocketTactics as unknown as SourceRow);
+  assert.deepEqual(admittedPocketTactics.map((c) => c.url), [
+    "https://www.pockettactics.com/gamesir-x5-lite-review",
+    "https://www.pockettactics.com/silver-palace-release",
+  ]);
+
   // Unified 6-category, 22-subtype tree consistency, tag priority, and legacy migration rules.
   assert.equal(CATEGORIES.length, 6);
   assert.equal(SUBTYPE_TAGS.length, 22);

@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-29T23:42",
+  "latestVersion": "2026-12-30T09:17",
   "releases": [
+    {
+      "date": "2026-12-30",
+      "time": "09:17",
+      "kind": "优化",
+      "title": "收紧 Pocket Tactics 每日福利链接贴过滤规则",
+      "titleEn": "Tighten Pocket Tactics daily freebie link noise filters",
+      "body": [
+        "在 Pocket Tactics 的采集过滤中补充每日骰子、转盘、积分与金币等福利链接标题词，避免低价值滚动福利贴反复修订并消耗自动分析。"
+      ],
+      "bodyEn": [
+        "Added daily dice, spins, credits, and coins title filters for Pocket Tactics so low-value rolling freebie link posts no longer trigger repeated revisions and analysis runs."
+      ]
+    },
     {
       "date": "2026-12-29",
       "time": "23:42",
