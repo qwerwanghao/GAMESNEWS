@@ -34,7 +34,7 @@ import {
   getHarnessStopLoss,
   runHarnessScheduled,
 } from "@gamesnews/backend/editorial/harness/schedule";
-import { chatJson, chatTurn, HARNESS_TURN_PURPOSES, HarnessNonTurnCallError } from "@gamesnews/backend/providers/llm";
+import { chatJson, chatTurn, formatConnectFailure, HARNESS_TURN_PURPOSES, HarnessNonTurnCallError } from "@gamesnews/backend/providers/llm";
 import { groupArticle } from "@gamesnews/backend/events/group";
 import {
   HARNESS_PENDING_REGROUP_SETTING,
@@ -621,7 +621,7 @@ test("harness stop-loss: the same API error twice stops the run without writing 
     errorStatus: { status: 503, body: { error: "temporary outage" } },
   });
   const before = hits();
-  const report = await runHarness({ articleIds: [id], limit: 5, checkpoint: checkpointFile("api-error"), model: "default" }, { now: offlineNow });
+  const report = await runHarness({ articleIds: [id], limit: 5, checkpoint: checkpointFile("api-error"), model: "default" }, { now: offlineNow, sleep: async () => {} });
   assert.equal(report.stopReason, "same_error_twice");
   assert.equal(hits() - before, 2, "retries once, then stops on the second identical failure");
   assert.equal(report.turns.length, 0, "no successful turn recorded");
@@ -2577,4 +2577,86 @@ test("Harness selected push end-to-end: T1 and T1_5 push Feishu card, T2 skips, 
     await sql`UPDATE notify_targets SET enabled = false WHERE key = ${targetKey}`;
     await webhook.close();
   }
+});
+
+test("harness retries transient connect failures with code diagnostics and aborts backoff immediately on shutdown signal", async () => {
+  const makeConnectErr = () => {
+    const cause = Object.assign(new Error("getaddrinfo EAI_AGAIN api.minimax.cn"), { code: "EAI_AGAIN" });
+    return formatConnectFailure(new TypeError("fetch failed", { cause }))!;
+  };
+
+  // 1) First connect failure retries once and succeeds without triggering stop-loss.
+  const okId = await makeArticle("connect-retry-ok");
+  const okRev = meta.get(okId)!.revision;
+  let attemptsOk = 0;
+  const retryReport = await runHarness(
+    { articleIds: [okId], limit: 2, checkpoint: checkpointFile("connect-retry-ok"), model: "default" },
+    {
+      now: offlineNow,
+      sleep: async () => {},
+      callTurn: async () => {
+        attemptsOk += 1;
+        if (attemptsOk === 1) throw makeConnectErr();
+        const toolCall = attemptsOk === 2
+          ? { id: "c1", type: "function" as const, function: { name: "next_articles", arguments: JSON.stringify({ limit: 1 }) } }
+          : attemptsOk === 3
+            ? { id: "c2", type: "function" as const, function: { name: "submit_analysis", arguments: JSON.stringify(validArgs(okId, okRev)) } }
+            : { id: "c3", type: "function" as const, function: { name: "finish", arguments: JSON.stringify({ reason: "queue_empty" }) } };
+        return {
+          receiptId: 9000 + attemptsOk,
+          reused: true,
+          model: "default",
+          usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+          latencyMs: 5,
+          finishReason: "tool_calls",
+          content: "",
+          toolCalls: [toolCall],
+          message: { role: "assistant" as const, content: null, tool_calls: [toolCall] },
+        };
+      },
+    },
+  );
+  assert.equal(retryReport.stopReason, "queue_empty");
+  assert.equal(retryReport.counts.processed, 1);
+  assert.equal(attemptsOk, 4, "1 failed attempt + 1 retried next_articles + 1 submit_analysis + 1 finish");
+
+  // 2) Two consecutive EAI_AGAIN failures stop with same_error_twice and preserve code + detail.
+  const failId = await makeArticle("connect-retry-twice");
+  let attemptsFail = 0;
+  const failReport = await runHarness(
+    { articleIds: [failId], limit: 2, checkpoint: checkpointFile("connect-retry-twice"), model: "default" },
+    {
+      now: offlineNow,
+      sleep: async () => {},
+      callTurn: async () => {
+        attemptsFail += 1;
+        throw makeConnectErr();
+      },
+    },
+  );
+  assert.equal(failReport.stopReason, "same_error_twice");
+  assert.equal(attemptsFail, 2);
+  assert.ok(failReport.errors.some((e) => e.signature?.includes("EAI_AGAIN") && e.message.includes("getaddrinfo EAI_AGAIN api.minimax.cn")));
+  assert.match(failReport.stopMessage ?? "", /\[EAI_AGAIN\]/);
+
+  // 3) Default sleep wakes up immediately when AbortSignal fires during backoff.
+  const abortId = await makeArticle("connect-retry-abort");
+  const controller = new AbortController();
+  let attemptsAbort = 0;
+  const startedAt = Date.now();
+  const abortReport = await runHarness(
+    { articleIds: [abortId], limit: 2, checkpoint: checkpointFile("connect-retry-abort"), model: "default", signal: controller.signal },
+    {
+      now: offlineNow,
+      callTurn: async () => {
+        attemptsAbort += 1;
+        setTimeout(() => controller.abort(), 50);
+        throw makeConnectErr();
+      },
+    },
+  );
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(abortReport.stopReason, "shutdown");
+  assert.equal(attemptsAbort, 1, "must not fire second attempt after abort during backoff");
+  assert.ok(elapsedMs < 1500, `expected immediate abort wakeup (<1500ms), got ${elapsedMs}ms`);
 });

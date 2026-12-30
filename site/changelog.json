@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-30T09:17",
+  "latestVersion": "2026-12-30T20:31",
   "releases": [
+    {
+      "date": "2026-12-30",
+      "time": "20:31",
+      "kind": "优化",
+      "title": "增强模型连接异常诊断并优化瞬断重试退避",
+      "titleEn": "Improve model connection error diagnostics and transient retry backoff",
+      "body": [
+        "在模型服务连接失败时保留底层错误码与原因详情，便于快速区分网络解析超时与其他故障。同时将自动编辑分析的瞬断重试退避延长至 5 秒，并支持在收到停机信号时立即中断等待、平稳退出。"
+      ],
+      "bodyEn": [
+        "Preserved underlying error codes and cause details when model connections fail, making DNS timeouts easier to distinguish from other outages. Extended the transient retry backoff for automated editorial analysis to 5 seconds and allowed shutdown signals to interrupt the wait immediately."
+      ]
+    },
     {
       "date": "2026-12-30",
       "time": "09:17",

@@ -52,8 +52,8 @@ export class ProviderRejectedError extends Error {
   readonly status: number | null;
   readonly retryable: boolean;
   readonly accessRefused: boolean;
-  constructor(message: string, status: number | null, retryable: boolean, accessRefused = false) {
-    super(message);
+  constructor(message: string, status: number | null, retryable: boolean, accessRefused = false, options?: ErrorOptions) {
+    super(message, options);
     this.status = status;
     this.retryable = retryable;
     this.accessRefused = accessRefused;
@@ -187,7 +187,12 @@ function providerDetail(error: unknown): { code?: unknown; message?: unknown } |
 
 function providerCode(error: unknown): string | null {
   const code = providerDetail(error)?.code;
-  return typeof code === "string" && code ? code.slice(0, 120) : null;
+  if (typeof code === "string" && code) return code.slice(0, 120);
+  if (error instanceof ProviderRejectedError) {
+    const causeCode = (error.cause as { code?: unknown } | undefined)?.code;
+    if (typeof causeCode === "string" && causeCode) return causeCode.slice(0, 120);
+  }
+  return null;
 }
 
 export interface CallOutcome {

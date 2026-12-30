@@ -28,7 +28,8 @@ import {
 } from "@gamesnews/backend/editorial/harness/calendar";
 import { DEFAULT_HARNESS_GROUP_RECALL_MIN, parseHarnessBatchConfig, parseHarnessGroupRecallMin } from "@gamesnews/backend/config";
 import { normalizeReceiptIds } from "@gamesnews/backend/editorial/harness/commit";
-import { HARNESS_TURN_PURPOSES } from "@gamesnews/backend/providers/llm";
+import { HARNESS_TURN_PURPOSES, formatConnectFailure } from "@gamesnews/backend/providers/llm";
+import { ProviderRejectedError, failureKind } from "@gamesnews/backend/providers/receipts";
 import {
   HARNESS_GROUP_PROMPT_VERSION,
   HARNESS_GROUP_RECALL_MIN,
@@ -1541,4 +1542,27 @@ test("harness validator canonicalizes Traditional numbers, 12h/24h clocks, quote
     },
   }));
   assert.equal(laytonOk.ok, true, JSON.stringify(laytonOk.errors));
+});
+
+test("formatConnectFailure preserves error code and cause detail for transient connect failures", () => {
+  const cause = Object.assign(new Error("getaddrinfo EAI_AGAIN api.minimax.cn"), { code: "EAI_AGAIN" });
+  const wrapped = new TypeError("fetch failed", { cause });
+  const formatted = formatConnectFailure(wrapped);
+  assert.ok(formatted instanceof ProviderRejectedError);
+  assert.equal(formatted.retryable, true);
+  assert.equal(formatted.status, null);
+  assert.equal(failureKind(formatted), "outage");
+  assert.match(formatted.message, /\[EAI_AGAIN\]/);
+  assert.match(formatted.message, /getaddrinfo EAI_AGAIN api\.minimax\.cn/);
+  assert.equal((formatted.cause as { code?: string })?.code, "EAI_AGAIN");
+
+  const direct = Object.assign(new Error("connect timeout"), { code: "UND_ERR_CONNECT_TIMEOUT" });
+  const directFormatted = formatConnectFailure(direct);
+  assert.ok(directFormatted instanceof ProviderRejectedError);
+  assert.match(directFormatted.message, /\[UND_ERR_CONNECT_TIMEOUT\]/);
+  assert.match(directFormatted.message, /connect timeout/);
+  assert.equal((directFormatted.cause as { code?: string })?.code, "UND_ERR_CONNECT_TIMEOUT");
+
+  assert.equal(formatConnectFailure(new Error("other")), null);
+  assert.equal(formatConnectFailure(Object.assign(new Error("broken pipe"), { code: "EPIPE" })), null);
 });

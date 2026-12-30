@@ -117,9 +117,17 @@ export function escapeControlCharsInStrings(json: string): string {
   return out;
 }
 
-function isConnectFailure(error: unknown): boolean {
-  const code = (error as { cause?: { code?: string } })?.cause?.code ?? (error as { code?: string })?.code;
-  return ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "CERT_HAS_EXPIRED"].includes(code ?? "");
+const CONNECT_FAILURE_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "CERT_HAS_EXPIRED"]);
+
+export function formatConnectFailure(error: unknown): ProviderRejectedError | null {
+  const cause = (error as { cause?: unknown } | null)?.cause;
+  const causeCode = (cause as { code?: unknown } | null)?.code;
+  const selfCode = (error as { code?: unknown } | null)?.code;
+  const target = typeof causeCode === "string" && causeCode ? cause : error;
+  const code = typeof causeCode === "string" && causeCode ? causeCode : typeof selfCode === "string" ? selfCode : "";
+  if (!CONNECT_FAILURE_CODES.has(code)) return null;
+  const detail = target instanceof Error ? target.message : typeof (target as { message?: unknown } | null)?.message === "string" ? String((target as { message: unknown }).message) : "";
+  return new ProviderRejectedError(`connect failed [${code}]: ${detail || String(error)}`, null, true, false, { cause: target });
 }
 
 function mergedExtra(spec: ModelSpec, extra?: Record<string, unknown>): Record<string, unknown> | undefined {
@@ -253,7 +261,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
         text = await res.text();
         assertAccepted(spec.service, res.status, text);
       } catch (error) {
-        const failure = isConnectFailure(error) ? new ProviderRejectedError(`connect failed: ${String(error)}`, null, true) : error;
+        const failure = formatConnectFailure(error) ?? error;
         // A refusal is the provider answering; any other failure counts against its availability.
         if (circuit) await recordModelHealth(spec.service, permit!, failureKind(failure) !== "refused");
         throw failure;
@@ -414,7 +422,7 @@ export async function chatTurn(opts: ChatTurnOptions): Promise<ChatTurnResult> {
         text = await res.text();
         assertAccepted(spec.service, res.status, text);
       } catch (error) {
-        const failure = isConnectFailure(error) ? new ProviderRejectedError(`connect failed: ${String(error)}`, null, true) : error;
+        const failure = formatConnectFailure(error) ?? error;
         await recordModelHealth(spec.service, permit!, failureKind(failure) !== "refused");
         throw failure;
       }

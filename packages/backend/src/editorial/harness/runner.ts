@@ -52,7 +52,7 @@ export const HARNESS_PROTOCOL_JSON_SYSTEM = jsonProtocolSystem();
 export const MAX_EXPLICIT_ARTICLES = 500;
 const CANDIDATE_PAGE_SIZE = 200;
 const MAX_CANDIDATE_SCAN = 5000;
-const DEFAULT_RETRY_BACKOFF_MS = 500;
+const DEFAULT_RETRY_BACKOFF_MS = 5_000;
 
 export const OFFLINE_PRICES = { input: 1, output: 4, cached: 0.02 } as const;
 export const PEAK_PRICES = { input: 2, output: 8, cached: 0.04 } as const;
@@ -1361,7 +1361,15 @@ function snapshotMessages(messages: ChatMessage[]): ChatMessage[] {
 /** Runs the analysis-stage harness over the editorial queue. */
 export async function runHarness(options: HarnessRunOptions = {}, deps: HarnessDeps = {}): Promise<HarnessRunReport> {
   const nowMs = deps.now ?? Date.now;
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => {
+    if (options.signal?.aborted) { resolve(); return; }
+    const onAbort = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(() => {
+      options.signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+  }));
   const protocol: HarnessProtocol = options.protocol ?? "native";
   const limit = Math.max(1, options.limit ?? 1);
   const maxRepairs = Math.max(0, options.maxRepairs ?? HARNESS_MAX_REPAIRS);
