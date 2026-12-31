@@ -1,6 +1,19 @@
 {
-  "latestVersion": "2026-12-30T20:31",
+  "latestVersion": "2026-12-31T13:25",
   "releases": [
+    {
+      "date": "2026-12-31",
+      "time": "13:25",
+      "kind": "修复",
+      "title": "修复游戏罗马数字标题校验误杀并消除反复修订日报误报",
+      "titleEn": "Fix Roman numeral sequel validation and noisy repeated-revision alerts",
+      "body": [
+        "在自动编辑分析的数字校验中支持识别原文游戏标题里常见的大写罗马数字，避免正常译为阿拉伯数字后被误判拦截。同时收紧信源“文章反复修订”日报口径，仅在多篇文章正文实质变动或单篇高频正文变动时告警，消除单篇改标题与合集连载贴的误报。"
+      ],
+      "bodyEn": [
+        "Added recognition for common uppercase Roman numerals in source game titles during editorial analysis validation so normal Arabic-numeral translations are no longer rejected. Tightened the daily repeated-revision source alert to trigger only on substantive body changes across multiple articles or high-frequency body churn on a single article, eliminating false positives from headline edits and rolling roundup posts."
+      ]
+    },
     {
       "date": "2026-12-30",
       "time": "20:31",

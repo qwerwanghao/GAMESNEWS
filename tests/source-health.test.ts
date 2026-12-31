@@ -186,19 +186,73 @@ test("the weekly report stays a few lines: quiet and problem sources are counted
 test("undated editorial articles and repeated edits are follow-ups of their own, signal bodies are not judged", async () => {
   const editorial = await source("quality", "editorial", new Date(now));
   const signal = await source("quality-signal", "hot_signal", new Date(now));
-  const article = await material(editorial, "undated-editorial", null);
+  const article1 = await material(editorial, "undated-editorial-1", null);
+  const article2 = await material(editorial, "undated-editorial-2", new Date(now));
   await material(signal, "undated-signal", null);
   await dismissFollowUp(`sources.undated.${editorial}`, "原文页本身没有发布时间", "test", now, "ongoing");
-  await sql`INSERT INTO article_revisions(article_id,revision,title,created_at)
-    SELECT ${article.articleId},i,'changed',${new Date(now)} FROM generate_series(2,6) i`;
+  for (const a of [article1, article2]) {
+    await sql`UPDATE article_revisions SET body_text = 'body v1' WHERE article_id = ${a.articleId} AND revision = 1`;
+    await sql`INSERT INTO article_revisions(article_id,revision,title,body_text,created_at)
+      SELECT ${a.articleId},i,'changed','body v' || i,${new Date(now)} FROM generate_series(2,6) i`;
+  }
   const found = await followUps(editorial);
   assert.deepEqual(found.map(f => f.key).sort(), [`sources.revisions.${editorial}`, `sources.undated.${editorial}`]);
   assert.match(found.find(f => f.key.startsWith("sources.undated"))!.detail!, /缺发布时间 1/);
-  assert.match(found.find(f => f.key.startsWith("sources.revisions"))!.detail!, /反复修订 1/);
+  assert.match(found.find(f => f.key.startsWith("sources.revisions"))!.detail!, /反复修订 2/);
   const closed = await dismissedFollowUps(found, now);
   assert.ok(closed[`sources.undated.${editorial}`]);
   assert.equal(closed[`sources.revisions.${editorial}`], undefined, "repeated edits are not hidden by the closure of missing dates");
   assert.deepEqual(await followUps(signal), []);
+});
+
+test("repeated-revision follow-up ignores title/whitespace-only churn and isolated daily updates, catches systemic or extreme body churn", async () => {
+  // Title/whitespace-only changes on body_text (even 6 revisions) never alert.
+  const titleOnly = await source("rev-title-only", "editorial", new Date(now));
+  const aTitle = await material(titleOnly, "title-only", new Date(now));
+  await sql`UPDATE article_revisions SET body_text = 'same body text' WHERE article_id = ${aTitle.articleId} AND revision = 1`;
+  await sql`INSERT INTO article_revisions(article_id,revision,title,body_text,created_at)
+    SELECT ${aTitle.articleId},i,'title v' || i,'same' || repeat(' ', i) || 'body text',${new Date(now)} FROM generate_series(2,7) i`;
+  assert.deepEqual(await followUps(titleOnly), []);
+
+  // NULL body_text with 10 title updates (e.g. rolling Epic freebie roundup) never alerts.
+  const nullBody = await source("rev-null-body", "editorial", new Date(now));
+  const aNull = await material(nullBody, "null-body", new Date(now));
+  await sql`INSERT INTO article_revisions(article_id,revision,title,body_text,created_at)
+    SELECT ${aNull.articleId},i,'roundup day ' || i,NULL,${new Date(now)} FROM generate_series(2,11) i`;
+  assert.deepEqual(await followUps(nullBody), []);
+
+  // Single article updated daily (6 real body changes in 7 days) stays silent.
+  const singleDaily = await source("rev-single-daily", "editorial", new Date(now));
+  const aSingle = await material(singleDaily, "single-daily", new Date(now));
+  await sql`UPDATE article_revisions SET body_text = 'body v1' WHERE article_id = ${aSingle.articleId} AND revision = 1`;
+  await sql`INSERT INTO article_revisions(article_id,revision,title,body_text,created_at)
+    SELECT ${aSingle.articleId},i,'daily',('daily body ' || i),${new Date(now)} FROM generate_series(2,7) i`;
+  assert.deepEqual(await followUps(singleDaily), []);
+
+  // First body fill (NULL -> non-NULL at rev 2) does not count as a body change.
+  const firstFill = await source("rev-first-fill", "editorial", new Date(now));
+  const f1 = await material(firstFill, "first-fill-1", new Date(now));
+  const f2 = await material(firstFill, "first-fill-2", new Date(now));
+  for (const a of [f1, f2]) {
+    await sql`INSERT INTO article_revisions(article_id,revision,title,body_text,created_at)
+      SELECT ${a.articleId},i,'fill',('filled body ' || i),${new Date(now)} FROM generate_series(2,6) i`;
+  }
+  assert.deepEqual(await followUps(firstFill), [], "rev 1(NULL) -> rev 2..6 counts as only 4 body changes each");
+  for (const a of [f1, f2]) {
+    await sql`INSERT INTO article_revisions(article_id,revision,title,body_text,created_at)
+      VALUES(${a.articleId},7,'fill','filled body 7',${new Date(now)})`;
+  }
+  assert.deepEqual((await followUps(firstFill)).map(f => f.key), [`sources.revisions.${firstFill}`]);
+
+  // Single article with >= 10 real body changes in 7 days triggers the fallback alert.
+  const extremeSingle = await source("rev-extreme-single", "editorial", new Date(now));
+  const aExtreme = await material(extremeSingle, "extreme-single", new Date(now));
+  await sql`UPDATE article_revisions SET body_text = 'body v1' WHERE article_id = ${aExtreme.articleId} AND revision = 1`;
+  await sql`INSERT INTO article_revisions(article_id,revision,title,body_text,created_at)
+    SELECT ${aExtreme.articleId},i,'noisy',('noisy body ' || i),${new Date(now)} FROM generate_series(2,11) i`;
+  const [extremeFinding] = await followUps(extremeSingle);
+  assert.equal(extremeFinding?.key, `sources.revisions.${extremeSingle}`);
+  assert.match(extremeFinding!.detail!, /反复修订 1/);
 });
 
 test("detail pages that keep failing are a follow-up, an occasional timeout among hundreds of reads is not", async () => {

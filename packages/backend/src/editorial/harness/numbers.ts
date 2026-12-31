@@ -67,6 +67,14 @@ const SCALE_MULTIPLIER: Record<string, number> = {
 
 const CN_MEASURE_UNITS = "(?:款|个|名|家|次|周|天|年|月|日|号|小时|分钟|秒|元|美元|日元|欧元|英镑|港币|折|成|倍|人|台|项|部|张|条|位|场|局|章|关|级|档|份|套|篇|支|只|辆|艘|架|颗|枚|种|类|层|段|轮|期|届|季|集|话|页|倍|%)";
 
+// Uppercase multi-character Roman numerals (2-19, excluding single-letter I/V/X, placeholders XX/XXX,
+// and L/C/D/M combinations like CD/DLC/XL) used in game sequels like FINAL FANTASY XIV or GTA VI.
+const ROMAN_NUMERALS: Record<string, number> = {
+  II: 2, III: 3, IV: 4, VI: 6, VII: 7, VIII: 8, IX: 9,
+  XI: 11, XII: 12, XIII: 13, XIV: 14, XV: 15, XVI: 16, XVII: 17, XVIII: 18, XIX: 19,
+};
+const ROMAN_NUMERAL_RE = /(?<![A-Za-z0-9])(XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|IX|VIII|VII|VI|IV|III|II)(?![A-Za-z0-9])/g;
+
 /** Strip fractional milliseconds from ISO timestamps so `.014Z` is never read as a source number. */
 export function stripIsoMilliseconds(text: string): string {
   return text.replace(
@@ -304,6 +312,9 @@ export function extractSourceNumberTokens(input: string): NumberToken[] {
     const q = Number(m[1]);
     pushAux(m[0], q, "number");
     pushAux(m[0], q, "ordinal");
+  }
+  for (const m of text.matchAll(ROMAN_NUMERAL_RE)) {
+    pushAux(m[1]!, ROMAN_NUMERALS[m[1]!]!, "number");
   }
   // 12-hour AM/PM <-> 24-hour clock equivalence (non-consuming).
   for (const m of text.matchAll(/(?<![\dA-Za-z])(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)(?![A-Za-z])/gi)) {

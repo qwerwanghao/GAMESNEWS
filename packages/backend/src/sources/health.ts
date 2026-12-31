@@ -42,6 +42,7 @@ export interface SourceHealthRow {
   items: number;
   undated: number;
   repeated: number;
+  max_body_changes: number;
   detail_attempts: number;
   detail_failures: number;
   last_failed_at: Date | null;
@@ -118,15 +119,35 @@ export async function sourceHealth(now = Date.now()) {
       SELECT source_id, count(*)::int AS n, count(*) FILTER (WHERE published_at IS NULL)::int AS undated,
         max(discovered_at) FILTER (WHERE published_at IS NULL) AS last_undated_at
       FROM articles WHERE discovered_at >= ${since} GROUP BY source_id
+    ), rev_candidates AS (
+      SELECT DISTINCT article_id FROM article_revisions WHERE created_at >= ${since} AND revision > 1
+    ), rev_diffs AS (
+      SELECT ar.article_id, ar.revision, ar.created_at,
+        ar.body_text IS NOT NULL
+          AND lag(ar.body_text) OVER (PARTITION BY ar.article_id ORDER BY ar.revision) IS NOT NULL
+          AND regexp_replace(ar.body_text, '[[:space:]]+', ' ', 'g')
+            IS DISTINCT FROM regexp_replace(lag(ar.body_text) OVER (PARTITION BY ar.article_id ORDER BY ar.revision), '[[:space:]]+', ' ', 'g')
+        AS body_changed
+      FROM article_revisions ar JOIN rev_candidates c ON c.article_id = ar.article_id
     ), revisions AS (
-      SELECT article_id, max(created_at) AS last_revision_at FROM article_revisions WHERE created_at >= ${since} AND revision > 1
-      GROUP BY article_id HAVING count(*) >= 5
+      SELECT article_id,
+        count(*) FILTER (WHERE body_changed)::int AS body_changes,
+        max(created_at) FILTER (WHERE body_changed) AS last_revision_at
+      FROM rev_diffs
+      WHERE created_at >= ${since} AND revision > 1
+      GROUP BY article_id
+      HAVING count(*) FILTER (WHERE body_changed) >= 5
     ), repeated AS (
-      SELECT a.source_id, count(*)::int AS n, max(r.last_revision_at) AS last_repeated_at FROM revisions r JOIN articles a ON a.id = r.article_id GROUP BY a.source_id
+      SELECT a.source_id,
+        count(*)::int AS n,
+        max(r.body_changes)::int AS max_body_changes,
+        max(r.last_revision_at) AS last_repeated_at
+      FROM revisions r JOIN articles a ON a.id = r.article_id
+      GROUP BY a.source_id
     )
     SELECT s.id,s.name,s.participation_mode,s.created_at,s.health,s.fail_count,s.last_ok_at,left(s.last_error,200) AS last_error,
       coalesce(r.runs,0) AS runs, coalesce(r.failed,0) AS failed, coalesce(r.unusable,0) AS unusable, r.last_unusable_at, coalesce(r.detail_attempts,0) AS detail_attempts, coalesce(r.detail_failures,0) AS detail_failures,
-      coalesce(d.n,0) AS discoveries, coalesce(a.n,0) AS items, coalesce(a.undated,0) AS undated, coalesce(e.n,0) AS repeated,
+      coalesce(d.n,0) AS discoveries, coalesce(a.n,0) AS items, coalesce(a.undated,0) AS undated, coalesce(e.n,0) AS repeated, coalesce(e.max_body_changes,0) AS max_body_changes,
       r.last_failed_at, r.last_detail_failure_at, a.last_undated_at, e.last_repeated_at,
       (EXISTS (SELECT 1 FROM articles history WHERE history.source_id = s.id)
         OR EXISTS (SELECT 1 FROM article_discoveries history WHERE history.source_id = s.id)) AS ever_output
@@ -153,7 +174,7 @@ export async function sourceHealth(now = Date.now()) {
       /** The quiet ones without enough history to judge, including sources that never produced anything. */
       unknown: own.filter(s => rhythmMultiple(s) === null),
       undated: mode === "editorial" ? sources.filter(s => s.undated > 0) : [],
-      revisions: mode === "editorial" ? sources.filter(s => s.repeated > 0) : [],
+      revisions: mode === "editorial" ? sources.filter(s => s.repeated >= 2 || s.max_body_changes >= 10) : [],
       details: sources.filter(s => failsOften(s.detail_failures, s.detail_attempts)),
     };
   });

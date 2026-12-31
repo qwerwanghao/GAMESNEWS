@@ -1566,3 +1566,41 @@ test("formatConnectFailure preserves error code and cause detail for transient c
   assert.equal(formatConnectFailure(new Error("other")), null);
   assert.equal(formatConnectFailure(Object.assign(new Error("broken pipe"), { code: "EPIPE" })), null);
 });
+
+test("source Roman numerals map common uppercase game sequel numerals without leaking abbreviations or lowercase text", () => {
+  // Positive: common uppercase multi-char game sequel Roman numerals.
+  assert.equal(
+    numberViolations(
+      [{ field: "summaryZh", text: "《最终幻想14》载入时间缩短27%" }],
+      ["《FINAL FANTASY XIV: Evercold》載入時間縮短了 27%。"],
+    ).length,
+    0,
+  );
+  for (const [source, output] of [
+    ["GTA VI launches next fall", "GTA 6 公布消息"],
+    ["Diablo IV expansion revealed", "暗黑破坏神4 资料片公布"],
+    ["Civilization VII patch notes", "文明7 更新"],
+    ["Resident Evil IX rumored", "生化危机9 传闻"],
+    ["《勇者斗恶龙XI》", "勇者斗恶龙11"],
+  ] as const) {
+    assert.equal(numberViolations([{ field: "summaryZh", text: output }], [source]).length, 0, `${source} -> ${output}`);
+  }
+
+  // Negative: single letters (I/V/X), placeholders (XX/XXX), L/C/D/M abbreviations, substrings, and lowercase.
+  for (const [source, output] of [
+    ["I posted on X and V-Sync", "评分 1"],
+    ["I posted on X and V-Sync", "支持 5 档"],
+    ["I posted on X and V-Sync", "共 10 项"],
+    ["XX周年活动", "20 周年"],
+    ["XXX内容", "30 项"],
+    ["垂直互連通道（VIA）", "支持 6 通道"],
+    ["vi editor", "支持 6 个模式"],
+    ["CD/DLC/XL", "40 款"],
+    ["CD/DLC/XL", "100 款"],
+    ["CD/DLC/XL", "500 款"],
+    ["MIX/SIX/LIVE", "9 项"],
+    ["MIX/SIX/LIVE", "4 项"],
+  ] as const) {
+    assert.ok(numberViolations([{ field: "summaryZh", text: output }], [source]).length > 0, `${source} must not ground ${output}`);
+  }
+});
